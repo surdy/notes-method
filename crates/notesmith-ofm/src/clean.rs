@@ -317,6 +317,16 @@ enum Content {
     Drawing,
 }
 
+/// What a tag does in an element that goes.
+enum Skipped {
+    /// The element ends before it.
+    End,
+    /// It is of something else in it.
+    Other,
+    /// It can be the end tag of the element, or the start of one more of its name that [`Element`] does not have.
+    Inside,
+}
+
 /// The elements that go with all that is in them.
 const GONE: [(&str, Content); 10] = [
     ("script", Content::Text),
@@ -1024,7 +1034,7 @@ impl<'p> Cleaner<'p> {
         let mut depth = 1;
         let element = Element::find(name);
         let is_drawing = content == Content::Drawing;
-        let mut inside = Inside::new();
+        let mut inside = Inside::default();
         let has_name = |at: usize| {
             let end = at + name.len();
             let is_it = page
@@ -1040,11 +1050,15 @@ impl<'p> Cleaner<'p> {
                 return tag;
             }
             self.at = tag + 1;
-            if matches!(content, Content::Tags | Content::Drawing)
-                && self.ends_skipped(tag, element, &mut inside)
-            {
-                self.at = tag;
-                return tag;
+            if matches!(content, Content::Tags | Content::Drawing) {
+                match self.skipped(tag, element, &mut inside) {
+                    Skipped::Inside => {}
+                    Skipped::Other => continue,
+                    Skipped::End => {
+                        self.at = tag;
+                        return tag;
+                    }
+                }
             }
             if page.as_bytes().get(tag + 1) == Some(&b'/') && has_name(tag + 2) {
                 depth -= 1;
@@ -1061,27 +1075,30 @@ impl<'p> Cleaner<'p> {
         self.at
     }
 
-    /// Whether the tag at `at` ends the `element` that goes, though it is not its end tag. `inside` is what is open in it.
-    fn ends_skipped(&self, at: usize, element: Option<&Element>, inside: &mut Inside) -> bool {
+    /// What the tag at `at` does in the `element` that goes. `inside` is what is open in it.
+    fn skipped(&mut self, at: usize, element: Option<&Element>, inside: &mut Inside) -> Skipped {
+        let is_own = |it: &Element| element.is_some_and(|own| own.name == it.name);
         if self.page.as_bytes().get(at + 1) == Some(&b'/') {
-            let Some(ended) = element_at(self.page, at + 2) else {
-                return false;
+            return match element_at(self.page, at + 2) {
+                Some(ended) if inside.end(ended) => Skipped::Other,
+                Some(ended) if !is_own(ended) && self.open.has_to_end(ended) => Skipped::End,
+                _ => Skipped::Inside,
             };
-            let is_own = element.is_some_and(|it| it.name == ended.name);
-            return !is_own && !inside.end(ended) && self.open.has_to_end(ended);
         }
         let Some(started) = element_at(self.page, at + 1) else {
-            return false;
+            return Skipped::Inside;
         };
-        if inside.is_empty() {
-            let ends_it = element.is_some_and(|it| it.ends_before(started));
-            let keeps = element.is_some_and(Element::keeps_paragraph);
-            if ends_it || !keeps && self.open.ends_paragraph(started) {
-                return true;
-            }
+        if element.is_some_and(|it| it.ends_before(started) && !inside.keeps(it)) {
+            return Skipped::End;
         }
-        inside.start(started);
-        false
+        let keeps = element.is_some_and(Element::keeps_paragraph);
+        if inside.is_empty() && !keeps && self.open.ends_paragraph(started) {
+            return Skipped::End;
+        }
+        if let Err(refusal) = inside.start(started, element) {
+            self.html.refusal = Some(refusal);
+        }
+        Skipped::Other
     }
 
     fn write_start(&mut self, element: &'static Element) {

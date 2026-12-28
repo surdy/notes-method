@@ -2196,9 +2196,64 @@ fn ends_of_elements_that_go() {
             "<div>\n<svg>b\n</div>w1\n\nw2",
             "<div>\n</div>w1\n<p dir=\"auto\">w2</p>",
         ),
+        (
+            "a <button is=\"x\">b<div>c</div></button>d",
+            "<p dir=\"auto\">a d</p>",
+        ),
+        (
+            "<div><svg>a\n\nb</svg> c",
+            "<div><p dir=\"auto\">b c</p></div>",
+        ),
+        ("<b is=\"x\">b<i>c</i></b>d", "<p dir=\"auto\">d</p>"),
+        (
+            "<table><tr><td is=\"x\">a<td>b</table>",
+            "<table><tbody><tr><td dir=\"ltr\">b</td></tr></tbody></table>",
+        ),
+        (
+            "<table><tr is=\"x\"><td>a<tr><td>b</table>",
+            "<table><tbody><tr><td dir=\"ltr\">b</td></tr></tbody></table>",
+        ),
+        (
+            "<table><tr><td>a</td></tr><tbody is=\"x\"><tr><td>b</td></tr></tbody></table>",
+            "<table><tbody><tr><td dir=\"ltr\">a</td></tr></tbody></table>",
+        ),
+        (
+            "<ul><li is=\"x\">a<li>b</ul>",
+            "<ul><li dir=\"auto\">b</li></ul>",
+        ),
+        (
+            "<div>\n<textarea is=\"x\">a</div></textarea>b\n</div>c",
+            "<div>\nb\n</div>c",
+        ),
+        ("<p is=\"x\">a<div>b</div>c", "<div>b</div>c"),
+        ("<dl><dt is=\"x\">a<dd>b</dl>", "<dl><dd>b</dd></dl>"),
     ] {
         assert_eq!(page(source, false), expected, "{source:?}");
     }
+    // Of the end of a value over a blank line Obsidian has the same, but the value has no direction.
+    let value = page("<div title='a\n\nb' >c", false);
+    assert!(
+        value.ends_with("b\">c<p dir=\"auto\"></p></div>"),
+        "{value}"
+    );
+    // In HTML of the note itself it ends nothing.
+    assert_eq!(
+        page("<div title=a &gt; x>c</div>", false),
+        "<div title=\"a\">c</div>"
+    );
+    // Its content is a page of its own.
+    assert_eq!(
+        page("<div>\n<template>a\n</div>\n\nb", false),
+        "<div>\n</div>"
+    );
+    assert_eq!(
+        page("<ul><li is=x><p>a<li>b</ul>", false),
+        "<ul><li dir=\"auto\">b</li></ul>"
+    );
+    assert_eq!(
+        page("<ul><li is=x><ul><li>a</ul><li>b</ul>", false),
+        "<ul><li dir=\"auto\">b</li></ul>"
+    );
     let in_select = "<select><title>a</title><textarea>b<i></textarea>c</select>d";
     assert_eq!(
         page(in_select, false),

@@ -183,7 +183,7 @@ impl Element {
         self.kind & kind != 0
     }
 
-    /// Whether it ends without an end tag where the other one starts directly in it.
+    /// Whether it ends without an end tag where the other one starts, if nothing in it [keeps](Inside::keeps) it open.
     pub(crate) fn ends_before(&self, next: &Self) -> bool {
         match self.name {
             "p" => next.is(BLOCK),
@@ -279,48 +279,57 @@ pub(crate) struct Insertion {
     pub(crate) tag: Tag,
 }
 
-/// Which elements are open in one that goes, and how often. Their order does not count.
+/// The elements that are open in one that goes, but only those that can end another one or that have its own name.
+#[derive(Default)]
 pub(crate) struct Inside {
-    open: [u32; ELEMENTS.len()],
-    all: usize,
+    open: Vec<&'static Element>,
+    /// How many are open beyond [`DEEPEST`].
+    beyond: usize,
 }
 
 impl Inside {
-    pub(crate) fn new() -> Self {
-        Self {
-            open: [0; ELEMENTS.len()],
-            all: 0,
-        }
-    }
-
     pub(crate) fn is_empty(&self) -> bool {
-        self.all == 0
+        self.open.is_empty()
     }
 
-    fn count(&mut self, element: &Element) -> Option<&mut u32> {
-        let at = ELEMENTS.binary_search_by(|it| it.name.cmp(element.name));
-        self.open.get_mut(at.ok()?)
+    /// Whether anything that is open in `element` keeps it open where the next one of its kind starts.
+    pub(crate) fn keeps(&self, element: &Element) -> bool {
+        let is_item = matches!(element.name, "li" | "dd" | "dt");
+        self.open.iter().any(|it| {
+            if element.is(PART) {
+                it.name == "table"
+            } else {
+                !is_item || stops_items(it)
+            }
+        })
     }
 
-    pub(crate) fn start(&mut self, element: &Element) {
-        if element.is(SPECIAL) {
-            if let Some(count) = self.count(element) {
-                *count += 1;
-                self.all += 1;
+    /// A start tag in `outer`.
+    pub(crate) fn start(
+        &mut self,
+        element: &'static Element,
+        outer: Option<&Element>,
+    ) -> Result<(), Refusal> {
+        if element.is(SPECIAL) || outer.is_some_and(|it| it.name == element.name) {
+            if self.open.len() < DEEPEST {
+                self.open.try_reserve(1).map_err(|_| Refusal::OutOfMemory)?;
+                self.open.push(element);
+            } else {
+                self.beyond += 1;
             }
         }
+        Ok(())
     }
 
     /// Whether one was open.
     pub(crate) fn end(&mut self, element: &Element) -> bool {
-        match self.count(element) {
-            Some(count) if *count > 0 => {
-                *count -= 1;
-                self.all -= 1;
-                true
-            }
-            _ => false,
+        if self.beyond > 0 {
+            self.beyond -= 1;
+            return true;
         }
+        let at = self.open.iter().rposition(|it| it.name == element.name);
+        self.open.truncate(at.unwrap_or(self.open.len()));
+        at.is_some()
     }
 }
 
