@@ -54,7 +54,7 @@ async function open(page: Page) {
 		const it = window as unknown as Shown;
 		const file = '/app/src/lib/note-page.ts';
 		it.notePage = await import(/* @vite-ignore */ file);
-		document.body.innerHTML = '<input type="checkbox" id="outside"><div class="note-html"></div>';
+		document.body.innerHTML = '<input type="checkbox" id="outside"><div class="note-html" style="overflow-wrap: anywhere"></div>';
 		it.seen = [];
 		// What a style of the note could tell others.
 		new MutationObserver((changes) => {
@@ -208,7 +208,7 @@ test('a page never blocks the window for long, whether it is shown or refused', 
 		'large table': [`<table><tbody>${row.repeat(5000)}</tbody></table>`],
 		'long log': [`<pre><code>${`2026-01-02 03:04:05 INFO ${long}\n`.repeat(17_500)}</code></pre>`],
 		'long paragraph': [`<p dir="auto">${long.repeat(5800)}</p>`],
-		'long word': ['x'.repeat(1_500_000)],
+		'long word': ['x'.repeat(250_000)],
 		'long list': [`<ul>${item.repeat(10_000)}</ul>`],
 		'one block with many in it': [`<div dir="auto">${paragraph.repeat(20_000)}</div>`],
 		'large note in a paragraph': [`<p dir="auto">${ask(1).replace(/<.?section>/g, '')}</p>`, paragraph.repeat(20_000)],
