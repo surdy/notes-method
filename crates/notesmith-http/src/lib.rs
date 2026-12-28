@@ -10,6 +10,8 @@ pub mod hooks;
 pub mod ingest_scheduler;
 pub mod jobs;
 pub mod logging;
+mod note_page;
+mod off_thread;
 mod opened_file;
 mod page_policy;
 pub mod parse_warnings;

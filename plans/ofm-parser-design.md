@@ -606,6 +606,15 @@ a browser does and writes a new one:
   of the writer are whole and copied. A `<` is of the writer or of the note by where it stands, and nothing else.
 - **`svg`, `math`, `template`, `noscript`, `xmp` and `plaintext` stay out**, with their content, whatever a capture says (decided, below):
   browsers read them in other ways, and most known ways around such lists go through them.
+- **HTML of the note that is open at the end of a block goes on in the next one, and ends where a browser would end it.** So the rest of a note
+  is not lost, by captures that are not in the corpus yet:
+  - **In what the writer wrote, `&gt;` ends a comment or a tag.** Obsidian's own page has a plain `>` there: `<!-- b`, blank line, `c -->` ends at
+    that `-->`, wherever it stands: in text, code, a heading or a value of the writer. In HTML of the note itself `--&gt;` ends nothing.
+  - **What has text as its content** (`script`, `style`, `iframe`, `xmp`, `noembed`, `noframes`) and a comment only end at their own end, a `template` and a `plaintext` too.
+    Without one, the rest of the note is not on the page, as in Obsidian.
+  - **Known, and not as in Obsidian:** a `noscript`, or an element with `is="…"`, that is not closed also takes the rest of the note here. In Obsidian it ends with what is around it: of `<div><noscript>b</div>`,
+    blank line, `c` it shows the `c`. A `svg` and a `math` end at the next tag of the writer, so they only take what is left of their own block, but an end tag of the note in there goes too, and what follows stays in the element around it.
+    One attempt to end them earlier (2026-12-28) showed text that has to go: such an end tag can be in a value or a comment, or behind a `select` or a cell that keeps it from ending anything. A right way needs the rules of `open.rs` for what is not written, too.
 - **On the page each end tag belongs to the last start tag that has none yet, and at the end none is left.** `open.rs` follows
   what a browser does with the tags, and the page says all of it: `</p>` where a block ends a paragraph, `<tbody>` where a row has none,
   `<b>` once more in the next block. So nothing is left to repair, with one exception: a browser puts what is in a table but in no cell

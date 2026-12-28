@@ -117,14 +117,29 @@ The new route reads the file **once**, parses it once, and gives that one `Docum
 
 ```
 GET /api/v/{vault}/page/{path}
-{ "parts": [{"file", "frame", "html"}, …], "key": "…", "hash": "<of the whole file>",
-  "tasks": [{"mark": 120, "hash": "…", "alike": 1, "status_char": "/", "group": "open"}, …] }
-or { "refused": "too much HTML" }          // The app shows the source as text, as today.
+200 { "parts": [{"file": "a.md", "frame": "", "html": "…"}, …], "key": "0123456789abcdef", "hash": "<of the whole file>",
+      "tasks": [{"mark": 120, "hash": "…", "alike": 1, "status_char": "/", "group": "open"}, …] }
+200 { "refused": "the page of the note would be too long" }   // The app shows the source as text, as today.
 
 POST /api/v/{vault}/tasks/toggle           // the route of today
-{ "note_path", "task": {"mark": 120, "hash": "…", "alike": 1, "note_hash": "<of the whole file>"}, "status": "done" }
+{ "note_path": "a.md", "task": {"mark": 120, "hash": "…", "alike": 1, "note_hash": "<of the whole file>"}, "status": "done" }
+200 { "path": "a.md", "hash": "<of the whole file now>" }
+409 { "error": "note_changed", "message": "…", "path": "a.md" }
 ```
 
+- `key` has 16 digits, `0` to `9` and `a` to `f`. On the page it is in `data-ns-part="{key} {number}"` and `data-ns-mark="{key} {mark}"`, both numbers decimal. `mark` counts bytes of the
+  file, from its start and with the properties. `hash` and `note_hash` are BLAKE3 in 64 digits. `group` is `open` or `done`.
+- `file` is the path as it is on the disk, letter by letter, so it can be compared with the paths of events. That of the first part is the one that was asked for. Pictures, sounds and films have
+  `/api/v/{vault}/file/{path}?k={proof}` as their address, with the vault as `encodeURIComponent` writes it. Only `file_address` in `routes/files.rs` makes such addresses, and only for
+  files that the note shows. What a note writes as an address itself has no proof, so it loads nothing.
+- `refused` is the end of a sentence that starts with "This note is shown as text, because".
+- `tasks` is empty if no click could change the note, because it is a link or lies in a folder that is a link out of the vault.
+- A click on an open status asks for `done`, one on a done status for `todo`. These two names stay whatever `[task_statuses]` says.
+- Errors of the page: 400 for a path that is not allowed, 403 `note_not_readable`, 404 for no such note or vault, 503 with `error` and `message` if the vault cannot be read (`vault_unavailable`) or if
+  too many pages are being made or this one takes too long (`too_many_pages`, with `Retry-After`).
+- Errors of the click, besides 409 and those of today: 403 `note_is_link`, `note_outside_vault` and `note_read_only`, 422 for a status that cannot be in a box, 503 `too_many_pages`. Nothing is written with any of them. Right before the new file takes the place of the old one, a click looks again whether the note is still no link and in the vault, and then either it begins to save or the 503 was first: one state decides both. After that the answer waits for the result. Another program can still put a link there in the moment between the look and the change.
+- A click changes the character in the box, and then the note is saved as after any toggle of today, so `updated` in its properties changes too. The `hash` of the answer is that of what was
+  written. The places of tasks can be other ones by then, so the page has to be loaded again.
 - `task` is new beside `task_hash`. The daemon checks it inside of `change_note` (`vault/src/change_note.rs:13`), so on the text that it is about to replace, and again on each new try:
   1. **The hash of the whole file** has to be the one that the page was made from. Without this, two equal tasks could be mixed up: with `# A`, `- [ ] pay`, `# B`, `- [ ] pay`, and A and B swapped on disk, place, line and
      `alike` are all the same, and the click would change the other one.
@@ -348,7 +363,9 @@ would need docs and a way out, and it lets both pages run in the same tests. It 
 - **Two viewers for longer.** Each fix for safety in the old one is still needed until it can go.
 - **Numbers in dashboards change**: more tasks, some fewer, other ids and lines. It is approved, but somebody will be surprised. The release note has to be at the top, not in a list.
 - **Speed**: a page can now have the text of many notes. A normal one is short. Not measured: DOMPurify with many parts, the list of files on slow drives, two parsers for each note until #326.
-- **Memory**: a page may be 128 MiB, and a browser needs many times that. The daemon should ask for less; 16 MiB is a guess, to be measured in step 5. Beyond it the note is shown as text.
+- **Memory**: a page may be 128 MiB, and a browser needs many times that. The daemon asks for less: 16 MiB for a note, 16 MiB for its page and 32 MiB for the answer. Beyond it the note is shown as text.
+  Of 20 kinds of notes of 16 MiB, none took more than 0.7 s, and most were refused for their number of lines or parts. Embedded notes can add up to 4 s (`examples/vault.rs`). So the daemon makes four pages at once, at most two of one vault, and a request gives up
+  after 20 s of waiting and 30 s of work. What this does to the memory of a browser is for step 6.
 - **WebKitGTK** is tried by hand only.
 - **View and copy differ** until #327, and **links and embeds may disagree** until #326. Both should follow soon.
 - **Metadata has no memory budget** (design, "Metadata needs a budget too"). `extract` does not call `metadata::extract`, so it does not matter here. It does for #326.
