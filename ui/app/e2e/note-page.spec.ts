@@ -207,6 +207,7 @@ test('a page never blocks the window for long, whether it is shown or refused', 
 	const item = '<li class="task-list-item"><input type="checkbox" class="task-list-item-checkbox"> a</li>';
 	const accepted: Record<string, string[]> = {
 		'large table': [`<table><tbody>${row.repeat(5000)}</tbody></table>`],
+		'very large table': [`<table><tbody>${row.repeat(16_000)}</tbody></table>`],
 		'long log': [`<pre><code>${`2026-01-02 03:04:05 INFO ${long}\n`.repeat(17_500)}</code></pre>`],
 		'long paragraph': [`<p dir="auto">${long.repeat(5800)}</p>`],
 		'long word': ['x'.repeat(190_000)],
@@ -229,7 +230,7 @@ test('a page never blocks the window for long, whether it is shown or refused', 
 	const refused: Record<string, string[]> = {
 		'too many options': [`<select>${'<option>x</option>'.repeat(200_000)}</select>`],
 		'too many shapes': [`<svg>${'<path></path>'.repeat(400_000)}</svg>`],
-		'too large a table': [`<table><tbody>${row.repeat(16_000)}</tbody></table>`],
+		'too large a table': [`<table><tbody>${row.repeat(40_000)}</tbody></table>`],
 		'too long a name': [`<img src="/none" alt="${'x '.repeat(4_000_000)}">`],
 		'too many that move': ['<marquee>x</marquee>'.repeat(5000)],
 		'too many small letters': ['<ruby>x<rt>y</rt></ruby>'.repeat(10_000)]
