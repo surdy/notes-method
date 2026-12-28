@@ -118,9 +118,16 @@ const DATA: [&str; 17] = [
 /// And how no name after `data-` can start in a page that comes in parts. By these the viewer finds the parts and the tasks, see
 /// [`write_parts`](crate::html::write_parts). A page in one text has none of them, so there a note can.
 const DATA_START: &str = "ns-";
-/// And how an `id` or a `name` cannot start. The first two are of footnotes. A browser makes each `id` a property of
-/// `window`, where the app looks for `__TAURI__`.
-const IDS: [&str; 3] = ["fn-", "fnref-", "__"];
+/// And how an `id` or a `name` cannot start. The first two are of footnotes. A browser makes each `id` a property of `window`, if that has
+/// none with the name. There the app looks for `__TAURI__` and `notesmithCaptures`, and CodeMirror for `requestIdleCallback`. All others that Obsidian
+/// takes out stay, by difference 22 of `docs/obsidian-differences.md`.
+const IDS: [&str; 5] = [
+    "fn-",
+    "fnref-",
+    "__",
+    "notesmithCaptures",
+    "requestIdleCallback",
+];
 
 /// Of an `input`. Not `file`, `image` and `password`: these become a field for text.
 const INPUTS: [&str; 19] = [
@@ -1769,7 +1776,14 @@ impl<'p> Cleaner<'p> {
             }
         };
         let shown = address.trim_matches(|it| it <= ' ');
-        let link = Element::find("a").filter(|_| !shown.is_empty());
+        // A browser leaves out tabs and line endings. All that `about:` has is empty or of the browser.
+        let mut start = shown.chars().filter(|it| !matches!(it, '\t' | '\n' | '\r'));
+        let is_empty = "about:".chars().all(|it| {
+            start
+                .next()
+                .is_some_and(|other| other.eq_ignore_ascii_case(&it))
+        });
+        let link = Element::find("a").filter(|_| !shown.is_empty() && !is_empty);
         let Some(link) = link.filter(|it| self.start(it, true)) else {
             return;
         };

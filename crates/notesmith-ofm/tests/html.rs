@@ -3897,3 +3897,84 @@ fn directions_of_the_writer_in_tags_of_the_note() {
         assert_eq!(page(source, false), expected, "{source:?}");
     }
 }
+
+/// Difference 21 of `docs/obsidian-differences.md`: Obsidian hides all of such a paragraph.
+#[test]
+fn text_beside_a_comment_stays() {
+    for (source, expected) in [
+        ("I <3 this <!-- c -->", "<p dir=\"auto\">I &lt;3 this </p>"),
+        ("a <_b <!-- c -->", "<p dir=\"auto\">a &lt;_b </p>"),
+        (
+            "- a <3 <!-- c -->",
+            "<ul>\n<li dir=\"auto\">a &lt;3 </li>\n</ul>",
+        ),
+        (
+            "# a <3 <!-- c -->",
+            "<h1 data-heading=\"a &lt;3 &lt;!-- c --&gt;\" dir=\"auto\">a &lt;3 </h1>",
+        ),
+    ] {
+        assert_eq!(page(source, false), expected, "{source:?}");
+    }
+}
+
+/// Difference 22, and those of difference 8.
+#[test]
+fn names_that_browsers_have_too_stay() {
+    for name in [
+        "title", "name", "links", "images", "part", "location", "document",
+    ] {
+        let source = format!("a <b id=\"{name}\">b</b>");
+        assert_eq!(
+            page(&source, false),
+            format!("<p dir=\"auto\">{source}</p>")
+        );
+    }
+    for name in [
+        "__TAURI__",
+        "notesmithCaptures",
+        "requestIdleCallback",
+        " requestIdleCallback ",
+    ] {
+        for attribute in ["id", "name"] {
+            let page = page(&format!("a <b {attribute}=\"{name}\">b</b>"), false);
+            assert_eq!(page, "<p dir=\"auto\">a <b>b</b></p>", "{name}");
+        }
+    }
+}
+
+/// Difference 1. A frame with any other address is a link, but it leads nowhere if the address is a program.
+#[test]
+fn frames_without_an_address_show_nothing() {
+    for attributes in [
+        "",
+        " src",
+        " src=\"\"",
+        " src=\" \"",
+        " src=about:blank",
+        " src=\" About:BLANK#a \"",
+        " src=\"ab&#9;out:blank\"",
+        " src=about:srcdoc srcdoc=b",
+        " srcdoc=b",
+    ] {
+        let page = page(&format!("a <iframe{attributes}>c</iframe> d"), false);
+        assert_eq!(page, "<p dir=\"auto\">a  d</p>", "{attributes}");
+    }
+    let page = page("a <iframe src=\"https://a.b/about:blank\"></iframe>", false);
+    assert!(page.contains("href=\"https://a.b/about:blank\""), "{page}");
+}
+
+/// Obsidian drops them with all that is in them. Difference 24, decided on 2026-12-28.
+#[test]
+fn names_of_drawings_outside_of_them() {
+    for (source, expected) in [
+        ("copy <path> to", "<p dir=\"auto\">copy  to</p>"),
+        (
+            "a <text>b *c*</text> d",
+            "<p dir=\"auto\">a b <em>c</em> d</p>",
+        ),
+        ("a <line>b", "<p dir=\"auto\">a b</p>"),
+        ("a <view>b</view>", "<p dir=\"auto\">a b</p>"),
+    ] {
+        assert_eq!(page(source, false), expected, "{source:?}");
+    }
+}

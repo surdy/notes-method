@@ -192,12 +192,12 @@ The syntax is that of remark-parse 8, see "Inlines". From the captures:
   An item starts with the first block that the page shows, so a definition before it leaves no line ending.
 - **Of two paths of the same length Obsidian takes one or the other**, as two captures of one note show. Here it is
   the first in the alphabet. No case can ask for it.
-- **An item before a nested list, after two byte order marks,** ends one character early, if that is in the first line
-  (`byte-order-mark/malformed-marks-two-before-list`). Without the list, or with a paragraph below, the end is right
-  (`malformed-start-marks-two-before-one-item`, `…-item-with-paragraph`). So the second mark does not count for what is in
-  the item, and `metadata` says the same: **all that is found in the first line of a list, a quote or a footnote there is one character early** (#323), also the items further in, but not the block itself.
-  The tree has the true places. Obsidian cuts the `data-heading` of `- # [[a]]` out of the note by such a place, and has `[[a]` there. Here it is the text of the heading.
-- **What starts right behind the `%%` that ends a comment has the same mistake in Obsidian, by two, but here it has its true places** (#323), if it is a list, a quote, a callout or a footnote. There Obsidian has all in its first line two too early, but not the block itself: of `%%`, `%%- [[a]]` the link is at 5, where the item starts, and its `original` is `- [[a`. So is the `data-heading` of a heading there. That is decided (2026-12-28), as part of difference 14 of `docs/obsidian-differences.md`. The mistake behind two marks is still copied.
+- **Places are always the true ones, also where Obsidian has wrong ones.** That is decided (2026-12-28), as difference 14 of `docs/obsidian-differences.md`. Obsidian's mistakes that are known, of which `metadata` copies none:
+  - **Behind two byte order marks**, all in the first line of a list, a quote or a footnote is one character early (#323), also the items further in, but not the block itself, and an item before a nested list ends one early
+    (`byte-order-mark/malformed-marks-two-before-list`, which is the one capture with it). Obsidian cuts the `data-heading` of `- # [[a]]` out of the note by such a place, and has `[[a]` there. Here it is the text of the heading.
+  - **What starts right behind the `%%` that ends a comment**, if it is a list, a quote, a callout or a footnote, is two too early, but not the block itself: of `%%`, `%%- [[a]]` the link is at 5, where the item starts, and its `original` is `- [[a`. So is the `data-heading` of a heading there.
+  - **In the first line of a comment that is a block**, links, embeds, tags and footnotes are too early by the marks and the spaces before them, so `original` of `%%[[a]]` is `%%[[a`. That is so if the block does not end on its first line.
+  - **On the line below the title of a callout** within something else.
 - **An image may have `data:image/…`**, a link may not. In Markdown an image with any other `data:`, such as `![](data:)`, gets no `src`,
   which is decided (2026-12-27, difference 20 of `docs/obsidian-differences.md`); in HTML it keeps it. Obsidian writes files of the computer with an address of
   its own, `app://…`. Here **an image with `file:` gets no `src`**, which is decided (2026-12-26, "HTML in notes").
@@ -991,9 +991,6 @@ remark-parse 8 has none. By the captures in `comments/`, `in-comments/` and `acr
   With a line ending in between, both marks are text. `%%%%` is an empty one.
 - **What is in it, of either kind, is one content with inlines**, also over blank lines. So it is in the tree. The page leaves it out, and the metadata has
   its links, embeds, tags and ids. Headings, items, tasks and definitions are none there, because no blocks are read in it. An `<a ` in it switches links off.
-- **Obsidian's places in the first line of a block are wrong, and `metadata` gives the same (#323).** All that it finds there, links, embeds, tags and footnotes,
-  starts and ends too early, by the marks and the spaces before them. So `original` of `%%[[a]]` is `%%[[a`. That is so if the block does not end on its first line, and what is in later lines
-  is right. **The tree has the true places**, and whoever changes the note has to take them from there (#326). A place can be in the middle of a character of two UTF-16 units, as that of `#a` in `%%🙂 #a`. Then `offset` and `column` say so, the byte is that of the character, and `original` has the whole character, of which Obsidian has half.
 - **Beyond the limit of inlines in one another it is hidden all the same**, but nothing in it is read. Quotes beyond theirs are text, so a `%%` behind their marks opens no block.
 - **After a line break it is the next node**, so the white space after it stays. Only the line break is captured, by a note of batch 5.
 
