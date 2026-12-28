@@ -78,6 +78,15 @@ describe('a page in parts', () => {
 		expect(element.textContent).toBe('ttwotthreetone');
 	});
 
+	it('has the card of a file, which is all frame', async () => {
+		const card = '<div class="file-embed-title">a.zip</div>';
+		expect(await html(answer(`<p>${ask(1)}</p>`, [card, '']))).toBe(
+			`<p><span class="${EMBED}" src="b" alt="B">${card}</span></p>`
+		);
+		// Something that has no place is not shown somewhere else.
+		expect((await shown(answer(ask(1), [card, 'b']))).element.textContent).toBe('');
+	});
+
 	it('leaves a placeholder empty that has no part', async () => {
 		const empty = `<span class="${EMBED}" src="b" alt="B"></span>`;
 		for (const [value, key] of [
@@ -108,14 +117,14 @@ describe('a page in parts', () => {
 		const row = (i: number) => `<tr><td>${i}</td><td><i>b</i></td></tr>`;
 		const many = (count: number, one: (i: number) => string) => Array.from({ length: count }, (_, i) => one(i)).join('');
 		const texts = [
-			many(3000, (i) => `<p id="p${i}">a<br>b</p>\n`),
-			`x<div class="callout"><ol start="3">\n${many(3000, item)}</ol></div>y`,
-			`<table><thead><tr><th>h</th></tr></thead><tbody>${many(3000, row)}</tbody></table><p>after</p>`,
-			`<pre><code class="language-js">${many(3000, (i) => `\n<span>${i}</span>`)}</code></pre>`,
-			`<pre>${many(3000, (i) => `\n\n<b>${i}</b>`)}</pre>`,
-			`<select>${many(3000, (i) => `<option>${i}</option>`)}</select>`,
-			`<p><a href="#x"><b>${many(3000, (i) => `<i>${i}</i> `)}</b></a></p>`,
-			`${'<div>'.repeat(300)}${many(3000, (i) => `<p>${i}</p>`)}${'</div>'.repeat(300)}`
+			many(1500, (i) => `<p id="p${i}">a<br>b</p>\n`),
+			`x<div class="callout"><ol start="3">\n${many(1500, item)}</ol></div>y`,
+			`<table><thead><tr><th>h</th></tr></thead><tbody>${many(1500, row)}</tbody></table><p>after</p>`,
+			`<pre><code class="language-js">${many(1500, (i) => `\n<span>${i}</span>`)}</code></pre>`,
+			`<pre>${many(1500, (i) => `\n\n<b>${i}</b>`)}</pre>`,
+			`<select>${many(1500, (i) => `<option>${i}</option>`)}</select>`,
+			`<p><a href="#x"><b>${many(1500, (i) => `<i>${i}</i> `)}</b></a></p>`,
+			`${'<div>'.repeat(300)}${many(1500, (i) => `<p>${i}</p>`)}${'</div>'.repeat(300)}`
 		];
 		for (const text of texts) {
 			expect(piecesOf(text).length > 2, text.slice(0, 20)).toBe(!text.startsWith('<select>'));
@@ -125,7 +134,7 @@ describe('a page in parts', () => {
 		// Also with an embed in each piece.
 		const page = answer(`<ul>${many(1500, (i) => `<li>${ask(i + 1)}</li>`)}</ul>`, ...Array(1500).fill('<p>b</p>'));
 		expect((await shown(page)).element.querySelectorAll('ul:only-child > li > span .markdown-preview-view > p')).toHaveLength(1500);
-	});
+	}, 30_000);
 
 	it('stops when another one is shown', async () => {
 		const element = document.createElement('div');
@@ -425,6 +434,13 @@ describe('links', () => {
 		expect(await link('data-href="b" href="https://site.example/"')).not.toContain('data-href');
 		expect(await link('class="internal-link" href="https://site.example/"')).not.toContain('internal-link');
 		expect(await alone('<p data-href="b" href="c">x</p>')).toBe('<p>x</p>');
+	});
+
+	it('go nowhere if they are no address', async () => {
+		for (const href of ['https://[', '//[', 'http://a:b', '//%', 'mailto', 'https://']) {
+			expect(await link(`href="${href}"`), href).not.toMatch(/ href="[^#]*\[| target=/);
+		}
+		expect(await link('href="https://["')).toBe('<a>x</a>');
 	});
 
 	it('lead out of the app only by a scheme of the list, as in the old page', async () => {

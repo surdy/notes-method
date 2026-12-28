@@ -56,7 +56,7 @@ export interface ShownPage {
 
 /**
  * For a whole answer, all parts together. The library stays below them with any note of a normal size: one with 1 MiB of text,
- * 2,000 tasks and 300 embeds has a tenth of it. At each of them the browser is never busy for much more than a
+ * 2,000 tasks and 300 embeds has a fifth of it. At each of them the browser is never busy for much more than a
  * second, as measured in Chromium and WebKit. It cannot lay out half a table or half a paragraph.
  */
 export const LIMITS = {
@@ -261,8 +261,10 @@ function pageAnswer(value: unknown, limits: typeof LIMITS): PageAnswer {
 const SLICE = 25;
 /** How much text of a note that is no page is shown. The browser lays it out in one go. */
 const MOST_SOURCE = 4_000_000;
-/** A page that is ready within this time is shown at once. */
+/** A page that is ready within this time is shown at once, */
 const FIRST = 150;
+/** or if it is not more work than this, which takes about that long to lay out: a node is one, and so are 150 letters. */
+const LARGE = 10_000;
 
 /**
  * Puts the page into an element. One that is refused, or that is too much for the browser, shows the
@@ -316,6 +318,8 @@ type Cleaned = {
 class PageBuilder {
 	/** What the browser made. How much it will be is known before. */
 	private made = 0;
+	/** The same with the length of the text, see `LARGE`. */
+	private work = 0;
 	private readonly pieces = new Map<string, Piece[]>();
 	private readonly used = new Set<number>();
 	private readonly start = performance.now();
@@ -335,15 +339,16 @@ class PageBuilder {
 		await this.look();
 		const holder = document.createElement('div');
 		const marked: [Element, string][] = [];
-		let shownNodes = 0;
+		let shownWork = 0;
 		await this.read(this.answer.parts[0].html, holder, async (piece, next) => {
 			marked.push(...piece.marked);
 			await this.fill(piece.asked, 0, 0);
 			// The browser lays out what is new. If that is a part of all, the sum stays in proportion.
-			const isMuch = this.made - shownNodes > shownNodes / 8;
-			if (next && !(isMuch && performance.now() - this.start > FIRST)) return;
+			const more = this.work - shownWork;
+			const isDue = more > LARGE || performance.now() - this.start > FIRST;
+			if (next && !(isDue && more > shownWork / 8)) return;
 			this.show(holder, next?.open.length ? holder.lastElementChild : null);
-			shownNodes = this.made;
+			shownWork = this.work;
 		});
 		this.findTasks(marked);
 	}
@@ -407,6 +412,7 @@ class PageBuilder {
 			await this.pause();
 			const cleaned = cleanPart(piece.html, this.address);
 			this.made += cleaned.nodes;
+			this.work += cleaned.nodes + piece.html.length / 150;
 			// Not reached if `piecesOf` counts right.
 			if (this.made > 2 * this.limits.nodes) throw new TooMuch('it has too many elements');
 			deepest = Math.max(deepest, cleaned.depth);
@@ -430,7 +436,8 @@ class PageBuilder {
 			const around = document.createElement('div');
 			const aroundDepth = await this.read(frame, around, () => {});
 			const place = around.querySelector(`.${PLACE}`);
-			if (!place || place.firstChild) continue;
+			// The card of a file has nothing but the frame.
+			if (place ? place.firstChild : html !== '') continue;
 			const content = document.createElement('div');
 			const inner: Asked[] = [];
 			const contentDepth = await this.read(html, content, (piece) => void inner.push(...piece.asked));
@@ -439,7 +446,7 @@ class PageBuilder {
 				showAsLink(span);
 				continue;
 			}
-			move(content, place);
+			if (place) move(content, place);
 			move(around, span);
 			this.shown.files.set(span, file);
 			await this.fill(inner, other, inside);
@@ -508,9 +515,9 @@ function move(from: Element, to: Element) {
 	while (from.firstChild) to.append(from.firstChild);
 }
 
-function depthOf(element: Element, root: Element): number {
+function depthOf(element: Element | null, root: Element): number {
 	let depth = 0;
-	for (let it: Element | null = element; it && it !== root; it = it.parentElement) depth += 1;
+	for (let it = element; it && it !== root; it = it.parentElement) depth += 1;
 	return depth;
 }
 
@@ -525,8 +532,10 @@ const FORMATTING = new Set([
 const ASKED = new RegExp(`${PART}="([^"]*)"`, 'g');
 /** These take a browser longer than others, as much as so many. */
 const HEAVY = new Map(
-	Object.entries({ audio: 50, video: 50, details: 10, select: 10, td: 4, th: 4 })
+	Object.entries({ audio: 50, video: 50, details: 15, select: 10, td: 4, th: 4 })
 );
+/** An element takes longer to remove the more of these it is in. */
+const LISTS = new Set(['menu', 'ol', 'ul']);
 /** What is in these is not read like the rest, so no piece can start there. */
 const WHOLE = new Set(['audio', 'optgroup', 'option', 'picture', 'select', 'svg', 'textarea', 'video']);
 
@@ -551,7 +560,7 @@ const PIECE = { nodes: 1000, length: 128 * 1024 };
 export function piecesOf(html: string, limits = LIMITS): Piece[] {
 	const pieces: Piece[] = [];
 	const open: string[] = [];
-	let [formatting, whole] = [0, 0];
+	let [formatting, whole, lists] = [0, 0, 0];
 	/** Of the pieces before, and of this one. */
 	let [before, nodes] = [0, 1];
 	let goesOn: string[] = [];
@@ -574,6 +583,7 @@ export function piecesOf(html: string, limits = LIMITS): Piece[] {
 			if (open.pop() !== name) throw new TooMuch('its HTML is not well formed');
 			if (FORMATTING.has(name)) formatting -= 1;
 			if (WHOLE.has(name)) whole -= 1;
+			if (LISTS.has(name)) lists -= 1;
 		} else {
 			for (let count = 0; ; count += 1) {
 				ATTRIBUTE.lastIndex = at;
@@ -586,8 +596,9 @@ export function piecesOf(html: string, limits = LIMITS): Piece[] {
 				if (open.length > limits.depth) throw new TooMuch('its elements are nested too deeply');
 				if (FORMATTING.has(name)) formatting += 1;
 				if (WHOLE.has(name)) whole += 1;
+				if (LISTS.has(name)) lists += 1;
 			}
-			nodes += HEAVY.get(name) ?? 1;
+			nodes += (HEAVY.get(name) ?? 1) + (lists >> 4);
 		}
 		if (html[at] !== '>') throw new TooMuch('its HTML is not well formed');
 		at += 1;
@@ -745,7 +756,10 @@ function prepareLink(link: Element) {
 	}
 	// `//host` means the scheme of the page, which in the desktop app is its own.
 	const address = href ?? '';
-	const url = URL.canParse(address) ? new URL(address) : new URL(address, 'https://note.invalid/');
+	const here = 'https://note.invalid/';
+	// Such as `https://[`.
+	if (!URL.canParse(address, here)) return;
+	const url = new URL(address, URL.canParse(address) ? undefined : here);
 	const scheme = url.protocol.slice(0, -1);
 	if (!OUTSIDE.includes(scheme)) return;
 	link.setAttribute('href', url.href);

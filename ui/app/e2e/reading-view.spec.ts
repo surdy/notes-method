@@ -68,12 +68,12 @@ async function open(page: Page, { notePage = 1, isNew = true, ...answers }: Answ
 }
 
 test('a note is shown with what is embedded in it', async ({ page }) => {
-	await open(page);
+	const asked = await open(page);
 	const place = page.locator('.note-html > p > span > .markdown-embed-content > .markdown-preview-view');
 	await expect(place).toHaveText('the other');
 	await expect(page.locator('.note-html input:enabled')).toHaveCount(2);
 	await place.getByText('other').click();
-	await expect(page).toHaveTitle(/Third/);
+	await expect.poll(() => asked.some((path) => path.endsWith('/notes/Third.md'))).toBe(true);
 });
 
 test('without the hidden setting nobody asks for the new page', async ({ page }) => {

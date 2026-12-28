@@ -52,7 +52,7 @@ describe('HTML in the page', () => {
 			sources().flatMap(({ file, text }) => (/\bgetNoteHtml\(/.test(text) ? [file] : [])).sort()
 		).toEqual(['lib/api/notes.ts', 'lib/components/NoteViewer.svelte']);
 		expect(read('lib/components/NoteViewer.svelte')).toContain(
-			'showNote(element, { html: shownHtml, source, taskKey: isOutdated ? '' : taskKey })'
+			"showNote(element, { html: shownHtml, source, taskKey: isOutdated ? '' : taskKey })"
 		);
 		expect(read('lib/components/agent/ChatMessage.svelte')).toContain(
 			"let html = $derived(isAgent && item.text ? chatHtml(renderMarkdown(item.text)) : '');"
