@@ -241,11 +241,10 @@ jobs:
         working-directory: ui/app
         run: pnpm install --frozen-lockfile
 
-      # playwright.config.ts declares a single chromium project, so the other
-      # engines and their system deps are not worth downloading.
-      - name: Install Playwright browser
+      # Only the browsers that have a project in playwright.config.ts.
+      - name: Install Playwright browsers
         working-directory: ui/app
-        run: pnpm exec playwright install --with-deps chromium
+        run: pnpm exec playwright install --with-deps chromium webkit
 
       # The config's `webServer` block starts `vite dev` on :5173 and, because
       # CI is set, will not reuse a pre-existing server.

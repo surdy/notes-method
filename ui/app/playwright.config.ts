@@ -16,7 +16,15 @@ export default defineConfig({
 		baseURL: 'http://localhost:5173',
 		trace: 'on-first-retry'
 	},
-	projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
+	projects: [
+		{ name: 'chromium', use: { ...devices['Desktop Chrome'] } },
+		{
+			// The desktop app shows notes in the WebKit of the system, on Linux and macOS.
+			name: 'webkit',
+			testMatch: /(?:hostile-notes|note-page|read-only-note|reading-view)\.spec\.ts$/,
+			use: { ...devices['Desktop Safari'] }
+		}
+	],
 	webServer: {
 		command: 'npm run dev -- --port 5173',
 		url: 'http://localhost:5173/app/agent-harness',
