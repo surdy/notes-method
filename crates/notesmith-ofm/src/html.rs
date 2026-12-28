@@ -23,6 +23,8 @@ use crate::{Alignment, Document, Fold, Kind, NodeId, Refusal, Resolver};
 
 mod embed;
 
+pub use embed::media_type;
+
 use embed::Embeds;
 
 /// The settings of Obsidian that change a page.

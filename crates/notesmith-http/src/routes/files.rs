@@ -20,6 +20,7 @@ use axum::{
 };
 use futures::{Stream, StreamExt};
 use notesmith_core::{VaultPath, is_reserved_folder};
+use notesmith_ofm::html::media_type;
 use serde_json::json;
 use tokio::sync::{Semaphore, SemaphorePermit};
 
@@ -28,33 +29,6 @@ use crate::{
     routes::helpers::{internal_error, note_error, vault},
     server::{SharedAppState, vault_unavailable},
 };
-
-/// The endings that `notesmith-ofm` shows as a picture, sound or film, each with its type. A test
-/// compares them. The type never comes from the file itself.
-const TYPES: [(&str, &str); 21] = [
-    ("avif", "image/avif"),
-    ("bmp", "image/bmp"),
-    ("gif", "image/gif"),
-    ("jpeg", "image/jpeg"),
-    ("jpg", "image/jpeg"),
-    ("png", "image/png"),
-    // Runs no script in an `<img>`, and as a page it has the policy of all answers, `INERT`.
-    ("svg", "image/svg+xml"),
-    ("webp", "image/webp"),
-    ("3gp", "audio/3gpp"),
-    ("flac", "audio/flac"),
-    ("m4a", "audio/mp4"),
-    ("mp3", "audio/mpeg"),
-    ("oga", "audio/ogg"),
-    ("ogg", "audio/ogg"),
-    ("opus", "audio/ogg"),
-    ("wav", "audio/wav"),
-    ("mkv", "video/x-matroska"),
-    ("mov", "video/quicktime"),
-    ("mp4", "video/mp4"),
-    ("ogv", "video/ogg"),
-    ("webm", "video/webm"),
-];
 
 /// How many files may be open at once for all requests. A client can take its time to read, and a
 /// daemon that may open no more files can do nothing at all.
@@ -112,7 +86,7 @@ async fn find_file(
     let on_disk = vault_path.resolve_file(&root);
     let on_disk = on_disk.map_err(|error| note_error(error).into_response())?;
     let path = vault_path.as_str();
-    let content_type = content_type(path).ok_or_else(not_found)?;
+    let content_type = media_type(path).ok_or_else(not_found)?;
     let list = files.list(&root).await;
     let list = list.map_err(|error| vault_unavailable(error.to_string()).into_response())?;
     if !list.contains(path) {
@@ -173,7 +147,7 @@ fn may_be_sent(root: &FilePath, folder: &FilePath, file: &FilePath) -> bool {
     let Some(name) = file.file_name() else {
         return false;
     };
-    if content_type(&name.to_string_lossy()).is_none() || !is_shown_in_vault(folder) {
+    if media_type(&name.to_string_lossy()).is_none() || !is_shown_in_vault(folder) {
         return false;
     }
     if file.starts_with(root) {
@@ -181,17 +155,6 @@ fn may_be_sent(root: &FilePath, folder: &FilePath, file: &FilePath) -> bool {
     }
     let mut names = file.iter();
     is_shown(name) && !names.any(|name| is_reserved_folder(&name.to_string_lossy()))
-}
-
-/// By the end of the name, as in `notesmith-ofm`: `.png` alone is a name without one.
-fn content_type(path: &str) -> Option<&'static str> {
-    let name = path.rsplit_once('/').map_or(path, |(_, name)| name);
-    let (stem, ending) = name.rsplit_once('.')?;
-    if stem.is_empty() {
-        return None;
-    }
-    let found = TYPES.iter().find(|(it, _)| it.eq_ignore_ascii_case(ending));
-    found.map(|(_, content_type)| *content_type)
 }
 
 /// The same for everything that is not sent, so that the answer does not tell what there is.
@@ -410,57 +373,16 @@ fn number(digits: &str) -> Option<u64> {
 mod tests {
     use super::*;
 
-    /// How the library shows a file with this ending.
-    fn shown_by_library(ending: &str) -> Option<&'static str> {
-        let note = format!("![[a.{ending}]]");
-        let note = notesmith_ofm::parse(&note).unwrap();
-        let files = notesmith_ofm::Files::new([format!("a.{ending}").as_str()]);
-        let page = notesmith_ofm::html::write(&note, "n.md", &Default::default(), &files).unwrap();
-        ["image", "audio", "video"]
-            .into_iter()
-            .find(|kind| page.contains(&format!("media-embed {kind}-embed")))
-    }
-
-    #[test]
-    fn the_endings_are_those_that_the_library_shows() {
-        for (ending, content_type) in TYPES {
-            let kind = shown_by_library(ending);
-            assert!(kind.is_some(), "{ending} is a card on the page");
-            assert_eq!(content_type.split('/').next(), kind, "{ending}");
-            assert_eq!(super::content_type(&ending.to_uppercase()), None);
-            let upper = format!("a/B.{}", ending.to_uppercase());
-            assert_eq!(super::content_type(&upper), Some(content_type));
-        }
-        // All that is short, and whatever somebody may add to the library one day.
-        let letters = "abcdefghijklmnopqrstuvwxyz0123456789";
-        let mut endings: Vec<String> = Vec::new();
-        for a in letters.chars() {
-            for b in letters.chars() {
-                endings.push(format!("{a}{b}"));
-                endings.extend(letters.chars().map(|c| format!("{a}{b}{c}")));
-            }
-        }
-        for ending in "aiff apng djvu heic heif html jfif jpe json jxl m4v mhtml midi mpeg \
-            mpga pjpeg tiff weba wave wbmp xhtml avifs"
-            .split_whitespace()
-            .map(str::to_string)
-            .chain(endings)
-        {
-            let is_sent = TYPES.iter().any(|(it, _)| *it == ending);
-            assert_eq!(shown_by_library(&ending).is_some(), is_sent, "{ending}");
-        }
-    }
-
     #[test]
     fn only_a_name_with_an_ending_has_a_type() {
         for path in [
             "png", ".png", "a/.png", "a.png/b", "a.png ", "a.png.", "a.png.md", "a.pngx", "a.", "",
             "a.html", "a.pdf", "a.png\0", "a.png:x",
         ] {
-            assert_eq!(content_type(path), None, "{path:?}");
+            assert_eq!(media_type(path), None, "{path:?}");
         }
-        assert_eq!(content_type("a/..png"), Some("image/png"));
-        assert_eq!(content_type("a.md.PnG"), Some("image/png"));
+        assert_eq!(media_type("a/..png"), Some("image/png"));
+        assert_eq!(media_type("a.md.PnG"), Some("image/png"));
     }
 
     #[cfg(unix)]

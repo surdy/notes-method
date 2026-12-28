@@ -25,9 +25,20 @@ pub(crate) struct Opened {
 
 /// Opens `folder`/`name` of the vault at `root`, without waiting for whatever that is.
 pub(crate) fn open(root: &Path, folder: &Path, name: &OsStr) -> io::Result<Opened> {
+    open_with(root, folder, name, || {})
+}
+
+/// `meanwhile` is called when the folder is open and nobody has asked yet where it is.
+fn open_with(
+    root: &Path,
+    folder: &Path,
+    name: &OsStr,
+    meanwhile: impl FnOnce(),
+) -> io::Result<Opened> {
     let vault = open_folder(root)?;
     let real_root = real_path(&vault)?;
     let parent = open_folder(folder)?;
+    meanwhile();
     let real_folder = real_path(&parent)?;
     let file = open_in(&parent, name)?;
     let path = real_path(&file)?;
@@ -147,5 +158,34 @@ mod system {
 
     pub fn real_path(_: &File) -> io::Result<PathBuf> {
         Err(io::ErrorKind::Unsupported.into())
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::{fs, os::unix::fs::symlink};
+
+    use super::*;
+
+    #[test]
+    fn a_folder_that_is_swapped_after_the_opening_is_told_as_it_was() {
+        let dir = tempfile::tempdir().unwrap();
+        let top = dir.path().canonicalize().unwrap();
+        let (root, outside) = (top.join("vault"), top.join("outside"));
+        for folder in [root.join("real"), outside.clone()] {
+            fs::create_dir_all(&folder).unwrap();
+            fs::write(folder.join("a.png"), "").unwrap();
+        }
+        symlink(&outside, root.join("pictures")).unwrap();
+        // As if the picture lay in the vault, when somebody asks for the folder by its name.
+        let swap = || {
+            fs::remove_file(root.join("pictures")).unwrap();
+            fs::rename(root.join("real"), root.join("pictures")).unwrap();
+        };
+        let name = OsStr::new("a.png");
+        let opened = open_with(&root, &root.join("pictures"), name, swap).unwrap();
+        assert_eq!(opened.root, root);
+        assert_eq!(opened.folder, outside);
+        assert_eq!(opened.path, outside.join("a.png"));
     }
 }
