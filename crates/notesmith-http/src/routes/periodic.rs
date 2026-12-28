@@ -243,9 +243,10 @@ fn refresh_indexes(vault: &VaultState, vault_name: &str, path: &str) -> anyhow::
         &content,
     );
     let config = vault.vault_config.load();
+    // The cache comes last, because it has the watcher compare the note with the disk.
+    vault.search_index.update_note(vault_name, &note)?;
     vault
         .cache
         .update_note_with_periodic(vault_name, &note, &config.periodic)?;
-    vault.search_index.update_note(vault_name, &note)?;
     Ok(())
 }
