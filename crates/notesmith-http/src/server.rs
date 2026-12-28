@@ -360,28 +360,51 @@ async fn explain_missing_vault(
         .flatten()
         .find_map(|(name, value)| (name == "vault").then_some(value));
     if let Some(vault) = vault {
+        if request.uri().path().starts_with("/mcp") {
+            // Many MCP clients ask only once and then go without the tools.
+            let loaded = async {
+                while state.read().await.vault_problems.is_loading(vault) {
+                    tokio::time::sleep(Duration::from_millis(200)).await;
+                }
+            };
+            let _ = tokio::time::timeout(LONGEST_HOLD, loaded).await;
+        }
         let (live, problems) = {
             let state = state.read().await;
             let live = state.vaults.get(vault);
             let live = live.map(|vault| (vault.root.clone(), vault.cache.clone()));
             (live, state.vault_problems.clone())
         };
-        let problem = match live {
+        let problem = match &live {
             None => problems.message(vault),
             Some((root, _)) if request.method().is_safe() => {
-                let problem = problems.no_answer(vault, &root);
+                let problem = problems.no_answer(vault, root);
                 problem.map(|problem| problem.to_string())
             }
             Some((root, cache)) => {
-                let checked = problems.check_there(vault, &root, &cache).await;
+                let checked = problems.check_there(vault, root, cache).await;
                 checked.err().map(|problem| problem.to_string())
             }
         };
         if let Some(message) = problem {
+            if live.is_none() && problems.is_loading(vault) {
+                return vault_loading(message);
+            }
             return vault_unavailable(message).into_response();
         }
     }
     next.run(request).await
+}
+
+/// How long a request of an MCP client waits for its vault. Clients give up after about 30 s.
+const LONGEST_HOLD: Duration = Duration::from_secs(20);
+
+/// The answer for a vault that opens by itself soon. Nothing was done, so any request can be
+/// sent again.
+fn vault_loading(message: String) -> Response {
+    let body = serde_json::json!({ "error": "vault_loading", "message": message });
+    let retry = [(axum::http::header::RETRY_AFTER, "2")];
+    (StatusCode::SERVICE_UNAVAILABLE, retry, Json(body)).into_response()
 }
 
 /// The answer for a registered vault that cannot be used now.

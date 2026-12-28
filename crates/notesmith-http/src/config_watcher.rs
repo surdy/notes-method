@@ -1013,9 +1013,41 @@ mod tests {
         assert_eq!(status("/api/v/free/notes/Note.md").await, 200);
         assert_eq!(status("/api/v/work/notes/Note.md").await, 503);
 
+        for (method, uri) in [
+            ("GET", "/api/v/work/config"),
+            ("GET", "/api/v/work/events"),
+            ("POST", "/api/v/work/capture"),
+            ("PUT", "/api/v/work/notes/New.md"),
+        ] {
+            let request = Request::builder().method(method).uri(uri);
+            let request = request.header("host", "localhost").body(Body::empty());
+            let answer = router.clone().oneshot(request.unwrap()).await.unwrap();
+            assert_eq!(answer.status(), 503, "{method} {uri}");
+            assert_eq!(answer.headers()["retry-after"], "2", "{method} {uri}");
+            let body = axum::body::to_bytes(answer.into_body(), usize::MAX).await;
+            let body: serde_json::Value = serde_json::from_slice(&body.unwrap()).unwrap();
+            assert_eq!(body["error"], "vault_loading", "{method} {uri}");
+        }
+        let mcp = tokio::spawn({
+            let router = router.clone();
+            async move {
+                let hello = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"a","version":"1"}}}"#;
+                let request = Request::builder().method("POST").uri("/mcp/work");
+                let request = request
+                    .header("host", "localhost")
+                    .header("content-type", "application/json")
+                    .header("accept", "application/json, text/event-stream");
+                let request = request.body(Body::from(hello)).unwrap();
+                router.oneshot(request).await.unwrap().status()
+            }
+        });
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert!(!mcp.is_finished(), "an MCP client waits for the vault");
+
         lock.execute_batch("ROLLBACK").unwrap();
         assert_eq!(next_changed_vault(&mut event_rx).await, "work");
         assert_eq!(status("/api/v/work/notes/Note.md").await, 200);
+        assert_eq!(mcp.await.unwrap(), 200);
         assert_eq!(problems.message("work"), None);
         assert_eq!(vault_watchers.lock().await.len(), 2);
     }
