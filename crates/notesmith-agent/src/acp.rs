@@ -2421,27 +2421,36 @@ mod tests {
         assert!(found(AcpSession::new("agent", vec![])).await.is_empty());
     }
 
-    /// Both take far longer than the limit here, so the session starts without them.
+    /// Both are held back until the end, so the session starts without them.
     #[tokio::test]
     async fn a_slow_vault_folder_does_not_hold_up_the_start() {
         let vault = tempfile::tempdir().unwrap();
-        std::fs::write(vault.path().join("CLAUDE.md"), "@x ".repeat(20_000)).unwrap();
+        std::fs::write(vault.path().join("CLAUDE.md"), "Be brief.").unwrap();
         let hooks = vault.path().join(".github/hooks");
         std::fs::create_dir_all(&hooks).unwrap();
-        for i in 0..900 {
-            std::fs::write(hooks.join(format!("{i}.json")), "{}").unwrap();
-        }
+        std::fs::write(hooks.join("a.json"), "{}").unwrap();
+        // For the two threads and the end of this test.
+        let hold = std::sync::Arc::new(std::sync::Barrier::new(3));
+        crate::vault_files::tests::HOLD.set(Some(hold.clone()));
         let slow = |mut session: AcpSession| {
-            session.look_limit = Duration::ZERO;
+            session.look_limit = Duration::from_millis(20);
             session.in_dir(Some(vault.path().to_path_buf()))
         };
-        let meta = json!(slow(AcpSession::claude_code(None)).session_meta().await);
+        // Far more than the limit, for a start that waits.
+        let at_once = Duration::from_secs(60);
+        let claude = slow(AcpSession::claude_code(None));
+        let meta = tokio::time::timeout(at_once, claude.session_meta()).await;
+        let meta = json!(meta.expect("the start does not wait"));
         let text = meta["systemPrompt"]["append"].as_str().unwrap();
         assert!(text.contains("could not read"), "{text}");
         let options = json!({ "settingSources": ["user"] });
         assert_eq!(meta["claudeCode"]["options"], options);
-        let found = slow(AcpSession::copilot(None)).folder_commands().await;
+        let copilot = slow(AcpSession::copilot(None));
+        let found = tokio::time::timeout(at_once, copilot.folder_commands()).await;
+        let found = found.expect("the start does not wait");
         assert!(found.is_incomplete && found.files.is_empty());
+        // They were under way, and nobody waited for them.
+        hold.wait();
     }
 
     /// Copilot goes up from the real folder, and not from the link to it.

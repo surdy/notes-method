@@ -275,6 +275,8 @@ pub(crate) async fn within<T: Send + 'static>(
     limit: Duration,
     work: impl FnOnce() -> T + Send + 'static,
 ) -> Option<T> {
+    #[cfg(test)]
+    let work = tests::held(work);
     let (done, result) = tokio::sync::oneshot::channel();
     let thread = std::thread::Builder::new().name("vault-files".to_string());
     let started = thread.spawn(move || {
@@ -341,8 +343,26 @@ pub(crate) fn real_path(path: &Path) -> std::io::Result<PathBuf> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+    use std::sync::{Arc, Barrier};
+
+    thread_local! {
+        /// Work that a test starts [`within`] a limit waits here, however fast it would be.
+        pub(crate) static HOLD: std::cell::RefCell<Option<Arc<Barrier>>> = const {
+            std::cell::RefCell::new(None)
+        };
+    }
+
+    pub(super) fn held<T>(work: impl FnOnce() -> T) -> impl FnOnce() -> T {
+        let hold = HOLD.with_borrow(Clone::clone);
+        move || {
+            if let Some(hold) = hold {
+                hold.wait();
+            }
+            work()
+        }
+    }
 
     #[tokio::test]
     async fn work_with_files_does_not_hold_up_the_rest() {
