@@ -1,4 +1,10 @@
 import type { NoteDetail } from '$lib/api';
+import type { TaskGroup } from '../task-box';
+
+/** What the vault says about the statuses that are in the note, by their character. */
+export function buildTaskGroups(note: Pick<NoteDetail, 'tasks'>): Map<string, TaskGroup> {
+	return new Map((note.tasks ?? []).map((task) => [task.status_char, task.status_group]));
+}
 
 /**
  * The hash of the daemon for each line of the note that it takes for a task. Which lines look like

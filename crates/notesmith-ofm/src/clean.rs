@@ -527,6 +527,8 @@ fn with_tags(
 }
 
 struct Cleaner<'p> {
+    /// Where the page has HTML of the note, in order.
+    all_notes: &'p [(u32, u32)],
     page: &'p str,
     file: FindFile<'p>,
     /// Where the rest starts.
@@ -566,8 +568,10 @@ impl<'p> Cleaner<'p> {
         with_directions: bool,
         file: FindFile<'p>,
     ) -> Self {
+        let all_notes = notes;
         let mut notes = notes.iter();
         Self {
+            all_notes,
             page,
             file,
             at: 0,
@@ -686,6 +690,16 @@ impl<'p> Cleaner<'p> {
             self.note = self.notes.next().copied();
         }
         false
+    }
+
+    /// The same for any place. Obsidian does not escape a `>` in what it writes, so where a comment or a tag of the note goes on in what the
+    /// writer wrote, `&gt;` is one, by captures that are not in the corpus yet. Otherwise a comment would take the rest of the page.
+    fn is_in_note(&self, at: usize) -> bool {
+        let before = self
+            .all_notes
+            .partition_point(|(start, _)| *start as usize <= at);
+        let last = before.checked_sub(1).and_then(|it| self.all_notes.get(it));
+        last.is_some_and(|(_, end)| at < *end as usize)
     }
 
     /// Text without a `<`. That is all that has to be escaped, because it is text of a page already.
@@ -901,7 +915,7 @@ impl<'p> Cleaner<'p> {
         let rest = page.get(self.at..).unwrap_or_default();
         let after = rest.get(1..).unwrap_or_default();
         if after.starts_with("!--") {
-            self.at += comment(rest);
+            self.at += comment(rest, |at| !self.is_in_note(self.at + at));
             return;
         }
         let name = after.strip_prefix('/').unwrap_or(after);
@@ -944,13 +958,15 @@ impl<'p> Cleaner<'p> {
         loop {
             let before = at;
             at = skip(at, |it| is_space(it) || it == '/');
-            if starts(at, '>') {
+            let is_escaped = page.get(at..).is_some_and(|it| it.starts_with("&gt;"));
+            let is_escaped = is_escaped && !self.is_in_note(at);
+            if starts(at, '>') || is_escaped {
                 let is_closed = page.get(before..at).is_some_and(|it| it.ends_with('/'));
                 return Some(Tag {
                     name,
                     is_end,
                     is_closed,
-                    end: at + 1,
+                    end: at + if is_escaped { "&gt;".len() } else { 1 },
                 });
             }
             // An `=` at the start is a part of the name.
@@ -1363,8 +1379,8 @@ fn starts_with_data(name: &str) -> Option<&str> {
     start.eq_ignore_ascii_case("data-").then_some(rest)
 }
 
-/// How long it is, from its `<`.
-fn comment(text: &str) -> usize {
+/// How long it is, from its `<`. `is_of_writer` says so for a place in it, see [`Cleaner::is_in_note`].
+fn comment(text: &str, is_of_writer: impl Fn(usize) -> bool) -> usize {
     let inside = text.get("<!--".len()..).unwrap_or_default();
     for short in [">", "->"] {
         if inside.starts_with(short) {
@@ -1374,14 +1390,15 @@ fn comment(text: &str) -> usize {
     // Not one search for each end, because one that is not there would be looked for in all of the page each time.
     let ends = inside.match_indices("--").find_map(|(at, _)| {
         let after = inside.get(at..)?.trim_start_matches('-');
-        let length = if after.starts_with('>') {
-            1
-        } else if after.starts_with("!>") {
-            2
+        let end = after.strip_prefix('!').unwrap_or(after);
+        let at = inside.len() - end.len();
+        if end.starts_with('>') {
+            Some(at + 1)
+        } else if end.starts_with("&gt;") && is_of_writer("<!--".len() + at) {
+            Some(at + "&gt;".len())
         } else {
-            return None;
-        };
-        Some(inside.len() - after.len() + length)
+            None
+        }
     });
     ends.map_or(text.len(), |end| "<!--".len() + end)
 }
