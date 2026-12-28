@@ -190,3 +190,205 @@ fn a_link_that_ends_in_a_highlight() {
         assert_eq!(page.matches(&format!("</{mark}>")).count(), 1, "{page}");
     }
 }
+
+/// Captures that are not in the corpus yet.
+#[test]
+fn colours_of_highlights() {
+    for (source, expected) in [
+        ("==🔴a==", "<p><mark data-highlight=\"red\">a</mark></p>"),
+        ("==🟠a==", "<p><mark data-highlight=\"orange\">a</mark></p>"),
+        ("==🟡a==", "<p><mark data-highlight=\"yellow\">a</mark></p>"),
+        ("==🟢a==", "<p><mark data-highlight=\"green\">a</mark></p>"),
+        ("==🔵a==", "<p><mark data-highlight=\"blue\">a</mark></p>"),
+        ("==🟣a==", "<p><mark data-highlight=\"purple\">a</mark></p>"),
+        ("==🔴 a==", "<p><mark data-highlight=\"red\"> a</mark></p>"),
+        ("== 🔴a==", "<p>== 🔴a==</p>"),
+        ("==🔴==", "<p><mark data-highlight=\"red\"></mark></p>"),
+        (
+            "==🔴🟠a==",
+            "<p><mark data-highlight=\"red\">🟠a</mark></p>",
+        ),
+        (
+            "==🔴**a**==",
+            "<p><mark data-highlight=\"red\"><strong>a</strong></mark></p>",
+        ),
+        (
+            "==**🔴a**==",
+            "<p><mark data-highlight=\"\"><strong>🔴a</strong></mark></p>",
+        ),
+        (
+            "**==🔴a==**",
+            "<p><strong><mark data-highlight=\"red\">a</mark></strong></p>",
+        ),
+        ("==a🔴==", "<p><mark data-highlight=\"\">a🔴</mark></p>"),
+        (
+            "==🔴\u{fe0f}a==",
+            "<p><mark data-highlight=\"red\">\u{fe0f}a</mark></p>",
+        ),
+        ("==🟥a==", "<p><mark data-highlight=\"red\">a</mark></p>"),
+        (
+            "==&#x1F534;a==",
+            "<p><mark data-highlight=\"\">🔴a</mark></p>",
+        ),
+        (
+            "==🔴a\nb==",
+            "<p><mark data-highlight=\"red\">a<br>\nb</mark></p>",
+        ),
+        (
+            "# ==🔴a== b",
+            "<h1 data-heading=\"==🔴a== b\"><mark data-highlight=\"red\">a</mark> b</h1>",
+        ),
+        (
+            "[[Harbour|==🔴a==]]",
+            "<p><a class=\"internal-link\" href=\"Harbour\" data-href=\"Harbour\" aria-label=\"Harbour\" data-tooltip-position=\"top\" target=\"_blank\" rel=\"noopener nofollow\">==🔴a==</a></p>",
+        ),
+        (
+            "| ==🔴a== |\n|-|",
+            "<table>\n<thead>\n<tr>\n<th dir=\"ltr\"><mark data-highlight=\"red\">a</mark></th>\n</tr>\n</thead>\n</table>",
+        ),
+        (
+            "==🔴a== ==🔴b==",
+            "<p><mark data-highlight=\"red\">a</mark> <mark data-highlight=\"red\">b</mark></p>",
+        ),
+        (
+            "==🔴[[Harbour]]==",
+            "<p><mark data-highlight=\"red\"><a class=\"internal-link\" href=\"Harbour\" data-href=\"Harbour\" target=\"_blank\" rel=\"noopener nofollow\">Harbour</a></mark></p>",
+        ),
+        (
+            "==🔴%%a%%b==",
+            "<p><mark data-highlight=\"red\">b</mark></p>",
+        ),
+        (
+            "==🔴`a`==",
+            "<p><mark data-highlight=\"red\"><code>a</code></mark></p>",
+        ),
+        ("<mark>🔴a</mark>", "<p><mark>🔴a</mark></p>"),
+        (
+            "==🔴#a==",
+            "<p><mark data-highlight=\"red\"><a class=\"tag\" href=\"#a\" target=\"_blank\" rel=\"noopener nofollow\">#a</a></mark></p>",
+        ),
+        ("==🔴 ==", "<p>==🔴 ==</p>"),
+        ("==red a==", "<p><mark data-highlight=\"\">red a</mark></p>"),
+        ("==🔴a==b", "<p><mark data-highlight=\"red\">a</mark>b</p>"),
+        ("`==🔴a==`", "<p><code>==🔴a==</code></p>"),
+        (
+            "- ==🔴a==",
+            "<ul>\n<li><mark data-highlight=\"red\">a</mark></li>\n</ul>",
+        ),
+        (
+            "==🔴a== ^a1",
+            "<p><mark data-highlight=\"red\">a</mark> </p>",
+        ),
+        ("==🟥a==", "<p><mark data-highlight=\"red\">a</mark></p>"),
+        ("==🟧a==", "<p><mark data-highlight=\"orange\">a</mark></p>"),
+        ("==🟨a==", "<p><mark data-highlight=\"yellow\">a</mark></p>"),
+        ("==🟩a==", "<p><mark data-highlight=\"green\">a</mark></p>"),
+        ("==🟦a==", "<p><mark data-highlight=\"blue\">a</mark></p>"),
+        ("==🟪a==", "<p><mark data-highlight=\"purple\">a</mark></p>"),
+        (
+            "==🔴\u{200d}a==",
+            "<p><mark data-highlight=\"red\">\u{200d}a</mark></p>",
+        ),
+        (
+            "==🔴🏻a==",
+            "<p><mark data-highlight=\"red\">🏻a</mark></p>",
+        ),
+        (
+            "==🔴\u{301}a==",
+            "<p><mark data-highlight=\"red\">\u{301}a</mark></p>",
+        ),
+        (
+            "==\u{200b}🔴a==",
+            "<p><mark data-highlight=\"\">\u{200b}🔴a</mark></p>",
+        ),
+        ("==🔴	a==", "<p><mark data-highlight=\"red\">	a</mark></p>"),
+        (
+            "==🔴 a==",
+            "<p><mark data-highlight=\"red\">&nbsp;a</mark></p>",
+        ),
+        ("==🔴\n==", "<h1 data-heading=\"==🔴\">==🔴</h1>"),
+        (
+            "==🔴\na==",
+            "<p><mark data-highlight=\"red\"><br>\na</mark></p>",
+        ),
+        (
+            "==🔴==a==",
+            "<p><mark data-highlight=\"red\"></mark>a==</p>",
+        ),
+        ("==🔴*==*", "<p><mark data-highlight=\"red\">*</mark>*</p>"),
+        ("==🔴🔴==", "<p><mark data-highlight=\"red\">🔴</mark></p>"),
+        (
+            "==🟥#a==",
+            "<p><mark data-highlight=\"red\"><a class=\"tag\" href=\"#a\" target=\"_blank\" rel=\"noopener nofollow\">#a</a></mark></p>",
+        ),
+        (
+            "a==🔴b==c",
+            "<p>a<mark data-highlight=\"red\">b</mark>c</p>",
+        ),
+        ("==🔴a", "<p>==🔴a</p>"),
+        (
+            "==🔴 #a==",
+            "<p><mark data-highlight=\"red\"> <a class=\"tag\" href=\"#a\" target=\"_blank\" rel=\"noopener nofollow\">#a</a></mark></p>",
+        ),
+        (
+            "==🔴a|b==",
+            "<p><mark data-highlight=\"red\">a|b</mark></p>",
+        ),
+        (
+            "- [ ] ==🔴a==",
+            "<ul class=\"contains-task-list\">\n<li class=\"task-list-item\" data-task=\"\"><input class=\"task-list-item-checkbox\" type=\"checkbox\"><mark data-highlight=\"red\">a</mark></li>\n</ul>",
+        ),
+        (
+            "==🔴https://example.com==",
+            "<p><mark data-highlight=\"red\"><a href=\"https://example.com\" class=\"external-link\" rel=\"noopener nofollow\" target=\"_blank\">https://example.com</a></mark></p>",
+        ),
+        (
+            "==🔴[a](b)==",
+            "<p><mark data-highlight=\"red\"><a href=\"b\" data-href=\"b\" class=\"internal-link\" target=\"_blank\" rel=\"noopener nofollow\">a</a></mark></p>",
+        ),
+        (
+            "==🔴~~a~~==",
+            "<p><mark data-highlight=\"red\"><del>a</del></mark></p>",
+        ),
+        (
+            "==🔴<b>a</b>==",
+            "<p><mark data-highlight=\"red\"><b>a</b></mark></p>",
+        ),
+        (
+            "==🔴_a==_",
+            "<p><mark data-highlight=\"red\">_a</mark>_</p>",
+        ),
+        (
+            "~~==🔴a==~~",
+            "<p><del><mark data-highlight=\"red\">a</mark></del></p>",
+        ),
+        (
+            "==🔴a == b==",
+            "<p><mark data-highlight=\"red\">a == b</mark></p>",
+        ),
+        ("===🔴a===", "<p><mark data-highlight=\"\">=🔴a</mark>=</p>"),
+    ] {
+        let page = write(
+            &parse(source).unwrap(),
+            "a.md",
+            &Options::default(),
+            &NoFiles,
+        )
+        .unwrap();
+        assert_eq!(page.replace(" dir=\"auto\"", ""), expected, "{source:?}");
+    }
+    for sign in "🟤 ⚫ ⚪ \\🔴 🟫 ⬛ ⬜ 🔶 🔷 🔸 🔹 🔺 🔻 ❤ 🧡 💛 💚 💙 💜 🩷 🩵 🖤 🤍 🤎 🟰 ⭕ 🛑 📕 📙 📒 📗 📘 🍎 🍊 🍋 🍏 🫐 🍇 ♥ ⭐ 🌕 💗 💔 🚩 🏳 🔘 🔲 🔳 ▪ ◼ ⏺".split(' ') {
+        check(&format!("=={sign}a=="), &format!("{{{sign}a}}"));
+    }
+}
+
+/// The places are those of the note, with the sign. Captured too.
+#[test]
+fn metadata_of_highlights_with_a_colour() {
+    let note = parse("# ==🔴#a== [[b]]").unwrap();
+    let metadata = extract(&note, "a.md", &NoFiles).unwrap();
+    let tag = &metadata.tags[0];
+    assert_eq!((tag.tag, tag.position.start.column), ("#a", 6));
+    assert_eq!(metadata.links[0].position.start.column, 11);
+    assert_eq!(metadata.headings[0].heading, "==🔴#a== [[b]]");
+}

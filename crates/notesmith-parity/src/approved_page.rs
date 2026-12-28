@@ -385,13 +385,22 @@ fn is_link_to(link: &[Node], frame: &Node) -> bool {
         return false;
     };
     let is_right = |(name, value): (&String, &String)| match name.as_str() {
-        "href" => value == src || Some(value.as_str()) == host,
+        "href" => value == src || Some(value.as_str()) == host || in_ascii(value) == *src,
         "class" => value == "external-link",
         "rel" => value == "noopener nofollow",
         "target" => value == "_blank",
         _ => false,
     };
     name == "a" && attrs.contains_key("href") && attrs.iter().all(is_right)
+}
+
+/// As Obsidian's page has the address of a frame: spaces, and what is not in ASCII, as codes.
+fn in_ascii(address: &str) -> String {
+    let codes = address.bytes().map(|byte| match byte {
+        b' ' | 0x80.. => format!("%{byte:02X}"),
+        _ => char::from(byte).to_string(),
+    });
+    codes.collect()
 }
 
 /// How Obsidian would show this block with a base if it had another language.
@@ -647,6 +656,10 @@ fn is_made_by_the_app(node: &Node) -> bool {
     let has = |name: &str| node.attr(name).is_some();
     node.classes().all(is_ours)
         && match node.name() {
+            // Such a link of Markdown always has the name of the note twice.
+            "a" if node.has_class("internal-link") => {
+                node.attr("href").is_none() || node.attr("href") == node.attr("data-href")
+            }
             "a" => has("class"),
             "li" => has("class") || has("data-footnote-id"),
             "input" | "ul" | "ol" | "sup" | "section" | "pre" | "button" | "span" | "div"

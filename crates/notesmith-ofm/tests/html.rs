@@ -1909,3 +1909,237 @@ fn directions_do_not_move_what_is_copied() {
     assert_eq!(page.matches("dir=\"rtl\">\u{5d0}<").count(), 1, "{page}");
     assert_eq!(page.matches("dir=\"auto\">1<").count(), 1, "{page}");
 }
+
+/// It ends at the first `-->`, also in what the writer wrote, where that is `--&gt;`. Captured, but not in the corpus yet.
+#[test]
+fn comments_that_go_on_over_blank_lines() {
+    for (source, expected) in [
+        (
+            "<div>\n<!-- b\n\nc --> w1\n</div>\n\nw2 w3",
+            "<div>\n w1<p dir=\"auto\"></p>\n</div>\n<p dir=\"auto\">w2 w3</p>",
+        ),
+        (
+            "<!-- b\n\nc --> w1\n\nw2 w3",
+            "w1\n<p dir=\"auto\">w2 w3</p>",
+        ),
+        (
+            "> <div>\n> <!-- b\n> \n> c --> w1\n> </div>\n> \n> w2 w3\n\nw4",
+            "<blockquote dir=\"auto\">\n<div>\n w1<p dir=\"auto\"></p>\n</div>\n<p>w2 w3</p>\n</blockquote>\n<p dir=\"auto\">w4</p>",
+        ),
+        (
+            "- <div>\n  <!-- b\n\n  c --> w1\n  </div>\n\n  w2 w3\n- w4\n\nw5",
+            "<ul>\n<li dir=\"auto\">\n<div>\n w1<p dir=\"auto\"></p>\n</div>\n<p>w2 w3</p>\n</li>\n<li dir=\"auto\">\n<p>w4</p>\n</li>\n</ul>\n<p dir=\"auto\">w5</p>",
+        ),
+        (
+            "<div>\n<!-- b\n\nw6\n\n# w7\n\nc --> w1\n</div>\n\nw2 w3",
+            "<div>\n w1<p dir=\"auto\"></p>\n</div>\n<p dir=\"auto\">w2 w3</p>",
+        ),
+        (
+            "<div>\n<!-- b\n\nc --!> w1\n</div>\n\nw2 w3",
+            "<div>\n w1<p dir=\"auto\"></p>\n</div>\n<p dir=\"auto\">w2 w3</p>",
+        ),
+        ("<!-- b\n\nc --!> w1\n\nw2 w3", "w1\n\nw2 w3"),
+        (
+            "> <div>\n> <!-- b\n> \n> c --!> w1\n> </div>\n> \n> w2 w3\n\nw4",
+            "<blockquote dir=\"auto\">\n<div>\n w1<p dir=\"auto\"></p>\n</div>\n<p>w2 w3</p>\n</blockquote>\n<p dir=\"auto\">w4</p>",
+        ),
+        (
+            "- <div>\n  <!-- b\n\n  c --!> w1\n  </div>\n\n  w2 w3\n- w4\n\nw5",
+            "<ul>\n<li dir=\"auto\">\n<div>\n w1<p dir=\"auto\"></p>\n</div>\n<p>w2 w3</p>\n</li>\n<li dir=\"auto\">\n<p>w4</p>\n</li>\n</ul>\n<p dir=\"auto\">w5</p>",
+        ),
+        (
+            "<div>\n<!-- b\n\nw6\n\n# w7\n\nc --!> w1\n</div>\n\nw2 w3",
+            "<div>\n w1<p dir=\"auto\"></p>\n</div>\n<p dir=\"auto\">w2 w3</p>",
+        ),
+        (
+            "<div>\n<!-- b\n\nc -->d\n</div>",
+            "<div>\nd<p dir=\"auto\"></p>\n</div>",
+        ),
+        (
+            "<div><!-- b\n\n# c\n\nd --> e",
+            "<div> e<p dir=\"auto\"></p></div>",
+        ),
+        (
+            "<div><!-- b\n\n`c --> d` e",
+            "<div> d e<p dir=\"auto\"></p></div>",
+        ),
+        (
+            "<div><!-- b\n\n[c --> d](e) f",
+            "<div> d f<p dir=\"auto\"></p></div>",
+        ),
+        (
+            "<div><!-- b\n\nc --&gt; d",
+            "<div> d<p dir=\"auto\"></p></div>",
+        ),
+        (
+            "<div><!-- b\n\nc ---> d",
+            "<div> d<p dir=\"auto\"></p></div>",
+        ),
+        ("<div><!-- b\n\nc -*->* d", "<div></div>"),
+        (
+            "<div><!-- b\n\n<b>c --> d</b> e",
+            "<div> d e<p dir=\"auto\"></p></div>",
+        ),
+        ("<div><!-- b --&gt; c --> d", "<div> d</div>"),
+    ] {
+        // The direction of a paragraph in a quote or an item has a rule of its own.
+        let without = |page: &str| page.replace(" dir=\"auto\"", "");
+        assert_eq!(
+            without(&page(source, false)),
+            without(expected),
+            "{source:?}"
+        );
+    }
+}
+
+/// A note goes on where something ends that goes over blank lines, whatever that is, and what it is in.
+#[test]
+fn what_is_behind_such_html_is_there() {
+    let hidden = [
+        ("<!-- b", "c -->"),
+        ("<!-- b", "c --!>"),
+        ("<!--b", "`c` *d* -->"),
+        ("<!-- b", "[[c]] [d](e) -->"),
+        ("<b title=\"b", "c\">"),
+        ("<b title='b", "c'>"),
+        ("<b title=b", "c>"),
+        ("<b", "c>"),
+        ("</b x", "c>"),
+        ("<![CDATA[b", "c]]>"),
+        ("<?b", "c?>"),
+        ("<!X b", "c>"),
+        ("<style>b", "c</style>"),
+        ("<script>b", "c</script>"),
+        ("<textarea>b", "c</textarea>"),
+        ("<title>b", "c</title>"),
+        ("<svg><style>b", "c</style></svg>"),
+        ("<svg>b", "c</svg>"),
+        ("<math>b", "c</math>"),
+        ("<iframe>b", "c</iframe>"),
+        ("<xmp>b", "c</xmp>"),
+        ("<template>b", "c</template>"),
+        ("<select>b", "c</select>"),
+        ("<object>b", "c</object>"),
+    ];
+    let between = [
+        "",
+        "- d\n\n",
+        "# d\n\n",
+        "> d\n\n",
+        "|d|\n|-|\n\n",
+        "```\nd\n```\n\n",
+    ];
+    let containers = [
+        ["", ""],
+        ["> ", "> "],
+        ["- ", "  "],
+        ["> [!note]\n> ", "> "],
+        ["a[^1]\n\n[^1]: ", "    "],
+    ];
+    for (start, end) in hidden {
+        for between in between {
+            // A heading has its text in a value, where a quote or a `>` can end something else.
+            for [first, rest] in containers {
+                let inside = format!(
+                    "x1\n\n<div>\n{start}\n\n{between}{end} x2\n</div>\n\nx3\n\n# x4\n\n- x5"
+                );
+                let mut source = first.to_string() + &inside.replace('\n', &format!("\n{rest}"));
+                source += "\n\nx6 y";
+                let page = page(&source, false);
+                for word in ["x1", "x3", "x4", "x5", "x6 y"] {
+                    assert!(page.contains(word), "{word} of {source:?}\n{page}");
+                }
+                assert!(
+                    between.contains('#') || page.contains("x2"),
+                    "{source:?}\n{page}"
+                );
+            }
+        }
+    }
+}
+
+/// No block of a note goes because of HTML of the note that is before it and ends.
+#[test]
+fn no_block_goes_with_html_before_it() {
+    let hidden = [
+        "<!-- h\n\nh -->",
+        "<!-- h\n\n- `h`\n- h -->",
+        "<!-- h\n\n```\nh\n```\n\nh --!>",
+        "<b title='h\n\nh'>",
+        "<b\n\nclass=h>",
+        "<![CDATA[h\n\nh]]>",
+        "<?h\n\nh?>",
+        "<!H h\n\nh>",
+        "<style>h\n\nh</style>",
+        "<script>h\n\n- h\n\nh</script>",
+        "<iframe>h\n\nh</iframe>",
+        "<textarea>h\n\nh</textarea>",
+        "<title>h\n\nh</title>",
+        "<svg><style>h\n\nh</style></svg>",
+        "<noscript>h\n\nh</noscript>",
+        "<template>h\n\nh</template>",
+        "<button is=h>h\n\nh</button>",
+    ];
+    let blocks = [
+        "@",
+        "@ *@* `@`",
+        "# @",
+        "- @\n- @",
+        "> @\n> @",
+        "> [!note] @\n> @",
+        "|@|@|\n|-|-|\n|@|@|",
+        "```\n@\n```",
+        "1. @\n\n   @",
+        "<div>\n@\n\n@\n</div>",
+    ];
+    let mut state = 323_u32;
+    let mut random = |below: usize| {
+        state ^= state << 13;
+        state ^= state >> 17;
+        state ^= state << 5;
+        state as usize % below
+    };
+    for _ in 0..3000 {
+        let mut inside = String::new();
+        for _ in 0..=random(5) {
+            if random(2) == 0 {
+                let html = hidden[random(hidden.len())];
+                let is_open = ["div", "section", "blockquote"][random(3)];
+                inside += &format!("<{is_open}>\n{html}\n</{is_open}>\n\n");
+            }
+            inside += &(blocks[random(blocks.len())].to_string() + "\n\n");
+        }
+        let mut words = 0;
+        let mut source = String::new();
+        for part in inside.trim_end().split_inclusive('@') {
+            source += &part.replace('@', &format!("w{words}w"));
+            words += usize::from(part.ends_with('@'));
+        }
+        let [first, rest] = [["", ""], ["> ", "> "], ["- ", "  "]][random(3)];
+        let source = first.to_string() + &source.replace('\n', &format!("\n{rest}")) + "\n\nlast";
+        let page = page(&source, false);
+        let mut from = 0;
+        for word in (0..words)
+            .map(|it| format!("w{it}w"))
+            .chain(["last".into()])
+        {
+            let found = page[from..].find(&word);
+            from += found.unwrap_or_else(|| panic!("{word} of {source:?}\n{page}"));
+        }
+    }
+}
+
+/// Captured, but not in the corpus yet, but for the direction in the value, which Obsidian adds later.
+#[test]
+fn tags_that_go_on_over_blank_lines() {
+    let value = page("<div title='a\n\nb' >c", false);
+    assert!(
+        value.ends_with("b\">c<p dir=\"auto\"></p></div>"),
+        "{value}"
+    );
+    // In HTML of the note itself it ends nothing.
+    assert_eq!(
+        page("<div title=a &gt; x>c</div>", false),
+        "<div title=\"a\">c</div>"
+    );
+}
