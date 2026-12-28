@@ -14,7 +14,7 @@
 
 use crate::entity::{Rules, decoded};
 use crate::html::{COPY_BUTTON, Html, is_from_right, with_directions};
-use crate::open::{self, Element, Elements, End, Insertion};
+use crate::open::{self, Element, Elements, End, Insertion, Inside};
 use crate::source::offset;
 use crate::{Refusal, style};
 use std::ops::Range;
@@ -304,20 +304,41 @@ fn is_space(character: char) -> bool {
     matches!(character, '\t' | '\n' | '\u{c}' | '\r' | ' ')
 }
 
-/// The elements that go with all that is in them. For a browser the content of the first ones is text up to the end
-/// tag, and there are no others in it.
-const GONE: [(&str, bool); 10] = [
-    ("script", false),
-    ("style", false),
-    ("xmp", false),
-    ("iframe", false),
-    ("noembed", false),
-    ("noframes", false),
-    ("noscript", true),
-    ("template", true),
-    ("svg", true),
-    ("math", true),
+/// What is in an element that goes with it, which says where it ends if its own end tag is missing.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Content {
+    /// Text, whatever it looks like. Only its end tag ends it.
+    Text,
+    /// A page of its own: no end tag of what is around it ends that.
+    OwnPage,
+    /// Elements like any others: what ends one that is around it ends it too, so the rest of a note does not go with it.
+    Tags,
+    /// The same, and most tags of the writer end it for a browser.
+    Drawing,
+}
+
+/// The elements that go with all that is in them.
+const GONE: [(&str, Content); 10] = [
+    ("script", Content::Text),
+    ("style", Content::Text),
+    ("xmp", Content::Text),
+    ("iframe", Content::Text),
+    ("noembed", Content::Text),
+    ("noframes", Content::Text),
+    ("noscript", Content::Tags),
+    ("template", Content::OwnPage),
+    ("svg", Content::Drawing),
+    ("math", Content::Drawing),
 ];
+
+/// The element of a tag whose name starts there.
+fn element_at(page: &str, at: usize) -> Option<&'static Element> {
+    let rest = page.get(at..)?;
+    let is_end = |it: u8| is_space(it.into()) || matches!(it, b'/' | b'>');
+    // The longest name that there is has ten letters.
+    let end = rest.bytes().take(11).position(is_end)?;
+    Element::find(rest.get(..end)?)
+}
 
 /// What a browser puts before the body, if nothing else is before it.
 const OF_HEAD: [&str; 11] = [
@@ -441,6 +462,8 @@ fn with_tags(
 }
 
 struct Cleaner<'p> {
+    /// Where the page has HTML of the note, in order.
+    all_notes: &'p [(u32, u32)],
     page: &'p str,
     file: FindFile<'p>,
     /// Where the rest starts.
@@ -478,8 +501,10 @@ impl<'p> Cleaner<'p> {
         with_directions: bool,
         file: FindFile<'p>,
     ) -> Self {
+        let all_notes = notes;
         let mut notes = notes.iter();
         Self {
+            all_notes,
             page,
             file,
             at: 0,
@@ -597,6 +622,16 @@ impl<'p> Cleaner<'p> {
             self.note = self.notes.next().copied();
         }
         false
+    }
+
+    /// The same for any place. Obsidian does not escape a `>` in what it writes, so where a comment or a tag of the note goes on in what the
+    /// writer wrote, `&gt;` is one, by captures that are not in the corpus yet. Otherwise a comment would take the rest of the page.
+    fn is_in_note(&self, at: usize) -> bool {
+        let before = self
+            .all_notes
+            .partition_point(|(start, _)| *start as usize <= at);
+        let last = before.checked_sub(1).and_then(|it| self.all_notes.get(it));
+        last.is_some_and(|(_, end)| at < *end as usize)
     }
 
     /// Text without a `<`. That is all that has to be escaped, because it is text of a page already.
@@ -802,7 +837,7 @@ impl<'p> Cleaner<'p> {
         let rest = page.get(self.at..).unwrap_or_default();
         let after = rest.get(1..).unwrap_or_default();
         if after.starts_with("!--") {
-            self.at += comment(rest);
+            self.at += comment(rest, |at| !self.is_in_note(self.at + at));
             return;
         }
         let name = after.strip_prefix('/').unwrap_or(after);
@@ -845,13 +880,15 @@ impl<'p> Cleaner<'p> {
         loop {
             let before = at;
             at = skip(at, |it| is_space(it) || it == '/');
-            if starts(at, '>') {
+            let is_escaped = page.get(at..).is_some_and(|it| it.starts_with("&gt;"));
+            let is_escaped = is_escaped && !self.is_in_note(at);
+            if starts(at, '>') || is_escaped {
                 let is_closed = page.get(before..at).is_some_and(|it| it.ends_with('/'));
                 return Some(Tag {
                     name,
                     is_end,
                     is_closed,
-                    end: at + 1,
+                    end: at + if is_escaped { "&gt;".len() } else { 1 },
                 });
             }
             // An `=` at the start is a part of the name.
@@ -918,13 +955,12 @@ impl<'p> Cleaner<'p> {
         let is_of_head = OF_HEAD.iter().any(|it| is(it)) || is("template") || is("title");
         let was_in_head = self.is_in_head;
         self.is_in_head &= is_of_head;
-        if let Some((name, can_nest)) = GONE.iter().find(|(it, _)| is(it)) {
+        if let Some((name, content)) = GONE.iter().find(|(it, _)| is(it)) {
             if *name == "iframe" {
                 self.frame();
             }
-            let is_drawing = matches!(*name, "svg" | "math");
-            if !(is_drawing && tag.is_closed) {
-                self.skip(name, *can_nest, is_drawing);
+            if !(*content == Content::Drawing && tag.is_closed) {
+                self.skip(name, *content);
             }
             return;
         }
@@ -937,9 +973,17 @@ impl<'p> Cleaner<'p> {
             return;
         };
         // By `raw-html/boundary-tag-is-attribute`.
-        if self.attributes.find(page, "is").is_some() {
+        if self.attributes.find(page, "is").is_some() && !self.open.is_lost_part(element) {
             if !element.is_void() {
-                self.skip(name, true, false);
+                let is_text = element.is_text();
+                self.skip(
+                    name,
+                    if is_text {
+                        Content::Text
+                    } else {
+                        Content::Tags
+                    },
+                );
             }
             return;
         }
@@ -955,8 +999,9 @@ impl<'p> Cleaner<'p> {
             self.push_start(element);
         }
         let start = self.at;
-        let end = self.skip(name, false, false);
-        if !is_there {
+        let end = self.skip(name, Content::Text);
+        // Of what is in a `select`, the text stays.
+        if !is_there && !self.open.is_in_select() {
             return;
         }
         // The tags of the writer are text there. Obsidian adds the directions later, by `html-blocks/4768a7e1e1`.
@@ -967,14 +1012,19 @@ impl<'p> Cleaner<'p> {
                 self.push_plain(part);
             }
         }
-        self.push_end(element);
+        if is_there {
+            self.push_end(element);
+        }
     }
 
-    /// Goes on after the end tag, or at the end of the page. Returns where the content ends. A drawing also ends where a
-    /// tag of the writer starts, as most of them do that for a browser.
-    fn skip(&mut self, name: &str, can_nest: bool, is_drawing: bool) -> usize {
+    /// Goes on after the end tag, before a tag that ends it otherwise, see [`Content`], or at the end of the page. Returns
+    /// where the content ends.
+    fn skip(&mut self, name: &str, content: Content) -> usize {
         let page = self.page;
         let mut depth = 1;
+        let element = Element::find(name);
+        let is_drawing = content == Content::Drawing;
+        let mut inside = Inside::new();
         let has_name = |at: usize| {
             let end = at + name.len();
             let is_it = page
@@ -990,9 +1040,15 @@ impl<'p> Cleaner<'p> {
                 return tag;
             }
             self.at = tag + 1;
+            if matches!(content, Content::Tags | Content::Drawing)
+                && self.ends_skipped(tag, element, &mut inside)
+            {
+                self.at = tag;
+                return tag;
+            }
             if page.as_bytes().get(tag + 1) == Some(&b'/') && has_name(tag + 2) {
                 depth -= 1;
-            } else if can_nest && has_name(tag + 1) {
+            } else if content != Content::Text && has_name(tag + 1) {
                 depth += 1;
             }
             if depth == 0 {
@@ -1003,6 +1059,29 @@ impl<'p> Cleaner<'p> {
         }
         self.at = page.len();
         self.at
+    }
+
+    /// Whether the tag at `at` ends the `element` that goes, though it is not its end tag. `inside` is what is open in it.
+    fn ends_skipped(&self, at: usize, element: Option<&Element>, inside: &mut Inside) -> bool {
+        if self.page.as_bytes().get(at + 1) == Some(&b'/') {
+            let Some(ended) = element_at(self.page, at + 2) else {
+                return false;
+            };
+            let is_own = element.is_some_and(|it| it.name == ended.name);
+            return !is_own && !inside.end(ended) && self.open.has_to_end(ended);
+        }
+        let Some(started) = element_at(self.page, at + 1) else {
+            return false;
+        };
+        if inside.is_empty() {
+            let ends_it = element.is_some_and(|it| it.ends_before(started));
+            let keeps = element.is_some_and(Element::keeps_paragraph);
+            if ends_it || !keeps && self.open.ends_paragraph(started) {
+                return true;
+            }
+        }
+        inside.start(started);
+        false
     }
 
     fn write_start(&mut self, element: &'static Element) {
@@ -1212,8 +1291,8 @@ fn starts_with_data(name: &str) -> Option<&str> {
     start.eq_ignore_ascii_case("data-").then_some(rest)
 }
 
-/// How long it is, from its `<`.
-fn comment(text: &str) -> usize {
+/// How long it is, from its `<`. `is_of_writer` says so for a place in it, see [`Cleaner::is_in_note`].
+fn comment(text: &str, is_of_writer: impl Fn(usize) -> bool) -> usize {
     let inside = text.get("<!--".len()..).unwrap_or_default();
     for short in [">", "->"] {
         if inside.starts_with(short) {
@@ -1223,14 +1302,15 @@ fn comment(text: &str) -> usize {
     // Not one search for each end, because one that is not there would be looked for in all of the page each time.
     let ends = inside.match_indices("--").find_map(|(at, _)| {
         let after = inside.get(at..)?.trim_start_matches('-');
-        let length = if after.starts_with('>') {
-            1
-        } else if after.starts_with("!>") {
-            2
+        let end = after.strip_prefix('!').unwrap_or(after);
+        let at = inside.len() - end.len();
+        if end.starts_with('>') {
+            Some(at + 1)
+        } else if end.starts_with("&gt;") && is_of_writer("<!--".len() + at) {
+            Some(at + "&gt;".len())
         } else {
-            return None;
-        };
-        Some(inside.len() - after.len() + length)
+            None
+        }
     });
     ends.map_or(text.len(), |end| "<!--".len() + end)
 }

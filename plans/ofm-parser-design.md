@@ -600,6 +600,16 @@ a browser does and writes a new one:
   of the writer are whole and copied. A `<` is of the writer or of the note by where it stands, and nothing else.
 - **`svg`, `math`, `template`, `noscript`, `xmp` and `plaintext` stay out**, with their content, whatever a capture says (decided, below):
   browsers read them in other ways, and most known ways around such lists go through them.
+- **HTML of the note that is open at the end of a block goes on in the next one, and ends where a browser would end it.** So the rest of a note
+  is not lost, by captures that are not in the corpus yet:
+  - **In what the writer wrote, `&gt;` ends a comment or a tag.** Obsidian's own page has a plain `>` there: `<!-- b`, blank line, `c -->` ends at
+    that `-->`, wherever it stands: in text, code, a heading or a value of the writer. In HTML of the note itself `--&gt;` ends nothing.
+  - **What goes with its content also ends without its end tag**: `noscript`, the drawings and an element with `is="…"` end where something ends that is around them,
+    and where a block ends the paragraph that they are in. A `p`, an item, a cell and an `option` with `is="…"` also end where the next one starts. A part of a table with
+    `is="…"` outside of a table is none, so its content stays.
+  - **What has text as its content** (`script`, `style`, `iframe`, `xmp`, `noembed`, `noframes`) and a comment only end at their own end, a `template` and a `plaintext` too.
+    Without one, the rest of the note is not on the page, as in Obsidian.
+  - A `title` or a `textarea` in a `select` goes, and its text stays.
 - **On the page each end tag belongs to the last start tag that has none yet, and at the end none is left.** `open.rs` follows
   what a browser does with the tags, and the page says all of it: `</p>` where a block ends a paragraph, `<tbody>` where a row has none,
   `<b>` once more in the next block. So nothing is left to repair, with one exception: a browser puts what is in a table but in no cell

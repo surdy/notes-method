@@ -183,6 +183,22 @@ impl Element {
         self.kind & kind != 0
     }
 
+    /// Whether it ends without an end tag where the other one starts directly in it.
+    pub(crate) fn ends_before(&self, next: &Self) -> bool {
+        match self.name {
+            "p" => next.is(BLOCK),
+            "li" | "option" => next.name == self.name,
+            "dd" | "dt" => matches!(next.name, "dd" | "dt"),
+            _ if self.is(PART) => next.is(PART) && next.level().0 <= self.level().0,
+            _ => false,
+        }
+    }
+
+    /// Whether a block in it does not end a paragraph that is around it.
+    pub(crate) fn keeps_paragraph(&self) -> bool {
+        self.is(SCOPE) || self.name == "button"
+    }
+
     pub(crate) fn is_void(&self) -> bool {
         self.is(VOID)
     }
@@ -261,6 +277,51 @@ pub(crate) struct Insertion {
     /// it, last.
     pub(crate) order: i32,
     pub(crate) tag: Tag,
+}
+
+/// Which elements are open in one that goes, and how often. Their order does not count.
+pub(crate) struct Inside {
+    open: [u32; ELEMENTS.len()],
+    all: usize,
+}
+
+impl Inside {
+    pub(crate) fn new() -> Self {
+        Self {
+            open: [0; ELEMENTS.len()],
+            all: 0,
+        }
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.all == 0
+    }
+
+    fn count(&mut self, element: &Element) -> Option<&mut u32> {
+        let at = ELEMENTS.binary_search_by(|it| it.name.cmp(element.name));
+        self.open.get_mut(at.ok()?)
+    }
+
+    pub(crate) fn start(&mut self, element: &Element) {
+        if element.is(SPECIAL) {
+            if let Some(count) = self.count(element) {
+                *count += 1;
+                self.all += 1;
+            }
+        }
+    }
+
+    /// Whether one was open.
+    pub(crate) fn end(&mut self, element: &Element) -> bool {
+        match self.count(element) {
+            Some(count) if *count > 0 => {
+                *count -= 1;
+                self.all -= 1;
+                true
+            }
+            _ => false,
+        }
+    }
 }
 
 /// Whether an item in it does not end one that is around it.
@@ -628,7 +689,7 @@ impl Elements {
 
     /// The `p` that a block ends.
     fn paragraph(&self) -> Option<usize> {
-        self.find("p", |it| it.is(SCOPE) || it.name == "button")
+        self.find("p", Element::keeps_paragraph)
     }
 
     /// The item before this one, if that is still open.
@@ -695,14 +756,39 @@ impl Elements {
         if element.is(FORMAT) && self.end_format(element) {
             return End::Done;
         }
-        let is_scope = |it: &Element| it.is(SCOPE);
-        let found = match element.name {
-            "p" => {
-                let Some(at) = self.paragraph() else {
-                    return End::Paragraph;
-                };
-                Some(at)
+        let found = self.ended_by(element);
+        if found.is_none() && element.name == "p" {
+            return End::Paragraph;
+        }
+        if let Some(at) = found {
+            self.close(at);
+            if element.name == "marquee" {
+                self.leave_place();
             }
+        }
+        End::Done
+    }
+
+    /// Whether it is part of a table, but in none. Then its tags do not count.
+    pub(crate) fn is_lost_part(&self, element: &Element) -> bool {
+        element.is(PART) && self.find_any(Element::is_part, |_| false).is_none()
+    }
+
+    /// Whether it ends the paragraph that this is in.
+    pub(crate) fn ends_paragraph(&self, element: &Element) -> bool {
+        element.is(BLOCK) && self.paragraph().is_some()
+    }
+
+    /// Whether the end tag of something other than formatting ends one that is open.
+    pub(crate) fn has_to_end(&self, element: &Element) -> bool {
+        element.is(SPECIAL) && self.ended_by(element).is_some()
+    }
+
+    /// What its end tag ends, if it is none that starts again.
+    fn ended_by(&self, element: &Element) -> Option<usize> {
+        let is_scope = |it: &Element| it.is(SCOPE);
+        match element.name {
+            "p" => self.paragraph(),
             "li" => self.find("li", |it| is_scope(it) || matches!(it.name, "ol" | "ul")),
             _ if element.is_heading() => self.find_any(Element::is_heading, is_scope),
             _ if element.is(PART) || element.name == "table" => {
@@ -711,14 +797,7 @@ impl Elements {
             "button" | "marquee" | "select" => self.find(element.name, is_scope),
             _ if element.is(BLOCK) => self.find(element.name, is_scope),
             _ => self.find(element.name, |it| it.is(SPECIAL)),
-        };
-        if let Some(at) = found {
-            self.close(at);
-            if element.name == "marquee" {
-                self.leave_place();
-            }
         }
-        End::Done
     }
 
     /// The "adoption agency algorithm", for which each `block` is the next "furthest block". False if there is nothing with
