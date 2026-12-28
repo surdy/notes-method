@@ -198,6 +198,10 @@ fn at_place(note: &str, obsidian: &mut Tree, candidate: &mut Tree, at: usize) ->
             obsidian[at] = new;
             return why(name);
         }
+        if theirs.name() == "img" && is_from_file(note, theirs) && *ours == without(theirs, "src") {
+            obsidian[at] = ours.clone();
+            return why("image with a file: address");
+        }
         if theirs.has_class(BASE_BLOCK) && ours.name() == "pre" {
             let code = base_as_code(note, obsidian, at)?;
             let end = subtree_ends(obsidian)[at];
@@ -223,17 +227,6 @@ fn at_place(note: &str, obsidian: &mut Tree, candidate: &mut Tree, at: usize) ->
             let name = name.to_string();
             unwrap(obsidian, at);
             return why(&name);
-        }
-        "img" if is_from_file(note, &obsidian[at]) => {
-            let shown = obsidian[at].attr("alt").unwrap_or_default().to_string();
-            if shown.is_empty() {
-                remove(obsidian, at);
-            } else {
-                obsidian[at].data = Data::Text(shown);
-                join_texts(obsidian, at + 1);
-                join_texts(obsidian, at);
-            }
-            return why("image with a file: address");
         }
         _ => return None,
     };
@@ -328,9 +321,20 @@ fn keep_choices(tree: &mut Tree, select: usize) -> bool {
     any
 }
 
-/// Obsidian writes such an address as one of its own, but none in the vault.
+fn without(node: &Node, attribute: &str) -> Node {
+    let mut node = node.clone();
+    if let Data::Element { attrs, .. } = &mut node.data {
+        attrs.remove(attribute);
+    }
+    node
+}
+
+/// Obsidian writes such an address as one of its own, but none in the vault. It leaves one that names no file.
 fn is_from_file(note: &str, image: &Node) -> bool {
     let src = image.attr("src").unwrap_or_default();
+    if src.to_ascii_lowercase().starts_with("file:") {
+        return true;
+    }
     let is_outside = src
         .strip_prefix("app://vault-id/")
         .is_some_and(|path| !path.starts_with("vault/"));

@@ -3759,6 +3759,9 @@ handwritten/code-blocks/boundary-embed-inside.md :: metadata/sections
 handwritten/code-blocks/boundary-empty.md :: html/strict-off
 handwritten/code-blocks/boundary-empty.md :: html/strict-on
 handwritten/code-blocks/boundary-empty.md :: metadata/sections
+handwritten/code-blocks/boundary-entities-in-coloured-code.md :: html/strict-off
+handwritten/code-blocks/boundary-entities-in-coloured-code.md :: html/strict-on
+handwritten/code-blocks/boundary-entities-in-coloured-code.md :: metadata/sections
 handwritten/code-blocks/boundary-fence-inside.md :: html/strict-off
 handwritten/code-blocks/boundary-fence-inside.md :: html/strict-on
 handwritten/code-blocks/boundary-fence-inside.md :: metadata/sections

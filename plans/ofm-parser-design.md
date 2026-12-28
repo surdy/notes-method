@@ -335,19 +335,20 @@ That was not done: it would help only notes that nobody writes, and indentation 
 
 **The limit on nesting** is 400 for blocks and, counted apart, 100 for inlines in a leaf block. What would
 open one more is not tried, so its markers are text and its content belongs to the level above. A list takes
-two levels, itself and its item, so that is 200 lists. So does a callout, itself and its content. In its title it takes three, because a title is two elements on the page, and a
+two levels, itself and its item, so that is 200 lists. So does a callout, itself and its content, but one is only made if there is
+room for its title too, so that is 199. In its title it takes three, so that is 133, because a title is two elements on the page, and a
 quote is only made one if there is room for that. Otherwise its mark is text. The rest of the note is parsed as usual. The captures
 do not need more inlines: emphases in turn are not in one another (`large-inputs/boundary-nested-emphases-…`),
 and of the kinds that can be, one of each makes seven (`emphasis/boundary-all-kinds-in-one-another`). Two
 texts get there: a long run of `*` or `_` is strong in strong, with one level for each four markers, and `[a </a> `
 again and again is a link in a link, because each `</a>` switches links on again. Obsidian has all of 1,000 such links
-(`large-inputs/boundary-nested-links-1000`), here the first 100 are links and the others text. No note that is not
+(`large-inputs/boundary-nested-links-1000`), here the first 101 are links, so one inside of 100 others still is, and the others are text. No note that is not
 made for this has more than one.
 
 Obsidian has no limit of its own that shows: it reads 1,000 quotes in one another and 110 lists, and does not
 index a note with 10,000 quotes or 1,000 lists (`large-inputs/boundary-nested-…`). It also has all of 300 callouts, below one another and in titles, by captures that come with batch 12 of #309. But a browser puts elements that are more than 512 deep beside each other, and 400
 blocks, 100 inlines and what is around a page stay just below that. The time does not decide the number, as the
-budget is on the work itself. So a note with more than 400 quotes, 200 callouts or 133 callouts in titles looks different, and that is decided (2026-12-26). In Obsidian the page
+budget is on the work itself. So a note with more than 400 quotes, 199 callouts or 133 callouts in titles, or with a link inside of more than 100 others, looks different, and that is decided (2026-12-26). `crates/notesmith-parity/tests/depth.rs` has all of these numbers. In Obsidian the page
 of such callouts is broken from 256 and 171 on, because each is two elements, or three in a title.
 
 **The budget of work holds everywhere**: 16 Mi bytes to look at, and 128 for each byte of the note. It is asked for
