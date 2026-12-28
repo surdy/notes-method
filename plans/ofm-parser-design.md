@@ -1064,6 +1064,7 @@ of the package are there too, so they are rules here:
   - One behind an anchor or a tag without a value is behind that.
 - A key that is a list or a mapping is written out as `[ a, b ]`, with its anchors and tags, its numbers as they stand, and in lines if it is wider than 80, or has comments or blank lines, which it keeps.
   Its long texts are broken at spaces, and in double quotes also in a word, with a `\` at the end of the line. `title: {{…}}` with a long template is such a key.
+  A text in it with blank lines keeps them (#323), if it is not in double quotes: `{{a`, blank, `b}}` is `{`, `a`, blank, `b`, `}`. But a key in it that has a value, or comes after one that has, is `"a\nb"`.
 
 The package was run, and **its source was not read**. `tools/ofm-compare` compares it on the corpus and on random YAML, and allows no difference but these, by name:
 
