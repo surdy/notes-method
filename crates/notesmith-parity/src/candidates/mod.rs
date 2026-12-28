@@ -8,6 +8,7 @@ mod ofm;
 
 use crate::corpus::{Document, Vault};
 use crate::metadata::Fields;
+use crate::parts::Parts;
 
 pub trait Candidate {
     /// Also names its list of known failures.
@@ -20,6 +21,12 @@ pub trait Candidate {
 pub trait Renderer {
     /// URLs of files in the vault start with `app://vault-id/`.
     fn html(&self, document: &Document, strict_line_breaks: bool) -> anyhow::Result<String>;
+
+    /// The same page with each embedded note apart, for a candidate that has it so. Then this is
+    /// what is compared, and nothing asks for `html`.
+    fn parts(&self, _: &Document, _strict_line_breaks: bool) -> anyhow::Result<Option<Parts>> {
+        Ok(None)
+    }
 
     /// In the shape of Obsidian's metadata, but a position is `{start, end}` in bytes. Leave
     /// out the fields that the candidate knows nothing about; they are reported as missing.
