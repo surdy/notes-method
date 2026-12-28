@@ -661,7 +661,8 @@ fn starts_definition(
 
 /// Whether the first of these lines goes on with the definition of a footnote that the line above belongs to: if it
 /// could not end a paragraph. A comment does not end it, unlike a paragraph, by `footnotes/boundary-note-definition-then-comment`, and
-/// neither is it a line that is further in.
+/// neither is it a line that is further in. But with a line below that makes a heading or a table of it, a comment starts there that
+/// is not in the definition, by captures that are not in the corpus yet.
 pub(crate) fn continues_footnote(
     source: &str,
     lines: Lines,
@@ -672,16 +673,14 @@ pub(crate) fn continues_footnote(
         return false;
     };
     let text = line.text(source);
-    if opens_comment(text, steps).is_some() {
-        return true;
-    }
+    let is_comment = opens_comment(text, steps).is_some();
     // Only spaces and tabs make a line blank there. In the definition, U+00A0 starts another paragraph.
     let trimmed = text.trim_start_matches(is_white_space);
     steps.add(text.len() - trimmed.len());
     if trimmed.is_empty() {
         return true;
     }
-    if !continues_paragraph(&line, source, steps) {
+    if !is_comment && !continues_paragraph(&line, source, steps) {
         return false;
     }
     let below = lines.get(1);
@@ -692,7 +691,10 @@ pub(crate) fn continues_footnote(
         setext_heading(source, &line, below, steps).is_some()
             || starts_table(source, &row, below, steps)
     };
-    if below.as_ref().is_some_and(is_two) || footnote::opening(text, steps).is_some() {
+    if below.as_ref().is_some_and(is_two) {
+        return false;
+    }
+    if footnote::opening(text, steps).is_some() {
         return false;
     }
     starts_definition(source, lines, ahead, steps).is_none()
