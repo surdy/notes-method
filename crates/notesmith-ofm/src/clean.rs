@@ -578,7 +578,14 @@ impl Change {
         } else {
             html.push(before);
         }
-        let is_replaced = last != KEPT_DIRECTION && (is_by_parent || last != DIRECTION);
+        // Then `auto` is not that of the note, see [`Cleaner::push_start`].
+        let is_of_obsidian = || {
+            let names = classes(tag).and_then(|(from, to)| tag.get(from..to));
+            let is_callout = names.is_some_and(|it| it.split(is_space).any(|it| it == "callout"));
+            is_callout || name.is_some_and(has_direction)
+        };
+        let is_fixed = last == DIRECTION && !is_by_parent && is_of_obsidian();
+        let is_replaced = last != KEPT_DIRECTION && !is_fixed;
         match direction.filter(|_| is_replaced) {
             Some("auto") if is_by_parent => html.push(KEPT_DIRECTION),
             Some(direction) => {

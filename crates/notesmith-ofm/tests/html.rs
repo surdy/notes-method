@@ -2260,6 +2260,10 @@ fn tables_alone_in_an_element() {
             "<div><table>b<tbody><tr><td>a</td></tr></tbody></table></div>",
         ),
         (
+            "<table><tr><td dir=\"auto\">a",
+            "<table><tbody><tr><td dir=\"ltr\">a</td></tr></tbody></table>",
+        ),
+        (
             "<div><table><tr><td dir=\"rtl\">a</td></tr></table></div>",
             "<div dir=\"ltr\" style=\"overflow-x: auto;\"><table><tbody><tr><td dir=\"ltr\">a</td></tr></tbody></table></div>",
         ),
@@ -2861,20 +2865,21 @@ fn tags_that_go_on_over_blank_lines() {
         page("<div title=a &gt; x>c</div>", false),
         "<div title=\"a\">c</div>"
     );
+    // Obsidian also keeps `x` and `y`, which mean something in a drawing only.
     for (source, expected) in [
-        ("<div title='a\n\nb'x>c d", "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\" x=\"\">c d<p dir=\"auto\"></p></div>"),
-        ("<div title='a\n\nb' y>c d", "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\" y=\"\">c d<p dir=\"auto\"></p></div>"),
-        ("<div title='a\n\nb' y=1>c d", "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\" y=\"1\">c d<p dir=\"auto\"></p></div>"),
-        ("<div title='a\n\nb' y= >c d", "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\" y=\"\">c d<p dir=\"auto\"></p></div>"),
-        ("<div title='a\n\nb' y=>c d", "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\" y=\"\">c d<p dir=\"auto\"></p></div>"),
+        ("<div title='a\n\nb'x>c d", "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\">c d<p dir=\"auto\"></p></div>"),
+        ("<div title='a\n\nb' y>c d", "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\">c d<p dir=\"auto\"></p></div>"),
+        ("<div title='a\n\nb' y=1>c d", "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\">c d<p dir=\"auto\"></p></div>"),
+        ("<div title='a\n\nb' y= >c d", "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\">c d<p dir=\"auto\"></p></div>"),
+        ("<div title='a\n\nb' y=>c d", "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\">c d<p dir=\"auto\"></p></div>"),
         ("<div title='a\n\nb'>c d", "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\">c d<p dir=\"auto\"></p></div>"),
-        ("<div title='a\n\nb' y='1'>c d", "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\" y=\"1\">c d<p dir=\"auto\"></p></div>"),
+        ("<div title='a\n\nb' y='1'>c d", "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\">c d<p dir=\"auto\"></p></div>"),
         ("<div title='a\n\nb' />c d", "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\">c d<p dir=\"auto\"></p></div>"),
-        ("<div title='a\n\nb' y/>c d", "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\" y=\"\">c d<p dir=\"auto\"></p></div>"),
-        ("<div title='a\n\nb' y=1/>c d", "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\" y=\"1/\">c d<p dir=\"auto\"></p></div>"),
+        ("<div title='a\n\nb' y/>c d", "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\">c d<p dir=\"auto\"></p></div>"),
+        ("<div title='a\n\nb' y=1/>c d", "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\">c d<p dir=\"auto\"></p></div>"),
         ("<div title='a\n\nb' class=x>c d", "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\" class=\"x\">c d<p dir=\"auto\"></p></div>"),
         ("<div title='a\n\nb' class=x&gt;>c d", "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\" class=\"x\">&gt;c d<p dir=\"auto\"></p></div>"),
-        ("<div title='a\n\nb' y\\>c d", "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\" y=\"\">c d<p dir=\"auto\"></p></div>"),
+        ("<div title='a\n\nb' y\\>c d", "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\">c d<p dir=\"auto\"></p></div>"),
         ("<div title='a\n\nb' id=\\>c d", "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\" id=\"\">c d<p dir=\"auto\"></p></div>"),
         ("<div title='a\n\nb' id=1 >c d", "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\" id=\"1\">c d<p dir=\"auto\"></p></div>"),
     ] {
