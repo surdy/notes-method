@@ -9,6 +9,10 @@ pub mod migration;
 pub mod task_statuses;
 pub mod vault;
 
+/// The daemon wants this header on requests from other computers. Any value will do; Notesmith's
+/// own programs send their version. In lower case, as the types for headers need it.
+pub const CLIENT_HEADER: &str = "x-notesmith-client-version";
+
 pub use detection::{
     DetectedVault, DetectionSource, VAULT_CONFIG_DIR, VAULT_CONFIG_FILE, detect_vault,
     walk_up_for_vault,

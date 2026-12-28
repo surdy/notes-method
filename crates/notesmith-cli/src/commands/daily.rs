@@ -79,7 +79,7 @@ async fn cmd_ensure(
     let detected = detect_vault(cwd, explicit_vault, global_config)?;
     let date_str = resolve_date(date);
     let url = build_vault_url(global_config, &detected.name, &["daily", &date_str])?;
-    let response = reqwest::Client::new()
+    let response = crate::daemon_client::http_client()
         .post(url)
         .send()
         .await
@@ -107,7 +107,7 @@ async fn cmd_open(
     let detected = detect_vault(cwd, explicit_vault, global_config)?;
     let date_str = resolve_date(date);
     let url = build_vault_url(global_config, &detected.name, &["daily", &date_str])?;
-    let client = reqwest::Client::new();
+    let client = crate::daemon_client::http_client();
 
     // Ensure the note exists first
     let _ = client
@@ -154,7 +154,7 @@ async fn cmd_agent_create(
         request["content"] = serde_json::Value::String(content.to_string());
     }
 
-    let response = reqwest::Client::new()
+    let response = crate::daemon_client::http_client()
         .post(url)
         .json(&request)
         .send()

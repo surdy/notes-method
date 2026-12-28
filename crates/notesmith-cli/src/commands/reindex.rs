@@ -27,7 +27,7 @@ impl ReindexCommand {
         for vault_name in &vault_names {
             crate::daemon_client::wait_for_vault(&base, vault_name).await?;
         }
-        let client = reqwest::Client::new();
+        let client = crate::daemon_client::http_client();
         let mut responses = Vec::with_capacity(vault_names.len());
 
         for vault_name in vault_names {

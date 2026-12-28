@@ -1441,7 +1441,7 @@ fn handle_quit_request<R: Runtime + 'static>(app: &AppHandle<R>) -> Result<(), D
 }
 
 async fn post_admin_command(url: String) -> Result<(), DynError> {
-    reqwest::Client::builder()
+    server_edits::client_builder()
         .timeout(Duration::from_secs(3))
         .build()?
         .post(url)
@@ -1453,7 +1453,7 @@ async fn post_admin_command(url: String) -> Result<(), DynError> {
 
 async fn daemon_is_reachable<R: Runtime>(app: &AppHandle<R>) -> bool {
     let url = format!("{}/ping", active_daemon_url(app).trim_end_matches('/'));
-    match reqwest::Client::builder()
+    match server_edits::client_builder()
         .timeout(Duration::from_secs(2))
         .build()
     {

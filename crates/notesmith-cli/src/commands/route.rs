@@ -33,7 +33,7 @@ impl RouteCommand {
         match self {
             RouteCommand::Preview { path } => {
                 let url = build_route_url(global_config, &detected.name, "preview")?;
-                let response = reqwest::Client::new()
+                let response = crate::daemon_client::http_client()
                     .post(url)
                     .json(&serde_json::json!({ "path": path }))
                     .send()
@@ -53,7 +53,7 @@ impl RouteCommand {
             RouteCommand::Apply { path } => {
                 let url = build_route_url(global_config, &detected.name, "apply")?;
                 let body = serde_json::json!({ "paths": [path] });
-                let response = reqwest::Client::new()
+                let response = crate::daemon_client::http_client()
                     .post(url)
                     .json(&body)
                     .send()

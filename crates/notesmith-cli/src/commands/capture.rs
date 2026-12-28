@@ -52,7 +52,7 @@ async fn cmd_capture(
     if let Some(title) = title {
         body["title"] = serde_json::json!(title);
     }
-    let response = reqwest::Client::new()
+    let response = crate::daemon_client::http_client()
         .post(url)
         .json(&body)
         .send()
