@@ -34,7 +34,7 @@ async fn the_daemon_serves_a_locked_vault_once_it_is_free() {
         .save_to(&root.join("config-home/notesmith/config.toml"))
         .unwrap();
 
-    let cache = VaultCache::open(&root.join("cache-home/notesmith/work/cache.sqlite")).unwrap();
+    let cache = VaultCache::open(&root.join("cache-home/notesmith/work").join(notesmith_index::versions::cache_file_name())).unwrap();
     cache.connection().execute_batch("BEGIN IMMEDIATE").unwrap();
 
     let (mut daemon, bind) = common::spawn_daemon_retrying(|bind| {

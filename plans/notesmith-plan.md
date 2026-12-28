@@ -712,7 +712,7 @@ Only `.notesmith/` is required. Everything else is user-defined.
 
 ### 6.1 Cache philosophy
 
-The SQLite file is a **rebuildable cache**, not a database of record. Deleting `~/.cache/notesmith/{vault-name}/cache.sqlite` must be annoying but never destructive.
+The SQLite file is a **rebuildable cache**, not a database of record. Deleting `~/.cache/notesmith/{vault-name}/cache-v{number}.sqlite` must be annoying but never destructive.
 
 ### 6.2 Cache location
 
@@ -720,7 +720,7 @@ Each vault gets its own cache directory:
 
 ```text
 ~/.cache/notesmith/{vault-name}/
-├── cache.sqlite
+├── cache-v{number}.sqlite
 ├── tantivy/
 └── state.json
 ```

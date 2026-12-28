@@ -37,7 +37,7 @@ fn report(folder: &str, has_notes: bool) {
     let statuses = TaskStatusMap::default();
     let paths = note_paths(root);
     let mut unreadable = paths.unreadable.len();
-    let (mut before, mut now, mut moved, mut refused) = (0, 0, 0, 0);
+    let (mut before, mut now, mut moved, mut moved_by_cr, mut refused) = (0, 0, 0, 0, 0);
     // First what is new, then what is gone, then what is another one.
     let mut counts: BTreeMap<(u8, Why), Count> = BTreeMap::new();
     let mut lines = Vec::new();
@@ -46,18 +46,15 @@ fn report(folder: &str, has_notes: bool) {
             unreadable += 1;
             continue;
         };
-        let found = match compare(&text, &statuses) {
-            Ok(found) => found,
-            Err((had, reason)) => {
-                before += had;
-                refused += 1;
-                lines.push(format!("{path}: {had} tasks are gone, because {reason}"));
-                continue;
-            }
-        };
+        let found = compare(&text, &statuses);
+        if let Some(reason) = found.refused {
+            refused += 1;
+            lines.push(format!("{path}: without tasks, because {reason}"));
+        }
         before += found.before;
         now += found.now;
         moved += found.moved;
+        moved_by_cr += found.moved_by_cr;
         let mut seen = Vec::new();
         for it in &found.changes {
             let kind = match (it.was, it.is) {
@@ -98,6 +95,9 @@ fn report(folder: &str, has_notes: bool) {
         }
     }
     println!("  With another line number, because the properties count now: {moved}");
+    if moved_by_cr > 0 {
+        println!("  With another line number, because a CR alone ends a line: {moved_by_cr}");
+    }
     if refused > 0 {
         println!("  Notes that cannot be parsed, and have no tasks now: {refused}");
     }

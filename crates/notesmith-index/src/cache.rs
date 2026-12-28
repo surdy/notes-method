@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use anyhow::Context;
 use notesmith_config::PeriodicConfig;
 use notesmith_core::{Note, TaskStatusMap};
-use rusqlite::{Connection, ErrorCode};
+use rusqlite::{Connection, ErrorCode, OpenFlags};
 
 use crate::indexer::CacheIndexer;
 use crate::memory::prepare_sqlite;
@@ -87,6 +87,41 @@ impl VaultCache {
         budget
             .spend(|timeout| Self::open_locked(cache_path, Some(vault_root), timeout))
             .map_err(|error| describe(error, cache_path))
+    }
+
+    /// Opens the cache of another version as it is, without its schema or views being touched. Only for what all versions have:
+    /// the paths and hashes of the notes.
+    pub(crate) fn open_other(cache_path: &Path, budget: &mut WaitBudget) -> anyhow::Result<Self> {
+        prepare_sqlite();
+        let _lock = budget.spend(|timeout| OpenLock::shared(cache_path, timeout))?;
+        // Not only for reading: a log that a crash left has to be read in. But no file is made.
+        let conn = Connection::open_with_flags(cache_path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+        budget
+            .spend(|timeout| {
+                conn.busy_timeout(timeout)?;
+                conn.query_row("SELECT COUNT(*) FROM sqlite_master", [], |_| Ok(()))
+            })
+            .map_err(|error| describe(error, cache_path))?;
+        Ok(Self {
+            touched: Mutex::default(),
+            statuses: Mutex::default(),
+            conn: Mutex::new(conn),
+            cache_path: cache_path.to_path_buf(),
+            address: cache_path.to_path_buf(),
+        })
+    }
+
+    /// Whether all notes of the vault were indexed here once. Before that, the cache of another version can know more.
+    pub fn is_filled(&self, vault_name: &str) -> anyhow::Result<bool> {
+        let select = "SELECT EXISTS (SELECT 1 FROM _meta WHERE key = 'filled ' || ?1)";
+        let conn = self.connection();
+        Ok(conn.query_row(select, [vault_name], |row| row.get(0))?)
+    }
+
+    pub(crate) fn has_notes(&self, vault_name: &str) -> anyhow::Result<bool> {
+        let select = "SELECT EXISTS (SELECT 1 FROM notes WHERE vault_name = ?1)";
+        let conn = self.connection();
+        Ok(conn.query_row(select, [vault_name], |row| row.get(0))?)
     }
 
     /// `None` when SQLite says that the cache is corrupt.

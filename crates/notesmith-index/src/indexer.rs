@@ -54,6 +54,11 @@ impl<'a> CacheIndexer<'a> {
             self.clear_vault(vault_name)?;
             self.index_each(vault_name, notes)?;
             self.fit_groups(vault_name)?;
+            // In the same transaction, so whoever sees this sees all notes.
+            self.conn.execute(
+                "INSERT OR REPLACE INTO _meta (key, value) VALUES ('filled ' || ?1, '1')",
+                [vault_name],
+            )?;
             Ok(())
         })
     }

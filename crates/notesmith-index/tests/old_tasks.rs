@@ -1,10 +1,11 @@
-//! The first start with an index from before the tasks of the tree (#325), and the way back.
+//! The first start with an index of another version, such as from before the tasks of the tree (#325), and the way back.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use notesmith_config::PeriodicConfig;
 use notesmith_core::{Note, VaultName, VaultPath};
-use notesmith_index::{VaultCache, WaitBudget};
+use notesmith_index::{InUse, VaultCache, WaitBudget, versions};
 use notesmith_vault::parse_note;
 use rusqlite::Connection;
 
@@ -76,23 +77,109 @@ fn old_tasks_are_replaced_by_those_of_the_tree() {
     }
 }
 
-/// The tables are emptied and filled in two steps. Whoever dies in between leaves an empty index, and that is filled at the next start.
-#[test]
-fn a_first_start_that_is_interrupted_is_done_again() {
+/// A folder of a cache with the file of version 6, and the path for this version.
+fn beside_older() -> (tempfile::TempDir, PathBuf, PathBuf) {
     let dir = tempfile::tempdir().unwrap();
-    let cache = dir.path().join("cache.sqlite");
-    drop(start(&cache, dir.path()));
-    let expected = tasks(&cache);
-    as_version(&cache, "6");
+    let cache = dir.path().join(versions::cache_file_name());
+    let older = dir.path().join("cache.sqlite");
+    drop(start(&older, dir.path()));
+    as_version(&older, "6");
+    (dir, cache, older)
+}
 
-    let budget = &mut WaitBudget::default();
-    drop(VaultCache::open_or_repair(&cache, dir.path(), budget).unwrap());
+fn known_before(cache: &VaultCache, vault: &str) -> Option<PathBuf> {
+    let before = versions::before(cache, vault, &mut WaitBudget::default()).unwrap();
+    before.map(|it| it.cache_path().to_path_buf())
+}
+
+#[test]
+fn an_older_version_is_asked_until_all_notes_are_in_the_new_file() {
+    let (dir, cache, older) = beside_older();
+    let open = || {
+        VaultCache::open_or_repair(&cache, dir.path(), &mut WaitBudget::default()).unwrap()
+    };
+    assert_eq!(known_before(&open(), "work"), Some(older.clone()));
+    assert_eq!(known_before(&open(), "other"), None);
+
     // Half of the notes were written and never committed.
     let conn = Connection::open(&cache).unwrap();
-    conn.execute_batch("BEGIN IMMEDIATE; INSERT INTO tasks (vault_name, id, note_path, line_number, text) VALUES ('work', 1, 'a.md', 1, 'half');").unwrap();
+    conn.execute_batch("BEGIN IMMEDIATE; INSERT INTO notes (vault_name, path, mtime_unix, content_hash) VALUES ('work', 'a.md', 1, 'a');").unwrap();
     drop(conn);
-    assert!(tasks(&cache).is_empty());
+    assert_eq!(known_before(&open(), "work"), Some(older.clone()));
+    // And a single note, as when one is saved, is not all of them.
+    open().update_note("work", &note("a.md")).unwrap();
+    assert_eq!(known_before(&open(), "work"), Some(older.clone()));
 
+    let filled = start(&cache, dir.path());
+    assert!(filled.is_filled("work").unwrap());
+    assert!(!filled.is_filled("other").unwrap());
+    assert_eq!(known_before(&filled, "work"), None);
+    // The old one is as it was, for the way back.
+    assert_eq!(tasks(&older).len(), 2);
+    assert_eq!(tasks(&cache).len(), 8);
+}
+
+#[test]
+fn a_log_that_a_crash_left_belongs_to_the_older_version() {
+    let (dir, cache, older) = beside_older();
+    // The notes are only in the log.
+    let conn = Connection::open(&older).unwrap();
+    conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE); DELETE FROM notes; PRAGMA wal_checkpoint(TRUNCATE); PRAGMA wal_autocheckpoint = 0; INSERT INTO notes (vault_name, path, mtime_unix, content_hash) VALUES ('work', 'a.md', 1, 'a');").unwrap();
+    let copy = dir.path().join("copy");
+    std::fs::create_dir(&copy).unwrap();
+    for suffix in ["", "-wal"] {
+        let name = format!("cache.sqlite{suffix}");
+        std::fs::copy(dir.path().join(&name), copy.join(&name)).unwrap();
+    }
+    let ours = copy.join(cache.file_name().unwrap());
+    let opened = VaultCache::open(&ours).unwrap();
+    assert_eq!(known_before(&opened, "work"), Some(copy.join("cache.sqlite")));
+    versions::remove_older(&ours);
+    let names = std::fs::read_dir(&copy).unwrap().map(|it| it.unwrap());
+    let mut names: Vec<_> = names
+        .map(|it| it.file_name().into_string().unwrap())
+        .filter(|name| name.starts_with("cache.sqlite"))
+        .collect();
+    names.sort_unstable();
+    assert_eq!(names, ["cache.sqlite.lock"]);
+}
+
+#[test]
+fn a_locked_older_version_is_waited_for_and_a_damaged_one_is_not() {
+    let (dir, cache, older) = beside_older();
+    let opened = VaultCache::open(&cache).unwrap();
+    let conn = Connection::open(&older).unwrap();
+    conn.execute_batch("PRAGMA journal_mode = DELETE; BEGIN EXCLUSIVE;")
+        .unwrap();
+    let short = &mut WaitBudget::new(Duration::from_millis(100));
+    let Err(error) = versions::before(&opened, "work", short) else {
+        panic!("it is locked");
+    };
+    assert!(InUse::caused(&error), "{error:#}");
+    drop(conn);
+
+    std::fs::write(&older, "no database, but long enough to be looked at".repeat(200)).unwrap();
+    assert_eq!(known_before(&opened, "work"), None);
     drop(start(&cache, dir.path()));
-    assert_eq!(tasks(&cache), expected);
+}
+
+#[test]
+fn only_older_files_that_nobody_uses_are_deleted() {
+    let (dir, cache, older) = beside_older();
+    let newer = dir.path().join("cache-v1000.sqlite");
+    drop(start(&newer, dir.path()));
+    // Another program has it open, and does nothing.
+    let in_use = Connection::open(&older).unwrap();
+    in_use
+        .query_row("SELECT COUNT(*) FROM notes", [], |_| Ok(()))
+        .unwrap();
+    versions::remove_older(&cache);
+    assert!(older.exists());
+    drop(in_use);
+    versions::remove_older(&cache);
+    assert!(!older.exists());
+    // The way back from a newer version.
+    assert!(newer.exists());
+    let opened = VaultCache::open(&cache).unwrap();
+    assert_eq!(known_before(&opened, "work"), Some(newer));
 }

@@ -193,9 +193,15 @@ In #325 only the fields **of tasks** come from the tree. Fields, links and tags 
 - `tasks.id` is made of path, line and hash today (`index/src/indexer.rs:708`), so two tasks on one line would get the same, and `INSERT OR REPLACE` would lose one. The place of the box replaces the line in it. So every id changes once, and
   from then on an id changes when something above the task does, as it did with the line.
 - `raw_markdown` starts with `- ` whatever the note has (`indexer.rs:730`). It gets the real marker and quote marks: the text of the line, and of several tasks on one line its part of it. Docs to change: `sql-views.md:89-98`, `app-guide.md:72`, `guide-custom-workflows.md:289`, `vault-configuration.md:462`.
-- **An old database**: `SCHEMA_VERSION` 6 becomes 7 (`index/src/schema.rs:3`). All tables are dropped and filled again from the notes. That is the way of today, and the daemon indexes all notes at each start anyway (`cache.rs:218`, `indexer.rs:37`).
-  The tables keep their columns, so a daemon whose tables an older command line has replaced can go on writing. The drop takes `route_log` too, but nothing in the code writes to that table or reads it.
-- **Two versions at once**, for example an old command line beside a new daemon, would each throw away the other's tables, as any change of the schema does. The release note says to update both.
+- **An old database**: `SCHEMA_VERSION` 6 becomes 7 (`index/src/schema.rs`). Each version has a file of its own, `cache-v7.sqlite` beside `cache.sqlite` (`index/src/versions.rs`). The first start fills the new file from the notes, in one transaction that also writes
+  down that it was filled. Every start indexes all notes anyway, so this takes no longer than any other.
+- **The evidence of a missing drive**: an empty folder is an empty vault, or the place of a drive that is not connected. Only the index knows, as it has the notes of last time. As long as the new file was never filled, the old one is asked,
+  also after a first start that was interrupted. If another process has it locked, the vault waits.
+- **Two versions at once**, for example an old command line beside a new daemon: each has its own file, so neither sees what the other writes. An old `vault reindex` has no effect on the new daemon then.
+- **The way back**: the old version finds its old file, or builds it again if it is gone.
+- **When the old file goes**: when the vault is opened with a new file that was filled before, so the first time after the switch both are there. A file that a program has open stays until a later start. Files of newer versions are never deleted, so that going back and forth is safe.
+  The lock file and copies of corrupt files stay.
+- The full-text index (`tantivy`) has no tasks and has not changed, so both versions go on sharing it.
 - A note that the parser refuses has no tasks, and gets a warning in the status, like one with broken properties.
 - Two parsers read each note until #326. What that costs at the start of a large vault has to be measured in that step **(open)**.
 

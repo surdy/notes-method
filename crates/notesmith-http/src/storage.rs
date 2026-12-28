@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::Context;
+use notesmith_index::versions::cache_file_name;
 
 /// The data and cache folders of the daemon.
 ///
@@ -80,8 +81,9 @@ impl StorageDirs {
             .join(sanitize_vault_name(vault_name)))
     }
 
+    /// The file for the version of the index that this program has. Other versions have others.
     pub fn cache_path_for_vault(&self, vault_name: &str) -> anyhow::Result<PathBuf> {
-        Ok(self.cache_dir_for_vault(vault_name)?.join("cache.sqlite"))
+        Ok(self.cache_dir_for_vault(vault_name)?.join(cache_file_name()))
     }
 
     pub fn search_index_path_for_vault(&self, vault_name: &str) -> anyhow::Result<PathBuf> {
@@ -139,7 +141,7 @@ mod tests {
         assert_eq!(dirs.vault_data_dir("a/b").unwrap(), data.join("a_b"));
         assert_eq!(
             dirs.cache_path_for_vault("a:b").unwrap(),
-            cache.join("a_b/cache.sqlite")
+            cache.join("a_b").join(cache_file_name())
         );
         assert_eq!(
             dirs.search_index_path_for_vault("work").unwrap(),
