@@ -118,7 +118,7 @@ and those for finding files each of the 1,730 notes that have no other kind of l
 - `[[` ends at the first `]]` on its line that has something before it, be it a `]`, and is text if there is
   none, or another `[[` before that. So `[[]]]` leads to `]`, and `[[]]` alone is text (#323). Escapes, code and emphasis inside do not count.
 - The first `|` that is not the first character starts the alias. Target and alias lose white space
-  at their ends, and the target a backslash at its end, which a table needs before `|`.
+  at their ends, and the target a backslash at its end, which a table needs before `|`. The white space before that backslash goes too, also U+00A0, but not in the text (#323): `[[a \]]` leads to `a`, and shows `a \`.
 - **`link`** is the target with its headings or its block, in Unicode's form C and with a space for
   each U+00A0. The page has it in `href` and `data-href`.
 - **The text** without an alias is the target as it stands, with ` > ` for each run of `#`. With an
@@ -193,6 +193,7 @@ The syntax is that of remark-parse 8, see "Inlines". From the captures:
   (`malformed-start-marks-two-before-one-item`, `…-item-with-paragraph`). So the second mark does not count for what is in
   the item, and `metadata` says the same: **all that is found in the first line of a list, a quote or a footnote there is one character early** (#323), also the items further in, but not the block itself.
   The tree has the true places. Obsidian cuts the `data-heading` of `- # [[a]]` out of the note by such a place, and has `[[a]` there. Here it is the text of the heading.
+- **What starts right behind the `%%` that ends a comment has the same mistake, by two** (#323), if it is a list, a quote, a callout or a footnote: all in its first line, but not the block itself. Of `%%`, `%%- [[a]]` the link is at 5 in `metadata`, where the item starts, and its `original` is `- [[a`. What changes a note must take its places from the tree.
 - **An image may have `data:image/…`**, a link may not. Obsidian writes files of the computer with an address of
   its own, `app://…`. Here **an image with `file:` gets no `src`**, which is decided (2026-12-26, "HTML in notes").
   **Nor does one with any other `data:`**, such as `![](data:)` and `![](data:a)`, which Obsidian writes as they are (#323). None of them shows a picture, so what may be there stays as short as it is.
@@ -203,7 +204,7 @@ The syntax is that of remark-parse 8, see "Inlines". From the captures:
   would leave the vault with them. For addresses of external links there has to be a list of schemes that are allowed,
   in the place of the list of those that run a program.
 - **An image of the vault is an embed**, see "Embeds". One by reference is none, neither on the page nor in the metadata, but it has
-  the address of the file that was found (`link-markdown/by-reference-embedded`). If none was found, it has its own.
+  the address of the file that was found (`link-markdown/by-reference-embedded`). If none was found, it has its own, and so has one that starts with `#`, although it leads to the note itself (#323).
 - **Where a link starts in a link, the first one ends**, and `em`, `strong` and `del` around that place are closed
   and opened again. `[a [[b]] c](d)` has to become `<a>a </a><a>b</a> c`, because that is what a browser makes of
   it (`links/boundary-link-wikilink-in-text`). Metadata has both, the outer one first, with all of its text.
@@ -390,7 +391,7 @@ As in remark-parse 8 (`table.rs`), after all other blocks and before paragraphs:
   leaves out those without a column. Their links are in the metadata.
 - **`dir`** is on cells only if the page has nothing else, by all captures of tables. A definition is not on the page, and frontmatter is. It is that of the first letter
   that is shown, `ltr` or `rtl`, and `auto` without one. It is known at the end of a cell, but stands at its start.
-  An embed counts with the text that a link in its place would show, or its size, and one with an address does not count (#323). Of maths the letters of its LaTeX count, where Obsidian has those of the drawn formula: `$\infty$` has none there. **That is left as it is.**
+  An embed counts with the text that a link in its place would show, or its size, and one with an address does not count (#323). Of maths the letters count that are drawn (#323). `src/maths.rs` has the commands that draw none, such as `\frac` and `\infty`, found by asking for some 500; any other counts as one from left to right, as `\alpha` does and the name of one that MathJax does not know. A formula with a mistake is shown as LaTeX by MathJax, so its letters count. Here only a brace without another one is seen as such, so `$\frac$` alone has `auto` and not `ltr`. **That is left as it is.**
   To change it there would move what is copied from later (`Written`), so the places are kept, 4 bytes each, and
   changed at the end, in place.
 - **A page can grow by the square** of the note, as each short row gets all columns: half a note of columns and half
@@ -1002,6 +1003,8 @@ remark-parse 8 can read some, but differs, and it is not what these rules are fr
 - **What is in one with its text in place has a second list**, with other elements. The first list and the numbers know nothing of it.
   All by batch 15 of #309 and the captures of #323: a reference there goes by its label, in lower case in the ids, and as it is written on the page, whether or not it has a definition. One that has a definition is in the second list, and of two with the same label the **first** is taken there.
   A `^[…]` in a `^[…]` has as its label the next number, from 1, that no definition has as its label. The list is in the order in which they first come.
+  **If a reference before it has that number as its label**, and no definition has, the `^[…]` is in the list at the place of that reference as well, and has two links back each time (#323): `^[[^1]^[a]]`. What is in it gets other numbers the second time.
+  In ids, the label has no white space at its end, so `[^a]` with U+00A0 behind the `a` has the id `fnref-a`. The link back to it still has `%C2%A0`.
   In a definition of the second list the references are as usual, so its ids can be there twice.
   A definition that is in both has the links of the first list in the second one too, and then one more with `↩`, however often it is referred to in there, by five captures that are not in the corpus yet.
   Behind a list or code, each of the first stands on a line of its own and the last in a paragraph.

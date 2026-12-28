@@ -300,13 +300,16 @@ pub(crate) fn lower_case(label: &str) -> Result<Cow<'_, str>, Refusal> {
     case::lower(label).map(Cow::Owned)
 }
 
-/// The numbers that are the label of a definition, in order. One with a zero before it is no number.
+/// One with a zero before it is none.
+pub(crate) fn number_in_label(note: &Document, id: NodeId) -> Option<u32> {
+    let label = label(note, id);
+    let is_number = label.bytes().all(|it| it.is_ascii_digit()) && !label.starts_with('0');
+    label.parse().ok().filter(|_| is_number)
+}
+
+/// The numbers that are the label of a definition, in order.
 pub(crate) fn numbers(note: &Document) -> Result<Vec<u32>, Refusal> {
-    let number = |id: NodeId| {
-        let label = label(note, id);
-        let is_number = label.bytes().all(|it| it.is_ascii_digit()) && !label.starts_with('0');
-        label.parse().ok().filter(|_| is_number)
-    };
+    let number = |id| number_in_label(note, id);
     let is_definition = |id: &NodeId| note.kind(*id) == Kind::FootnoteDefinition;
     let mut all = Vec::new();
     for number in note.walk().filter(is_definition).filter_map(number) {

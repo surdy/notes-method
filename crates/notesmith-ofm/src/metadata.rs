@@ -373,8 +373,8 @@ fn extract_with<'s>(
     // What is in one of those comes after all others, by captures that are not in the corpus yet.
     let (mut inner_links, mut inner_embeds, mut inner_tags) = (Vec::new(), Vec::new(), Vec::new());
     let mut points = Points::new(source)?;
-    add_list_items(note, &mut metadata.list_items, &mut points)?;
-    let end_behind_marks = end_behind_marks(note);
+    let first_lines = FirstLine::all(note)?;
+    add_list_items(note, &mut metadata.list_items, &mut points, &first_lines)?;
     for id in note.children(note.root()) {
         // It is no section, but names the one before it.
         if let Some(section) = metadata.sections.last().filter(|_| is_block_id(&id)) {
@@ -391,16 +391,20 @@ fn extract_with<'s>(
             note.kind(id),
             Kind::Quote | Kind::Callout(_) | Kind::FootnoteDefinition
         );
-        let block = id;
-        let mut shift = Shift::behind_marks(note, id, end_behind_marks);
+        let mut in_comment = None;
         for id in std::iter::once(id).chain(note.descendants(id)) {
-            let is_inner = note.span(id).start < in_place;
+            let place = note.span(id).start;
+            let is_inner = place < in_place;
             let kind = note.kind(id);
-            if let Some(found) = Shift::of(note, id, shift.as_ref()) {
-                shift = Some(found);
+            let first_line = FirstLine::find(&first_lines, place);
+            let first_line = first_line
+                .filter(|line| line.block < place)
+                .map(|line| &line.shift);
+            if let Some(found) = Shift::of(note, id, first_line) {
+                in_comment = Some(found);
             }
-            // Not the block itself.
-            let shift = shift.as_ref().filter(|_| id != block);
+            let is_there = |shift: &&Shift| shift.line.contains(&place);
+            let shift = in_comment.as_ref().filter(is_there).or(first_line);
             if has_all && !is_inner && is_footnote(kind) {
                 let is_inline = kind == Kind::InlineFootnote;
                 let is_empty = is_inline && note.first_child(id).is_none();
@@ -472,7 +476,7 @@ fn extract_with<'s>(
                     .find(|id| note.kind(*id) == Kind::Item)
                     .filter(|_| !is_quote);
                 let item = item.and_then(|id| {
-                    let start = start_of_item(note, id, end_behind_marks);
+                    let start = start_of_item(note, id, &first_lines);
                     let items = &metadata.list_items;
                     let find = |it: &ListItem| (it.position.start.byte as usize).cmp(&start);
                     let at = items.binary_search_by(find).ok()?;
@@ -925,18 +929,18 @@ fn add_list_items(
     note: &Document,
     items: &mut Vec<ListItem>,
     points: &mut Points,
+    first_lines: &[FirstLine],
 ) -> Result<(), Refusal> {
     let is_item = |id: &NodeId| note.kind(*id) == Kind::Item;
     let ids = || note.walk().filter(is_item);
     items
         .try_reserve_exact(ids().count())
         .map_err(|_| Refusal::OutOfMemory)?;
-    let end_behind_marks = end_behind_marks(note);
     // The items around the last one, and that one, each with where its own lists start.
     let mut open: Vec<(NodeId, ListItem, Option<usize>)> = Vec::new();
     for id in ids() {
         let list = note.parent(id).unwrap_or(note.root());
-        let start = points.point(start_of_item(note, id, end_behind_marks));
+        let start = points.point(start_of_item(note, id, first_lines));
         let mut before = None;
         while let Some((last, item, _)) = open.last() {
             let is_same_list = note.parent(*last) == Some(list);
@@ -974,13 +978,11 @@ fn add_list_items(
     for (id, item) in ids().zip(items) {
         let at = end_of_item(note, id);
         let mut end = points.point(at);
-        // The second mark counts for the item, but not for a block in it. By byte-order-mark/malformed-marks-two-before-list, and not
-        // so without a list or in a later line, by malformed-start-marks-two-before-one-item and -item-with-paragraph.
-        let is_other = at != note.span(id).end || is_shifted(note, id, end_behind_marks);
-        if at <= end_behind_marks && is_other {
-            let before = source.get(..at).unwrap_or_default();
-            let last = before.chars().next_back().map_or(0, char::len_utf8);
-            end = points.point(at - last);
+        // The item itself ends in the right place, by malformed-start-marks-two-before-one-item and -item-with-paragraph.
+        let (start, whole) = (note.span(id).start, note.span(id).end);
+        let line = FirstLine::find(first_lines, start);
+        if let Some(line) = line.filter(|line| at != whole || line.block < start) {
+            end = points.moved_back(source, at, Some(&line.shift)).0;
         }
         item.position.end = end;
     }
@@ -1042,25 +1044,79 @@ fn end_of_item(note: &Document, item: NodeId) -> usize {
 }
 
 const TWO_MARKS: &str = "\u{feff}\u{feff}";
+const COMMENT: &str = "%%";
 
-/// Where the first line behind two byte order marks ends, or 0 without them.
-fn end_behind_marks(note: &Document) -> usize {
-    let rest = note.source(note.root()).strip_prefix(TWO_MARKS);
-    let line = rest.and_then(|rest| rest.split(['\n', '\r']).next());
-    line.map_or(0, |line| TWO_MARKS.len() + line.len())
+/// The first line of a list, a quote or a footnote that something is right in front of, and how far all that is found in it is too far
+/// at the front, but not that block itself. By captures that are not in the corpus yet, and the first by
+/// `byte-order-mark/malformed-marks-two-before-list`:
+///
+/// - Of two byte order marks at the start, the second counts, but not there.
+/// - Nor do the `%%` that end a comment on the line where the block starts.
+struct FirstLine {
+    /// Where the block starts.
+    block: usize,
+    shift: Shift,
 }
 
-/// Whether the item is in the first line of something else behind two marks, see [`Shift::behind_marks`]. That ends at `end`.
-fn is_shifted(note: &Document, item: NodeId, end: usize) -> bool {
-    let list = note.parent(item);
-    let is_inner = || list.and_then(|list| note.parent(list)) != Some(note.root());
-    note.span(item).start < end && is_inner()
+impl FirstLine {
+    /// All of them, in their order.
+    fn all(note: &Document) -> Result<Vec<Self>, Refusal> {
+        let source = note.source(note.root());
+        let end_of_line = |start: usize| {
+            let rest = source.get(start..).unwrap_or_default();
+            start + rest.find(['\n', '\r']).unwrap_or(rest.len())
+        };
+        let end_behind_marks = if source.starts_with(TWO_MARKS) {
+            end_of_line(TWO_MARKS.len())
+        } else {
+            0
+        };
+        let mut all: Vec<Self> = Vec::new();
+        for id in note.walk() {
+            let block = note.span(id).start;
+            let is_other = matches!(
+                note.kind(id),
+                Kind::List { .. } | Kind::Quote | Kind::Callout(_) | Kind::FootnoteDefinition
+            );
+            if !is_other || all.last().is_some_and(|last| last.has(block)) {
+                continue;
+            }
+            let before = source.get(..block).unwrap_or_default();
+            let shift = if block < end_behind_marks {
+                Shift {
+                    line: TWO_MARKS.len()..end_behind_marks,
+                    length: 1,
+                }
+            } else if before.ends_with(COMMENT) {
+                Shift {
+                    line: block - COMMENT.len()..end_of_line(block),
+                    length: COMMENT.len(),
+                }
+            } else {
+                continue;
+            };
+            all.try_reserve(1).map_err(|_| Refusal::OutOfMemory)?;
+            all.push(Self { block, shift });
+        }
+        Ok(all)
+    }
+
+    fn has(&self, place: usize) -> bool {
+        (self.block..self.shift.line.end).contains(&place)
+    }
+
+    fn find(all: &[Self], place: usize) -> Option<&Self> {
+        let after = all.partition_point(|it| it.block <= place);
+        let last = all.get(after.checked_sub(1)?)?;
+        last.has(place).then_some(last)
+    }
 }
 
-/// Where Obsidian has the start of the item.
-fn start_of_item(note: &Document, item: NodeId, end_behind_marks: usize) -> usize {
-    let is_shifted = is_shifted(note, item, end_behind_marks);
-    note.span(item).start - usize::from(is_shifted)
+/// Where Obsidian has the start of the item. All before that is ASCII.
+fn start_of_item(note: &Document, item: NodeId, first_lines: &[FirstLine]) -> usize {
+    let start = note.span(item).start;
+    let line = FirstLine::find(first_lines, start).filter(|line| line.block < start);
+    start - line.map_or(0, |line| line.shift.length)
 }
 
 /// Obsidian's mistake in the first line of a comment that is a block: all that it finds there is too far at the front, by the marks and
@@ -1072,19 +1128,6 @@ struct Shift {
 }
 
 impl Shift {
-    /// Of two byte order marks at the start the second counts, but not in a list, a quote or a footnote that starts right behind them.
-    /// So what is in the first line of that is one character too far at the front, by captures that are not in the corpus yet.
-    fn behind_marks(note: &Document, id: NodeId, end: usize) -> Option<Self> {
-        let has_others = matches!(
-            note.kind(id),
-            Kind::List { .. } | Kind::Quote | Kind::Callout(_) | Kind::FootnoteDefinition
-        );
-        (has_others && note.span(id).start < end).then_some(Self {
-            line: TWO_MARKS.len()..end,
-            length: 1,
-        })
-    }
-
     /// `around` is that of what the comment is in.
     fn of(note: &Document, id: NodeId, around: Option<&Self>) -> Option<Self> {
         let is_block = |id| {
@@ -1108,7 +1151,7 @@ impl Shift {
         let around = around.filter(|it| it.line.contains(&start));
         Some(Self {
             line: around.map_or(start, |it| it.line.start)..start + line.len(),
-            length: line.len() - marks.len() + "%%".len() + around.map_or(0, |it| it.length),
+            length: line.len() - marks.len() + COMMENT.len() + around.map_or(0, |it| it.length),
         })
     }
 
@@ -1168,17 +1211,19 @@ impl<'s> Points<'s> {
         shift: Option<&Shift>,
     ) -> (Position, &'s str) {
         let source = note.source(note.root());
-        let place = |at| shift.map_or((at, 0), |shift| shift.move_back(source, at));
-        let ((start, before), (end, more)) = (place(span.start), place(span.end));
-        let mut position = Position {
-            start: self.point(start),
-            end: self.point(end),
-        };
-        for (point, more) in [(&mut position.start, before), (&mut position.end, more)] {
-            point.column += more;
-            point.offset += more;
-        }
-        (position, source.get(start..end).unwrap_or_default())
+        let (start, first) = self.moved_back(source, span.start, shift);
+        let (end, last) = self.moved_back(source, span.end, shift);
+        let position = Position { start, end };
+        (position, source.get(first..last).unwrap_or_default())
+    }
+
+    /// Also returns the byte of the character that it is in.
+    fn moved_back(&mut self, source: &str, at: usize, shift: Option<&Shift>) -> (Point, usize) {
+        let (at, more) = shift.map_or((at, 0), |shift| shift.move_back(source, at));
+        let mut point = self.point(at);
+        point.column += more;
+        point.offset += more;
+        (point, at)
     }
 
     fn point(&mut self, byte: usize) -> Point {

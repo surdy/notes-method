@@ -2162,30 +2162,7 @@ fn places_behind_two_byte_order_marks() {
         ("\u{feff}\u{feff}> [a]: b", "referenceLinks@2-8"),
         ("\u{feff}\u{feff}* - [ ] a", "listItems@1-10 listItems@2-9"),
     ] {
-        let note = parse(source).unwrap();
-        let it = extract(&note, "a.md", &NoFiles).unwrap();
-        let at =
-            |name: &str, it: &Position| format!("{name}@{}-{}", it.start.offset, it.end.offset);
-        let mut found: Vec<_> = it
-            .links
-            .iter()
-            .map(|it| at("links", &it.position))
-            .collect();
-        found.extend(it.embeds.iter().map(|it| at("embeds", &it.position)));
-        found.extend(it.tags.iter().map(|it| at("tags", &it.position)));
-        found.extend(
-            it.footnote_references
-                .iter()
-                .map(|it| at("footnoteRefs", &it.position)),
-        );
-        found.extend(it.footnotes.iter().map(|it| at("footnotes", &it.position)));
-        found.extend(
-            it.reference_links
-                .iter()
-                .map(|it| at("referenceLinks", &it.position)),
-        );
-        found.extend(it.list_items.iter().map(|it| at("listItems", &it.position)));
-        assert_eq!(found.join(" "), expected, "{source:?}");
+        assert_eq!(places(source), expected, "{source:?}");
     }
 }
 
@@ -2212,5 +2189,310 @@ fn labels_behind_what_is_no_footnote() {
     ] {
         let page = page(source, true);
         assert!(page.contains(&format!(">{expected}")), "{source:?}: {page}");
+    }
+}
+
+/// All that is found, with its places.
+fn places(source: &str) -> String {
+    let note = parse(source).unwrap();
+    let it = extract(&note, "a.md", &NoFiles).unwrap();
+    let at = |name: &str, it: &Position| format!("{name}@{}-{}", it.start.offset, it.end.offset);
+    let mut found: Vec<_> = it
+        .links
+        .iter()
+        .map(|it| at("links", &it.position))
+        .collect();
+    found.extend(it.embeds.iter().map(|it| at("embeds", &it.position)));
+    found.extend(it.tags.iter().map(|it| at("tags", &it.position)));
+    found.extend(
+        it.footnote_references
+            .iter()
+            .map(|it| at("footnoteRefs", &it.position)),
+    );
+    found.extend(it.footnotes.iter().map(|it| at("footnotes", &it.position)));
+    found.extend(
+        it.reference_links
+            .iter()
+            .map(|it| at("referenceLinks", &it.position)),
+    );
+    found.extend(it.list_items.iter().map(|it| at("listItems", &it.position)));
+    found.join(" ")
+}
+
+/// The letters of a formula that say the direction of a cell are those that are drawn. By captures, like all below.
+#[test]
+fn directions_of_cells_with_maths() {
+    for (source, expected) in [
+        ("$\\frac{}{}$", "auto"),
+        ("$\\frac{a}{}$", "ltr"),
+        ("$\\frac{1}{2}$", "auto"),
+        ("$\\frac{1}{2}$ א", "rtl"),
+        ("$\\alpha$ א", "ltr"),
+        ("$\\infty$ א", "rtl"),
+        ("$\\infty$", "auto"),
+        ("$\\sin$", "ltr"),
+        ("$\\nosuch$ א", "ltr"),
+        ("$\\text{א}$", "rtl"),
+        ("$$\\frac{}{}$$", "auto"),
+        ("$$a$$", "ltr"),
+        ("$1$ $\\infty$ א", "rtl"),
+        ("*$\\infty$* א", "rtl"),
+        ("1 $\\alpha$", "ltr"),
+        ("$a\\infty$", "ltr"),
+        ("$1<2$", "auto"),
+        ("$1>2$ א", "rtl"),
+        ("$1\\&2$ א", "rtl"),
+        ("$\\%$", "auto"),
+        ("$1%a$", "auto"),
+        ("$\\\\$", "auto"),
+        ("$\\\\1$", "auto"),
+        ("$\\{$ א", "rtl"),
+        ("$\\}\\{$ א", "rtl"),
+        ("$\\frac{1}{2$ א", "ltr"),
+        ("$\\frac{1}{$ א", "ltr"),
+        ("$}$", "auto"),
+        ("$\\color{red}{1}$", "auto"),
+        ("$\\hspace {1em}1$", "auto"),
+        ("$\\rule{1em}{2em}$ א", "rtl"),
+        ("$\\kern-1em1$ א", "rtl"),
+        ("$\\hskip 2pt 1$ א", "rtl"),
+        ("$\\begin{matrix}1\\end{matrix}$", "auto"),
+        ("$\\begin{array}{cc}1\\end{array}$ א", "rtl"),
+        ("$\\sqrt[n]{2}$", "ltr"),
+        ("$\\left(1\\right)$ א", "rtl"),
+        ("`\\frac{}{}`", "ltr"),
+    ] {
+        let page = page(&format!("|{source}|\n|-|"), true);
+        // `page` leaves `auto` out.
+        let expected = match expected {
+            "auto" => "<th>".to_string(),
+            _ => format!("<th dir=\"{expected}\">"),
+        };
+        assert!(page.contains(&expected), "{source}: {page}");
+    }
+}
+
+/// An image whose address leads to the note itself has that address, not that of the file.
+#[test]
+fn images_by_reference_to_the_note() {
+    for (source, expected) in [
+        ("![A]\n\n[A]:#", "#"),
+        ("![A]\n\n[A]:#a", "#a"),
+        ("![A]\n\n[A]:#^a", "#%5Ea"),
+        ("![A]\n\n[A]:&num;a", "#a"),
+        ("![A]\n\n[A]:./#", "./#"),
+        ("![A]\n\n[A]:a#b", "a#b"),
+        ("![A]\n\n[A]:# 'x'", "#"),
+    ] {
+        let page = page(source, true);
+        assert!(
+            page.contains(&format!(" src=\"{expected}\"")),
+            "{source:?}: {page}"
+        );
+    }
+}
+
+/// White space before a backslash at the end goes with it, but stays in the text.
+#[test]
+fn links_with_a_backslash_behind_white_space() {
+    for (source, link, text) in [
+        ("[[a\u{a0}\\]]", "a", "a&nbsp;\\"),
+        ("[[a \\]]", "a", "a \\"),
+        ("[[ \\]]", "", "\\"),
+        ("[[a\u{a0}\u{a0}\\]]", "a", "a&nbsp;&nbsp;\\"),
+        ("[[a\u{3000}\\]]", "a", "a\u{3000}\\"),
+        ("[[a \\|b]]", "a", "b"),
+        ("[[a\u{a0}\\|b]]", "a", "b"),
+        ("[[a#b\u{a0}\\]]", "a#b", "a &gt; b&nbsp;\\"),
+        ("[[a#b \\|c]]", "a#b", "c"),
+        ("[[a# \\]]", "a#", "a &gt;  \\"),
+        ("[[a \\\\]]", "a \\", "a \\\\"),
+        ("[[a\u{a0}\\#b]]", "a \\#b", "a&nbsp;\\ &gt; b"),
+        ("[[a|b \\]]", "a", "b \\"),
+    ] {
+        let page = page(source, true);
+        let link = format!(" data-href=\"{link}\"");
+        assert!(
+            page.contains(&link) && page.contains(&format!(">{text}</a>")),
+            "{source:?}: {page}"
+        );
+    }
+}
+
+/// If a number is a reference to nothing before a footnote with its own text gets it, that is in the second list twice, with two links back.
+#[test]
+fn footnotes_that_are_in_the_second_list_twice() {
+    for (source, expected) in [
+        ("^[[^1]^[]]", "1:{1}{1} 1:{1}{1}"),
+        ("^[^[][^1]]", "1:{1}"),
+        ("^[[^1]^[a]]", "1:a{1}{1} 1:a{1}{1}"),
+        ("^[[^1][^1]^[]]", "1:{1}{1} 1:{1}{1}"),
+        ("^[[^2]^[a]^[b]]", "2:b{2}{2} 1:a{1} 2:b{2}{2}"),
+        ("^[[^2]^[a]]", "1:a{1}"),
+        (
+            "^[[^1][^2]^[a]^[b]]",
+            "1:a{1}{1} 2:b{2}{2} 1:a{1}{1} 2:b{2}{2}",
+        ),
+        ("^[^[a][^2]^[b]]", "1:a{1} 2:b{2}{2} 2:b{2}{2}"),
+        ("^[[^01]^[a]]", "1:a{1}"),
+        ("^[[^1\u{a0}]^[a]]", "1:a{1}"),
+        ("^[[^a]^[b]]", "1:b{1}"),
+        ("^[[^1]^[a^[b]]]", "1:a2{1}{1} 1:a3{1}{1}"),
+        ("^[[^1]^[a^[b]^[c]]]", "1:a23{1}{1} 1:a45{1}{1}"),
+        ("^[[^1]^[a[^1]]]", "1:a1{1}{1} 1:a1{1}{1}"),
+        ("^[[^2]^[a[^2]^[b]]]", "1:a22{1}"),
+        ("^[[^1]]^[^[a]]", "1:a{1}{1} 1:a{1}{1}"),
+        ("^[^[a]]^[[^1]]", "1:a{1}"),
+        ("^[[^2]^[a]]\n\n[^1]: c", "2:a{2}{2} 2:a{2}{2}"),
+        ("^[[^1]^[a]]\n\n[^2]: c", "1:a{1}{1} 1:a{1}{1}"),
+        (
+            "^[[^1]^[a][^b]]\n\n[^b]: - c",
+            "1:a{1}{1} 1:a{1}{1} b:c\n\n{b}",
+        ),
+        ("a[^1]\n\n[^1]: b^[[^2]^[]]", "2:{2}{2} 2:{2}{2}"),
+        ("^[[^2]^[a^[b]]]", "1:a2{1}"),
+        ("^[[^4294967296]^[a]]", "1:a{1}"),
+    ] {
+        assert_eq!(second_list(source), expected, "{source:?}");
+    }
+}
+
+/// The ids of its footnotes, and what is in each, with `{id}` for a link back.
+fn second_list(source: &str) -> String {
+    let page = page(source, true);
+    let list = page.split_once("<div class=\"footnotes\">").unwrap().1;
+    let mut found = Vec::new();
+    for footnote in list.split("<li id=\"fn-").skip(1) {
+        let (id, rest) = footnote.split_once('"').unwrap();
+        let mut text = String::new();
+        for part in rest.split_once('>').unwrap().1.split('<') {
+            let (tag, after) = part.split_once('>').unwrap_or(("", part));
+            if tag.contains("footnote-backref") {
+                let id = tag
+                    .split_once("#fnref-")
+                    .unwrap()
+                    .1
+                    .split_once('"')
+                    .unwrap()
+                    .0;
+                text.push_str(&format!("{{{id}}}"));
+            }
+            text.push_str(after.trim_start_matches('\u{21a9}'));
+        }
+        found.push(format!("{id}:{}", text.trim()));
+    }
+    found.join(" ")
+}
+
+/// In the ids, a label has no white space at its end, but in a link back it has.
+#[test]
+fn labels_with_white_space_in_the_ids_of_the_second_list() {
+    for (source, id, back) in [
+        ("^[[^\u{a0}]]\n\n[^\u{a0}]: a", "", "%C2%A0"),
+        ("^[[^a\u{a0}]]\n\n[^a\u{a0}]: a", "a", "a%C2%A0"),
+    ] {
+        let page = page(source, true);
+        for part in [
+            format!("<sup id=\"fnref-{id}\"><a href=\"#fn-{id}\""),
+            format!("<li id=\"fn-{id}\""),
+            format!("<a href=\"#fnref-{back}\""),
+        ] {
+            assert!(page.contains(&part), "{source:?}: {page}");
+        }
+    }
+    let page = page("^[[^\u{a0}a\u{a0}]]", true);
+    assert!(page.contains("<sup id=\"fnref-&nbsp;a\">"), "{page}");
+}
+
+/// All in the first line of a list, a quote or a footnote is found two too early if the line starts with the end of a comment.
+#[test]
+fn places_behind_the_end_of_a_comment() {
+    for (source, expected) in [
+        ("%%\n%%- b\n\t- ", "listItems@5-6 listItems@10-12"),
+        ("%%\n%%- [[a]]", "links@5-10 listItems@5-12"),
+        (
+            "%%\n%%- [[a]] c\n  - d",
+            "links@5-10 listItems@5-12 listItems@17-20",
+        ),
+        ("%%\n%%> #a", "tags@5-7"),
+        ("%%\n%%> [!a] [[b]]", "links@10-15"),
+        ("%%\n%%> a\n> [[b]]", "links@11-16"),
+        ("%%\n%%[[a]]", "links@5-10"),
+        ("%%\n%%# [[a]]", "links@7-12"),
+        ("%%\n%%[^1]: [[a]]", "links@9-14 footnotes@5-16"),
+        ("%%\n%%[^1]: - a", "footnotes@5-14 listItems@9-12"),
+        ("%%\n%%- - a", "listItems@5-10 listItems@5-8"),
+        (
+            "%%\n%%- - - a",
+            "listItems@5-12 listItems@5-10 listItems@7-10",
+        ),
+        (
+            "%%\n%%- - a\n  - b",
+            "listItems@5-16 listItems@5-8 listItems@13-16",
+        ),
+        ("%%\n%%- > - a", "listItems@5-12 listItems@7-10"),
+        ("%%\n%%- a ^b", "listItems@5-11"),
+        ("%%\n%%- %%[[a]]", "links@5-10 listItems@5-14"),
+        ("%%\n%%- a %%b%% [[c]]", "links@13-18 listItems@5-20"),
+        ("%%\n%%- a\n\n  b\n  - c", "listItems@5-13 listItems@16-19"),
+        (
+            "%%\n%%- a\n- b\n  - c",
+            "listItems@5-8 listItems@9-12 listItems@15-18",
+        ),
+        ("%%\n%%\n- a\n  - b", "listItems@6-9 listItems@12-15"),
+        ("%%\n%%- 🙂[[a]]", "links@7-12 listItems@5-14"),
+        ("%%\n%%  - [[a]]", "links@7-12 listItems@5-14"),
+        ("%%\n%% > - a", "listItems@6-9"),
+        ("%%\n%%- ^[a]", "footnotes@7-8 listItems@5-11"),
+        ("%%\n%%- ![[a]]", "embeds@5-11 listItems@5-13"),
+        ("%%\n%%- [^a]", "footnoteRefs@5-9 listItems@5-11"),
+        ("%%\n%%- [a]: b", "referenceLinks@5-11 listItems@5-13"),
+        ("%%\nb %%- [[a]]", "links@7-12 listItems@7-14"),
+        ("%%\n  %%- [[a]]", "links@7-12 listItems@7-14"),
+        ("> %%\n> %%- - a", "listItems@9-14 listItems@9-12"),
+        (
+            "- %%\n  %%- a\n    - b",
+            "listItems@0-9 listItems@9-10 listItems@17-20",
+        ),
+        (
+            "%%\n%%- - a\n%%\n%%- - b",
+            "listItems@5-10 listItems@5-8 listItems@16-21 listItems@16-19",
+        ),
+        (
+            "\u{feff}\u{feff}%%\n%%- - a",
+            "listItems@6-11 listItems@6-9",
+        ),
+        ("%%a%%\n- [[a]]", "links@8-13 listItems@6-13"),
+        ("%%\n%% %%b%%- [[a]]", "links@13-18"),
+    ] {
+        assert_eq!(places(source), expected, "{source:?}");
+    }
+}
+
+/// `[…]` with a `^` in it before another pair of brackets.
+#[test]
+fn footnotes_that_look_like_images_and_links() {
+    for (source, text, expected) in [
+        ("- ![^a][a]", "!a[a]", "footnoteRefs@3-7 listItems@0-10"),
+        ("![^[]][a]", "![][a]", "footnoteRefs@1-5"),
+        (
+            "![^[]#a][a]#a",
+            "![#a][a]#a",
+            "tags@5-7 tags@11-13 footnoteRefs@1-5",
+        ),
+        ("![^[ ]][a]", "![1][a]", "footnotes@4-5"),
+        ("[][^]#a", "[][^]#a", "tags@5-7"),
+    ] {
+        let page = page(source, true);
+        let shown = page.split("\n\n\n").next().unwrap();
+        let shown: String = shown
+            .split('<')
+            .map(|part| part.split_once('>').map_or(part, |it| it.1))
+            .collect();
+        assert_eq!(
+            (shown.trim(), places(source).as_str()),
+            (text, expected),
+            "{source:?}"
+        );
     }
 }

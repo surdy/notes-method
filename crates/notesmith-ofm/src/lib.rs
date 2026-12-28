@@ -48,6 +48,7 @@ pub mod html;
 mod inline;
 mod link;
 mod marks;
+mod maths;
 pub mod metadata;
 mod open;
 mod part;
