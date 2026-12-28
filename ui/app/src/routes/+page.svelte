@@ -123,6 +123,7 @@
 		| {
 				handleExternalChange: (path: string, hash?: string) => void;
 				handleNotesListed: () => void;
+				handleConfigChanged: () => void;
 				refreshSqlBlocks: () => void;
 				flushSave: () => Promise<void>;
 		  }
@@ -218,6 +219,7 @@
 			sidebarViewsRef?.reloadConfig();
 		},
 		onVaultConfigChanged: () => {
+			noteEditorRef?.handleConfigChanged();
 			if (vaultStore.currentVault) {
 				void settingsStore.handleExternalConfigChange(vaultStore.currentVault);
 			}

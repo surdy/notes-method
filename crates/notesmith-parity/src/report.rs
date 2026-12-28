@@ -1,5 +1,7 @@
 //! Scores candidates and reports how they differ from Obsidian.
 
+use crate::approved::{self, behind_comment};
+use crate::approved_page;
 use crate::candidates::{Candidate, Renderer};
 use crate::compare::{self, Difference};
 use crate::corpus::{Document, PAGES, Page, Vault};
@@ -11,7 +13,6 @@ use crate::parts;
 use crate::pdf;
 use crate::rules::{self, Counts, Recorded, normalize_html};
 use crate::waived::{self, Waiver};
-use crate::{approved, approved_page};
 use anyhow::{Context, anyhow};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
@@ -288,12 +289,26 @@ impl<'a> Single<'a> {
         let ours = ours.get(field)?.as_ref()?;
         let file = document.file.as_ref().ok()?;
         let theirs = json::parse(document.metadata.as_ref().ok()?).ok()?;
-        let theirs = approved::corrected(&theirs, file, &approved::callouts(&page), field, ours)?;
+        let mut approved = Vec::new();
+        let mut take = |found: Option<Json>, theirs: Json, why: &str| match found {
+            Some(corrected) => {
+                approved.push(why.to_string());
+                corrected
+            }
+            None => theirs,
+        };
+        let found = approved::corrected(&theirs, file, &approved::callouts(&page), field, ours);
+        let theirs = take(found, theirs, approved::WHY);
+        let found = behind_comment::corrected(&theirs, file, field, ours);
+        let theirs = take(found, theirs, behind_comment::WHY);
+        if approved.is_empty() {
+            return None;
+        }
         let theirs = metadata::fields(theirs, file, &mut Counts::default()).ok()?;
         let theirs = theirs.fields.get(field)?.as_ref();
         // If something else is wrong with it, nothing says which of the two it was.
         let is_all = compare::metadata(field, theirs, Some(ours)).is_none();
-        is_all.then(|| (None, vec![approved::WHY.into()]))
+        is_all.then_some((None, approved))
     }
 }
 
@@ -422,7 +437,7 @@ fn recorded(page: &Page) -> Recorded<'_> {
 /// Obsidian's side of a page.
 fn obsidian_page(page: &Page, counts: &mut Counts) -> Result<Tree, String> {
     let html = pdf::empty_viewers(&page.html, counts);
-    normalize_html(html::parse(&html)?, recorded(page), counts)
+    normalize_html(html::parse_written(&html)?, recorded(page), counts)
 }
 
 /// The two trees to compare for a page in parts, by the same rules: the one that `expected` was written from, and
@@ -854,8 +869,9 @@ fn our_page(
 /// The page that is to be there instead of that of Obsidian. By the same rules as one of a candidate.
 fn waived_page(repository: &Path, case: &str) -> anyhow::Result<(String, Tree)> {
     let text = waived::page(repository, case)?;
-    let page = parts::Answer::Text(text.clone());
-    let page = candidate_page(&page, &mut Counts::default()).map_err(anyhow::Error::msg);
+    let page = html::parse_written(&text)
+        .and_then(|page| normalize_html(page, Recorded::default(), &mut Counts::default()))
+        .map_err(anyhow::Error::msg);
     let page = page.with_context(|| format!("the page of {case} in {}", waived::PAGES))?;
     Ok((text, page))
 }

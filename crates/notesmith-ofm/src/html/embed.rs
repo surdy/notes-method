@@ -141,27 +141,52 @@ enum Shown {
 
 /// All of `embed-images`, `embed-audio` and `embed-video`, those that Obsidian's help names too, and `oga`. In any case, by
 /// `link-case/picture`. `m4v`, `ico` and `apng` have a card, by trial captures.
-const ENDINGS: [(Shown, &[&str]); 6] = [
-    (Shown::Note, &["md"]),
-    (
-        Shown::Picture,
-        &["avif", "bmp", "gif", "jpeg", "jpg", "png", "svg", "webp"],
-    ),
-    (
-        Shown::Sound,
-        &["3gp", "flac", "m4a", "mp3", "oga", "ogg", "opus", "wav"],
-    ),
-    (Shown::Film, &["mkv", "mov", "mp4", "ogv", "webm"]),
-    (Shown::Pdf, &["pdf"]),
-    (Shown::Canvas, &["canvas"]),
+///
+/// With the type of the content. It is empty for what a page does not load from an address.
+const ENDINGS: [(&str, Shown, &str); 24] = [
+    ("md", Shown::Note, ""),
+    ("avif", Shown::Picture, "image/avif"),
+    ("bmp", Shown::Picture, "image/bmp"),
+    ("gif", Shown::Picture, "image/gif"),
+    ("jpeg", Shown::Picture, "image/jpeg"),
+    ("jpg", Shown::Picture, "image/jpeg"),
+    ("png", Shown::Picture, "image/png"),
+    ("svg", Shown::Picture, "image/svg+xml"),
+    ("webp", Shown::Picture, "image/webp"),
+    ("3gp", Shown::Sound, "audio/3gpp"),
+    ("flac", Shown::Sound, "audio/flac"),
+    ("m4a", Shown::Sound, "audio/mp4"),
+    ("mp3", Shown::Sound, "audio/mpeg"),
+    ("oga", Shown::Sound, "audio/ogg"),
+    ("ogg", Shown::Sound, "audio/ogg"),
+    ("opus", Shown::Sound, "audio/ogg"),
+    ("wav", Shown::Sound, "audio/wav"),
+    ("mkv", Shown::Film, "video/x-matroska"),
+    ("mov", Shown::Film, "video/quicktime"),
+    ("mp4", Shown::Film, "video/mp4"),
+    ("ogv", Shown::Film, "video/ogg"),
+    ("webm", Shown::Film, "video/webm"),
+    ("pdf", Shown::Pdf, ""),
+    ("canvas", Shown::Canvas, ""),
 ];
+
+/// The type of a file that a page shows as a picture, a sound or a film, by the end of its name. None for all others.
+/// So whoever answers for [`Resolver::address`](crate::Resolver::address) can send just what a page asks for.
+pub fn media_type(file: &str) -> Option<&'static str> {
+    let (_, _, media_type) = ending(file)?;
+    (!media_type.is_empty()).then_some(media_type)
+}
+
+fn ending(file: &str) -> Option<&'static (&'static str, Shown, &'static str)> {
+    let (_, ending) = parts(file);
+    ENDINGS
+        .iter()
+        .find(|(it, ..)| it.eq_ignore_ascii_case(ending))
+}
 
 impl Shown {
     fn of(file: &str) -> Self {
-        let (_, ending) = parts(file);
-        let is_one = |endings: &[&str]| endings.iter().any(|it| it.eq_ignore_ascii_case(ending));
-        let found = ENDINGS.iter().find(|(_, endings)| is_one(endings));
-        found.map_or(Self::Card, |(shown, _)| *shown)
+        ending(file).map_or(Self::Card, |(_, shown, _)| *shown)
     }
 }
 

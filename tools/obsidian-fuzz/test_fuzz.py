@@ -4,9 +4,11 @@
 """
 
 import contextlib
+import html.parser
 import io
 import json
 import pathlib
+import re
 import sys
 import tempfile
 import threading
@@ -136,6 +138,47 @@ class Generate(unittest.TestCase):
 
     def left_out(self, text):
         return generate.left_out(text, self.EVERYTHING)
+
+    def test_html_as_people_write_it(self):
+        options = {"html": True, "embeds": True, "usual_html": True}
+        made, other = generate.Generator(5, options, []), generate.Generator(5, options)
+        notes = [made.note(number) for number in range(3000)]
+        self.assertEqual(notes, [other.note(number) for number in range(3000)])
+        everything = "\n".join(notes)
+        for part in ("<div><table>", "<center><table", "<center>\n  <table", "<details><table", '<p align="center">\n  <a href', "<details open>", "</summary>\n\n", "<figcaption>",
+                     "<dl>", "<dd>", "<kbd>", "<sub>", "<sup>", "<mark>", "<abbr title", 'width="120" height="80"', "<ul>\n<li>", 'colspan="2"', 'style="display: flex',
+                     "<!-- one\n\ntwo -->", "<pre>\n", "> <div", "- <table", "[^1]: <", "| <", "    <td>", "<div>\n\n", "![[lamp.png]]", "<iframe", "\r\n"):
+            self.assertIn(part, everything)
+        for option in ("html", "embeds"):  # nothing of the other grammar changes
+            before = generate.Generator(5, {option: True}, [])
+            self.assertNotIn("figcaption", "".join(before.note(number) for number in range(1000)))
+
+        class Tags(html.parser.HTMLParser):
+            """Whether each element ends where it should. An `li` does so by itself."""
+
+            ALONE = ("br", "hr", "img", "input", "wbr", "source", "col", "li")
+
+            def __init__(self, text):
+                super().__init__()
+                self.open, self.right = [], True
+                self.feed(text)
+                self.close()
+                self.right = self.right and not self.open
+
+            def handle_starttag(self, tag, _):
+                if tag not in self.ALONE:
+                    self.open.append(tag)
+
+            def handle_endtag(self, tag):
+                if tag not in self.ALONE:
+                    self.right = self.right and bool(self.open) and self.open.pop() == tag
+
+        def right(notes):
+            return sum(Tags(re.sub(r"```.*?```", "", text, flags=re.DOTALL)).right for text in notes) / len(notes)
+
+        self.assertTrue(0.7 < right(notes) < 0.95)
+        with mock.patch.object(generate.UsualHtml, "slip", lambda _, text: text):
+            self.assertEqual(right([made.note(number) for number in range(1000)]), 1)
 
     def test_what_may_not_be_asked(self):
         for text, reason in {

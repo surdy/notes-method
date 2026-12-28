@@ -50,6 +50,7 @@ async fn watcher_indexes_new_markdown_files() {
                     ..Default::default()
                 }),
                 watcher_state: WatcherState::new(),
+                files: Default::default(),
                 rebuilding: std::sync::atomic::AtomicBool::new(false),
                 template_engine: std::sync::Arc::new(notesmith_templates::TemplateEngine::new(
                     vault_root.clone(),

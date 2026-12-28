@@ -10,6 +10,9 @@ pub mod hooks;
 pub mod ingest_scheduler;
 pub mod jobs;
 pub mod logging;
+mod note_page;
+mod off_thread;
+mod opened_file;
 mod page_policy;
 pub mod parse_warnings;
 pub mod prompt_render;
@@ -18,6 +21,7 @@ pub mod scheduler;
 pub mod server;
 pub mod storage;
 pub mod transcribe_scheduler;
+pub mod vault_files;
 pub mod vault_folder;
 mod vault_tasks;
 pub mod watcher;
@@ -27,6 +31,7 @@ pub const API_SCHEMA_VERSION: u32 = 1;
 pub use access::{AccessPolicy, GuardedRouter};
 pub use events::{EventBuffer, EventSender, EventType, VaultEvent, create_event_channel};
 pub use hooks::{HookVaultContext, start_hook_listener};
+pub use routes::files::file_address;
 pub use scheduler::{catch_up_daily_notes, ensure_daily_note};
 pub use server::{
     AppState, SharedAppState, VaultState, build_app_state, build_router, create_vault_state, serve,

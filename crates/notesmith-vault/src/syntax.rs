@@ -119,6 +119,11 @@ pub fn mark_of(note: &Document, mark: usize, hash: &str, alike: usize) -> Option
     (count == alike).then_some(mark)
 }
 
+/// Whether the character in the box of a task starts here.
+pub(crate) fn is_mark(note: &Document, mark: usize) -> bool {
+    marks(note).any(|(_, it)| it.start == mark)
+}
+
 /// Each task with the character in its box. **This alone says what is a task**, and it is what Obsidian says. So none are there with an
 /// emoji in the box, nor in comments, HTML, maths and code.
 fn marks(note: &Document) -> impl Iterator<Item = (Range<usize>, Range<usize>)> {

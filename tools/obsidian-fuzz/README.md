@@ -19,6 +19,7 @@ stand-ins for Obsidian and the parser.
 | `--count N` | 10,000 notes by default |
 | `--jobs N` | Obsidians at a time, 3 by default |
 | `--html`, `--embeds` | also write raw HTML, and embeds |
+| `--usual-html` | only notes with HTML as people write it, most of it right. Together with `--embeds` some have embeds |
 | `--known` | also make notes for groups that the corpus has. A round that is finished can go on with it |
 | `--notes DIR` | also ask about the notes in this folder, for example ideas of your own. Each difference in one of them is a group of its own, and not in the rate |
 | `--add` | put the new notes into `corpus/fuzz` |
@@ -43,6 +44,10 @@ and five to confirm 111 notes. More notes mostly cost more of the first, about t
    inline feature into every other. Half are notes of `handwritten`, `interactions` and `links` with one to
    four slips: a line deleted, doubled or moved, another indentation, a stray mark, two notes joined. `commonmark` and
    `gfm` are not used, because changed examples would be under their licence.
+
+   With `--html` any tag can be anywhere, so nearly all of it is broken. `--usual-html` is another grammar: tables, alone in a `div` or
+   not, `details` with Markdown, centered pictures with links, figures, lists of terms, boxes with styles, indented or in one
+   line, with blank lines or without, also in quotes, items, footnotes and cells. One of five notes has one mistake.
 3. **Asks both.** Obsidian renders a few thousand notes in one launch, each with both settings of "Strict line
    breaks". `notesmith-parity failures` says what the parser does differently, with the
    same rules as for the corpus. A crash, a panic and more than 2 s for one note are differences, too.
@@ -93,7 +98,9 @@ the corpus nothing of this applies: there it is a failure, or has a waiver.
 The rules are in `src/approved_page.rs` of the crate for pages and in `src/approved.rs` for positions:
 
 - **One element or attribute.** `svg`, `math` and `template` are taken out, never an icon of the app. `form` and
-  `dialog` are replaced by what is in them, a `file:` image is without its `src` and otherwise the same, a frame by a link to the same address. A dropdown keeps its choices.
+  `dialog` are replaced by what is in them, a `file:` image is without its `src` and otherwise the same, and so is an image with a `data:` address that does not begin with
+  `data:image/`. The page does not tell whether that is from Markdown, so it counts if there is `<im` anywhere in the note, or an embed. A frame is replaced by a
+  link to the same address. A dropdown keeps its choices.
   Of a style only the properties may be missing that the library does not keep. Names of the app may be missing where Obsidian cannot have
   written them for Markdown. If it could have, or the note does not have the name anywhere, the difference counts. The names and properties are the list
   of the library for [#322](https://github.com/surdy/notes-method/issues/322), and have to follow it.
@@ -103,6 +110,9 @@ The rules are in `src/approved_page.rs` of the crate for pages and in `src/appro
 - **The whole note**, only beyond the limits of nesting.
 - **Positions** on the line below the title of a callout inside something else, where Obsidian's can be too far to the right. Only that line, and only if
   the candidate has the very position that follows from the note and from what Obsidian has.
+- **Positions** on the line on which a comment of several lines ends, if a list, a quote, a callout or a footnote begins right behind its `%%`.
+  Obsidian's are two places too early there, in `original` too. Again only if the candidate has the very position. If the comment is in
+  an item or a quote, or if Obsidian is wrong by more or less than two, the difference counts, and `data-heading` always does.
 
 Some approved cases are reported all the same, because Obsidian's page does not say enough to tell them from a mistake: a heading in
 a heading, a link in a link, a link that is not closed around many blocks, a form or a dialog in a paragraph, which it splits, an embedded
