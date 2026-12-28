@@ -197,3 +197,76 @@ test('a page of a bad daemon cannot keep the browser busy', async ({ page }) => 
 		expect(Date.now() - start, name).toBeLessThan(20_000);
 	}
 });
+
+test('a page never blocks the window for long, whether it is shown or refused', async ({ page }) => {
+	await open(page);
+	const long = 'Some words of a text that goes on. ';
+	const paragraph = `<p dir="auto">${long.repeat(3)}</p>`;
+	const row = `<tr>${'<td>cell</td>'.repeat(5)}</tr>`;
+	const item = '<li class="task-list-item"><input type="checkbox" class="task-list-item-checkbox"> a</li>';
+	const accepted: Record<string, string[]> = {
+		'large table': [`<table><tbody>${row.repeat(5000)}</tbody></table>`],
+		'long log': [`<pre><code>${`2026-01-02 03:04:05 INFO ${long}\n`.repeat(17_500)}</code></pre>`],
+		'long paragraph': [`<p dir="auto">${long.repeat(5800)}</p>`],
+		'long word': ['x'.repeat(1_500_000)],
+		'long list': [`<ul>${item.repeat(10_000)}</ul>`],
+		'one block with many in it': [`<div dir="auto">${paragraph.repeat(20_000)}</div>`],
+		'large note in a paragraph': [`<p dir="auto">${ask(1).replace(/<.?section>/g, '')}</p>`, paragraph.repeat(20_000)],
+		options: [`<select>${'<option>x</option>'.repeat(19_000)}</select>`],
+		shapes: [`<svg>${'<path></path>'.repeat(39_000)}</svg>`]
+	};
+	const refused: Record<string, string[]> = {
+		'too many options': [`<select>${'<option>x</option>'.repeat(200_000)}</select>`],
+		'too many shapes': [`<svg>${'<path></path>'.repeat(400_000)}</svg>`],
+		'too large a table': [`<table><tbody>${row.repeat(16_000)}</tbody></table>`],
+		'too long a text': ['x'.repeat(16 * 1024 * 1024 - 1000)],
+		'too long a name': [`<img src="/none" alt="${'x '.repeat(4_000_000)}">`],
+		'too many that move': ['<marquee>x</marquee>'.repeat(5000)],
+		'too many small letters': ['<ruby>x<rt>y</rt></ruby>'.repeat(10_000)]
+	};
+	const frame = '<div class="markdown-embed-content"><div class="markdown-preview-view"></div></div>';
+	for (const [name, texts] of Object.entries({ ...accepted, ...refused })) {
+		const { isRefused, blocked } = await page.evaluate(
+			async ({ texts, frame }) => {
+				const { showPage } = (window as unknown as Shown).notePage;
+				const element = document.querySelector('.note-html')!;
+				const wait = (time: number) => new Promise((done) => setTimeout(done, time));
+				element.replaceChildren();
+				await wait(100);
+				let [last, blocked] = [performance.now(), 0];
+				const beat = () => {
+					blocked = Math.max(blocked, performance.now() - last);
+					last = performance.now();
+				};
+				const heart = setInterval(beat, 10);
+				const parts = texts.map((html, at) => ({ file: `${at}.md`, frame: at ? frame : '', html }));
+				// Its text is as bad as it can be: only line breaks.
+				const source = '\n'.repeat(1_000_000);
+				await showPage(element, { parts, key: 'key', hash: 'h', tasks: [] }, { vault: 'v', source });
+				// The browser has to lay it out and to draw it.
+				await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+				await wait(100);
+				beat();
+				clearInterval(heart);
+				return { isRefused: !!element.querySelector(':scope > p > strong'), blocked };
+			},
+			{ texts, frame }
+		);
+		expect(isRefused, name).toBe(name in refused);
+		// About half a second at most. Without the limits it is 3 to 100 seconds.
+		expect(blocked, name).toBeLessThan(2000);
+	}
+});
+
+test('a note that is shown as text is copied as it is', async ({ page }) => {
+	await open(page);
+	const source = 'a line\n\n  another\n'.repeat(30_000) + '\n\nend';
+	const copied = await page.evaluate(async (source) => {
+		const element = document.querySelector('.note-html')!;
+		await (window as unknown as Shown).notePage.showPage(element, { refused: 'x' }, { vault: 'v', source });
+		getSelection()!.selectAllChildren(element.querySelector('pre')!);
+		return { pieces: element.querySelectorAll('pre > div').length, text: getSelection()!.toString() };
+	}, source);
+	expect(copied.pieces).toBeGreaterThan(1);
+	expect(copied.text === source).toBe(true);
+});

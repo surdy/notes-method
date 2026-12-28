@@ -26,7 +26,7 @@ const PAGE = {
 type Answers = { page?: (route: Route, count: number) => Promise<void>; toggle?: (route: Route) => Promise<void> };
 
 /** The app with an answer for each question, as the daemon gives it (`plans/viewer-switch.md`). */
-async function open(page: Page, { notePage = 1, isNew = true, ...answers }: Answers & { notePage?: number; isNew?: boolean } = {}) {
+async function open(page: Page, { notePage = 1, isNew = true, isShown = true, ...answers }: Answers & { notePage?: number; isNew?: boolean; isShown?: boolean } = {}) {
 	// The dev server compiles the whole app for the first page that needs it.
 	test.setTimeout(90_000);
 	const asked: string[] = [];
@@ -58,12 +58,12 @@ async function open(page: Page, { notePage = 1, isNew = true, ...answers }: Answ
 		return route.fulfill({ json: path.endsWith('/notes') ? notes : [] });
 	});
 	await page.addInitScript((isNew) => {
-		const tab = { path: 'Note.md', title: 'Note', viewMode: 'reading' };
-		localStorage.setItem('notesmith:tabs:made-up', JSON.stringify({ tabs: [tab], activeIndex: 0 }));
+		const tabs = ['Note', 'Other'].map((title) => ({ path: `${title}.md`, title, viewMode: 'reading' }));
+		localStorage.setItem('notesmith:tabs:made-up', JSON.stringify({ tabs, activeIndex: 0 }));
 		if (isNew) localStorage.setItem('notesmith.newPage', '1');
 	}, isNew);
 	await page.goto('/app/?vault=made-up');
-	await expect(page.locator('.note-html')).not.toBeEmpty({ timeout: 60_000 });
+	if (isShown) await expect(page.locator('.note-html')).not.toBeEmpty({ timeout: 60_000 });
 	return asked;
 }
 
@@ -156,3 +156,36 @@ test('a busy daemon is asked again, and a refused page is shown as text', async 
 	await expect(page.locator('.note-html pre')).toHaveText('the source');
 	expect(asked.filter((path) => path.includes('/page/'))).toHaveLength(3);
 });
+
+for (const [name, isLate] of [['answer comes late', true], ['page is long', false]] as const) {
+	test(`another note is chosen while the ${name}, and nothing of the first one is left`, async ({ page }) => {
+		let release = () => {};
+		const isReleased = new Promise<void>((done) => (release = done));
+		const sent: unknown[] = [];
+		const asked = await open(page, {
+			isShown: !isLate,
+			async page(route) {
+				const isFirst = route.request().url().endsWith('/Note.md');
+				if (isFirst && isLate) await isReleased;
+				const html = `<ul>${box(6)}</ul>${`<p>${isFirst ? 'first' : 'second'}</p>`.repeat(isFirst && !isLate ? 100_000 : 1)}`;
+				const parts = [{ file: isFirst ? 'Note.md' : 'Other.md', frame: '', html }];
+				// The app does not wait for this one any more.
+				await route.fulfill({ json: { ...PAGE, parts, tasks: [task(6)] } }).catch(() => {});
+			},
+			async toggle(route) {
+				sent.push(route.request().postDataJSON());
+				await route.fulfill({ json: { path: 'Other.md', hash: 'file 2' } });
+			}
+		});
+		await expect.poll(() => asked.some((path) => path.endsWith('/page/Note.md')), { timeout: 60_000 }).toBe(true);
+		await page.locator('.tab').filter({ hasText: 'Other' }).click();
+		const note = page.locator('.note-html');
+		await expect(note).toContainText('second');
+		release();
+		await page.waitForTimeout(500);
+		await expect(note).toHaveText('Task 6second');
+		await note.locator('input').click();
+		await expect.poll(() => sent).toHaveLength(1);
+		expect(sent[0]).toMatchObject({ note_path: 'Other.md' });
+	});
+}
