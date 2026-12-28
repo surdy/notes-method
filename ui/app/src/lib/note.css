@@ -2,6 +2,10 @@
  * The page of a note, as `notesmith-ofm` writes it and `note-dress.ts` completes it. The values are those of
  * `NoteViewer.svelte`, for the names of the new page. All rules are below `.note-page`, a class that no note can have.
  */
+.note-page:focus {
+	outline: none;
+}
+
 .note-page {
 	/* One long word would make all of it scroll to the side. */
 	overflow-wrap: break-word;

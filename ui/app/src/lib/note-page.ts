@@ -373,11 +373,11 @@ export interface ShowOptions {
 	limits?: typeof LIMITS;
 	signal?: AbortSignal;
 	/** Gets each piece of the page before it is shown, with the files of the embeds in it. */
-	dress?: (nodes: DocumentFragment, files: ShownPage['files']) => void;
+	dress?: (nodes: DocumentFragment, files: ShownPage['files'], pause: () => Promise<void>) => Promise<void> | void;
 	/** The element has a page already. It stays until the new one is complete. */
 	again?: null | {
 		/** Does the last things to the page, which is not shown yet. */
-		ready: (nodes: DocumentFragment) => Promise<void>;
+		ready: (nodes: DocumentFragment, shown: ShownPage, pause: () => Promise<void>) => Promise<void>;
 		/** Runs what changes the element. A large page needs several changes. */
 		swap: (change: () => void) => void;
 	};
@@ -458,7 +458,7 @@ class PageBuilder {
 		});
 		this.findTasks(marked);
 		if (this.again) {
-			await this.again.ready(this.complete);
+			await this.again.ready(this.complete, this.shown, this.pause);
 			this.signal?.throwIfAborted();
 			this.room = AT_ONCE;
 			await this.pour(this.complete);
@@ -471,7 +471,7 @@ class PageBuilder {
 		// The holder can have too many for one call.
 		const nodes = document.createDocumentFragment();
 		while (holder.firstChild && holder.firstChild !== end) nodes.append(holder.firstChild);
-		this.dress?.(nodes, this.shown.files);
+		await this.dress?.(nodes, this.shown.files, this.pause);
 		for (const [node, work] of await this.cost.count(nodes, this.pause)) this.works.set(node, work);
 		// Backwards, as those that are in others are skipped there.
 		for (const element of this.autos.reverse()) {

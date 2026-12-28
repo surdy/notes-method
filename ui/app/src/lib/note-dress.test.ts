@@ -2,7 +2,8 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { dressNote, foldCallout, keepFolds, startsWithTitle } from './note-dress';
+import { dressNote, foldCallout, startsWithTitle } from './note-dress';
+import { keepReader } from './note-keep';
 import { showPage } from './note-page';
 import type { TaskGroup } from './task-box';
 
@@ -19,8 +20,8 @@ async function dressed(html: string, embeds: [string, string][] = [], groups: [s
 		...embeds.map(([frame, html], at) => ({ file: `${at + 1}.md`, frame, html }))
 	];
 	const answer = { parts, key: 'key', hash: 'h', tasks: [] };
-	const dress = (nodes: DocumentFragment, files: WeakMap<Element, string>) =>
-		dressNote(nodes, { files, groups: new Map(groups) });
+	const dress = (nodes: DocumentFragment, files: WeakMap<Element, string>, pause: () => Promise<void>) =>
+		dressNote(nodes, { files, groups: new Map(groups) }, pause);
 	await showPage(element, answer, { vault: 'v', source: '', dress });
 	return element;
 }
@@ -67,7 +68,8 @@ describe('callouts', () => {
 		const details = (isOpen: boolean) => `<details${isOpen ? ' open=""' : ''}><summary>S</summary>x</details>`;
 		const page = async (...parts: string[]) => dressed(parts.join(''));
 		const before = await page(named(true, 'T'), named(true, 'T'), named(true, 'U'), named(true, 'W'), named(false, 'N'), details(false));
-		keepFolds(document.createElement('div'))(before);
+		const keep = (old: HTMLElement, next: HTMLElement) =>
+			keepReader(old, document.createElement('div'), { tasks: null, focus: null, isClicked: false }).ready(next, new WeakMap(), async () => {});
 		for (const at of [1, 2]) foldCallout(before.querySelectorAll('.callout')[at]);
 		before.querySelector('details')!.open = true;
 		// One is new, one has another title, and two are not as they were in the note.
@@ -75,7 +77,7 @@ describe('callouts', () => {
 			...[named(true, 'new'), named(true, 'T'), named(true, 'T'), named(true, 'V')],
 			...[named(false, 'W'), named(true, 'N'), details(false)]
 		);
-		keepFolds(before)(after);
+		await keep(before, after);
 		const folds = (element: Element) =>
 			[...element.querySelectorAll('.callout')].map((it) => it.classList.contains('is-collapsed'));
 		expect(folds(before)).toEqual([true, false, false, true, false]);
@@ -83,7 +85,7 @@ describe('callouts', () => {
 		expect(after.querySelector('details')!.open).toBe(true);
 		// And the next time.
 		const last = await page(named(true, 'T'), named(true, 'T'), details(false));
-		keepFolds(after)(last);
+		await keep(after, last);
 		expect(folds(last)).toEqual([true, false]);
 		expect(last.querySelector('details')!.open).toBe(true);
 	});

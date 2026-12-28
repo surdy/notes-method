@@ -8,7 +8,7 @@
 	import { displayTitleFor } from '$lib/display-title';
 	import { applySyntaxHighlighting } from '$lib/editor/code-highlighting';
 	import { daemonHasNewPage, forgetDaemon } from '$lib/new-page';
-	import { dressNote, foldCallout, keepFolds, startsWithTitle } from '$lib/note-dress';
+	import { dressNote, foldCallout, startsWithTitle } from '$lib/note-dress';
 	import { focusIn, keepReader, type Kept } from '$lib/note-keep';
 	import { readPage, samePage, showPage, type PageAnswer, type PageTask, type ShownPage } from '$lib/note-page';
 	import { isAffected, Reloads, type VaultChange } from '$lib/note-reload';
@@ -35,7 +35,9 @@
 	let scroller: HTMLElement;
 	let noteElement = $state<HTMLElement>();
 	let links: NoteLinks;
-	let page: (ShownPage & { path: string; hash: string; answer: PageAnswer }) | null = null;
+	/** Once a task was clicked, the page has the places of before. No other task counts until it is loaded again. */
+	type Shown = ShownPage & { path: string; hash: string; answer: PageAnswer; isUsed: boolean };
+	let page: Shown | null = null;
 	/** Which files the embeds show. */
 	let files: ShownPage['files'] = new WeakMap();
 	let loading = new AbortController();
@@ -50,6 +52,7 @@
 		if (!element || !notePath) return;
 		stage = 'loading';
 		page = null;
+		changed += 1;
 		element.replaceChildren();
 		void load(element, notePath);
 		return () => {
@@ -85,7 +88,7 @@
 	}
 
 	/** Shows the note, or shows it again. What is there stays until the new page is ready. */
-	async function load(element: HTMLElement, notePath: string, { isByItself = false, focus = focusIn(element) } = {}) {
+	async function load(element: HTMLElement, notePath: string, { isByItself = false, isClicked = false, focus = focusIn(element) } = {}) {
 		loading.abort();
 		loading = new AbortController();
 		const { signal } = loading;
@@ -104,7 +107,7 @@
 				getNote(vault, notePath)
 			]);
 			signal.throwIfAborted();
-			const isSame = page && samePage(page.answer, answer) && ('hash' in answer || page.hash === note.hash);
+			const isSame = page && !page.isUsed && samePage(page.answer, answer) && ('hash' in answer || page.hash === note.hash);
 			if (isSame && stage === 'shown') return;
 			frontmatter = note.frontmatter ?? {};
 			stage = 'shown';
@@ -112,25 +115,27 @@
 			const hidesTitle = settingsStore.draftConfig?.editor.hide_duplicate_h1 ?? true;
 			const title = displayTitleFor({ path: notePath, frontmatter });
 			let isStart = true;
-			if (element.firstChild) kept = keepReader(element, scroller, focus);
+			if (element.firstChild) kept = keepReader(element, scroller, { tasks: page?.tasks ?? null, focus, isClicked });
 			const again = kept && {
-				swap: kept.swap,
-				async ready(nodes: DocumentFragment) {
+				swap(change: () => void) {
+					changed += 1;
+					kept!.swap(change);
+				},
+				async ready(nodes: DocumentFragment, { tasks }: ShownPage, pause: () => Promise<void>) {
 					await applySyntaxHighlighting(nodes, signal);
-					keepFolds(element)(nodes);
+					await kept!.ready(nodes, tasks, pause);
 				}
 			};
 			const shown = await showPage(element, answer, {
 				...{ vault, source: note.body, signal, again },
-				dress(nodes, filesOfPage) {
+				async dress(nodes, filesOfPage, pause) {
 					files = filesOfPage;
 					if (isStart && hidesTitle) startsWithTitle(nodes, title)?.remove();
 					if (nodes.firstElementChild) isStart = false;
-					dressNote(nodes, { files, groups });
-					if (!kept) keepFolds(element)(nodes);
+					await dressNote(nodes, { files, groups }, pause);
 				}
 			});
-			page = { ...shown, path: notePath, hash: 'hash' in answer ? answer.hash : note.hash, answer };
+			page = { ...shown, path: notePath, hash: 'hash' in answer ? answer.hash : note.hash, answer, isUsed: false };
 			kept?.end();
 			if (!kept) await applySyntaxHighlighting(element, signal);
 		} catch (cause) {
@@ -142,17 +147,41 @@
 			const isGone = cause instanceof ApiError && cause.status === 404;
 			if (isGone) forgetDaemon();
 			// The page is as good as it was. When the daemon is there again, it is loaded once more.
-			if (isByItself && page && !isGone && !isChanged) return;
+			if (isByItself && page && !page.isUsed && !isGone && !isChanged) return;
 			stage = 'failed';
 			error = cause instanceof Error ? cause.message : 'Failed to load note';
 		}
+	}
+
+	/** How often the page was changed, and how often it was when the key or button that is held now was pressed. */
+	let changed = 0;
+	let pressed: number | null = null;
+	let release: ReturnType<typeof setTimeout> | undefined;
+
+	function handlePress(event: Event) {
+		clearTimeout(release);
+		if (!(event instanceof KeyboardEvent && event.repeat)) pressed = changed;
+		else if (noteElement?.contains(event.target as Node)) dropOld(event);
+	}
+
+	/** What was begun on the page before does not count for the one that is there now. */
+	function dropOld(event: Event) {
+		if (pressed === null || pressed === changed) return;
+		event.preventDefault();
+		event.stopPropagation();
+	}
+
+	/** The click comes after this. */
+	function handleRelease() {
+		clearTimeout(release);
+		release = setTimeout(() => (pressed = null), 300);
 	}
 
 	function handleClick(event: MouseEvent) {
 		const target = event.target as Element;
 		if (target instanceof HTMLInputElement && target.type === 'checkbox') {
 			event.preventDefault();
-			const task = page?.tasks.get(target);
+			const task = page?.isUsed ? undefined : page?.tasks.get(target);
 			if (task) toggle(task);
 			return;
 		}
@@ -222,26 +251,28 @@
 	async function sendToggle(task: PageTask) {
 		const [element, shown] = [noteElement, page];
 		if (!element || !shown) return;
-		// The page has the places of before the click, so no other one counts until it is loaded again.
-		page = null;
+		shown.isUsed = true;
 		loading.abort();
 		const focus = focusIn(element);
 		const boxes = [...element.querySelectorAll('input')].filter((box) => shown.tasks.has(box));
 		for (const box of boxes) box.disabled = true;
+		let isClicked = false;
 		try {
 			const status = taskBox(task.status_char, task.group).next;
 			const placed = { ...task, note_hash: shown.hash };
 			await togglePlacedTask(vaultStore.currentVault, shown.path, placed, status);
+			isClicked = true;
 		} catch (cause) {
 			const isChanged = cause instanceof ApiError && cause.code === 'note_changed';
 			const why = isChanged ? 'The note has changed, try again.' : reasonOr('Failed to toggle task.', cause);
 			toastStore.add(why, 'error');
 			console.error('Failed to toggle task', cause);
 		}
-		if (path === shown.path && noteElement === element) await load(element, shown.path, { focus });
+		if (path === shown.path && noteElement === element) await load(element, shown.path, { focus, isClicked });
 	}
 </script>
 
+<svelte:window onkeydowncapture={handlePress} onpointerdowncapture={handlePress} onkeyupcapture={handleRelease} onpointerupcapture={handleRelease} onpointercancelcapture={handleRelease} />
 <svelte:document onvisibilitychange={() => reloads.wake()} onfullscreenchange={() => reloads.wake()} />
 
 <div class="note-viewer" bind:this={scroller}>
@@ -254,9 +285,9 @@
 			<div class="message error">{error}</div>
 		{/if}
 		<!-- svelte-ignore a11y_no_static_element_interactions -->
-		<div class="content" hidden={stage !== 'shown'} onclick={handleClick} onkeydown={handleKeydown}>
+		<div class="content" hidden={stage !== 'shown'} onclickcapture={dropOld} onclick={handleClick} onkeydown={handleKeydown}>
 			<TitleHeader {path} {frontmatter} variant="viewer" />
-			<div class="{NOTE_CLASS} note-page" bind:this={noteElement}></div>
+			<div class="{NOTE_CLASS} note-page" tabindex="-1" bind:this={noteElement}></div>
 		</div>
 	{/if}
 </div>

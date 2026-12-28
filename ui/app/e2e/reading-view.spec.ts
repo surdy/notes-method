@@ -437,3 +437,128 @@ test('the page stays if the daemon cannot give the new one', async ({ page }) =>
 	await expect(page.locator('.note-html')).toContainText('the other');
 	await expect(page.locator('.note-html input:enabled')).toHaveCount(2);
 });
+
+/** A page of tasks, whose place is their number in the list and whose hash is their text. */
+function openTasks(page: Page, now: { tasks: string[] }, sent: unknown[]) {
+	const alike = (text: string) => now.tasks.filter((it) => it === text).length;
+	const item = (text: string, at: number) =>
+		`<li class="task-list-item" data-task=""><input type="checkbox" class="task-list-item-checkbox" data-ns-mark="${KEY} ${at}"> ${text}</li>`;
+	return openWithEvents(page, {
+		page: (route, count) => {
+			const html = `<ul>${now.tasks.map(item).join('')}</ul>`;
+			const tasks = now.tasks.map((text, at) => ({ ...task(at), hash: text, alike: alike(text) }));
+			return route.fulfill({ json: { ...PAGE, hash: `file ${count}`, parts: [{ file: 'Note.md', frame: '', html }], tasks } });
+		},
+		async toggle(route) {
+			sent.push(route.request().postDataJSON());
+			await route.fulfill({ json: { path: 'Note.md', hash: 'file 9' } });
+		}
+	});
+}
+
+test('the focus stays on the same task when others come above it', async ({ page }) => {
+	const [now, sent] = [{ tasks: ['One', 'Two'] }, [] as unknown[]];
+	await openTasks(page, now, sent);
+	const box = (name: string) => page.locator('.note-html').getByRole('checkbox', { name, exact: true });
+	await box('Two').focus();
+	now.tasks = ['New', 'One', 'Two'];
+	await tell(page, 'note.updated', 'Note.md', { hash: 'x' });
+	await expect(box('New')).toBeVisible();
+	await expect(box('Two')).toBeFocused();
+	// Which one of them it was is not sure. A key that comes now changes none.
+	now.tasks = ['Two', 'New', 'One', 'Two'];
+	await tell(page, 'note.updated', 'Note.md', { hash: 'y' });
+	await expect(box('Two')).toHaveCount(2);
+	await expect(page.locator('.note-html')).toBeFocused();
+	await page.keyboard.press('Space');
+	await page.waitForTimeout(300);
+	expect(sent).toEqual([]);
+	await box('One').focus();
+	await page.keyboard.press('Space');
+	await expect.poll(() => sent).toHaveLength(1);
+	expect(sent[0]).toMatchObject({ task: { mark: 2, hash: 'One', note_hash: 'file 3' } });
+});
+
+test('a key or a button that was pressed on the page before does not count for the new one', async ({ page }) => {
+	const [now, sent] = [{ tasks: ['One', 'Two'] }, [] as unknown[]];
+	await openTasks(page, now, sent);
+	const boxes = page.locator('.note-html input');
+	const change = async (more: string) => {
+		now.tasks = [...now.tasks, more];
+		await tell(page, 'note.updated', 'Note.md', { hash: more });
+		await expect(boxes).toHaveCount(now.tasks.length);
+	};
+	await boxes.first().focus();
+	await page.keyboard.down('Space');
+	await change('Three');
+	await expect(boxes.first()).toBeFocused();
+	await page.keyboard.up('Space');
+	await boxes.first().hover();
+	await page.mouse.down();
+	await change('Four');
+	await page.mouse.up();
+	await page.waitForTimeout(500);
+	expect(sent).toEqual([]);
+	await page.keyboard.press('Space');
+	await expect.poll(() => sent).toHaveLength(1);
+});
+
+test('a change of an embedded note counts also while the page is loaded after a click', async ({ page }) => {
+	let [other, release] = ['version one', () => {}];
+	const isReleased = new Promise<void>((done) => (release = done));
+	const asked = await openWithEvents(page, {
+		async page(route, count) {
+			const parts = [PAGE.parts[0], { ...PAGE.parts[1], html: `<p>${other}</p>` }];
+			if (count === 2) await isReleased;
+			await route.fulfill({ json: { ...PAGE, hash: `file ${count}`, parts } });
+		}
+	});
+	const loads = loadsOf(asked);
+	await page.locator('.note-html input').first().click();
+	await expect.poll(() => loadsOf(asked)).toBe(loads + 1);
+	other = 'version two';
+	await tell(page, 'note.updated', 'Other.md', { hash: 'x' });
+	release();
+	await expect(page.locator('.note-html')).toContainText('version two');
+	await expect(page.locator('.note-html input:enabled')).toHaveCount(2);
+});
+
+test('a large page never blocks the window for long when it is loaded again', async ({ page }) => {
+	const callout = `<div class="callout is-collapsible"><div class="callout-title"><div class="callout-title-inner">Title</div><div class="callout-fold"></div></div><div class="callout-content"><p>Body</p></div></div>`;
+	const kinds = {
+		callouts: `<div>${callout.repeat(50_000)}</div>`,
+		tasks: `<ul>${Array.from({ length: 9000 }, (_, at) => box(at + 1)).join('')}</ul>`,
+		links: `<div>${'<p>to <a class="internal-link" data-href="b">b</a></p>'.repeat(50_000)}</div>`,
+		code: `<div>${'<pre><code class="language-js">let a = 1;</code></pre>'.repeat(9000)}</div>`
+	};
+	let [html, text] = [kinds.tasks, 'before'];
+	await openWithEvents(page, {
+		page: (route, count) =>
+			route.fulfill({ json: { ...PAGE, hash: `file ${count}`, parts: [{ file: 'Note.md', frame: '', html: `${html}<p id="last">${text}</p>` }], tasks: [] } })
+	});
+	test.setTimeout(600_000);
+	await page.evaluate(() => {
+		const state = { last: performance.now(), blocked: 0 };
+		Object.assign(window, { heart: state });
+		setInterval(() => {
+			state.blocked = Math.max(state.blocked, performance.now() - state.last);
+			state.last = performance.now();
+		}, 10);
+	});
+	for (const [name, value] of Object.entries(kinds)) {
+		for (const step of ['first', 'again']) {
+			[html, text] = [value, `${name} ${step}`];
+			const viewer = page.locator('.note-viewer');
+			await viewer.evaluate((it) => (it.scrollTop = it.scrollHeight / 2));
+			await page.evaluate(() => Object.assign((window as unknown as { heart: object }).heart, { blocked: 0 }));
+			await tell(page, 'note.updated', 'Note.md', { hash: text });
+			// `expect` looks at the whole page for each try, which would be what is measured.
+			const isThere = (text: string) => document.querySelector('.note-html #last')?.textContent === text;
+			await page.waitForFunction(isThere, text, { timeout: 90_000, polling: 200 });
+			await page.waitForTimeout(300);
+			const { blocked } = await page.evaluate(() => (window as unknown as { heart: { blocked: number } }).heart);
+			// Without stretches it is up to half a minute.
+			expect.soft(blocked, text).toBeLessThan(2000);
+		}
+	}
+});

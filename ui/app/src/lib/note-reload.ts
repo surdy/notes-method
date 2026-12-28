@@ -26,6 +26,8 @@ const QUIET_MS = 200;
 const MOST_MS = 2000;
 /** The browser gets as much time for other things as so many loads take. */
 const REST = 3;
+/** But a very long page must not show what is old for minutes. */
+const LONGEST_REST = 10_000;
 
 /** Puts together what is asked for in a short time. Only one load runs at once. */
 export class Reloads {
@@ -75,7 +77,7 @@ export class Reloads {
 			await this.load();
 		} finally {
 			this.isRunning = false;
-			this.restsUntil = Date.now() + REST * (Date.now() - start);
+			this.restsUntil = Date.now() + Math.min(REST * (Date.now() - start), LONGEST_REST);
 			this.wait(QUIET_MS);
 		}
 	}

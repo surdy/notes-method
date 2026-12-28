@@ -21,8 +21,10 @@ const ICONS = {
 	file: ['M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z', 'M14 2v5a1 1 0 0 0 1 1h5']
 };
 
-export function dressNote(nodes: ParentNode, { files, groups }: Dress) {
+/** `pause` lets the browser do other things, as there can be many of all of these. */
+export async function dressNote(nodes: ParentNode, { files, groups }: Dress, pause: () => Promise<void>) {
 	for (const box of all<HTMLInputElement>(nodes, 'input.task-list-item-checkbox')) {
+		await pause();
 		const item = box.closest('li');
 		const character = item?.getAttribute('data-task') || ' ';
 		// The page says `checked` for all but `[ ]`.
@@ -30,6 +32,8 @@ export function dressNote(nodes: ParentNode, { files, groups }: Dress) {
 		box.setAttribute('aria-label', (item && nameOf(item)) || 'Task');
 	}
 	for (const callout of all(nodes, '.callout.is-collapsible')) {
+		await pause();
+		startedFolded(callout);
 		const title = child(callout, 'callout-title');
 		const fold = title && child(title, 'callout-fold');
 		if (!title || !fold) continue;
@@ -38,14 +42,19 @@ export function dressNote(nodes: ParentNode, { files, groups }: Dress) {
 		fold.setAttribute('aria-expanded', String(!callout.classList.contains('is-collapsed')));
 	}
 	for (const link of all(nodes, 'a[aria-label]')) {
+		await pause();
 		// Where the link leads to. As a label it would be read instead of the text of the link.
 		if (!link.title) link.title = link.getAttribute('aria-label')!;
 		link.removeAttribute('aria-label');
 	}
 	// They have no address, so the browser takes them for text.
-	for (const link of all(nodes, 'a.internal-link')) asLink(link);
+	for (const link of all(nodes, 'a.internal-link')) {
+		await pause();
+		asLink(link);
+	}
 	for (const back of all(nodes, 'a.footnote-backref')) back.setAttribute('aria-label', 'Back to the text');
 	for (const diagram of all(nodes, '.mermaid')) {
+		await pause();
 		// Shown as its source, as today.
 		const [block, code] = [document.createElement('pre'), document.createElement('code')];
 		code.className = 'language-mermaid';
@@ -54,11 +63,19 @@ export function dressNote(nodes: ParentNode, { files, groups }: Dress) {
 		diagram.replaceWith(block);
 	}
 	// The button is beside the code, or it would scroll with it.
-	for (const code of all(nodes, 'pre > code')) wrap(code.parentElement!, 'code-box').append(copyButton());
+	for (const code of all(nodes, 'pre > code')) {
+		await pause();
+		wrap(code.parentElement!, 'code-box').append(copyButton());
+	}
 	for (const table of all(nodes, 'table')) {
+		await pause();
 		if (!table.parentElement?.closest('table')) wrap(table, 'table-scroll');
 	}
-	for (const embed of all(nodes, '.internal-embed')) dressEmbed(embed, files.get(embed));
+	for (const embed of all(nodes, '.internal-embed')) {
+		await pause();
+		dressEmbed(embed, files.get(embed));
+	}
+	for (const box of all(nodes, 'details')) startedFolded(box);
 }
 
 function dressEmbed(embed: HTMLElement, file: string | undefined) {
@@ -96,9 +113,6 @@ function dressEmbed(embed: HTMLElement, file: string | undefined) {
 	}
 }
 
-/** As the note says it. */
-const startsClosed = new WeakMap<Element, boolean>();
-
 export function foldCallout(callout: Element) {
 	const isCollapsed = callout.classList.toggle('is-collapsed');
 	const title = child(callout, 'callout-title');
@@ -109,36 +123,27 @@ export function foldCallout(callout: Element) {
 	if (content) content.style.display = isCollapsed ? 'none' : '';
 }
 
-/**
- * Remembers which callouts and `details` of a page the reader has opened or closed. The result does the same to the page that
- * comes next, piece by piece.
- */
-export function keepFolds(page: ParentNode): (nodes: ParentNode) => void {
-	const boxes = (nodes: ParentNode) => [...all(nodes, '.callout.is-collapsible, details')];
-	const isCallout = (box: Element) => box.classList.contains('callout');
-	const titleOf = (box: Element) => {
-		const title = isCallout(box) ? child(box, 'callout-title') : box.querySelector('summary');
-		return `${box.localName} ${nameOf(title ?? box)}`;
-	};
-	const isClosed = (box: Element) => (isCallout(box) ? box.classList.contains('is-collapsed') : !box.hasAttribute('open'));
-	/** For each title, whether the reader has changed the first one, the second one and so on. */
-	const before = new Map<string, { wasClosed: boolean; isClosed: boolean }[]>();
-	for (const box of boxes(page)) {
-		const title = titleOf(box);
-		const wasClosed = startsClosed.get(box) ?? isClosed(box);
-		if (!before.has(title)) before.set(title, []);
-		before.get(title)!.push({ wasClosed, isClosed: isClosed(box) });
-	}
-	return (nodes) => {
-		for (const box of boxes(nodes)) {
-			startsClosed.set(box, isClosed(box));
-			const same = before.get(titleOf(box))?.shift();
-			// What the note says counts if the reader has done nothing, or if the note says something else now.
-			if (!same || same.isClosed === same.wasClosed || same.wasClosed !== isClosed(box)) continue;
-			if (isCallout(box)) foldCallout(box);
-			else box.toggleAttribute('open', !same.isClosed);
-		}
-	};
+const isCallout = (box: Element) => box.classList.contains('callout');
+
+/** For a callout that folds, and for `details`. */
+export const isFolded = (box: Element) => (isCallout(box) ? box.classList.contains('is-collapsed') : !box.hasAttribute('open'));
+
+export function foldBox(box: Element) {
+	if (isCallout(box)) foldCallout(box);
+	else box.toggleAttribute('open');
+}
+
+export function foldName(box: Element): string {
+	const title = isCallout(box) ? child(box, 'callout-title') : box.querySelector('summary');
+	return `${box.localName} ${nameOf(title ?? box)}`;
+}
+
+/** As the note says it, which is how it is when this is asked first. */
+const starts = new WeakMap<Element, boolean>();
+
+export function startedFolded(box: Element): boolean {
+	if (!starts.has(box)) starts.set(box, isFolded(box));
+	return starts.get(box)!;
 }
 
 /** Whether the note starts with its own title, which is above it already. */
@@ -205,7 +210,8 @@ export function nameOf(element: Element): string {
 		isList(node) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT
 	);
 	let name = '';
-	while (name.length < LONGEST_NAME && walker.nextNode()) {
+	// There can be many without a text.
+	for (let count = 0; count < 5 * LONGEST_NAME && name.length < LONGEST_NAME && walker.nextNode(); count += 1) {
 		if (walker.currentNode.nodeType === Node.TEXT_NODE) name += walker.currentNode.nodeValue;
 	}
 	return name.replace(/\s+/g, ' ').trim().slice(0, LONGEST_NAME);
