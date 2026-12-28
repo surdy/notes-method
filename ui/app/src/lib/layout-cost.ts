@@ -1,0 +1,304 @@
+/**
+ * How much work it is for a browser to lay out some elements, before it does. This is counted on what is to be put into
+ * the page: letters that were written as codes are letters there, and a word is one also where it goes on in other elements.
+ *
+ * The numbers are measured in Chromium and WebKit, with narrow columns and with styles that break words. One is about 12 µs
+ * on a computer that is not fast: an element, or 40 letters in a block of code.
+ */
+
+/** These take a browser longer than others, as much as so many. */
+export const HEAVY = new Map(
+	Object.entries({ audio: 100, video: 100, details: 15, input: 10, marquee: 2500, pre: 5, ruby: 30, select: 10, td: 4, th: 4 })
+);
+/** Where one ends or starts, the browser begins a new line. So what is before it is laid out for itself. */
+export const BLOCKS = new Set([
+	...['address', 'article', 'aside', 'blockquote', 'caption', 'center', 'dd', 'details', 'dir', 'div', 'dl', 'dt'],
+	...['fieldset', 'figcaption', 'figure', 'footer', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'header', 'hgroup', 'hr'],
+	...['legend', 'li', 'main', 'menu', 'nav', 'ol', 'p', 'pre', 'section', 'summary', 'table', 'ul']
+]);
+/** Each of these is laid out in one go, with all that is in it. */
+export const WHOLE = new Set(['audio', 'optgroup', 'option', 'picture', 'select', 'svg', 'textarea', 'video']);
+
+/** These are as wide as what is in them, so the browser looks at all of it when something is added. */
+const WIDTHS = new Set(['fieldset', 'marquee']);
+/** In a table or a `select`, a line ends there too. */
+const LINES = new Set(['br', 'optgroup', 'option', 'select', 'tbody', 'td', 'textarea', 'tfoot', 'th', 'thead', 'tr']);
+/** Attributes that are shown as text. */
+const SHOWN = ['alt', 'label', 'placeholder', 'value'];
+
+/** So many letters are as much work as an element, where lines are not broken, */
+export const LETTERS = 40;
+/** and where they are. */
+const WRAPPED = 12;
+/** From here on it is not a word that somebody has written. */
+const LONG_WORD = 100;
+
+const RTL = /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufeff\u{10800}-\u{10fff}\u{1e800}-\u{1efff}]/u;
+const [PLAIN, LINE, SPACE, WIDE, TURN, MARK, ACCENT, RIGHT, OTHER, NUMBER] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+/** What each letter is, as far as it was asked for. */
+const kinds = new Uint8Array(0x110000);
+
+function kindOf(code: number): number {
+	if (kinds[code] !== 0) return kinds[code];
+	const letter = String.fromCodePoint(code);
+	const isIt = (kind: RegExp) => kind.test(letter);
+	let kind = PLAIN;
+	if (code === 10) kind = LINE;
+	else if (isIt(/[^\S\u00a0\u202f\ufeff]/)) kind = SPACE;
+	else if (isIt(/[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/)) kind = TURN;
+	else if (isIt(/\p{M}/u)) kind = isIt(/\p{Script=Inherited}/u) ? ACCENT : MARK;
+	else if (isIt(RTL)) kind = RIGHT;
+	else if (isIt(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\u3000-\u303f\uac00-\ud7a3\uff00-\uffef]/u)) kind = WIDE;
+	else if (code >= 0x590 && !(code >= 0x1e00 && code < 0x200b) && !(code >= 0x2010 && code < 0x2060)) kind = OTHER;
+	else if (isIt(/\p{N}/u)) kind = NUMBER;
+	kinds[code] = kind;
+	return kind;
+}
+
+/** Where lines end: only where the text says so, or at the width of the page, or at one that can be much smaller. */
+type Lines = 'as written' | 'wide' | 'narrow';
+
+/** The first letter that has a direction. */
+export function directionOfText(text: string): 'ltr' | 'rtl' | null {
+	const letter = /\p{L}/u.exec(text)?.[0];
+	return letter ? (RTL.test(letter) ? 'rtl' : 'ltr') : null;
+}
+
+/** Counts the work of a line. A browser looks at a long word again and again, so each letter of it costs more than the one before. */
+export class LineCost {
+	/** Of the word that goes on: all letters, those of other scripts, those from right to left, and changes between them. */
+	private letters = 0;
+	private others = 0;
+	private rights = 0;
+	private turns = 0;
+	/** The elements that it goes over. */
+	private texts = 0;
+	/** On one letter. */
+	private marks = 0;
+	/** Of all words: letters of other scripts, and changes of the direction. */
+	private allOthers = 0;
+	private allTurns = 0;
+	private isRight = false;
+	private font = PLAIN;
+	/** Letters of other scripts. For each, the browser looks for a font. */
+	private readonly seen = new Set<number>();
+
+	endWord() {
+		this.letters = 0;
+		this.others = 0;
+		this.rights = 0;
+		this.turns = 0;
+		this.texts = 0;
+		this.marks = 0;
+	}
+
+	/** What comes is laid out for itself. */
+	end() {
+		this.endWord();
+		this.allOthers = 0;
+		this.allTurns = 0;
+	}
+
+	/** The text goes on in another element, and maybe in another font. */
+	startText(lines: Lines): number {
+		this.font = PLAIN;
+		this.texts += 1;
+		return lines === 'as written' ? 0 : 0.04 * this.texts;
+	}
+
+	/** The text goes on in the other direction. */
+	turn(): number {
+		this.turns += 1;
+		this.allTurns += 1;
+		return 1 + 2.5e-5 * this.turns ** 2 + 5e-4 * this.allTurns;
+	}
+
+	/** Adds a stretch of `text`, up to where it is more than `most`. */
+	add(text: string, from: number, to: number, most: number, lines: Lines): { work: number; end: number } {
+		const isWrapped = lines !== 'as written';
+		// For each line, the browser looks at all of the text again.
+		const more = lines === 'narrow' ? 6e-4 : 0;
+		const plain = 1 / (isWrapped ? WRAPPED : LETTERS);
+		let work = 0;
+		let end = from;
+		while (end < to && work <= most) {
+			const code = text.codePointAt(end)!;
+			const kind = kindOf(code);
+			end += code > 0xffff ? 2 : 1;
+			if (kind === MARK || kind === ACCENT) {
+				this.marks += 1;
+				this.letters += 1;
+				this.allOthers += 1;
+				work += 1.25 + 1e-3 * this.marks + more * this.allOthers;
+				// Of a script from left to right on a letter of one from right to left.
+				if (kind === MARK && this.isRight && !RTL.test(String.fromCodePoint(code))) work += this.turn();
+				if (kind === ACCENT && (this.letters > LONG_WORD || this.marks > 4)) work += 8;
+				continue;
+			}
+			this.marks = 0;
+			if (kind === OTHER || kind === RIGHT || kind === WIDE) {
+				this.allOthers += 1;
+				work += (kind === RIGHT ? 3 : 1) * more * this.allOthers;
+			}
+			if ((kind === OTHER || kind === RIGHT || kind === WIDE) && !this.seen.has(code)) {
+				this.seen.add(code);
+				work += kind === WIDE ? 5 : 10;
+			}
+			const font = (kind === NUMBER ? PLAIN : kind) + (code > 0xffff ? 100 : 0);
+			if (font !== this.font && kind !== SPACE && kind !== LINE) {
+				// Most likely. A change of the direction has it as well.
+				this.font = font;
+				if ((kind === RIGHT) === this.isRight) work += 3;
+			}
+			if (kind === SPACE || kind === LINE || kind === WIDE) {
+				this.endWord();
+				work += kind === LINE ? 10 / LETTERS : kind === WIDE ? 0.4 : code === 9 ? 0.25 : plain;
+				continue;
+			}
+			this.letters += 1;
+			if (kind === TURN) {
+				work += 8 + this.turn();
+				continue;
+			}
+			if (kind === RIGHT) {
+				this.rights += 1;
+				work += 1.25 + 0.072 * this.rights;
+			} else if (kind === OTHER) {
+				this.others += 1;
+				work += 1.25 + 2e-3 * this.others;
+			} else {
+				work += plain + (isWrapped ? 1.1e-6 * this.letters : 0);
+			}
+			if ((kind === RIGHT) !== this.isRight) {
+				this.isRight = !this.isRight;
+				work += this.turn();
+			}
+		}
+		return { work, end };
+	}
+}
+
+/** Goes through what is put into the page, in its order, and says what is too much. */
+export class LayoutCost {
+	/** Of what is laid out in one go. */
+	private block = 0;
+	private all = 0;
+	private tables = 0;
+	private wholes = 0;
+	private pres = 0;
+	/** Elements that say themselves where lines are broken. */
+	private styled = 0;
+	/** In how many elements the text is that can make it narrow. */
+	private narrow = 0;
+	private readonly line = new LineCost();
+
+	/** `refuse` gets what is too large, and throws. */
+	constructor(
+		private readonly most: number,
+		private readonly mostOfAll: number,
+		private readonly refuse: (what: 'page' | 'block' | 'table') => never
+	) {}
+
+	/**
+	 * Counts all that is in `root`, with pauses. The result has the work of those texts that are more than they look. What
+	 * comes in the next call goes on in the same line.
+	 */
+	async count(root: Node, pause: () => Promise<void>): Promise<Map<Node, number>> {
+		const works = new Map<Node, number>();
+		let node: Node | null = root.firstChild;
+		for (let count = 1; node; count += 1) {
+			if (count % 500 === 0) await pause();
+			const work = node instanceof Text ? this.text(node) : node instanceof Element ? this.start(node) : 0;
+			if (node instanceof Text && work > 1 + node.length / LETTERS) works.set(node, work);
+			this.add(work);
+			if (node.firstChild) {
+				node = node.firstChild;
+				continue;
+			}
+			while (node && node !== root) {
+				if (node instanceof Element) this.end(node);
+				if (node.nextSibling) break;
+				node = node.parentNode;
+			}
+			node = node && node !== root ? node.nextSibling : null;
+		}
+		return works;
+	}
+
+	private add(work: number) {
+		this.block += work;
+		this.all += work;
+		if (this.all > this.mostOfAll) this.refuse('page');
+		if (this.block > this.most) this.refuse(this.tables > 0 ? 'table' : 'block');
+	}
+
+	private text(text: Text): number {
+		const { data, parentNode } = text;
+		// A cell and its text are one, and what is between the rows is nothing.
+		const isInCell = !text.previousSibling && /^t[dh]$/i.test(parentNode?.nodeName ?? '');
+		const isMore = !isInCell && data !== '\n';
+		const isWrapped = this.pres === 0 || this.styled > 0;
+		const lines = !isWrapped ? 'as written' : this.narrow >= NARROW ? 'narrow' : 'wide';
+		const start = this.line.startText(lines) + (isMore ? 1 : 0);
+		return start + this.line.add(data, 0, data.length, this.most, lines).work;
+	}
+
+	private start(element: Element): number {
+		const { localName: name } = element;
+		this.newLine(name);
+		if (name === 'table') this.tables += 1;
+		if (WHOLE.has(name) || WIDTHS.has(name)) this.wholes += 1;
+		if (name === 'pre') this.pres += 1;
+		if (hasBreaks(element)) this.styled += 1;
+		this.narrow += narrowness(element);
+		const isCell = name === 'td' || name === 'th';
+		const isCheckbox = name === 'input' && element.getAttribute('type') === 'checkbox';
+		// In a table, those are less work to lay out than to make.
+		let work = isCell || isCheckbox ? 1 : (HEAVY.get(name) ?? 1);
+		for (const attribute of SHOWN) {
+			const text = element.getAttribute(attribute);
+			if (text) work += new LineCost().add(text, 0, text.length, this.most, 'wide').work;
+		}
+		return work + this.turnsOf(element);
+	}
+
+	private end(element: Element) {
+		const { localName: name } = element;
+		if (name === 'table') this.tables -= 1;
+		if (WHOLE.has(name) || WIDTHS.has(name)) this.wholes -= 1;
+		if (name === 'pre') this.pres -= 1;
+		if (hasBreaks(element)) this.styled -= 1;
+		this.narrow -= narrowness(element);
+		this.newLine(name);
+		this.add(this.turnsOf(element));
+	}
+
+	private newLine(name: string) {
+		const isBlock = BLOCKS.has(name);
+		if (isBlock && this.tables === 0 && this.wholes === 0) this.block = 0;
+		if (name === 'br') this.line.endWord();
+		else if (isBlock || LINES.has(name)) this.line.end();
+	}
+
+	/** In a line, what has a direction of its own is a change of it. */
+	private turnsOf(element: Element): number {
+		const { localName: name } = element;
+		const isTurn = name === 'bdi' || name === 'bdo' || element.hasAttribute('dir');
+		return isTurn && !BLOCKS.has(name) && !LINES.has(name) ? this.line.turn() : 0;
+	}
+}
+
+function hasBreaks(element: Element): boolean {
+	return element.getAttribute('style')?.includes('white-space') ?? false;
+}
+
+/** So many levels of a list leave little of the width. */
+const NARROW = 10;
+
+function narrowness(element: Element): number {
+	const { localName: name } = element;
+	if (name === 'td' || name === 'th') return NARROW;
+	const style = element.getAttribute('style');
+	if (style && /width|margin|padding|size|spacing|indent/.test(style)) return NARROW;
+	return ['blockquote', 'dd', 'fieldset', 'figure', 'menu', 'ol', 'ul'].includes(name) ? 1 : 0;
+}

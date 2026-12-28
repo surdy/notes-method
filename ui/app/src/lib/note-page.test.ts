@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('./api/core', () => ({ API_BASE: 'https://notes.example/base' }));
@@ -42,7 +44,10 @@ async function shown(page: PageAnswer, limits: Partial<typeof LIMITS> = {}) {
 	const element = document.createElement('div');
 	const replace = vi.spyOn(element, 'replaceChildren');
 	const result = await showPage(element, page, { vault: 'v 1', source: 'the source', limits: { ...LIMITS, ...limits } });
-	expect(replace).toHaveBeenCalledOnce();
+	// Once more if what comes later is too much.
+	const isText = element.firstElementChild?.firstElementChild?.localName === 'strong' && element.lastElementChild?.localName === 'pre';
+	expect(replace.mock.calls.length).toBeLessThanOrEqual(isText ? 2 : 1);
+	expect(replace).toHaveBeenCalled();
 	expect(element.querySelector('[data-ns-part], [data-ns-mark]')).toBeNull();
 	return { element, ...result };
 }
@@ -135,6 +140,80 @@ describe('a page in parts', () => {
 		const page = answer(`<ul>${many(1500, (i) => `<li>${ask(i + 1)}</li>`)}</ul>`, ...Array(1500).fill('<p>b</p>'));
 		expect((await shown(page)).element.querySelectorAll('ul:only-child > li > span .markdown-preview-view > p')).toHaveLength(1500);
 	}, 30_000);
+
+	/** Without the directions, which the page can have instead of `auto`. */
+	const plain = (element: Element) => {
+		for (const it of element.querySelectorAll('[dir]')) it.removeAttribute('dir');
+		return element.innerHTML;
+	};
+
+	it('is the same with any borders of its pieces', async () => {
+		let seed = 1;
+		const random = (below: number) => {
+			seed = Math.imul(seed ^ (seed >>> 15), 0x2c1b3c6d) + 0x9e3779b9;
+			return ((seed ^ (seed >>> 13)) >>> 0) % below;
+		};
+		const pick = <T>(all: T[]): T => all[random(all.length)];
+		// Also what the library never writes: here the browser moves elements, ends them early or starts them again.
+		const names = [
+			...['a', 'b', 'i', 'font', 'code', 'span', 'bdi', 'p', 'div', 'h1', 'h2', 'pre', 'ul', 'ol', 'li', 'dl', 'dd', 'dt'],
+			...['table', 'thead', 'tbody', 'tr', 'td', 'th', 'caption', 'colgroup', 'button', 'details', 'summary', 'ruby', 'rt', 'rp'],
+			...['blockquote', 'fieldset', 'marquee', 'slot', 'svg', 'path', 'select', 'option', 'optgroup', 'textarea', 'video'],
+			...['picture', 'title', 'style', 'script', 'template', 'noscript', 'iframe', 'form', 'body', 'unknown', 'nobr', 'math']
+		];
+		const attributes = [
+			...[' class="frontmatter"', ' class="copy-code-button"', ' class="callout nothing"', ' dir="auto"', ' title="x"'],
+			...[' href="b"', ' color="red"', ' style="color: red"', ' data-ns-part="key 1"', ' data-ns-mark="key 1"', ' id="a"']
+		];
+		const inside: Record<string, string[]> = {
+			...{ table: ['thead', 'tbody', 'tr', 'caption'], tbody: ['tr'], thead: ['tr'], tr: ['td', 'th'] },
+			...{ ul: ['li'], ol: ['li'], dl: ['dt', 'dd'], select: ['option', 'optgroup'], ruby: ['rt'] }
+		};
+		const part = (depth: number, parent: string): string => {
+			if (random(4) === 0) return pick(['x', 'y z', ' ', '\n', '\n\nx', '&lt;p&gt;', '&#1587;', 'e\u0301', '<br>', '<img alt="x">', '<input>', '<col>']);
+			const name = inside[parent] && random(8) > 0 ? pick(inside[parent]) : pick(names);
+			const tag = name + (random(3) === 0 ? pick(attributes) : '');
+			const parts = depth > 5 ? [] : Array.from({ length: random(4) }, () => part(depth + 1, name));
+			return `<${tag}>${parts.join('')}</${name}>`;
+		};
+		let borders = 0;
+		for (let count = 0; count < 3000; count += 1) {
+			const text = Array.from({ length: 1 + random(5) }, () => part(0, '')).join('');
+			const piece = 1 + random(12);
+			borders += piecesOf(text, { ...LIMITS, piece }).length - 1;
+			const element = document.createElement('div');
+			await showPage(element, answer(text), { vault: 'v 1', source: '', limits: { ...LIMITS, piece } });
+			expect(plain(element), `${piece} ${text}`).toBe(plain(cleaned(text)));
+		}
+		expect(borders).toBeGreaterThan(5000);
+	}, 120_000);
+
+	it('is the same in pieces for the pages of the corpus', async () => {
+		const root = join(process.cwd(), '../../test-fixtures/obsidian-parity/captures');
+		const files = readdirSync(root, { recursive: true, encoding: 'utf8' }).filter((name) => name.endsWith('.html'));
+		// All of them take a minute, for which `EVERY_PAGE=1` is set.
+		const all = [...new Set(files.sort().map((name) => readFileSync(join(root, name), 'utf8')))];
+		const texts = process.env.EVERY_PAGE ? all : all.filter((_, at) => at % 12 === 0);
+		const refused = new Set<string>();
+		let borders = 0;
+		for (const text of texts) {
+			for (const piece of [1, 7]) {
+				const limits = { ...LIMITS, piece, block: Infinity };
+				try {
+					borders += piecesOf(text, limits).length - 1;
+				} catch {
+					// Not all of them are written as the library does it.
+					refused.add(text);
+					break;
+				}
+				const element = document.createElement('div');
+				await showPage(element, answer(text), { vault: 'v 1', source: '', limits });
+				expect(plain(element) === plain(cleaned(text)), `${piece} ${text.slice(0, 500)}`).toBe(true);
+			}
+		}
+		expect(refused.size).toBeLessThan(texts.length / 10);
+		expect(borders).toBeGreaterThan(texts.length);
+	}, 600_000);
 
 	it('stops when another one is shown', async () => {
 		const element = document.createElement('div');
@@ -264,6 +343,17 @@ describe('limits', () => {
 		expect(element.textContent).toContain('longer than what is shown');
 	});
 
+	it('show only so much of a line that is hard to lay out', async () => {
+		const element = document.createElement('div');
+		const source = `one\ntwo ${'\u0301'.repeat(100_000)}`;
+		await showPage(element, { refused: 'x' }, { vault: 'v', source });
+		const { length } = element.querySelector('pre')!.textContent!;
+		expect(length).toBeGreaterThan(1000);
+		expect(length).toBeLessThan(6000);
+		expect(source.startsWith(element.querySelector('pre')!.textContent!)).toBe(true);
+		expect(element.textContent).toContain('longer than');
+	});
+
 	it('show the source as it is', async () => {
 		const element = document.createElement('div');
 		const source = `\n\n${'a line\n\n  another\n'.repeat(50_000)}\n${'x'.repeat(300_000)}\n\nend`;
@@ -298,19 +388,52 @@ describe('limits', () => {
 		}
 	});
 
+	it('weigh the letters that are there, and words over other elements', async () => {
+		const large = 'one of its blocks is too large';
+		for (const text of [
+			`<p>a${'\u0301'.repeat(20_000)}</p>`,
+			`<p>a${'<b>\u0301</b>'.repeat(9000)}</p>`,
+			`<p>${'e&#769;'.repeat(9000)}</p>`,
+			`<p>${'&#1587; '.repeat(60_000)}</p>`,
+			`<p>${'<i>\u0633\u0644</i>'.repeat(2000)}</p>`,
+			`<p>${'a\u05d0'.repeat(4000)}</p>`,
+			`<p>${'<span>x</span>'.repeat(10)}${`<span>${'x'.repeat(90_000)}</span>`.repeat(5)}</p>`,
+			`<input placeholder="${'\u0633'.repeat(3000)}">`
+		]) {
+			expect(await why(answer(text)), text.slice(0, 50)).toContain(large);
+			expect(await why(answer(ask(1), text)), text.slice(0, 50)).toContain(large);
+		}
+		const words = `<p>${'a\u0633\u0644\u0627\u0645'.repeat(100)}</p>`;
+		expect(await why(answer(`<div>${words.repeat(2000)}</div>`))).toContain('it takes too long to lay it out');
+		// As people write.
+		for (const text of [
+			`<p>${'Tie\u0302\u0301ng Vie\u0323\u0302t '.repeat(1500)}</p>`,
+			`<p>${'\u0646\u0635\u0651 \u0639\u0631\u0628\u064a '.repeat(2000)}</p>`,
+			`<p>${'\u05d0\u05d1 ab '.repeat(3000)}</p>`,
+			`<p>${'字'.repeat(50_000)}</p>`,
+			`<p>${'aGVsbG8+d29ybGQvZm9v'.repeat(5000)}</p>`
+		]) {
+			expect((await shown(answer(text))).element.querySelector('strong'), text.slice(0, 50)).toBeNull();
+		}
+	});
+
 	it('add a long element to the page stretch by stretch', async () => {
 		const items = (from: number) => Array.from({ length: 4000 }, (_, at) => `<li>${from + at} <b>b</b></li>`).join('');
 		const text = `<ol>${items(0)}<li><ul>${items(5000)}</ul>after</li>${items(10_000)}</ol><p>end</p>`;
 		const element = document.createElement('div');
 		const seen: number[] = [];
+		const texts: string[] = [];
 		vi.spyOn(element, 'getBoundingClientRect').mockImplementation(() => {
 			seen.push(element.querySelectorAll('*').length);
+			texts.push(element.textContent!);
 			return new DOMRect();
 		});
 		await showPage(element, answer(`<div>${ask(1)}</div>`, text), { vault: 'v', source: '' });
 		expect(element.querySelector('.markdown-preview-view')!.innerHTML === text).toBe(true);
 		expect(seen.length).toBeGreaterThan(2);
 		for (const [at, count] of seen.entries()) expect(count - (seen[at - 1] ?? 0)).toBeLessThan(11_000);
+		// From the start to the end, so nothing that is there is moved by what comes.
+		for (const some of texts) expect(element.textContent!.startsWith(some)).toBe(true);
 	});
 
 	it('show only so many players', async () => {
