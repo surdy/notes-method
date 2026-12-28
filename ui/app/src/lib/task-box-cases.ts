@@ -20,5 +20,5 @@ export const TASK_BOX_CASES: { character: string; group: TaskGroup; box: TaskBox
 	{ character: 'd', group: 'done', box: 'tick', next: 'todo', isOwn: true },
 	{ character: '?', group: 'open', box: 'dash', next: 'done', isOwn: true },
 	{ character: 'é', group: 'done', box: 'tick', next: 'todo', isOwn: true },
-	{ character: '😀', group: 'open', box: 'dash', next: 'done', isOwn: true }
+	{ character: '☀', group: 'open', box: 'dash', next: 'done', isOwn: true }
 ];
