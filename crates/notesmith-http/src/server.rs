@@ -494,6 +494,31 @@ async fn wait_for_shutdown_trigger<CtrlC, Sigterm>(
     }
 }
 
+/// Listens at once, and waits for the first signal to stop when it is awaited.
+fn stop_signal() -> anyhow::Result<impl Future<Output = ()> + Send> {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+
+        let mut interrupt = signal(SignalKind::interrupt()).context("cannot hear SIGINT")?;
+        let mut terminate = signal(SignalKind::terminate()).context("cannot hear SIGTERM")?;
+        Ok(async move {
+            tokio::select! {
+                _ = interrupt.recv() => {}
+                _ = terminate.recv() => {}
+            }
+        })
+    }
+
+    #[cfg(windows)]
+    {
+        let mut ctrl_c = tokio::signal::windows::ctrl_c().context("cannot hear Ctrl+C")?;
+        Ok(async move {
+            let _ = ctrl_c.recv().await;
+        })
+    }
+}
+
 async fn wait_for_shutdown_signal(shutdown_rx: watch::Receiver<bool>) -> anyhow::Result<()> {
     let ctrl_c = async {
         let _ = tokio::signal::ctrl_c().await;
@@ -763,6 +788,14 @@ pub async fn serve_configured_vaults(
         .await
         .with_context(|| format!("failed to bind notesmith-http to {bind}"))?;
     let state = state_without_vaults(&config, &StorageDirs::standard())?;
+    // Before there is a lockfile: a signal that nobody listens to ends the process at once, and
+    // the file would stay.
+    let stop = stop_signal()?;
+    let (shutdown_tx, shutdown_rx) = (state.shutdown_tx.clone(), state.shutdown_rx.clone());
+    tokio::spawn(async move {
+        stop.await;
+        let _ = shutdown_tx.send(true);
+    });
     write_daemon_lockfile(&listener, state.started_at)?;
     let _lockfile_guard = DaemonLockfileGuard;
     if state.access.only_reachable_by_address() {
@@ -793,7 +826,13 @@ pub async fn serve_configured_vaults(
     let vaults = config.vaults.iter();
     let vaults = vaults.map(|(name, registration)| (name.clone(), registration.path.clone()));
     let vaults = vaults.collect();
-    crate::config_watcher::load_at_start(&state, &vault_watchers, vaults, LONGEST_START).await;
+    tokio::select! {
+        () = crate::config_watcher::load_at_start(&state, &vault_watchers, vaults, LONGEST_START) => {}
+        () = wait_for_watch_shutdown(shutdown_rx) => {
+            notesmith_index::stop_indexing();
+            return Ok(());
+        }
+    }
     let _vault_tasks = crate::vault_tasks::start_vault_tasks(state.clone()).await;
     let _job_runners = crate::jobs::start_job_runners(state.clone(), bind).await;
     let _embed_schedulers = crate::embed_scheduler::start_embed_workers(state.clone()).await;
