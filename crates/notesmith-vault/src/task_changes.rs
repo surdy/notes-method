@@ -54,6 +54,8 @@ pub enum Why {
     OtherText,
     /// Only here does a CR alone end a line.
     LoneCr,
+    /// Gone: the parser refuses the whole note.
+    TooLarge,
     /// None of these. There should not be any.
     Unknown,
 }
@@ -82,6 +84,7 @@ impl Why {
             Self::GoesOn => "goes on with the text above, as it is indented too far",
             Self::OtherText => "with another text or other fields",
             Self::LoneCr => "in a line that a CR without LF ends",
+            Self::TooLarge => "in a note that is too large to be read as Obsidian does",
             Self::Unknown => "for another reason",
         }
     }
@@ -113,18 +116,40 @@ pub struct Changes {
     pub now: usize,
     /// How many are in both, but had the number of another line, because lines were counted without the properties.
     pub moved: usize,
+    /// The same, but because a CR alone ends a line, above it or in the properties.
+    pub moved_by_cr: usize,
+    /// If so, the note has no tasks any more, and all that it had are among the changes.
+    pub refused: Option<Refusal>,
     /// In the order of the note.
     pub changes: Vec<Change>,
 }
 
-/// Compares both ways for one note. Fails if it has no tree. Then it has no tasks any more, and `before` alone says how many it had.
-pub fn compare(content: &str, statuses: &TaskStatusMap) -> Result<Changes, (usize, Refusal)> {
+/// Compares both ways for one note.
+pub fn compare(content: &str, statuses: &TaskStatusMap) -> Changes {
     let (_, body) = crate::extract_frontmatter(content);
     let start = content.len() - body.len();
     let old = parse_tasks(body, statuses);
-    let tree = parse(content).map_err(|refusal| (old.len(), refusal))?;
-    let new = extract(&tree, statuses).tasks;
     let above = content[..start].matches('\n').count();
+    let tree = match parse(content) {
+        Ok(tree) => tree,
+        Err(refusal) => {
+            let gone = old.iter().map(|task| Change {
+                line: task.position.line + above,
+                mark: mark_in(content, start + task.position.offset),
+                was: true,
+                is: false,
+                is_open: task.status_group.is_open(),
+                why: Why::TooLarge,
+            });
+            return Changes {
+                before: old.len(),
+                changes: gone.collect(),
+                refused: Some(refusal),
+                ..Changes::default()
+            };
+        }
+    };
+    let new = extract(&tree, statuses).tasks;
     let mut found = Changes {
         before: old.len(),
         now: new.len(),
@@ -133,11 +158,9 @@ pub fn compare(content: &str, statuses: &TaskStatusMap) -> Result<Changes, (usiz
     // By the place of the box, as a line can have several.
     let mut old: BTreeMap<usize, Task> = old
         .into_iter()
-        .filter_map(|mut task| {
+        .map(|mut task| {
             task.position.offset += start;
-            // Only `-` and white space are before it.
-            let bracket = content[task.position.offset..].find('[')?;
-            Some((task.position.offset + bracket + 1, task))
+            (mark_in(content, task.position.offset), task)
         })
         .collect();
     let taken = Taken::new(&tree);
@@ -149,7 +172,12 @@ pub fn compare(content: &str, statuses: &TaskStatusMap) -> Result<Changes, (usiz
         let was = old.remove(&it.mark.start);
         let why = match &was {
             Some(was) => {
-                found.moved += usize::from(was.position.line != it.task.position.line);
+                let line = it.task.position.line;
+                if line != was.position.line + above {
+                    found.moved_by_cr += 1;
+                } else if above > 0 {
+                    found.moved += 1;
+                }
                 let is_same =
                     was.content == it.task.content && was.inline_fields == it.task.inline_fields;
                 if is_same {
@@ -195,7 +223,12 @@ pub fn compare(content: &str, statuses: &TaskStatusMap) -> Result<Changes, (usiz
         });
     }
     found.changes.sort_by_key(|it| it.mark);
-    Ok(found)
+    found
+}
+
+/// The character in the box of a task of before, whose line starts here. Only white space and `-` are before the box.
+fn mark_in(content: &str, line: usize) -> usize {
+    content[line..].find('[').map_or(line, |it| line + it + 1)
 }
 
 /// The line with this byte, for which only LF ends one.
@@ -298,7 +331,7 @@ mod tests {
 
     /// `+` for a new one, `-` for one that is gone, `~` for another text.
     fn changes(text: &str) -> Vec<(char, usize, Why)> {
-        let found = compare(text, &TaskStatusMap::default()).unwrap().changes;
+        let found = compare(text, &TaskStatusMap::default()).changes;
         let sign = |it: &Change| match (it.was, it.is) {
             (false, true) => '+',
             (true, false) => '-',
@@ -341,7 +374,7 @@ mod tests {
     #[test]
     fn counts_and_lines() {
         let text = "---\na: b\n---\n- [ ] a\n- [x] b\n* [x] c\n%%\n- [ ] d\n%%\n";
-        let found = compare(text, &TaskStatusMap::default()).unwrap();
+        let found = compare(text, &TaskStatusMap::default());
         assert_eq!((found.before, found.now, found.moved), (3, 3, 2));
         let [new, gone] = found.changes[..] else {
             panic!("{found:?}");
@@ -356,6 +389,33 @@ mod tests {
         );
         let long = format!("- [ ] a\n{}", "\n".repeat((1 << 22) + 1));
         let refused = compare(&long, &TaskStatusMap::default());
-        assert_eq!(refused, Err((1, Refusal::TooManyLines)));
+        assert_eq!((refused.before, refused.now, refused.moved), (1, 0, 0));
+        assert_eq!(refused.refused, Some(Refusal::TooManyLines));
+        let gone = Change {
+            line: 1,
+            mark: 3,
+            was: true,
+            is: false,
+            is_open: true,
+            why: Why::TooLarge,
+        };
+        assert_eq!(refused.changes, [gone]);
+    }
+
+    #[test]
+    fn another_line_number_has_the_right_reason() {
+        for (text, moved, moved_by_cr) in [
+            ("- [ ] a\n- [ ] b\n", 0, 0),
+            ("---\na: b\n---\n- [ ] a\n- [ ] b\n", 2, 0),
+            ("- [ ] a\rb\n- [ ] c\n", 0, 1),
+            ("---\na: b\n---\n- [ ] a\rb\n- [ ] c\n", 1, 1),
+        ] {
+            let found = compare(text, &TaskStatusMap::default());
+            assert_eq!(
+                (found.moved, found.moved_by_cr),
+                (moved, moved_by_cr),
+                "{text:?}"
+            );
+        }
     }
 }

@@ -99,12 +99,8 @@ enum Kind {
 
 impl Kind {
     const ALL: [(Self, &str, &str); 3] = [
-        (Self::New, "new", "New, because Obsidian has them"),
-        (
-            Self::Gone,
-            "gone",
-            "Gone, because they are none in Obsidian",
-        ),
+        (Self::New, "new", "New"),
+        (Self::Gone, "gone", "Gone"),
         (Self::Other, "other", "In both, but not the same"),
     ];
 
@@ -133,12 +129,13 @@ struct Report {
     notes: usize,
     before: usize,
     now: usize,
-    /// Tasks whose line has another number.
+    /// Tasks whose line has another number, because of the properties, and because of a CR alone.
     moved: usize,
+    moved_by_cr: usize,
     counts: BTreeMap<(Kind, Why), Count>,
     changes: Vec<(String, Change)>,
-    /// Notes that are too large, with how many tasks they had, and the reason.
-    refused: Vec<(String, usize, String)>,
+    /// Notes that are too large, and the reason. The tasks that they had are among the changes.
+    refused: Vec<(String, String)>,
     unreadable: Vec<String>,
 }
 
@@ -165,17 +162,14 @@ impl Report {
 
     fn add(&mut self, path: String, text: &str, statuses: &TaskStatusMap) {
         self.notes += 1;
-        let found = match compare(text, statuses) {
-            Ok(found) => found,
-            Err((had, reason)) => {
-                self.before += had;
-                self.refused.push((path, had, reason.to_string()));
-                return;
-            }
-        };
+        let found = compare(text, statuses);
+        if let Some(reason) = found.refused {
+            self.refused.push((path.clone(), reason.to_string()));
+        }
         self.before += found.before;
         self.now += found.now;
         self.moved += found.moved;
+        self.moved_by_cr += found.moved_by_cr;
         let mut seen = Vec::new();
         for change in found.changes {
             let key = (Kind::of(&change), change.why);
@@ -228,10 +222,19 @@ impl Report {
                 "Another line number: {moved}, because the lines of the properties count too"
             )?;
         }
+        if self.moved_by_cr > 0 {
+            let moved = some(self.moved_by_cr, "task");
+            writeln!(
+                to,
+                "Another line number: {moved}, because a CR without LF ends a line, too"
+            )?;
+        }
         if !self.refused.is_empty() {
-            let had: usize = self.refused.iter().map(|(_, had, _)| had).sum();
-            let (notes, had) = (some(self.refused.len(), "note"), some(had, "task"));
-            writeln!(to, "Too large to have tasks: {notes}, with {had} so far")?;
+            let notes = some(self.refused.len(), "note");
+            writeln!(
+                to,
+                "Too large to be read as Obsidian does, and so without tasks: {notes}"
+            )?;
         }
         if !self.unreadable.is_empty() {
             writeln!(
@@ -252,13 +255,8 @@ impl Report {
                 let (path, line, why) = (shown(path), change.line, change.why.text());
                 writeln!(to, "  {path}:{line}: {}, {why}", Kind::of(change).name())?;
             }
-            for (path, had, reason) in &self.refused {
-                writeln!(
-                    to,
-                    "  {}: {} gone, {reason}",
-                    shown(path),
-                    some(*had, "task")
-                )?;
+            for (path, reason) in &self.refused {
+                writeln!(to, "  {}: without tasks, because {reason}", shown(path))?;
             }
             for path in &self.unreadable {
                 writeln!(to, "  {}: could not be read", shown(path))?;
@@ -281,7 +279,7 @@ impl Report {
             "notes": self.notes,
             "tasks_so_far": self.before,
             "tasks_as_in_obsidian": self.now,
-            "other_line_number": self.moved,
+            "other_line_number": self.moved + self.moved_by_cr,
             "too_large": self.refused.len(),
             "unreadable": self.unreadable.len(),
         });
@@ -298,9 +296,7 @@ impl Report {
             });
             json["changes"] = changes.collect();
             let refused = self.refused.iter();
-            let refused = refused.map(|(path, had, reason)| {
-                json!({ "path": path, "tasks_so_far": had, "reason": reason })
-            });
+            let refused = refused.map(|(path, reason)| json!({ "path": path, "reason": reason }));
             json["too_large_notes"] = refused.collect();
             json["unreadable_paths"] = json!(self.unreadable);
         }

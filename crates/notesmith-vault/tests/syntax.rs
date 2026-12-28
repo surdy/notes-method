@@ -396,7 +396,7 @@ impl<'t> Both<'t> {
 
     /// `task_changes` finds the same, and knows a reason for each.
     fn has_reasons_for_the_user(&self) -> Result<(), String> {
-        let found = task_changes::compare(self.text, &TaskStatusMap::default()).unwrap();
+        let found = task_changes::compare(self.text, &TaskStatusMap::default());
         assert_eq!(
             [found.before, found.now],
             [self.old.tasks.len(), self.new.tasks.len()]

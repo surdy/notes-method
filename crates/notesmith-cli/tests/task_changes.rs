@@ -76,12 +76,12 @@ work: 4 notes
 Tasks as Notesmith has counted them so far: 4
 Tasks as in Obsidian: 7
 
-New, because Obsidian has them: 4, 2 of them open
+New: 4, 2 of them open
       2  in a quote (2 open, in 1 note)
       1  in a numbered list, `1. [ ]` (0 open, in 1 note)
       1  with `*` or `+` instead of `-` (0 open, in 1 note)
 
-Gone, because they are none in Obsidian: 1, 1 of them open
+Gone: 1, 1 of them open
       1  in a comment (1 open, in 1 note)
 
 In both, but not the same: 0
@@ -183,13 +183,19 @@ fn notes_that_cannot_be_read_are_told() {
     for line in [
         "Tasks as Notesmith has counted them so far: 5",
         "Tasks as in Obsidian: 8",
-        "Too large to have tasks: 1 note, with 1 task so far",
+        "Too large to be read as Obsidian does, and so without tasks: 1 note",
+        // In the count of those that are gone, too, so that the sum is right.
+        "Gone: 2, 2 of them open",
+        "  long.md:1: gone, in a note that is too large to be read as Obsidian does",
         "Could not be read, and not counted: 1",
         "  bytes.md: could not be read",
         "  a\\u{1b}[2J.md:1: new, with `*` or `+` instead of `-`",
     ] {
         assert!(found.lines().any(|it| it == line), "{line}\n{found}");
     }
-    assert!(found.contains("  long.md: 1 task gone, "), "{found}");
+    assert!(
+        found.contains("  long.md: without tasks, because "),
+        "{found}"
+    );
     assert!(!found.contains('\u{1b}'));
 }

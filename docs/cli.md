@@ -236,11 +236,11 @@ work: 1200 notes
 Tasks as Notesmith has counted them so far: 340
 Tasks as in Obsidian: 352
 
-New, because Obsidian has them: 15, 9 of them open
+New: 15, 9 of them open
      11  in a numbered list, `1. [ ]` (6 open, in 4 notes)
       4  in a callout (3 open, in 2 notes)
 
-Gone, because they are none in Obsidian: 3, 3 of them open
+Gone: 3, 3 of them open
       3  in a comment (3 open, in 1 note)
 
 In both, but not the same: 0
