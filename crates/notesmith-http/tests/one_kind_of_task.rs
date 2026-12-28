@@ -362,3 +362,18 @@ async fn a_note_counts_the_lines_of_its_tasks_from_its_body() {
         assert_eq!(tasks, expected, "{note:?}");
     }
 }
+
+/// Whoever asks hears why, and the status of the daemon names the note.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_note_that_cannot_be_parsed_has_no_tasks_and_says_so() {
+    let note = format!("- [ ] a\n{}", "\n".repeat((1 << 22) + 1));
+    let server = Server::start(&note).await;
+    assert_eq!(server.get("tasks").await, json!([]));
+    let status = server.toggle(&task_content_hash("- [ ] a")).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(server.text().len(), note.len());
+    let state = server.state.read().await;
+    let warnings = state.vaults["vault"].parse_warnings.snapshot().warnings;
+    let stages: Vec<_> = warnings.iter().map(|it| (it.path.as_str(), it.stage.as_str())).collect();
+    assert_eq!(stages, [("n.md", "tasks")]);
+}
