@@ -372,6 +372,9 @@ fn pictures_by_reference() {
     assert_eq!(page(source), format!("{picture} {picture}"));
     let metadata = extract(&parse(source).unwrap(), "a.md", &NoFiles).unwrap();
     assert!(metadata.embeds.is_empty() && metadata.unresolved_links.is_empty());
+    // One to the note itself is none, by a capture that is not in the corpus yet.
+    let here = "<img src=\"#b\" alt=\"b\" referrerpolicy=\"no-referrer\">";
+    assert_eq!(page("![b][a]\n\n[a]: #b"), here);
     // They are looked for from this note, and once for all references together.
     struct Asked(RefCell<Vec<[String; 2]>>);
     impl Resolver for Asked {
