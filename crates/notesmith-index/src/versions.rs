@@ -132,7 +132,10 @@ mod tests {
         let found = others(&dir.path().join(cache_file_name()));
         let names = found.iter().map(|(_, path)| path.file_name().unwrap());
         let names: Vec<_> = names.collect();
-        assert_eq!(names, ["cache-v12.sqlite", "cache-v5.sqlite", "cache.sqlite"]);
+        assert_eq!(
+            names,
+            ["cache-v12.sqlite", "cache-v5.sqlite", "cache.sqlite"]
+        );
         assert!(others(Path::new("/no/such/folder/cache.sqlite")).is_empty());
     }
 }

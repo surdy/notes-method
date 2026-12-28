@@ -117,7 +117,8 @@ fn vault_reindex_keeps_the_index_of_a_vault_without_its_folder() {
     let indexed = || {
         let path = temp_dir
             .path()
-            .join("cache-home/notesmith/work").join(notesmith_index::versions::cache_file_name());
+            .join("cache-home/notesmith/work")
+            .join(notesmith_index::versions::cache_file_name());
         assert!(path.exists());
         let cache = notesmith_index::VaultCache::open(&path).unwrap();
         let count: i64 = cache

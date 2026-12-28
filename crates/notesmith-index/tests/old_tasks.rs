@@ -95,9 +95,8 @@ fn known_before(cache: &VaultCache, vault: &str) -> Option<PathBuf> {
 #[test]
 fn an_older_version_is_asked_until_all_notes_are_in_the_new_file() {
     let (dir, cache, older) = beside_older();
-    let open = || {
-        VaultCache::open_or_repair(&cache, dir.path(), &mut WaitBudget::default()).unwrap()
-    };
+    let open =
+        || VaultCache::open_or_repair(&cache, dir.path(), &mut WaitBudget::default()).unwrap();
     assert_eq!(known_before(&open(), "work"), Some(older.clone()));
     assert_eq!(known_before(&open(), "other"), None);
 
@@ -133,7 +132,10 @@ fn a_log_that_a_crash_left_belongs_to_the_older_version() {
     }
     let ours = copy.join(cache.file_name().unwrap());
     let opened = VaultCache::open(&ours).unwrap();
-    assert_eq!(known_before(&opened, "work"), Some(copy.join("cache.sqlite")));
+    assert_eq!(
+        known_before(&opened, "work"),
+        Some(copy.join("cache.sqlite"))
+    );
     versions::remove_older(&ours);
     let names = std::fs::read_dir(&copy).unwrap().map(|it| it.unwrap());
     let mut names: Vec<_> = names
@@ -158,7 +160,11 @@ fn a_locked_older_version_is_waited_for_and_a_damaged_one_is_not() {
     assert!(InUse::caused(&error), "{error:#}");
     drop(conn);
 
-    std::fs::write(&older, "no database, but long enough to be looked at".repeat(200)).unwrap();
+    std::fs::write(
+        &older,
+        "no database, but long enough to be looked at".repeat(200),
+    )
+    .unwrap();
     assert_eq!(known_before(&opened, "work"), None);
     drop(start(&cache, dir.path()));
 }
