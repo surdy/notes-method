@@ -4,6 +4,7 @@ use super::{Candidate, Renderer};
 use crate::corpus::{Document, Vault};
 use crate::json::{Json, Text};
 use crate::metadata::{FRONTMATTER_ORDER, Fields, keys_in_order};
+use crate::parts::{Part, Parts};
 use anyhow::{Context, anyhow};
 use notesmith_ofm::html::{self, Options};
 use notesmith_ofm::metadata::{self, Named, Point, Position};
@@ -77,6 +78,29 @@ impl Renderer for Open<'_> {
         };
         let note = parse(text(document)?)?;
         Ok(html::write(&note, &document.path, &options, self)?)
+    }
+
+    fn parts(
+        &self,
+        document: &Document,
+        strict_line_breaks: bool,
+    ) -> anyhow::Result<Option<Parts>> {
+        // The daemon draws another one for each page.
+        const KEY: u64 = 0x0123_4567_89ab_cdef;
+        let options = Options {
+            strict_line_breaks,
+            ..Options::default()
+        };
+        let note = parse(text(document)?)?;
+        let page = html::write_parts(&note, &document.path, &options, KEY, self)?;
+        let parts = page.parts.into_iter().map(|part| Part {
+            frame: part.frame,
+            html: part.html,
+        });
+        Ok(Some(Parts {
+            key: format!("{KEY:016x}"),
+            parts: parts.collect(),
+        }))
     }
 
     fn metadata(&self, document: &Document) -> anyhow::Result<Fields> {
@@ -462,6 +486,32 @@ mod tests {
             Some(r#"[{position: {start: 4, end: 7}, parent: -2}]"#)
         );
         assert_eq!(items("a\n"), None);
+    }
+
+    /// As the app gets it, and with the same line breaks as the page in one text.
+    #[test]
+    fn gives_the_page_in_parts() {
+        let mut vault = vault(b"- [ ] c\nd ![[b.zip]]", "");
+        vault.files.push("b.zip".into());
+        let renderer = Ofm.open(&vault);
+        for (strict, line_break) in [(false, "c<br>\nd"), (true, "c\nd")] {
+            let page = renderer
+                .parts(&vault.documents[0], strict)
+                .unwrap()
+                .unwrap();
+            let [first, card] = &page.parts[..] else {
+                panic!("{}", page.parts.len());
+            };
+            assert!(first.html.contains(line_break), "{}", first.html);
+            for mark in [
+                "data-ns-mark=\"0123456789abcdef 3\"",
+                "data-ns-part=\"0123456789abcdef 1\"",
+            ] {
+                assert!(first.html.contains(mark), "{}", first.html);
+            }
+            assert!(first.frame.is_empty() && card.html.is_empty());
+            assert!(card.frame.contains("b.zip"), "{}", card.frame);
+        }
     }
 
     #[test]

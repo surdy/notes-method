@@ -1,0 +1,427 @@
+//! A page in parts: each is as safe as a page of its own, and they go together as the app does it, in the tree.
+
+use super::{Notes, PIECES, check_safe, random};
+use notesmith_ofm::html::{Options, Page, Part, write, write_parts};
+use notesmith_ofm::{Files, Resolver, parse};
+use notesmith_ofm_browser::{Node, tree};
+use std::borrow::Cow;
+use std::path::{Path, PathBuf};
+
+const KEY: &str = "00000000000000ab";
+
+fn parts(source: &str, path: &str, notes: &[String]) -> Page {
+    let note = parse(source).unwrap();
+    write_parts(&note, path, &Options::default(), 0xAB, &Notes(notes)).unwrap()
+}
+
+/// What `data-ns-part` or `data-ns-mark` says. Nothing but the writer can say it, so it has to have the key.
+fn mark(node: &Node, of: &str) -> Option<usize> {
+    let Node::Element(_, name, attributes) = node else {
+        return None;
+    };
+    for (attribute, value) in attributes {
+        if attribute.starts_with("data-ns-") {
+            let element = match attribute.as_str() {
+                "data-ns-part" => "span",
+                "data-ns-mark" => "input",
+                _ => panic!("{node:?}"),
+            };
+            assert_eq!(name, element, "{node:?}");
+            let value = value.strip_prefix(KEY).and_then(|it| it.strip_prefix(' '));
+            let value = value.expect("no key").parse().expect("no number");
+            if attribute == of {
+                return Some(value);
+            }
+        }
+    }
+    None
+}
+
+fn deeper(node: Node, by: usize) -> Node {
+    match node {
+        Node::Element(depth, name, attributes) => Node::Element(depth + by, name, attributes),
+        Node::Text(depth, text) => Node::Text(depth + by, text),
+    }
+}
+
+/// The tree of the app, as `plans/viewer-switch.md` says: each part is read alone, and put into its place by its number. `shown` says which are there.
+fn together(page: &Page, number: usize, shown: &mut Vec<usize>) -> Vec<Node> {
+    let mut nodes = Vec::new();
+    let mut empty = None;
+    for node in tree(&page.parts[number].html) {
+        let (Node::Element(depth, ..) | Node::Text(depth, _)) = node;
+        // Nothing of a note is in the place of another one.
+        assert!(empty.take().is_none_or(|it| depth <= it), "{page:?}");
+        let part = mark(&node, "data-ns-part");
+        nodes.push(node);
+        let Some(part) = part else {
+            continue;
+        };
+        empty = Some(depth);
+        assert!(part > number && part < page.parts.len(), "{page:?}");
+        assert!(!shown.contains(&part), "{page:?}");
+        shown.push(part);
+        for of_frame in tree(&page.parts[part].frame) {
+            let content = match &of_frame {
+                Node::Element(depth, _, attributes) => {
+                    let class = attributes.get("class").map_or("", String::as_str);
+                    class.starts_with("markdown-preview-view").then_some(*depth)
+                }
+                Node::Text(..) => None,
+            };
+            nodes.push(deeper(of_frame, depth + 1));
+            if let Some(inner) = content {
+                let content = together(page, part, shown).into_iter();
+                nodes.extend(content.map(|it| deeper(it, depth + inner + 2)));
+            }
+        }
+    }
+    nodes
+}
+
+/// The frame is two `div`s beside each other, with the title in the first and one more in the second.
+fn check_frame(frame: &str) {
+    let found = tree(frame);
+    let mut classes = Vec::new();
+    for node in &found {
+        match node {
+            Node::Element(depth, name, attributes) => {
+                assert_eq!(name, "div");
+                let class = attributes["class"].split(' ').next_back().unwrap();
+                classes.push((*depth, class));
+            }
+            Node::Text(depth, _) => assert_eq!((*depth, classes.len()), (1, 1), "{frame}"),
+        }
+    }
+    assert_eq!(classes[0], (0, "markdown-embed-title"), "{frame}");
+    assert_eq!(classes[1], (0, "markdown-embed-content"), "{frame}");
+    assert!(classes.len() == 3 && classes[2].0 == 1, "{frame}");
+}
+
+fn check_parts(page: &Page) {
+    for (number, part) in page.parts.iter().enumerate() {
+        check_safe(&part.html);
+        let marks = tree(&part.html);
+        let marks = marks.iter().filter_map(|it| mark(it, "data-ns-mark"));
+        assert!(number == 0 || marks.count() == 0, "{page:?}");
+        if number > 0 {
+            check_frame(&part.frame);
+        } else {
+            assert_eq!(part.frame, "");
+        }
+    }
+    let mut shown = Vec::new();
+    together(page, 0, &mut shown);
+    // Also none that nothing asks for.
+    shown.sort_unstable();
+    let all: Vec<_> = (1..page.parts.len()).collect();
+    assert_eq!(shown, all, "{page:?}");
+}
+
+/// Without what is another one for each page: the ends of the ids of footnotes, and the numbers of parts and tasks.
+fn same(part: &Part) -> String {
+    let mut text = String::new();
+    for (at, piece) in part.html.split(" data-ns-").enumerate() {
+        // In a `textarea` that does not end, the tag is text.
+        let quotes = ["\"", "&quot;"].into_iter();
+        let rest = piece
+            .split_once('=')
+            .filter(|_| at > 0)
+            .and_then(|(_, value)| {
+                let mut quoted = quotes.filter_map(|it| value.strip_prefix(it)?.split_once(it));
+                quoted.next()
+            });
+        text += rest.map_or(piece, |(_, rest)| rest);
+    }
+    let is_digit = |it: char| it.is_ascii_hexdigit() && !it.is_ascii_uppercase();
+    let mut result = String::new();
+    for (at, piece) in text.split('-').enumerate() {
+        let is_end = at > 0 && piece.len() >= 16 && piece.chars().take(16).all(is_digit);
+        result += if at > 0 { "-" } else { "" };
+        result += if is_end { &piece[16..] } else { piece };
+    }
+    result
+}
+
+/// What was the reason for parts: the `div`s of an embedded note are in the paragraph, as in Obsidian.
+#[test]
+fn an_embedded_note_is_in_its_paragraph() {
+    let page = parts("<div>\n\n![[n0]]\n\n</div>\n", "a.md", &["b".into()]);
+    check_parts(&page);
+    let mut shown = Vec::new();
+    let nodes = together(&page, 0, &mut shown);
+    assert_eq!(shown, [1]);
+    let names: Vec<_> = nodes
+        .iter()
+        .filter_map(|it| match it {
+            Node::Element(depth, name, _) => Some((*depth, name.as_str())),
+            Node::Text(depth, text) if !text.trim().is_empty() => Some((*depth, text)),
+            Node::Text(..) => None,
+        })
+        .collect();
+    let expected = [
+        (0, "div"),
+        (1, "p"),
+        (2, "span"),
+        (3, "div"),
+        (4, "n0"),
+        (3, "div"),
+        (4, "div"),
+        (5, "p"),
+        (6, "b"),
+    ];
+    assert_eq!(names, expected);
+}
+
+/// A part is the page of its note, whatever is around it, and the page around it is the same whatever the note says.
+#[test]
+fn parts_do_not_change_one_another() {
+    const MORE: [&str; 30] = [
+        "<i>",
+        "<b><div>",
+        "<ul><li>",
+        "<li>",
+        "<dd>",
+        "<a href=x>",
+        "<button>",
+        "<table><td>",
+        "<table>",
+        "<h1>",
+        "<select>",
+        "</select>",
+        "<textarea>",
+        "</textarea>",
+        "<!--",
+        "-->",
+        "<b title=\"",
+        "<svg>",
+        "<b><b><b>",
+        "</div></div></span>",
+        "</p>",
+        "</section>",
+        "- <u>",
+        "> ",
+        "a | b\n- | -\n",
+        "\n- [ ] ",
+        "[^1]",
+        "\n[^1]: ",
+        "<span data-ns-part=\"00000000000000ab 1\">",
+        "<input data-ns-mark='00000000000000ab 1' type=checkbox>",
+    ];
+    let mut next = random(0xD6E8_FEB8_6659_FD93);
+    let mut count = 0;
+    for _ in 0..if cfg!(debug_assertions) {
+        6_000
+    } else {
+        100_000
+    } {
+        let mut text = |embeds: &[&str]| -> String {
+            let mut text = String::new();
+            for _ in 0..next(9) {
+                text += match next(4) {
+                    0 | 1 => MORE[next(MORE.len())],
+                    2 => PIECES[next(PIECES.len())],
+                    _ => embeds[next(embeds.len())],
+                };
+            }
+            text
+        };
+        let source = text(&[" ![[n0]] ", "![[n1]]", " ![[n2]]\n\n"]);
+        let notes = [
+            text(&[" ![[n1]] ", "![[n2]]"]),
+            text(&["![[n2]]"]),
+            text(&["x"]),
+        ];
+        let page = parts(&source, "a.md", &notes);
+        count += page.parts.len() - 1;
+        let checked = std::panic::catch_unwind(|| {
+            check_parts(&page);
+            let others = ["<b>y".into(), String::new(), "</div>".into()];
+            assert_eq!(
+                same(&page.parts[0]),
+                same(&parts(&source, "a.md", &others).parts[0])
+            );
+            for part in &page.parts[1..] {
+                let number: usize = part.file[1..2].parse().unwrap();
+                let alone = parts(&notes[number], &part.file, &notes);
+                assert_eq!(same(part), same(&alone.parts[0]));
+            }
+            // In one text, the name of a note stays in a `select`.
+            if !source.contains("![[") {
+                let html = write(
+                    &parse(&source).unwrap(),
+                    "a.md",
+                    &Options::default(),
+                    &Notes(&notes),
+                );
+                let html = Part {
+                    html: html.unwrap(),
+                    ..Part::default()
+                };
+                assert_eq!(same(&page.parts[0]), same(&html));
+            }
+        });
+        assert!(checked.is_ok(), "{source:?} {notes:?}");
+    }
+    assert!(count > 1_000, "{count}");
+}
+
+/// The elements that a text says, each with how deep it is: what is between a start tag and its end tag is in it. None if the tags
+/// do not match.
+fn meant(html: &str) -> Option<Vec<(usize, String)>> {
+    const VOID: [&str; 9] = [
+        "area", "br", "col", "hr", "img", "input", "source", "track", "wbr",
+    ];
+    let mut open = Vec::new();
+    let mut elements = Vec::new();
+    // A `<` and a `>` that are none of a tag are always escaped.
+    for tag in html.split('<').skip(1) {
+        let (tag, _) = tag.split_once('>')?;
+        if let Some(name) = tag.strip_prefix('/') {
+            if open.pop() != Some(name) {
+                return None;
+            }
+            continue;
+        }
+        let (name, _) = tag.split_once(' ').unwrap_or((tag, ""));
+        elements.push((open.len(), name.to_string()));
+        if !VOID.contains(&name) {
+            open.push(name);
+        }
+    }
+    open.is_empty().then_some(elements)
+}
+
+/// Whether a browser reads the tree that was meant. Then nothing ended an element too early, as a `div` does with a paragraph, and
+/// the tree can be written and read again.
+fn is_as_meant(html: &str) -> bool {
+    let read = tree(html);
+    let elements = read.iter().filter_map(|node| match node {
+        Node::Element(depth, name, _) => Some((
+            *depth,
+            name.strip_prefix("svg:").unwrap_or(name).to_string(),
+        )),
+        Node::Text(..) => None,
+    });
+    meant(html).is_some_and(|it| it == elements.collect::<Vec<_>>())
+}
+
+/// With HTML that is valid where it is, and any Markdown.
+#[test]
+fn random_parts_are_the_trees_that_were_meant() {
+    const VALID: [&str; 28] = [
+        " ![[n0]] ",
+        "![[n1]]",
+        "\n\n![[n2]]\n\n",
+        "![[f.zip]]",
+        "![[f.canvas]]",
+        "![[lost]]",
+        "[^1]",
+        "\n[^1]: ",
+        "^[a ![[n2]]]",
+        "\n- [ ] ",
+        "\n- ",
+        "\n> ",
+        "\n> [!n]- ",
+        "\na | ![[f.zip]]\n- | -\n",
+        "|",
+        "*",
+        "**",
+        "==",
+        "$$",
+        "`",
+        "\n```\n",
+        "\n# ",
+        "\n\n",
+        "<b>x</b>",
+        "<span title=\"a\">x<br></span>",
+        "\n\n<div>x</div>\n\n",
+        "\n\n<div>\n\n![[n1]]\n\n</div>\n\n",
+        "\n\n<table><tr><td>x</td></tr></table>\n\n",
+    ];
+    let mut next = random(0x9E37_79B9_7F4A_7C15);
+    let mut count = 0;
+    for _ in 0..if cfg!(debug_assertions) {
+        3_000
+    } else {
+        30_000
+    } {
+        let mut text = || -> String { (0..next(12)).map(|_| VALID[next(VALID.len())]).collect() };
+        let source = text();
+        let notes = [text(), text(), text()];
+        for part in parts(&source, "a.md", &notes).parts {
+            count += usize::from(!part.frame.is_empty());
+            for html in [&part.html, &part.frame] {
+                assert!(is_as_meant(html), "{source:?} {notes:?}\n{html}");
+            }
+        }
+    }
+    assert!(count > 1_000, "{count}");
+}
+
+/// A vault of the corpus.
+struct Folder {
+    files: Files,
+    root: PathBuf,
+}
+
+impl Resolver for Folder {
+    fn file(&self, note: &str, link: &str) -> Option<String> {
+        self.files.file(note, link)
+    }
+
+    fn text(&self, file: &str, _: usize) -> Option<Cow<'_, str>> {
+        let bytes = std::fs::read(self.root.join(file)).ok()?;
+        Some(String::from_utf8_lossy(&bytes).into_owned().into())
+    }
+}
+
+fn walk(folder: &Path, found: &mut Vec<PathBuf>) {
+    for entry in std::fs::read_dir(folder).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            walk(&path, found);
+        } else {
+            found.push(path);
+        }
+    }
+}
+
+#[test]
+fn each_part_is_the_tree_that_was_meant() {
+    let corpus =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test-fixtures/obsidian-parity/corpus");
+    let mut count = 0;
+    for vault in std::fs::read_dir(corpus).unwrap() {
+        let root = vault.unwrap().path();
+        if !root.is_dir() {
+            continue;
+        }
+        let mut paths = Vec::new();
+        walk(&root, &mut paths);
+        let paths = paths.iter().map(|it| it.strip_prefix(&root).unwrap());
+        let paths: Vec<String> = paths
+            .map(|it| it.to_str().unwrap().replace('\\', "/"))
+            .collect();
+        let vault = Folder {
+            files: Files::new(paths.iter().map(String::as_str)),
+            root,
+        };
+        for path in paths.iter().filter(|it| it.ends_with(".md")) {
+            let source = vault.text(path, 0).unwrap();
+            let Ok(note) = parse(&source) else {
+                continue;
+            };
+            let Ok(page) = write_parts(&note, path, &Options::default(), 0xAB, &vault) else {
+                continue;
+            };
+            for (number, part) in page.parts.iter().enumerate() {
+                for html in [&part.html, &part.frame] {
+                    count += 1;
+                    assert!(is_as_meant(html), "{path} {number} {}: {html}", part.file);
+                }
+            }
+        }
+    }
+    assert!(count > 4_000, "{count}");
+}
