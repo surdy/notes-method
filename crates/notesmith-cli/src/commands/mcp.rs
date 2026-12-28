@@ -43,6 +43,7 @@ async fn cmd_start(
     // Resolves to the remote daemon when `--url` / `NOTESMITH_URL` is set,
     // otherwise the local daemon (auto-started on demand).
     let base = crate::daemon_client::ensure_daemon(global_config).await?;
+    crate::daemon_client::wait_for_vault(&base, &vault_name).await?;
 
     let endpoint = mcp_endpoint(&base, &vault_name, read_only)?;
     notesmith_mcp::run_stdio_bridge(endpoint.to_string()).await

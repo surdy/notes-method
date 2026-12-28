@@ -200,7 +200,7 @@ async fn fetch_rendered_prompt(
     name: &str,
     date: Option<&str>,
 ) -> anyhow::Result<String> {
-    crate::daemon_client::ensure_daemon(global_config).await?;
+    crate::daemon_client::ensure_daemon_and_vault(global_config, explicit_vault, cwd).await?;
     let detected = detect_vault(cwd, explicit_vault, global_config)?;
 
     let mut url = crate::daemon_client::daemon_url(global_config)?;
@@ -328,7 +328,8 @@ async fn drive_agent_turn(
 ) -> anyhow::Result<String> {
     // Both vault MCP transports front the daemon, so it must be running; keep
     // its base URL for the HTTP binding.
-    let daemon_url = crate::daemon_client::ensure_daemon(global_config).await?;
+    let daemon_url =
+        crate::daemon_client::ensure_daemon_and_vault(global_config, explicit_vault, cwd).await?;
     let detected = detect_vault(cwd, explicit_vault, global_config)?;
 
     let descriptor = notesmith_agent::descriptor(&opts.agent).ok_or_else(|| {

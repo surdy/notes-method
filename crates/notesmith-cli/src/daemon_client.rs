@@ -11,6 +11,9 @@ use reqwest::Url;
 
 const DAEMON_HEALTH_TIMEOUT: Duration = Duration::from_secs(2);
 const DAEMON_STARTUP_TIMEOUT: Duration = Duration::from_secs(10);
+/// A very large vault takes minutes when the daemon starts.
+const VAULT_LOAD_TIMEOUT: Duration = Duration::from_secs(600);
+const VAULT_WAIT_NOTICE: Duration = Duration::from_secs(3);
 /// The daemon puts this header on every answer.
 const DAEMON_HEADER: &str = "X-Notesmith-Server-Version";
 const DAEMON_POLL_INTERVAL: Duration = Duration::from_millis(250);
@@ -145,6 +148,62 @@ pub async fn ensure_daemon(config: &GlobalConfig) -> Result<Url> {
     wait_for_daemon(config).await
 }
 
+/// [`ensure_daemon`], and wait until the vault of the command can be used.
+pub async fn ensure_daemon_and_vault(
+    config: &GlobalConfig,
+    explicit_vault: Option<&str>,
+    cwd: &Path,
+) -> Result<Url> {
+    let base = ensure_daemon(config).await?;
+    // Without a vault, the command itself says what is wrong.
+    if let Ok(vault) = notesmith_config::detect_vault(cwd, explicit_vault, config) {
+        wait_for_vault(&base, &vault.name).await?;
+    }
+    Ok(base)
+}
+
+/// Wait while the daemon still loads this vault. Every other problem is left to the request of
+/// the command.
+pub async fn wait_for_vault(base: &Url, vault: &str) -> Result<()> {
+    wait_for_vault_within(base, vault, VAULT_LOAD_TIMEOUT).await
+}
+
+async fn wait_for_vault_within(base: &Url, vault: &str, limit: Duration) -> Result<()> {
+    let mut url = base.clone();
+    url.path_segments_mut()
+        .map_err(|_| anyhow::anyhow!("daemon URL cannot be a base"))?
+        .pop_if_empty()
+        .extend(["api", "v", vault, "config"]);
+    let started = tokio::time::Instant::now();
+    let mut is_told = false;
+    while is_loading(&url).await {
+        if started.elapsed() >= limit {
+            bail!(
+                "the vault '{vault}' is still being loaded after {}s. Nothing was done; try again later",
+                limit.as_secs()
+            );
+        }
+        if !is_told && started.elapsed() >= VAULT_WAIT_NOTICE {
+            is_told = true;
+            eprintln!("Waiting for the vault '{vault}', which is still being loaded...");
+        }
+        tokio::time::sleep(DAEMON_POLL_INTERVAL).await;
+    }
+    Ok(())
+}
+
+async fn is_loading(url: &Url) -> bool {
+    let request = reqwest::Client::new().get(url.clone());
+    let Ok(response) = request.timeout(DAEMON_HEALTH_TIMEOUT).send().await else {
+        return false;
+    };
+    if response.status() != reqwest::StatusCode::SERVICE_UNAVAILABLE {
+        return false;
+    }
+    let body: serde_json::Value = response.json().await.unwrap_or_default();
+    body["error"] == "vault_loading"
+}
+
 fn daemon_start_command(config: &GlobalConfig) -> Result<Command> {
     let program = std::env::current_exe().context("could not determine current executable path")?;
     Ok(daemon_start_command_for(&program, config))
@@ -208,9 +267,67 @@ async fn wait_for_daemon(config: &GlobalConfig) -> Result<Url> {
 
 #[cfg(test)]
 mod tests {
-    use super::{daemon_start_command_for, daemon_url, normalize_base, resolve_override};
-    use notesmith_config::GlobalConfig;
-    use std::{ffi::OsStr, path::Path};
+    use super::*;
+    use std::{
+        ffi::OsStr,
+        io::{Read, Write},
+    };
+
+    /// Gives these answers, one for each connection, and says what was asked for.
+    fn answers(answers: Vec<(u16, &'static str)>) -> (Url, std::thread::JoinHandle<Vec<String>>) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = Url::parse(&format!("http://{}/below/", listener.local_addr().unwrap()));
+        let server = std::thread::spawn(move || {
+            let answer = |(status, body): (u16, &str)| {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut buffer = [0; 4096];
+                let read = stream.read(&mut buffer).unwrap();
+                let length = body.len();
+                let head = "Content-Type: application/json\r\nConnection: close";
+                let answer = format!(
+                    "HTTP/1.1 {status} A\r\n{head}\r\nContent-Length: {length}\r\n\r\n{body}"
+                );
+                stream.write_all(answer.as_bytes()).unwrap();
+                let request = String::from_utf8_lossy(&buffer[..read]).into_owned();
+                request.lines().next().unwrap_or_default().to_string()
+            };
+            answers.into_iter().map(answer).collect()
+        });
+        (base.unwrap(), server)
+    }
+
+    const LOADING: (u16, &str) = (503, r#"{"error":"vault_loading","message":"a"}"#);
+
+    #[tokio::test]
+    async fn a_command_waits_until_its_vault_is_loaded() {
+        let (base, server) = answers(vec![LOADING, LOADING, (200, "{}")]);
+        wait_for_vault(&base, "my notes").await.unwrap();
+        let asked = server.join().unwrap();
+        let expected = "GET /below/api/v/my%20notes/config HTTP/1.1";
+        assert_eq!(asked, [expected; 3]);
+    }
+
+    #[tokio::test]
+    async fn a_command_does_not_wait_for_a_vault_that_does_not_open() {
+        for answer in [
+            (503, r#"{"error":"vault_unavailable","message":"no drive"}"#),
+            (404, r#"{"error":"vault_not_found"}"#),
+            (503, "busy"),
+        ] {
+            let (base, server) = answers(vec![answer]);
+            wait_for_vault(&base, "work").await.unwrap();
+            assert_eq!(server.join().unwrap().len(), 1);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_command_says_that_it_gave_up_on_a_vault() {
+        let (base, server) = answers(vec![LOADING]);
+        let error = wait_for_vault_within(&base, "work", Duration::ZERO).await;
+        let error = error.unwrap_err().to_string();
+        assert!(error.contains("'work' is still being loaded"), "{error}");
+        server.join().unwrap();
+    }
 
     #[test]
     fn daemon_url_uses_configured_bind_address() {

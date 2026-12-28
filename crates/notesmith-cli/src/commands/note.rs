@@ -68,7 +68,7 @@ impl NoteCommand {
         cwd: &Path,
         format: OutputFormat,
     ) -> anyhow::Result<()> {
-        crate::daemon_client::ensure_daemon(global_config).await?;
+        crate::daemon_client::ensure_daemon_and_vault(global_config, explicit_vault, cwd).await?;
         match self {
             NoteCommand::Create {
                 title,
