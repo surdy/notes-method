@@ -92,7 +92,7 @@ fn report(folder: &str, has_notes: bool) {
         for ((_, why), count) in of_kind {
             let Count { tasks, open, notes } = count;
             println!(
-                "    {tasks:>6} ({open} open, in {notes} notes) {}",
+                "    {tasks:>6} ({open} open, notes: {notes}) {}",
                 why.text()
             );
         }
