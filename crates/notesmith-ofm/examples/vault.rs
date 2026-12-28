@@ -2,7 +2,7 @@
 //!
 //! `cargo run --release -p notesmith-ofm --example vault`
 
-use notesmith_ofm::html::{Options, write};
+use notesmith_ofm::html::{Options, write, write_parts};
 use notesmith_ofm::{Files, Resolver, parse};
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -55,15 +55,23 @@ fn report(name: &str, note: &str, vault: &Vault) -> Result<(), Box<dyn Error>> {
         let cards = page.matches("mod-generic").count();
         (page.len(), notes, cards)
     });
+    let mib = |length: usize| length as f64 / f64::from(1 << 20);
+    let start = Instant::now();
+    let page = write_parts(&parse(note)?, "a.md", &Options::default(), 1, vault);
+    let time_of_parts = start.elapsed().as_secs_f64() * 1000.0;
+    let parts = page.map_or(Vec::new(), |page| page.parts);
+    let of_parts = parts.iter().map(|it| it.frame.len() + it.html.len()).sum();
     println!(
-        "{time:9.1} ms {:7.1} MiB {notes:8} {cards:8}  {name}",
-        length as f64 / f64::from(1 << 20)
+        "{time:9.1} ms {:7.1} MiB {notes:8} {cards:8} | {time_of_parts:9.1} ms {:7.1} MiB {:8}  {name}",
+        mib(length),
+        mib(of_parts),
+        parts.len()
     );
     Ok(())
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
-    println!("time, length of the page, embedded notes, cards");
+    println!("time, length of the page, embedded notes, cards | in parts: time, length, how many");
     let embeds = |count: usize| "![[b]]\n".repeat(count);
     let mib = |text: &str| text.repeat((1 << 20) / text.len());
     let big = [
@@ -97,6 +105,25 @@ fn main() -> Result<(), Box<dyn Error>> {
     };
     report("each section of a note of 50,000", &of_each(""), &vault)?;
     report("each block of a note of 50,000", &of_each("^b"), &vault)?;
+    // The most parts, each as short as it can be.
+    let vault = Vault::new(
+        vec![
+            ("a.md", String::new()),
+            ("b.md", String::new()),
+            ("c.zip", String::new()),
+        ],
+        &[],
+    );
+    report(
+        "empty notes, 180,000 times",
+        &"![[b]]".repeat(180_000),
+        &vault,
+    )?;
+    report(
+        "cards, 100,000 times",
+        &"![[c.zip]]".repeat(100_000),
+        &vault,
+    )?;
     for count in [10, 100, 1000, 100_000] {
         let vault = Vault::new(vec![("a.md", String::new()), ("b.md", embeds(count))], &[]);
         let name = format!("a note that embeds itself {count} times");
