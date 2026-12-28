@@ -317,7 +317,8 @@ impl Renderer for InParts {
 
 #[test]
 fn a_candidate_with_parts_is_judged_by_them() {
-    let vaults = Repository::new(&["a"]).load();
+    let repository = Repository::new(&["a"]);
+    let vaults = repository.load();
     let of_pages = |parts| {
         let results = report::run(&vaults, &InParts(parts));
         let pages = results
@@ -330,8 +331,9 @@ fn a_candidate_with_parts_is_judged_by_them() {
     assert_eq!(of_pages(|| Ok(Some(page(common::PAGE, &[])))), [None, None]);
     let case = "notes/a.md :: html/strict-on";
     let right = InParts(|| Ok(Some(page(common::PAGE, &[]))));
-    let shown = report::diff(&vaults, &right, case).unwrap();
-    assert_eq!(shown, "no difference\n");
+    let diff =
+        |candidate: &InParts| report::diff(repository.0.path(), &vaults, candidate, &[], case);
+    assert_eq!(diff(&right).unwrap(), "Obsidian: no difference\n");
 
     for (parts, expected) in [
         ((|| Ok(None)) as fn() -> _, "text"),
@@ -344,4 +346,39 @@ fn a_candidate_with_parts_is_judged_by_them() {
             assert!(shown.contains(expected), "{shown}");
         }
     }
+}
+
+/// Both the report and `diff` say so, though the trees are the same.
+#[test]
+fn an_embed_in_another_place_fails_the_case() {
+    let repository = Repository::new(&["a"]);
+    let whole = r#"<span class="internal-embed markdown-embed"><div class="markdown-preview-view">b</div></span>"#;
+    for mode in ["strict-off", "strict-on"] {
+        repository.capture(
+            &format!("html/{mode}/a.html"),
+            &format!("<p>a<p>{whole}</p></p>"),
+        );
+    }
+    repository.record(&["a"]);
+    let vaults = repository.load();
+    let beside = InParts(|| {
+        let ask = r#"<span class="internal-embed markdown-embed" data-ns-part="k 1"></span>"#;
+        let frame = r#"<div class="markdown-preview-view"></div>"#;
+        Ok(Some(page(
+            &format!("<p>a</p><p>{ask}</p><p></p>"),
+            &[(frame, "b")],
+        )))
+    });
+    let results = report::run(&vaults, &beside);
+    let pages = results
+        .cases
+        .iter()
+        .filter(|it| it.kind.starts_with("html/"));
+    for case in pages {
+        let found = case.outcome.difference().expect("a difference");
+        assert_eq!(found.feature, "embed");
+    }
+    let case = "notes/a.md :: html/strict-on";
+    let shown = report::diff(repository.0.path(), &vaults, &beside, &[], case).unwrap();
+    assert!(shown.contains("in another place"), "{shown}");
 }

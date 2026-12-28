@@ -17,3 +17,4 @@ pub mod parts;
 pub mod pdf;
 pub mod report;
 pub mod rules;
+pub mod waived;
