@@ -22,6 +22,7 @@ notesmith-routing = { workspace = true }
 notesmith-hooks = { workspace = true }
 notesmith-git = { workspace = true }
 notesmith-html = { workspace = true }
+notesmith-ofm = { workspace = true }
 notesmith-ops = { workspace = true }
 notesmith-transcript = { workspace = true }
 notesmith-permission = { workspace = true }
@@ -54,6 +55,13 @@ libc = "0.2"
 walkdir = { workspace = true }
 rusqlite = { workspace = true }
 uuid = { workspace = true }
+
+[target.'cfg(unix)'.dependencies]
+rustix = { workspace = true }
+
+# For the path of an open file.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }

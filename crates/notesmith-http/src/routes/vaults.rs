@@ -797,6 +797,7 @@ mod tests {
                         ..Default::default()
                     }),
                     watcher_state: WatcherState::new(),
+                    files: Default::default(),
                     template_engine: Arc::new(notesmith_templates::TemplateEngine::new(
                         vault_root.clone(),
                         None,

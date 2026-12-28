@@ -43,6 +43,7 @@ use crate::{
     config_watcher::{SharedVaultWatchers, watch_global_config},
     events,
     storage::StorageDirs,
+    vault_files::VaultFiles,
     vault_folder::{VaultProblems, check_indexed_vault_folder, check_vault_folder_in_time},
     watcher::WatcherState,
 };
@@ -54,6 +55,8 @@ pub struct VaultState {
     pub root: PathBuf,
     pub vault_config: ArcSwap<VaultConfig>,
     pub watcher_state: WatcherState,
+    /// Which files are in the vault, of any kind.
+    pub files: Arc<VaultFiles>,
     pub rebuilding: AtomicBool,
     pub template_engine: Arc<notesmith_templates::TemplateEngine>,
     pub preview_signing_key: Arc<[u8; blake3::KEY_LEN]>,
@@ -176,6 +179,13 @@ pub(crate) fn routes(state: SharedAppState, app_dir: PathBuf) -> Router {
     let app_service = ServeDir::new(app_dir)
         .append_index_html_on_directories(true)
         .fallback(ServeFile::new(index_path));
+
+    let explain_missing = || middleware::from_fn_with_state(state.clone(), explain_missing_vault);
+    // By itself, because without a proof not even the vault is looked up.
+    let files = Router::new()
+        .route("/api/v/{vault}/file/{*path}", get(get_file))
+        .route_layer(explain_missing())
+        .route_layer(middleware::from_fn(need_proof));
 
     Router::new()
         .route("/ping", get(ping))
@@ -324,10 +334,8 @@ pub(crate) fn routes(state: SharedAppState, app_dir: PathBuf) -> Router {
         .route("/mcp/{vault}", any(mcp_service_handler))
         .route("/mcp-ro/{vault}", any(mcp_ro_service_handler))
         .nest_service("/app", app_service)
-        .layer(middleware::from_fn_with_state(
-            state.clone(),
-            explain_missing_vault,
-        ))
+        .layer(explain_missing())
+        .merge(files)
         .layer(middleware::map_response(set_version_headers))
         .layer(middleware::map_response(set_cache_headers))
         .layer(middleware::from_fn(crate::page_policy::set_app_policy))
@@ -847,6 +855,7 @@ pub(crate) fn create_vault_state_within(
         root: vault_path.to_path_buf(),
         vault_config: ArcSwap::from_pointee(vault_config),
         watcher_state: WatcherState::new(),
+        files: Default::default(),
         rebuilding: AtomicBool::new(false),
         template_engine: Arc::new(template_engine),
         preview_signing_key: notesmith_ops::LocalOps::new_preview_signing_key(),
@@ -1096,6 +1105,10 @@ mod tests {
             ("origin", "http://127.0.0.1:27183"),
         ];
         for path in &paths {
+            // This one asks for more than a known page.
+            let file = crate::file_address("vault", "path");
+            let is_file = file.starts_with(&format!("{path}?"));
+            let path = if is_file { &file } else { path };
             let response = send("GET", path, &own).await.unwrap();
             assert_ne!(response.status(), 403, "{path}");
             assert_eq!(response.headers()["x-content-type-options"], "nosniff");

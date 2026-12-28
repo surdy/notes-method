@@ -176,6 +176,7 @@ mod tests {
                         ..Default::default()
                     }),
                     watcher_state: WatcherState::new(),
+                    files: Default::default(),
                     rebuilding: std::sync::atomic::AtomicBool::new(false),
                     template_engine: Arc::new(notesmith_templates::TemplateEngine::new(root, None)),
                     preview_signing_key: notesmith_ops::LocalOps::new_preview_signing_key(),
@@ -263,6 +264,7 @@ mod tests {
                     ..Default::default()
                 }),
                 watcher_state: WatcherState::new(),
+                files: Default::default(),
                 rebuilding: std::sync::atomic::AtomicBool::new(false),
                 template_engine: Arc::new(notesmith_templates::TemplateEngine::new(
                     std::env::current_dir().unwrap(),

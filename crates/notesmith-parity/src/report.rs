@@ -1,5 +1,7 @@
 //! Scores candidates and reports how they differ from Obsidian.
 
+use crate::approved::{self, behind_comment};
+use crate::approved_page;
 use crate::candidates::{Candidate, Renderer};
 use crate::compare::{self, Difference};
 use crate::corpus::{Document, PAGES, Page, Vault};
@@ -11,7 +13,6 @@ use crate::parts;
 use crate::pdf;
 use crate::rules::{self, Counts, Recorded, normalize_html};
 use crate::waived::{self, Waiver};
-use crate::{approved, approved_page};
 use anyhow::{Context, anyhow};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
@@ -288,12 +289,26 @@ impl<'a> Single<'a> {
         let ours = ours.get(field)?.as_ref()?;
         let file = document.file.as_ref().ok()?;
         let theirs = json::parse(document.metadata.as_ref().ok()?).ok()?;
-        let theirs = approved::corrected(&theirs, file, &approved::callouts(&page), field, ours)?;
+        let mut approved = Vec::new();
+        let mut take = |found: Option<Json>, theirs: Json, why: &str| match found {
+            Some(corrected) => {
+                approved.push(why.to_string());
+                corrected
+            }
+            None => theirs,
+        };
+        let found = approved::corrected(&theirs, file, &approved::callouts(&page), field, ours);
+        let theirs = take(found, theirs, approved::WHY);
+        let found = behind_comment::corrected(&theirs, file, field, ours);
+        let theirs = take(found, theirs, behind_comment::WHY);
+        if approved.is_empty() {
+            return None;
+        }
         let theirs = metadata::fields(theirs, file, &mut Counts::default()).ok()?;
         let theirs = theirs.fields.get(field)?.as_ref();
         // If something else is wrong with it, nothing says which of the two it was.
         let is_all = compare::metadata(field, theirs, Some(ours)).is_none();
-        is_all.then(|| (None, vec![approved::WHY.into()]))
+        is_all.then_some((None, approved))
     }
 }
 
