@@ -245,6 +245,8 @@ struct VaultProblem {
     message: String,
     /// The vault is loaded when this is over.
     folder: Option<FolderProblem>,
+    /// The only problem is that the daemon started a moment ago.
+    is_loading: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -269,8 +271,29 @@ impl VaultProblems {
             Some(problem) => problem.to_string(),
             None => format!("{error:#}"),
         };
-        let problem = VaultProblem { message, folder };
+        let problem = VaultProblem {
+            message,
+            folder,
+            is_loading: false,
+        };
         lock(&self.problems).insert(vault_name.to_string(), problem);
+    }
+
+    pub(crate) fn record_loading(&self, vault_name: &str) {
+        let problem = VaultProblem {
+            message: "The vault is still being loaded. With many or large notes this can take \
+                      some minutes. It opens by itself when that is done."
+                .to_string(),
+            folder: None,
+            is_loading: true,
+        };
+        lock(&self.problems).insert(vault_name.to_string(), problem);
+    }
+
+    /// Whether the vault is one of those that the start of the daemon still loads.
+    pub(crate) fn is_loading(&self, vault_name: &str) -> bool {
+        let problems = lock(&self.problems);
+        problems.get(vault_name).is_some_and(|p| p.is_loading)
     }
 
     pub(crate) fn clear(&self, vault_name: &str) {

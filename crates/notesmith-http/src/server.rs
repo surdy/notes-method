@@ -27,7 +27,7 @@ use futures::StreamExt;
 use notesmith_config::{DaemonLockfile, GlobalConfig, VaultConfig, migration};
 use notesmith_core::VaultEngine;
 use notesmith_git::HeldDeletions;
-use notesmith_index::{InUse, SearchIndex, VaultCache, WaitBudget, with_advice};
+use notesmith_index::{SearchIndex, VaultCache, WaitBudget, with_advice};
 use notesmith_permission::PermissionGrantStore;
 use notesmith_transcript::TranscriptStore;
 use notesmith_vault::NativeVaultEngine;
@@ -721,6 +721,10 @@ fn with_bind(config: &GlobalConfig, bind_override: Option<&str>) -> GlobalConfig
     config
 }
 
+/// How long the start waits for the vaults. Whoever starts the daemon wants to use them at once,
+/// but the desktop app and the command line give up on one that does not answer in ten seconds.
+const LONGEST_START: Duration = Duration::from_secs(5);
+
 pub async fn serve_configured_vaults(
     config: &GlobalConfig,
     bind_override: Option<&str>,
@@ -730,11 +734,13 @@ pub async fn serve_configured_vaults(
 
     let config = with_bind(config, bind_override);
     let bind = config.daemon.bind.as_str();
-    let (state, held_vaults) = build_app_state_within(
-        &config,
-        &StorageDirs::standard(),
-        &mut WaitBudget::default(),
-    )?;
+    // Before the vaults are loaded, which takes long when they have very large notes.
+    let listener = TcpListener::bind(bind)
+        .await
+        .with_context(|| format!("failed to bind notesmith-http to {bind}"))?;
+    let state = state_without_vaults(&config, &StorageDirs::standard())?;
+    write_daemon_lockfile(&listener, state.started_at)?;
+    let _lockfile_guard = DaemonLockfileGuard;
     if state.access.only_reachable_by_address() {
         tracing::warn!(
             "other machines can use this daemon by its IP address only; to use a host name, add it to allowed_hosts in the [daemon] section of config.toml"
@@ -759,14 +765,11 @@ pub async fn serve_configured_vaults(
         let state = state.read().await;
         state.vault_watchers.clone()
     };
-    let vault_names = {
-        let state = state.read().await;
-        state.vaults.keys().cloned().collect::<Vec<_>>()
-    };
-    for vault_name in vault_names {
-        crate::config_watcher::watch_loaded(&state, &vault_watchers, &vault_name).await;
-    }
     let _config_watcher = watch_global_config(state.clone(), vault_watchers.clone()).await?;
+    let vaults = config.vaults.iter();
+    let vaults = vaults.map(|(name, registration)| (name.clone(), registration.path.clone()));
+    let vaults = vaults.collect();
+    crate::config_watcher::load_at_start(&state, &vault_watchers, vaults, LONGEST_START).await;
     let _vault_tasks = crate::vault_tasks::start_vault_tasks(state.clone()).await;
     let _job_runners = crate::jobs::start_job_runners(state.clone(), bind).await;
     let _embed_schedulers = crate::embed_scheduler::start_embed_workers(state.clone()).await;
@@ -777,21 +780,6 @@ pub async fn serve_configured_vaults(
         crate::hooks::start_vault_hooks(state.clone(), notesmith_hooks::HookRunner::default())
             .await;
 
-    let listener = TcpListener::bind(bind)
-        .await
-        .with_context(|| format!("failed to bind notesmith-http to {bind}"))?;
-
-    let started_at = {
-        let state = state.read().await;
-        state.started_at
-    };
-    write_daemon_lockfile(&listener, started_at)?;
-    let _lockfile_guard = DaemonLockfileGuard;
-    let _held_vaults = tokio::spawn(crate::config_watcher::retry_held_vaults(
-        state.clone(),
-        vault_watchers.clone(),
-        held_vaults,
-    ));
     let _vault_folders = tokio::spawn(crate::config_watcher::follow_vault_folders(
         state.clone(),
         vault_watchers,
@@ -936,50 +924,35 @@ fn move_corrupt_file(path: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// The state of a daemon with its vaults, for one that is part of another program or a test.
+/// This takes as long as it takes to index all of them.
 pub fn build_app_state(config: &GlobalConfig, dirs: &StorageDirs) -> anyhow::Result<AppState> {
-    build_app_state_within(config, dirs, &mut WaitBudget::default()).map(|(state, _)| state)
-}
-
-/// [`build_app_state`], and the vaults left out because another process kept their files
-/// locked for longer than `budget`, which all vaults share.
-fn build_app_state_within(
-    config: &GlobalConfig,
-    dirs: &StorageDirs,
-    budget: &mut WaitBudget,
-) -> anyhow::Result<(AppState, Vec<String>)> {
-    let (event_tx, _) = crate::events::create_event_channel();
-    let (shutdown_tx, shutdown_rx) = watch::channel(false);
-    let mut vaults = HashMap::new();
-    let mut held = Vec::new();
-    let vault_problems = VaultProblems::default();
-
+    let mut state = state_without_vaults(config, dirs)?;
+    let mut budget = WaitBudget::default();
     for (vault_name, registration) in &config.vaults {
-        // Per ADR 0009, a single unloadable vault must not abort daemon startup
-        // (which would take down every *other* vault too). Log and skip the
-        // failing vault; the rest of the daemon comes up normally.
-        match create_vault_state_within(vault_name, &registration.path, dirs, budget) {
+        let path = &registration.path;
+        match create_vault_state_within(vault_name, path, dirs, &mut budget) {
             Ok(vault_state) => {
-                let held_deletions = HeldDeletions::at_load(&registration.path);
-                vault_problems.hold_deletions(vault_name, held_deletions);
-                vaults.insert(vault_name.clone(), vault_state);
+                let held_deletions = HeldDeletions::at_load(path);
+                state
+                    .vault_problems
+                    .hold_deletions(vault_name, held_deletions);
+                state.vaults.insert(vault_name.clone(), vault_state);
             }
             Err(error) => {
-                tracing::error!(
-                    vault = %vault_name,
-                    path = %registration.path.display(),
-                    reason = format!("{error:#}"),
-                    "skipping vault that failed to initialize during startup"
-                );
-                vault_problems.record(vault_name, &error);
-                if InUse::caused(&error) {
-                    held.push(vault_name.clone());
-                }
+                tracing::error!(vault = %vault_name, "skipping vault: {error:#}");
+                state.vault_problems.record(vault_name, &error);
             }
         }
     }
+    Ok(state)
+}
 
-    let state = AppState {
-        vaults,
+fn state_without_vaults(config: &GlobalConfig, dirs: &StorageDirs) -> anyhow::Result<AppState> {
+    let (event_tx, _) = crate::events::create_event_channel();
+    let (shutdown_tx, shutdown_rx) = watch::channel(false);
+    Ok(AppState {
+        vaults: HashMap::new(),
         event_tx,
         event_buffer: Arc::new(events::EventBuffer::new(events::EVENT_BUFFER_CAPACITY)),
         global_config_path: default_global_config_path(),
@@ -992,10 +965,9 @@ fn build_app_state_within(
         transcripts: Arc::new(open_transcript_store(dirs)?),
         permissions: Arc::new(open_permission_store(dirs)?),
         vault_watchers: Default::default(),
-        vault_problems,
+        vault_problems: VaultProblems::default(),
         access: Arc::new(AccessPolicy::new(&config.daemon)),
-    };
-    Ok((state, held))
+    })
 }
 
 fn open_transcript_store(dirs: &StorageDirs) -> anyhow::Result<TranscriptStore> {
@@ -1028,9 +1000,9 @@ mod tests {
     use crate::storage::StorageDirs;
 
     use super::{
-        AppState, build_app_state, build_app_state_within, build_router_with_app_dir,
-        create_vault_state, move_corrupt_file, open_or_repair_cache, serve_with_listener,
-        wait_for_shutdown_trigger, with_bind,
+        AppState, build_app_state, build_router_with_app_dir, create_vault_state,
+        move_corrupt_file, open_or_repair_cache, serve_with_listener, wait_for_shutdown_trigger,
+        with_bind,
     };
 
     /// The paths in the source of [`super::routes`], with made-up parameters.
@@ -1535,38 +1507,6 @@ mod tests {
         config
     }
 
-    /// Keep the cache of a vault locked, as a process does that is indexing it.
-    fn lock_cache(root: &std::path::Path, name: &str) -> rusqlite::Connection {
-        let path = StorageDirs::under(root).cache_path_for_vault(name).unwrap();
-        let conn = rusqlite::Connection::open(path).unwrap();
-        conn.execute_batch("BEGIN IMMEDIATE").unwrap();
-        conn
-    }
-
-    #[test]
-    fn locked_vaults_share_the_time_to_wait_and_are_left_out() {
-        let temp_dir = tempfile::tempdir().unwrap();
-        let root = temp_dir.path();
-        let config = config_with_vaults(root, &["a", "b", "c", "free"]);
-        let _locks = ["a", "b", "c"].map(|name| lock_cache(root, name));
-
-        // Long, so that a busy machine does not add as much as the waits that should not be there.
-        let wait = Duration::from_secs(10);
-        let started = std::time::Instant::now();
-        let (state, held) = build_app_state_within(
-            &config,
-            &StorageDirs::under(root),
-            &mut WaitBudget::new(wait),
-        )
-        .unwrap();
-
-        let took = started.elapsed();
-        // Three waits of their own would take three times as long.
-        assert!(took >= wait && took < wait * 3, "{took:?}");
-        assert_eq!(state.vaults.keys().collect::<Vec<_>>(), ["free"]);
-        assert_eq!(held, ["a", "b", "c"]);
-    }
-
     #[derive(Clone, Default)]
     struct Log(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
 
@@ -1581,8 +1521,8 @@ mod tests {
         }
     }
 
-    #[test]
-    fn the_log_says_why_a_vault_is_left_out_and_what_to_do() {
+    #[tokio::test]
+    async fn the_log_says_why_a_vault_is_left_out_and_what_to_do() {
         let temp_dir = tempfile::tempdir().unwrap();
         let root = temp_dir.path();
         let config = config_with_vaults(root, &["work"]);
@@ -1600,16 +1540,18 @@ mod tests {
             .with_ansi(false)
             .with_writer(move || writer.clone())
             .finish();
-        let (state, held) = tracing::subscriber::with_default(subscriber, || {
-            build_app_state_within(
-                &config,
-                &StorageDirs::under(root),
-                &mut WaitBudget::default(),
-            )
-            .unwrap()
-        });
+        let mut state =
+            build_app_state(&GlobalConfig::default(), &StorageDirs::under(root)).unwrap();
+        state.global_config_path = root.join("config.toml");
+        config.save_to(&state.global_config_path).unwrap();
+        let state = std::sync::Arc::new(tokio::sync::RwLock::new(state));
+        let vaults = vec![("work".to_string(), config.vaults["work"].path.clone())];
+        let logging = tracing::subscriber::set_default(subscriber);
+        let wait = Duration::from_secs(60);
+        crate::config_watcher::load_at_start(&state, &Default::default(), vaults, wait).await;
+        drop(logging);
 
-        assert!(state.vaults.is_empty() && held.is_empty());
+        assert!(state.read().await.vaults.is_empty());
         let log = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
         for part in [
             "use DROP TABLE to delete table v_notes",
