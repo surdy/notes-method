@@ -214,6 +214,7 @@ pub(crate) fn routes(state: SharedAppState, app_dir: PathBuf) -> Router {
                 .delete(delete_note),
         )
         .route("/api/v/{vault}/html/{*path}", get(render_note_html))
+        .route("/api/v/{vault}/page/{*path}", get(get_note_page))
         .route("/api/v/{vault}/notes-append/{*path}", post(append_note))
         .route(
             "/api/v/{vault}/notes-section/{*path}",

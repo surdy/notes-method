@@ -1,0 +1,66 @@
+use std::time::Duration;
+
+use axum::{
+    extract::{Path, State},
+    http::{HeaderValue, header},
+    response::{IntoResponse, Response},
+};
+use notesmith_core::VaultPath;
+use tokio::sync::Semaphore;
+
+use crate::{
+    note_page::NotePage,
+    off_thread::Workers,
+    routes::helpers::{note_error, vault},
+    server::{SharedAppState, vault_unavailable},
+};
+
+/// The slowest pages that are known take some seconds and all of one processor.
+static PAGES: Workers = Workers {
+    name: "note-page",
+    most: Semaphore::const_new(4),
+    longest_wait: Duration::from_secs(20),
+    longest_work: Duration::from_secs(30),
+};
+
+/// `GET /api/v/{vault}/page/{path}`
+pub async fn get_note_page(
+    State(state): State<SharedAppState>,
+    Path((vault_name, path)): Path<(String, String)>,
+) -> Result<Response, Response> {
+    // Nothing that can take long holds the lock.
+    let (root, files, statuses, config) = {
+        let state = state.read().await;
+        let vault = vault(&state, &vault_name).map_err(IntoResponse::into_response)?;
+        (
+            vault.root.clone(),
+            vault.files.clone(),
+            vault.cache.statuses(),
+            vault.vault_config.load_full(),
+        )
+    };
+    let path = VaultPath::new(path);
+    let is_allowed = path.resolve_file(&root);
+    is_allowed.map_err(|error| note_error(error).into_response())?;
+    let list = files.list(&root).await;
+    let files = list.map_err(|error| vault_unavailable(error.to_string()).into_response())?;
+    let page = NotePage {
+        vault: vault_name,
+        root,
+        path,
+        files,
+        statuses,
+        strict_line_breaks: config.editor.strict_line_breaks,
+    };
+    let json = PAGES.run(move || page.make()).await?;
+    let json = json.map_err(|error| note_error(error).into_response())?;
+    let headers = [
+        (
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("application/json"),
+        ),
+        // The key is for one answer only.
+        (header::CACHE_CONTROL, HeaderValue::from_static("no-store")),
+    ];
+    Ok((headers, json).into_response())
+}
