@@ -129,7 +129,7 @@ const ATTRIBUTES = [
 	...['checked', 'class', 'clear', 'color', 'cols', 'colspan', 'controls', 'controlslist', 'datetime', 'dir'],
 	...['disabled', 'face', 'headers', 'height', 'hidden', 'high', 'href', 'id', 'label', 'lang'],
 	...['loop', 'low', 'max', 'maxlength', 'min', 'multiple', 'muted', 'name', 'noshade', 'nowrap'],
-	...['open', 'optimum', 'placeholder', 'preload', 'readonly', 'referrerpolicy', 'required'],
+	...['open', 'optimum', 'placeholder', 'preload', 'readonly', 'required'],
 	...['reversed', 'rows', 'rowspan', 'rules', 'scope', 'selected', 'size', 'sizes', 'span', 'src'],
 	...['srcset', 'start', 'step', 'style', 'tabindex', 'title', 'type', 'valign', 'value', 'width']
 ];
@@ -454,7 +454,9 @@ class PageBuilder {
 		private readonly shown: ShownPage,
 		private readonly signal: AbortSignal | undefined,
 		private readonly dress: ShowOptions['dress'],
-		private readonly again: ShowOptions['again']
+		private readonly again: ShowOptions['again'],
+		/** For names, as the app has some too. */
+		private readonly prefix = `note-${(pages += 1)}-`
 	) {
 		this.pause = pauses(signal);
 		this.cost = new LayoutCost(limits.block, limits.work, (what) => {
@@ -603,13 +605,13 @@ class PageBuilder {
 			const next = Math.min(at + count, pieces.length);
 			const { to, goesOn } = pieces[next - 1];
 			const text = pieceHtml(html, { from, to, open, goesOn });
-			const cleaned = cleanPart(text, this.address);
+			const cleaned = cleanPart(text, this.address, this.prefix);
 			nodes = cleaned.nodes;
 			const result = { cleaned: { ...cleaned, length: text.length }, next };
 			// After the last one nothing goes on, whatever is open there.
 			if (next === pieces.length) return result;
 			// What the next piece starts with has to be the same, also in its attributes.
-			const { starts } = cleanPart(pieceHtml(html, { from: to, to, open: goesOn, goesOn }), this.address);
+			const { starts } = cleanPart(pieceHtml(html, { from: to, to, open: goesOn, goesOn }), this.address, this.prefix);
 			const names = goesOn.map(nameOf).filter((name) => name !== 'slot');
 			const isSame = (element: Element, at: number) =>
 				element.localName === names[at] && !!starts[at]?.cloneNode().isEqualNode(element.cloneNode());
@@ -987,11 +989,14 @@ export function mediaAddress(vault: string): MediaAddress {
 	};
 }
 
+/** So many were shown. */
+let pages = 0;
+
 /**
  * Reads and cleans one part, in a document of its own, in which nothing loads. The marks of parts and tasks are taken off
  * and handed over.
  */
-export function cleanPart(html: string, address: MediaAddress): Cleaned {
+export function cleanPart(html: string, address: MediaAddress, prefix = 'note-'): Cleaned {
 	const body = purify().sanitize(html, PAGE) as unknown as HTMLElement;
 	const { starts, ends } = takeBorders(body);
 	// The app has a button of its own, and properties are not to be found on the page.
@@ -1020,7 +1025,7 @@ export function cleanPart(html: string, address: MediaAddress): Cleaned {
 		if (part !== null && !starts.includes(element) && !ends.includes(element)) cleaned.asked.push({ span: element, value: part, depth });
 		const mark = take(element, MARK);
 		if (mark !== null) cleaned.marked.push([element, mark]);
-		prepare(element, address);
+		prepare(element, address, prefix);
 	}
 	return cleaned;
 }
@@ -1048,17 +1053,18 @@ function take(element: Element, name: string): string | null {
 }
 
 /** The rules for one element that DOMPurify does not have. */
-function prepare(element: Element, address: MediaAddress) {
+function prepare(element: Element, address: MediaAddress, prefix: string) {
 	const names = element.getAttribute('class');
 	if (names !== null) {
 		const known = names.split(/\s+/).filter((name) => CLASSES.has(name) || CLASS.test(name));
 		if (known.length > 0) element.setAttribute('class', known.join(' '));
 		else element.removeAttribute('class');
 	}
-	for (const name of ['id', 'name']) {
-		// Both can become a property of `window`, where the app looks for the desktop shell.
-		if (element.getAttribute(name)?.startsWith('__')) element.removeAttribute(name);
-	}
+	// It becomes a property of `window`, where the app looks for these.
+	if (/^(?:__|(?:notesmithCaptures|requestIdleCallback)$)/.test(element.id)) element.removeAttribute('id');
+	// Of the radio buttons with the same name only one can be chosen, also if the others are in the settings of the app.
+	const name = take(element, 'name');
+	if (name) element.setAttribute('name', prefix + name);
 	// Any other number would come before all of the app.
 	if (!/^(?:0|-1)$/.test(element.getAttribute('tabindex') ?? '')) element.removeAttribute('tabindex');
 	const style = take(element, 'style');
@@ -1146,6 +1152,10 @@ function prepareMedia(element: Element, address: MediaAddress) {
 			return url?.isOwn === false;
 		};
 		if (set.split(',').every(isOutside)) element.setAttribute('srcset', set);
+	}
+	// Sites are not to know where the reader is. Links have this in their `rel`.
+	if (kind === 'image' && (element.hasAttribute('src') || element.hasAttribute('srcset'))) {
+		element.setAttribute('referrerpolicy', 'no-referrer');
 	}
 }
 

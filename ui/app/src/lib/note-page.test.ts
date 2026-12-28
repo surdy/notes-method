@@ -147,7 +147,8 @@ describe('a page in parts', () => {
 	/** Without the directions, which the page can have instead of `auto`. */
 	const plain = (element: Element) => {
 		for (const it of element.querySelectorAll('[dir]')) it.removeAttribute('dir');
-		return element.innerHTML;
+		// Each page has a prefix of its own.
+		return element.innerHTML.replace(/ name="note-(?:\d+-)?/g, ' name="note-');
 	};
 
 	it('starts an element that goes on in the next piece with its attributes', () => {
@@ -644,7 +645,7 @@ describe('the rules for a part', () => {
 		for (const text of [
 			'<details open=""><summary>More</summary>a<br>b</details>',
 			'<kbd>Ctrl</kbd><sub>1</sub><u>x</u><font color="red">y</font><center>z</center>',
-			'<select name="c"><option selected="">a</option></select><textarea name="a">b</textarea>',
+			'<select><option selected="">a</option></select><textarea>b</textarea>',
 			'<input type="text" value="a: b" placeholder="c"><progress value="3" max="10"></progress>',
 			'<button type="button">b</button><label>l</label><ol start="3" type="a"><li>x</li></ol>'
 		]) {
@@ -666,12 +667,37 @@ describe('the rules for a part', () => {
 			['<video autoplay="" crossorigin="" poster="/x"></video>', '<video></video>'],
 			['<input type="password"><input type="file"><input type="image">', '<input type="text">'.repeat(3)],
 			['<button type="submit" formaction="/x">b</button>', '<button type="button">b</button>'],
-			['<b id="__TAURI__" name="__a">b</b><b id="cookie">c</b>', '<b>b</b><b>c</b>'],
+			['<b id="__TAURI__">b</b><b id="cookie">c</b>', '<b>b</b><b>c</b>'],
+			['<b id="notesmithCaptures">b</b><b id="requestIdleCallback">c</b><b id="captures">d</b>', '<b>b</b><b>c</b><b id="captures">d</b>'],
 			['<svg><text>a</text><a href="https://site.example/"><path d="M0"></path></a><use href="#a"></use><style>x</style></svg>', '<svg width="24" height="24">a</svg>'],
 			['<svg><svg><path d="M0"></path></svg><circle r="1"></circle></svg>', '<svg width="24" height="24"><circle r="1"></circle></svg>'],
 			['<svg width="9999" height="9999" fill="url(#a)" class="sidebar"></svg>', '<svg width="24" height="24"></svg>']
 		]) {
 			expect(await alone(text), text).toBe(expected);
+		}
+	});
+
+	it('give names a prefix, another one for each page', async () => {
+		const radio = '<input type="radio" name="companion-memory-access">';
+		const page = answer(radio + ask(1), radio + '<input name=""><a name="__TAURI__">x</a>');
+		const pages = [await shown(page), await shown(page)].map(({ element }) => {
+			const names = [...element.querySelectorAll('[name]')].map((it) => it.getAttribute('name')!);
+			expect(names).toHaveLength(3);
+			// The same group as before, within the page.
+			expect(names[0]).toMatch(/^note-\d+-companion-memory-access$/);
+			expect(names[1]).toBe(names[0]);
+			expect(names[2]).toMatch(/^note-\d+-__TAURI__$/);
+			return names[0];
+		});
+		expect(pages[0]).not.toBe(pages[1]);
+	});
+
+	it('say themselves what a site hears of the page', async () => {
+		for (const policy of ['', ' referrerpolicy="unsafe-url"']) {
+			expect(cleaned(`<img${policy} src="https://site.example/a.png">`).querySelector('img')!.getAttribute('referrerpolicy')).toBe('no-referrer');
+			const link = cleaned(`<a${policy} href="https://site.example/">x</a>`).querySelector('a')!;
+			expect(link.hasAttribute('referrerpolicy')).toBe(false);
+			expect(link.rel).toContain('noreferrer');
 		}
 	});
 
@@ -761,7 +787,7 @@ describe('images, sound and films', () => {
 	it('come from the daemon only if they are files of the vault', async () => {
 		const own = 'https://notes.example/base/api/v/v%201/file/';
 		for (const src of ['/api/v/v%201/file/a/b%20c.png?1', `${own}a/b%20c.png?1`]) {
-			expect(image(src).outerHTML).toBe(`<img src="${own}a/b%20c.png?1" crossorigin="anonymous">`);
+			expect(image(src).outerHTML).toBe(`<img src="${own}a/b%20c.png?1" crossorigin="anonymous" referrerpolicy="no-referrer">`);
 		}
 		for (const src of [
 			...['/api/v/other/file/a.png', '/api/v/v%201/notes/a.md', '/api/v/v%201/file/../notes/a.md'],
@@ -775,8 +801,8 @@ describe('images, sound and films', () => {
 	});
 
 	it('come from the web without a question', async () => {
-		expect(image('https://site.example/a.png').outerHTML).toBe('<img src="https://site.example/a.png">');
-		expect(image('data:image/png;base64,AAAA').outerHTML).toBe('<img src="data:image/png;base64,AAAA">');
+		expect(image('https://site.example/a.png').outerHTML).toBe('<img src="https://site.example/a.png" referrerpolicy="no-referrer">');
+		expect(image('data:image/png;base64,AAAA').outerHTML).toBe('<img src="data:image/png;base64,AAAA" referrerpolicy="no-referrer">');
 		for (const src of ['data:text/html,x', 'data:,x', 'javascript:run()', 'blob:https://a/1', 'file:///a.png', 'ftp://a/b']) {
 			expect(image(src).outerHTML, src).toBe('<img>');
 		}
