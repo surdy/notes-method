@@ -1571,18 +1571,19 @@ impl LocalOps {
 
     fn refresh_indexes(&self, path: &VaultPath) -> Result<()> {
         let note = self.load_note(path)?;
+        // The cache comes last, because it has the watcher compare the note with the disk.
+        self.search_index.update_note(&self.vault_name, &note)?;
         self.cache.update_note_with_periodic(
             &self.vault_name,
             &note,
             &self.vault_config.periodic,
         )?;
-        self.search_index.update_note(&self.vault_name, &note)?;
         Ok(())
     }
 
     fn remove_from_indexes(&self, path: &str) -> Result<()> {
-        self.cache.remove_note(&self.vault_name, path)?;
         self.search_index.remove_note(&self.vault_name, path)?;
+        self.cache.remove_note(&self.vault_name, path)?;
         Ok(())
     }
 
