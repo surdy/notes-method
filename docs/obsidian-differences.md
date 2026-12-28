@@ -43,7 +43,7 @@ These are the cases of 10 that are known:
 | # | In the note | Obsidian | Notesmith |
 |---|---|---|---|
 | 12 | an embedded base, `![[a.base]]` | a table that can be used | a card with the name of the file |
-| 13 | very deep nesting: more than 400 quotes, 200 lists, 200 callouts, 133 callouts in titles, or 100 links in one another | goes on much further | what is deeper is shown as text |
+| 13 | very deep nesting: more than 400 quotes, 200 lists, 199 callouts or 133 callouts in titles in one another. A link inside of 100 others is still a link, a deeper one is not | goes on much further | what is deeper is shown as text |
 | 14 | the line right below the title of a callout that is inside something else, such as a quote or a task | what is seen is right, but the position in the file that is recorded for a link, tag or item there can be wrong, and so can the text that the page keeps for a heading there (`data-heading`) | records the right position and the right text |
 | 16 | a block of code with the language `base` or `query` | a live table, or a live list of what a search finds | the text of the block, as code |
 | 17 | only with strict line breaks on: a web address in capitals that begins a line below another one, which does not end with two spaces or a `\`, with formatting, a link or another address right behind it, such as `HTTP://EXAMPLE.COM[[Note]]` | no link for the address; what is behind it works | all of it is plain text |
