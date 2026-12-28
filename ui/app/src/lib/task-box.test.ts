@@ -1,20 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { taskBox } from './task-box';
+import { TASK_BOX_CASES } from './task-box-cases';
 
 describe('the box of a task', () => {
-	it.each([
-		[' ', 'open', 'empty', 'done'],
-		['x', 'done', 'tick', 'todo'],
-		['X', 'done', 'tick', 'todo'],
-		['-', 'done', 'tick', 'todo'],
-		['/', 'open', 'dash', 'done'],
-		['b', 'open', 'dash', 'done'],
-		['?', 'open', 'dash', 'done'],
-		// Of a vault that has its own.
-		['d', 'done', 'tick', 'todo'],
-		['x', 'open', 'dash', 'done']
-	] as const)('[%s] in the group %s', (character, group, box, next) => {
+	it.each(TASK_BOX_CASES)('[$character] in the group $group', ({ character, group, box, next }) => {
 		expect(taskBox(character, group)).toEqual({ box, next });
+	});
+
+	it('goes by the group of the vault, also for one that is built in', () => {
+		expect(taskBox('x', 'open')).toEqual({ box: 'dash', next: 'done' });
+		expect(taskBox('/', 'done')).toEqual({ box: 'tick', next: 'todo' });
 	});
 
 	it('goes by the usual statuses if the group is not known', () => {

@@ -1,4 +1,5 @@
 import { expect, test, type Page, type Route } from '@playwright/test';
+import { TASK_BOX_CASES } from '../src/lib/task-box-cases';
 
 const KEY = '0123456789abcdef';
 const FRAME =
@@ -167,6 +168,32 @@ test('a click changes the task that the page names, and loads the page again', a
 	await first.click();
 	await expect.poll(() => sent.length).toBe(2);
 	expect(sent[1]).toMatchObject({ task: { note_hash: 'file 2' }, status: 'todo' });
+});
+
+test('each status has its box, and a click asks for the right change', async ({ page }) => {
+	const sent: { status: string }[] = [];
+	const html = TASK_BOX_CASES.map(({ character }, at) => {
+		const checked = character === ' ' ? '' : ' checked=""';
+		return `<li class="task-list-item" data-task="${character.trim()}"><input type="checkbox" class="task-list-item-checkbox"${checked} data-ns-mark="${KEY} ${at}"> a</li>`;
+	});
+	const tasks = TASK_BOX_CASES.map(({ character, group }, at) => ({ ...task(at, group), status_char: character }));
+	const parts = [{ file: 'Note.md', frame: '', html: `<ul>${html.join('')}</ul>` }];
+	await open(page, {
+		page: (route) => route.fulfill({ json: { ...PAGE, parts, tasks } }),
+		async toggle(route) {
+			sent.push(route.request().postDataJSON());
+			await route.fulfill({ json: { path: 'Note.md', hash: 'file 2' } });
+		}
+	});
+	const boxes = page.locator('.note-html input');
+	for (const [at, { character, box, next }] of TASK_BOX_CASES.entries()) {
+		await expect(boxes.nth(at)).toBeEnabled();
+		const shown = await boxes.nth(at).evaluate((it: HTMLInputElement) => (it.indeterminate ? 'dash' : it.checked ? 'tick' : 'empty'));
+		expect(shown, character).toBe(box);
+		await boxes.nth(at).click();
+		await expect.poll(() => sent.length).toBe(at + 1);
+		expect(sent[at].status, character).toBe(next);
+	}
 });
 
 for (const [name, code, status, message, shown] of [

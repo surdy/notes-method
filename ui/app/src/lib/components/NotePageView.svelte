@@ -17,6 +17,7 @@
 	import { settingsStore } from '$lib/settings.svelte';
 	import { vaultStore } from '$lib/stores.svelte';
 	import { tabStore } from '$lib/tab-store.svelte';
+	import { taskBox } from '$lib/task-box';
 	import { toastStore } from '$lib/toast-store.svelte';
 
 	interface Props {
@@ -226,7 +227,7 @@
 		const boxes = [...element.querySelectorAll('input')].filter((box) => shown.tasks.has(box));
 		for (const box of boxes) box.disabled = true;
 		try {
-			const status = task.group === 'done' ? 'todo' : 'done';
+			const status = taskBox(task.status_char, task.group).next;
 			const placed = { ...task, note_hash: shown.hash };
 			await togglePlacedTask(vaultStore.currentVault, shown.path, placed, status);
 		} catch (cause) {
