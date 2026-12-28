@@ -132,6 +132,7 @@ fn a_vault_or_a_folder_can_be_named_in_every_way() {
     fs::create_dir(&other).unwrap();
     fs::write(other.join("n.md"), "* [!] a\n").unwrap();
     assert_eq!(count(home, &["other"]), (0, 1, false));
+    assert_eq!(count(home, &["--vault", "other"]), (0, 1, false));
     let found = text(run(home, home, &["other"]));
     assert!(
         found.contains("with `*` or `+` instead of `-` (1 open"),
