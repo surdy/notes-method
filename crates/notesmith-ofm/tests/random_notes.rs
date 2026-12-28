@@ -2469,6 +2469,15 @@ fn places_behind_the_end_of_a_comment() {
         ),
         ("%%a%%\n- [[a]]", "links@8-13 listItems@6-13"),
         ("%%\n%% %%b%%- [[a]]", "links@13-18"),
+        // Behind another comment in the item.
+        (
+            "%%\n%%- %%[[a]]\n  %%- - b",
+            "links@5-10 listItems@5-19 listItems@19-24 listItems@19-22",
+        ),
+        (
+            "%%\n%%- a\n  %%\n  %%- - [[b]]",
+            "links@20-25 listItems@5-18 listItems@18-27 listItems@18-25",
+        ),
     ] {
         assert_eq!(places(source), expected, "{source:?}");
     }
