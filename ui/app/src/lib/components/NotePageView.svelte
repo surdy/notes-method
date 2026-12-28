@@ -9,7 +9,7 @@
 	import { applySyntaxHighlighting } from '$lib/editor/code-highlighting';
 	import { daemonHasNewPage, forgetDaemon } from '$lib/new-page';
 	import { dressNote, foldCallout, startsWithTitle } from '$lib/note-dress';
-	import { focusIn, keepReader, type Kept } from '$lib/note-keep';
+	import { focusIn, keepReader, type Click, type Kept } from '$lib/note-keep';
 	import { readPage, samePage, showPage, type PageAnswer, type PageTask, type ShownPage } from '$lib/note-page';
 	import { isAffected, Reloads, type VaultChange } from '$lib/note-reload';
 	import { noteTexts } from '$lib/note-text';
@@ -88,7 +88,7 @@
 	}
 
 	/** Shows the note, or shows it again. What is there stays until the new page is ready. */
-	async function load(element: HTMLElement, notePath: string, { isByItself = false, isClicked = false, focus = focusIn(element) } = {}) {
+	async function load(element: HTMLElement, notePath: string, { isByItself = false, click = null as Click | null } = {}) {
 		loading.abort();
 		loading = new AbortController();
 		const { signal } = loading;
@@ -115,7 +115,7 @@
 			const hidesTitle = settingsStore.draftConfig?.editor.hide_duplicate_h1 ?? true;
 			const title = displayTitleFor({ path: notePath, frontmatter });
 			let isStart = true;
-			if (element.firstChild) kept = keepReader(element, scroller, { tasks: page?.tasks ?? null, focus, isClicked });
+			if (element.firstChild) kept = keepReader(element, scroller, page, click);
 			const again = kept && {
 				swap(change: () => void) {
 					changed += 1;
@@ -123,7 +123,7 @@
 				},
 				async ready(nodes: DocumentFragment, { tasks }: ShownPage, pause: () => Promise<void>) {
 					await applySyntaxHighlighting(nodes, signal);
-					await kept!.ready(nodes, tasks, pause);
+					await kept!.ready(nodes, { answer, tasks }, pause);
 				}
 			};
 			const shown = await showPage(element, answer, {
@@ -158,8 +158,12 @@
 	let pressed: number | null = null;
 	let release: ReturnType<typeof setTimeout> | undefined;
 
+	/** The box that was clicked, until the reader goes on to something else. */
+	let focused: Element | null = null;
+
 	function handlePress(event: Event) {
 		clearTimeout(release);
+		if (!(event instanceof KeyboardEvent) || event.key === 'Tab') focused = null;
 		if (!(event instanceof KeyboardEvent && event.repeat)) pressed = changed;
 		else if (noteElement?.contains(event.target as Node)) dropOld(event);
 	}
@@ -253,22 +257,24 @@
 		if (!element || !shown) return;
 		shown.isUsed = true;
 		loading.abort();
-		const focus = focusIn(element);
+		focused = focusIn(element);
 		const boxes = [...element.querySelectorAll('input')].filter((box) => shown.tasks.has(box));
 		for (const box of boxes) box.disabled = true;
-		let isClicked = false;
+		let isChanged = false;
 		try {
 			const status = taskBox(task.status_char, task.group).next;
 			const placed = { ...task, note_hash: shown.hash };
 			await togglePlacedTask(vaultStore.currentVault, shown.path, placed, status);
-			isClicked = true;
+			isChanged = true;
 		} catch (cause) {
-			const isChanged = cause instanceof ApiError && cause.code === 'note_changed';
-			const why = isChanged ? 'The note has changed, try again.' : reasonOr('Failed to toggle task.', cause);
+			const isOld = cause instanceof ApiError && cause.code === 'note_changed';
+			const why = isOld ? 'The note has changed, try again.' : reasonOr('Failed to toggle task.', cause);
 			toastStore.add(why, 'error');
 			console.error('Failed to toggle task', cause);
 		}
-		if (path === shown.path && noteElement === element) await load(element, shown.path, { focus, isClicked });
+		if (path === shown.path && noteElement === element) {
+			await load(element, shown.path, { click: { task: isChanged ? task : null, focus: () => focused } });
+		}
 	}
 </script>
 

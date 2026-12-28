@@ -456,27 +456,52 @@ function openTasks(page: Page, now: { tasks: string[] }, sent: unknown[]) {
 	});
 }
 
-test('the focus stays on the same task when others come above it', async ({ page }) => {
-	const [now, sent] = [{ tasks: ['One', 'Two'] }, [] as unknown[]];
+test('the focus stays on a task only if nothing above it has changed', async ({ page }) => {
+	const [now, sent] = [{ tasks: ['One', 'Review', 'Review'] }, [] as unknown[]];
 	await openTasks(page, now, sent);
-	const box = (name: string) => page.locator('.note-html').getByRole('checkbox', { name, exact: true });
-	await box('Two').focus();
-	now.tasks = ['New', 'One', 'Two'];
-	await tell(page, 'note.updated', 'Note.md', { hash: 'x' });
-	await expect(box('New')).toBeVisible();
-	await expect(box('Two')).toBeFocused();
-	// Which one of them it was is not sure. A key that comes now changes none.
-	now.tasks = ['Two', 'New', 'One', 'Two'];
-	await tell(page, 'note.updated', 'Note.md', { hash: 'y' });
-	await expect(box('Two')).toHaveCount(2);
+	const boxes = page.locator('.note-html input');
+	const change = async (tasks: string[]) => {
+		now.tasks = tasks;
+		await tell(page, 'note.updated', 'Note.md', { hash: tasks.join() });
+		await expect(boxes).toHaveCount(tasks.length);
+	};
+	await boxes.nth(1).focus();
+	await change(['One', 'Review', 'Review', 'New']);
+	await expect(boxes.nth(1)).toBeFocused();
+	// It can be the other one now. A key that comes then changes none.
+	await change(['Two', 'Review', 'Review', 'One', 'New']);
 	await expect(page.locator('.note-html')).toBeFocused();
 	await page.keyboard.press('Space');
 	await page.waitForTimeout(300);
 	expect(sent).toEqual([]);
-	await box('One').focus();
+	await boxes.nth(3).focus();
 	await page.keyboard.press('Space');
 	await expect.poll(() => sent).toHaveLength(1);
-	expect(sent[0]).toMatchObject({ task: { mark: 2, hash: 'One', note_hash: 'file 3' } });
+	expect(sent[0]).toMatchObject({ task: { mark: 3, hash: 'One', note_hash: 'file 3' } });
+	// After a click with the keyboard it is where it was.
+	await expect(boxes.nth(3)).toBeEnabled();
+	await expect(boxes.nth(3)).toBeFocused();
+});
+
+test('the focus is where the reader went while the page was loaded', async ({ page }) => {
+	let release = () => {};
+	const isReleased = new Promise<void>((done) => (release = done));
+	const asked = await openWithEvents(page, {
+		async page(route, count) {
+			if (count > 1) await isReleased;
+			const html = `<ul>${box(6)}${box(20)}</ul><p>version ${count}</p>`;
+			const parts = [{ file: 'Note.md', frame: '', html }];
+			await route.fulfill({ json: { ...PAGE, hash: `file ${count}`, parts, tasks: [task(6), task(20)] } });
+		}
+	});
+	const [note, loads] = [page.locator('.note-html'), loadsOf(asked)];
+	await note.locator('input').first().focus();
+	await tell(page, 'note.updated', 'Note.md', { hash: 'x' });
+	await expect.poll(() => loadsOf(asked)).toBe(loads + 1);
+	await note.locator('input').last().focus();
+	release();
+	await expect(note).toContainText('version 2');
+	await expect(note.locator('input').last()).toBeFocused();
 });
 
 test('a key or a button that was pressed on the page before does not count for the new one', async ({ page }) => {

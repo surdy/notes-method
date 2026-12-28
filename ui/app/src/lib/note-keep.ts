@@ -1,11 +1,13 @@
 /**
  * What the reader has done with a page stays when the note is shown again: the place, what is folded, players and the focus.
  *
- * Only what is surely the same gets it, see `sameIn`: a key that is pressed after the change must not count for another task.
- * Nothing here goes by a number alone, as there can be more or less above.
+ * All of it is taken right before the page changes, as the reader goes on while the new one is loaded. A task gets the focus
+ * only if it is surely the same, see `sameTask`: a key that is pressed then must not change another one. The rest goes by its
+ * name and its place among those that are called the same, if there are as many as before.
  */
 import { foldBox, foldName, isFolded, nameOf, startedFolded } from './note-dress';
-import type { ShownPage } from './note-page';
+import type { PageAnswer, PageTask, ShownPage } from './note-page';
+import { sameTask } from './same-task';
 
 type Pause = () => Promise<void>;
 type Tasks = ShownPage['tasks'];
@@ -20,7 +22,7 @@ const NEAR = 200;
 
 export interface Kept {
 	/** Looks at both pages, and folds the new one as the old one is. */
-	ready: (nodes: ParentNode, tasks: Tasks, pause: Pause) => Promise<void>;
+	ready: (nodes: ParentNode, next: NotePage, pause: Pause) => Promise<void>;
 	/** Runs what changes the page. */
 	swap: (change: () => void) => void;
 	isBegun: () => boolean;
@@ -28,19 +30,25 @@ export interface Kept {
 	end: () => void;
 }
 
-export interface Before {
-	/** Those of the page that is there. */
-	tasks: Tasks | null;
-	/** What had it before the page was changed. */
-	focus: Element | null;
-	/** `focus` is a task that was clicked, so its line is another one now. */
-	isClicked: boolean;
+export interface NotePage {
+	answer: PageAnswer;
+	tasks: Tasks;
 }
 
-export function keepReader(element: HTMLElement, scroller: HTMLElement, { tasks, focus, isClicked }: Before): Kept {
+/** A task was clicked, and the page is loaded again for that. */
+export interface Click {
+	/** If it was changed. */
+	task: PageTask | null;
+	/** Its box had the focus, which it loses when it is disabled. Not if the reader has gone on since. */
+	focus: () => Element | null;
+}
+
+export function keepReader(element: HTMLElement, scroller: HTMLElement, old: NotePage | null, click: Click | null = null): Kept {
 	const players = new KeptPlayers();
 	let same: (old: Element) => Element | null = () => null;
-	let nextFocus: Element | null = null;
+	let next: (NotePage & { boxes: Element[] }) | null = null;
+	/** What gets the focus: the page itself if it is not sure. */
+	let focus: Element | null = null;
 	/** The old page as it is now, and what is in the new one instead. */
 	let texts: Element[] = [];
 	const folds: { old: Element; next: Element; isFolded: boolean }[] = [];
@@ -72,8 +80,28 @@ export function keepReader(element: HTMLElement, scroller: HTMLElement, { tasks,
 		}
 		return null;
 	};
+	/** The reader has pressed something, so the focus is not looked for any more. */
+	const drop = () => (focus = null);
+	const findFocus = () => {
+		const active = document.activeElement;
+		const isLost = !active || active === document.body;
+		const now = active === element ? element : (focusIn(element) ?? (isLost ? (click?.focus() ?? null) : null));
+		if (!now || now === element) return now;
+		const task = old?.tasks.get(now);
+		if (!task) return same(now) ?? element;
+		const mark = next && sameTask(old!.answer, next.answer, task.mark, click?.task?.mark);
+		return (mark !== null && next?.boxes.find((box) => next!.tasks.get(box)?.mark === mark)) || element;
+	};
+	/** The browser takes it away with the old page. */
+	const giveFocus = (isLast: boolean) => {
+		if (!focus || (document.activeElement && document.activeElement !== document.body)) return;
+		const target = element.contains(focus) ? focus : isLast ? element : null;
+		(target as HTMLElement | null)?.focus({ preventScroll: true });
+	};
 	const begin = () => {
 		isBegun = true;
+		focus = findFocus();
+		document.addEventListener('pointerdown', drop, { capture: true });
 		// Whatever was folded since.
 		for (const { old, next, isFolded: wasFolded } of folds) if (isFolded(old) !== wasFolded) foldBox(next);
 		top = scroller.scrollTop;
@@ -85,10 +113,10 @@ export function keepReader(element: HTMLElement, scroller: HTMLElement, { tasks,
 	};
 
 	return {
-		async ready(nodes, newTasks, pause) {
-			const [before, after] = [await namesIn(element, tasks, pause), await namesIn(nodes, newTasks, pause)];
+		async ready(nodes, page, pause) {
+			next = { ...page, boxes: [...nodes.querySelectorAll('input')] };
+			const [before, after] = [await namesIn(element, pause), await namesIn(nodes, pause)];
 			same = sameIn(before, after);
-			nextFocus = focus && (isClicked ? sameClicked(focus, before, after, tasks, newTasks) : same(focus));
 			texts = [...element.querySelectorAll(TEXTS)];
 			for (const next of nodes.querySelectorAll(FOLDS)) {
 				await pause();
@@ -108,6 +136,7 @@ export function keepReader(element: HTMLElement, scroller: HTMLElement, { tasks,
 			if (!isBegun) begin();
 			change();
 			players.putInto(element);
+			giveFocus(false);
 			goBack();
 		},
 		isBegun: () => isBegun,
@@ -117,10 +146,8 @@ export function keepReader(element: HTMLElement, scroller: HTMLElement, { tasks,
 			players.stop();
 			element.style.minHeight = '';
 			scroller.style.removeProperty('overflow-anchor');
-			const active = document.activeElement;
-			if (!focus || (active && active !== document.body)) return;
-			const target = nextFocus && element.contains(nextFocus) ? (nextFocus as HTMLElement) : element;
-			target.focus({ preventScroll: true });
+			giveFocus(true);
+			document.removeEventListener('pointerdown', drop, { capture: true });
 		}
 	};
 }
@@ -155,12 +182,12 @@ export function focusIn(element: Element): Element | null {
 /** What each element is called, all that are called so, in their order, and which one of them it is. */
 type Names = { of: Map<Element, { name: string; nth: number }>; all: Map<string, Element[]> };
 
-async function namesIn(page: ParentNode, tasks: Tasks | null, pause: Pause): Promise<Names> {
+async function namesIn(page: ParentNode, pause: Pause): Promise<Names> {
 	const names: Names = { of: new Map(), all: new Map() };
 	const kinds: [string, (element: Element) => string][] = [
 		[FOLDS, (it) => `fold ${foldName(it)}`],
 		[PLAYERS, (it) => `player ${it.localName} ${addressOf(it)}`],
-		[FOCUSABLE, (it) => `focus ${focusName(it, tasks)}`],
+		[FOCUSABLE, (it) => `focus ${focusName(it)}`],
 		[TEXTS, (it) => `text ${it.localName} ${nameOf(it)}`]
 	];
 	for (const [selector, nameFor] of kinds) {
@@ -176,11 +203,8 @@ async function namesIn(page: ParentNode, tasks: Tasks | null, pause: Pause): Pro
 	return names;
 }
 
-/** All that says what a key does there. */
-function focusName(element: Element, tasks: Tasks | null): string {
-	// The text of its line, with the status.
-	const task = tasks?.get(element);
-	if (task) return `task ${task.hash}`;
+/** All that says what a key does there. For tasks this is not enough. */
+function focusName(element: Element): string {
 	const code = element.classList.contains('copy-code-button') && element.closest('.code-box')?.querySelector('code');
 	const embed = element.closest('.internal-embed')?.getAttribute('src');
 	const says = ['role', 'aria-label', 'href', 'data-href', 'type'].map((name) => element.getAttribute(name));
@@ -188,7 +212,7 @@ function focusName(element: Element, tasks: Tasks | null): string {
 }
 
 /**
- * The element of the new page that is surely the one of the old page: it has the same name, there are as many of that name as
+ * The element of the new page that is most likely the one of the old page: it has the same name, there are as many of that name as
  * before, and it has the same place among them.
  */
 function sameIn(before: Names, after: Names): (old: Element) => Element | null {
@@ -199,24 +223,6 @@ function sameIn(before: Names, after: Names): (old: Element) => Element | null {
 		return news?.length === before.all.get(it.name)!.length ? news[it.nth] : null;
 	};
 }
-
-/** The task whose line has changed is at the same place in the file, and all tasks before it are as they were. */
-function sameClicked(old: Element, before: Names, after: Names, tasks: Tasks | null, newTasks: Tasks): Element | null {
-	const inOrder = (names: Names, tasks: Tasks | null) =>
-		[...names.of.keys()].flatMap((box) => {
-			const task = tasks?.get(box);
-			return task ? [{ box, task }] : [];
-		});
-	const [olds, news] = [inOrder(before, tasks), inOrder(after, newTasks)];
-	const at = olds.findIndex(({ box }) => box === old);
-	const [one, other] = [olds[at], news[at]];
-	if (!one || other?.task.mark !== one.task.mark || nameOfTask(one.box) !== nameOfTask(other.box)) return null;
-	const isAsBefore = ({ task: { mark, hash } }: (typeof olds)[0], at: number) =>
-		news[at].task.mark === mark && news[at].task.hash === hash;
-	return olds.slice(0, at).every(isAsBefore) ? other.box : null;
-}
-
-const nameOfTask = (box: Element) => nameOf(box.closest('li') ?? box);
 
 type Player = HTMLAudioElement | HTMLVideoElement;
 

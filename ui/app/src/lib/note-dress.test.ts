@@ -69,7 +69,7 @@ describe('callouts', () => {
 		const page = async (...parts: string[]) => dressed(parts.join(''));
 		const before = await page(named(true, 'T'), named(true, 'T'), named(true, 'U'), named(true, 'W'), named(false, 'N'), details(false));
 		const keep = (old: HTMLElement, next: HTMLElement) =>
-			keepReader(old, document.createElement('div'), { tasks: null, focus: null, isClicked: false }).ready(next, new WeakMap(), async () => {});
+			keepReader(old, document.createElement('div'), null).ready(next, { answer: { refused: '' }, tasks: new WeakMap() }, async () => {});
 		for (const at of [1, 2]) foldCallout(before.querySelectorAll('.callout')[at]);
 		before.querySelector('details')!.open = true;
 		// One is new, one has another title, and two are not as they were in the note.
