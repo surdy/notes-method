@@ -18,15 +18,22 @@ pub(crate) struct Parts {
 
 /// How long the link at the start of a line's rest is, with its brackets.
 ///
-/// It ends at the first `]]` that has something before it, be it a `]`, and has no other `[[` before that. So a line of open
-/// links is read once: each search ends where the next link could start.
+/// It ends at the first `]]` that has something before it, be it a `]`, and has no other `[[` before that, and no U+2028 or U+2029, by
+/// captures that are not in the corpus yet. So a line of open links is read once: each search ends where the next link could start.
 pub(crate) fn length(text: &[u8], steps: &mut Steps) -> Option<usize> {
     let inside = text.strip_prefix(b"[[")?;
     let mut pairs = inside.windows(2).enumerate();
-    let end = pairs.position(|(at, pair)| pair == b"[[" || (pair == b"]]" && at > 0));
+    let end = pairs.position(|(at, pair)| {
+        pair == b"[[" || (pair == b"]]" && at > 0) || starts_with_separator(inside.get(at..))
+    });
     steps.add(end.unwrap_or(inside.len()));
     let end = end.filter(|end| inside.get(*end) == Some(&b']'))?;
     Some(end + 4)
+}
+
+/// U+2028 or U+2029, which end a line in JavaScript.
+pub(crate) fn starts_with_separator(text: Option<&[u8]>) -> bool {
+    matches!(text, Some([0xe2, 0x80, 0xa8 | 0xa9, ..]))
 }
 
 /// The parts of a link of this length.

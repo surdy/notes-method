@@ -12,8 +12,9 @@
 //! Written from the HTML standard, 13.2.5 "Tokenization", and by the captures. The lists were not taken from another
 //! program.
 
+use crate::chars::is_white_space;
 use crate::entity::{Rules, decoded};
-use crate::html::{COPY_BUTTON, Html, is_from_right, with_directions};
+use crate::html::{COPY_BUTTON, Html, is_from_right, is_program, with_directions, without_blanks};
 use crate::open::{self, Element, Elements, End, Insertion};
 use crate::source::offset;
 use crate::{Refusal, style};
@@ -295,6 +296,11 @@ fn is_allowed(address: &str, schemes: &[&str]) -> bool {
             let start = start.map(|it| it.to_ascii_lowercase());
             start.eq(scheme.chars().chain([':']))
         })
+}
+
+/// Obsidian keeps `data:` there, but only if it is written like this, by captures that are not in the corpus yet.
+fn is_program_as_media(address: &str) -> bool {
+    is_program(without_blanks(address)) && !address.starts_with("data:")
 }
 
 fn is_space(character: char) -> bool {
@@ -1040,7 +1046,7 @@ impl<'p> Cleaner<'p> {
         }
     }
 
-    /// If it is allowed. `value` is what it means. Says whether it makes a callout.
+    /// If it is allowed. `value` is what it means. White space around it goes, but not in `value`, by captures that are not in the corpus yet. Says whether it makes a callout.
     fn push_attribute(&mut self, element: &Element, name: &str, value: &str) -> bool {
         let mut lower = [0; 32];
         let lower = lower.get_mut(..name.len()).map(|it| {
@@ -1057,7 +1063,7 @@ impl<'p> Cleaner<'p> {
                 self.html.push(" data-");
                 rest.chars().for_each(|it| self.html.push_lower_case(it));
                 self.html.push("=\"");
-                self.html.push_value(value);
+                self.html.push_value(value.trim_matches(is_white_space));
                 self.html.push("\"");
             }
             return false;
@@ -1068,12 +1074,17 @@ impl<'p> Cleaner<'p> {
         let Some(kind) = allowed(element.name, name) else {
             return false;
         };
+        let value = if name == "value" {
+            value
+        } else {
+            value.trim_matches(is_white_space)
+        };
         let is_kept = match kind {
             Value::Any => true,
-            Value::Link => is_allowed(value, &LINKS),
+            Value::Link => is_allowed(value, &LINKS) && !is_program(without_blanks(value)),
             // As the images of Markdown, by `link-html/tag-picture`. For a sound and a video it is a guess.
             Value::Media => match (self.file)(value) {
-                Ok(None) => is_allowed(value, &MEDIA),
+                Ok(None) => is_allowed(value, &MEDIA) && !is_program_as_media(value),
                 Ok(Some(address)) => {
                     if let Some(address) = address {
                         self.html.push_attribute(name, &address);
@@ -1088,7 +1099,7 @@ impl<'p> Cleaner<'p> {
             // Those with `data:` have a `,` too, but no scheme after it.
             Value::MediaSet => {
                 let mut parts = value.split(|it| is_space(it) || it == ',');
-                parts.all(|it| is_allowed(it, &MEDIA))
+                !is_program(without_blanks(value)) && parts.all(|it| is_allowed(it, &MEDIA))
             }
             Value::Name => {
                 let starts = |it: &str| {

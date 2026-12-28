@@ -14,6 +14,7 @@ use crate::marks::{self, Marks};
 use crate::raw_html::{self, Finder};
 use crate::source::{Answer, Content, Piece, Place, Steps, offset, parts};
 use crate::tree::{Builder, Kind, Refusal};
+use crate::wikilink::starts_with_separator;
 use crate::{tag, wikilink};
 use std::ops::Range;
 
@@ -594,12 +595,14 @@ impl Dollars {
 
 /// The comment that starts here. It ends at the next `%%` on its line, whatever that is in, by
 /// `comments/malformed-closing-in-code` and `boundary-across-lines`. One that has no end is not looked for twice: what
-/// comes after it on the line has no `%%`.
+/// comes after it on the line has no `%%`. Nor can U+2028 or U+2029 be in it, by captures that are not in the corpus yet.
 fn comment(content: &Content, start: Place, steps: &mut Steps) -> Option<marks::Found> {
     let from = start.after(2);
     let rest = content.rest(from);
-    let length = rest.windows(2).position(|it| it == b"%%");
-    steps.add(length.unwrap_or(rest.len()) + 2);
+    let mut pairs = rest.windows(2).enumerate();
+    let end = pairs.position(|(at, it)| it == b"%%" || starts_with_separator(rest.get(at..)));
+    steps.add(end.unwrap_or(rest.len()) + 2);
+    let length = end.filter(|end| rest.get(*end) == Some(&b'%'));
     let to = from.after(offset(length?));
     let after = to.after(2);
     Some(marks::Found { from, to, after })

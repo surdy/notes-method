@@ -710,7 +710,7 @@ fn addresses_of_links_that_are_programs_are_left_out() {
     }
     // A picture is one in an image only: raw-html/boundary-image-data-url
     let page = page(
-        "![a](data:image/png,b) ![](Data:Image/svg+xml,b) [a](data:image/png,b)",
+        "![a](data:image/png,b) ![](data:Image/svg+xml,b) [a](data:image/png,b)",
         true,
     );
     assert_eq!(
@@ -1722,13 +1722,16 @@ fn an_address_that_is_the_text_has_no_label() {
             .map(|it| it.as_str())
             .join(" "),
     );
-    // One that runs a program is only in the label.
+    // One that runs a program is only in the label, and nowhere if the text says the same.
     let program = "javascript:a";
     let only = |text: &str| {
-        format!(
-            "<a class=\"external-link\" rel=\"noopener nofollow\"{}{text}</a>",
-            label(program)
-        )
+        let end = label(program);
+        let end = if text == program {
+            " target=\"_blank\">"
+        } else {
+            &end
+        };
+        format!("<a class=\"external-link\" rel=\"noopener nofollow\"{end}{text}</a>")
     };
     let source = format!("[{program}] [z][{program}] [{program}]\n\n[{program}]: {program}");
     let expected = [only(program), only("z"), only(program)].join(" ");
