@@ -1,5 +1,6 @@
 //! HTML as a tree that can be compared node by node.
 
+use crate::pdf::next_tag;
 use html5ever::tendril::TendrilSink;
 use html5ever::{ParseOpts, QualName, local_name, ns, parse_fragment};
 use markup5ever_rcdom::{Handle, NodeData, RcDom};
@@ -36,6 +37,41 @@ const CHUNK: usize = 4 * 1024;
 /// nested deeper than `MAX_DEPTH`.
 pub fn parse(html: &str) -> Result<Tree, String> {
     Ok(nodes(&read(html)?))
+}
+
+/// The tree that such a text was written from. A browser that writes a page gives each element its end, and a
+/// `div` in a `p` stays there, though a browser that reads that text ends the `p` before it.
+///
+/// The names are without that of SVG and MathML. A text that nobody wrote like that, without all its ends, gives another
+/// tree than a browser.
+pub fn as_written(html: &str) -> Result<Tree, String> {
+    // No rule of the parser is about these names, so each element ends where the text says.
+    const OTHER: &str = "x-";
+    let mut other = String::with_capacity(html.len() * 5 / 4);
+    let mut at = 0;
+    while let Some(tag) = next_tag(html, at) {
+        other.push_str(&html[at..tag.text.start]);
+        let slash = if tag.is_end { "/" } else { "" };
+        let rest = &html[tag.text.start + 1 + slash.len()..tag.text.end];
+        other.push_str(&format!("<{slash}{OTHER}{rest}"));
+        if tag.is_void() && !tag.is_end {
+            other.push_str(&format!("</{OTHER}{}>", tag.name));
+        }
+        // That of a `style`, for example, which has no tags.
+        let raw = &html[tag.text.end..tag.next];
+        other.push_str(&raw.replace('&', "&amp;").replace('<', "&lt;"));
+        at = tag.next;
+    }
+    other.push_str(&html[at..]);
+    let mut tree = parse(&other)?;
+    for node in &mut tree {
+        if let Data::Element { name, .. } = &mut node.data
+            && let Some(own) = name.strip_prefix(OTHER)
+        {
+            *name = own.to_string();
+        }
+    }
+    Ok(tree)
 }
 
 pub(crate) fn read(html: &str) -> Result<RcDom, String> {

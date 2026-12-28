@@ -8,7 +8,8 @@ use notesmith_parity::corpus::{Document, Vault};
 use notesmith_parity::html;
 use notesmith_parity::metadata::Fields;
 use notesmith_parity::parts::{Answer, Part, Parts};
-use notesmith_parity::report;
+use notesmith_parity::report::{self, Decided};
+use notesmith_parity::waived;
 
 /// The page itself, and then frame and content of the others.
 fn page(html: &str, embeds: &[(&str, &str)]) -> Parts {
@@ -30,6 +31,13 @@ fn same(parts: &Parts, page: &str) {
     assert_eq!(parts.tree().unwrap(), html::parse(page).unwrap());
 }
 
+/// It is the tree that the page was written from.
+#[track_caller]
+fn in_the_app(answer: &Answer, page: &str) {
+    let ours = answer.in_the_app().unwrap();
+    assert_eq!(ours, html::as_written(page));
+}
+
 #[test]
 fn a_note_in_a_paragraph_is_as_obsidian_saves_it() {
     // The shape of links/embed-notes/note-in-html-block-with-blank-lines.
@@ -40,7 +48,7 @@ fn a_note_in_a_paragraph_is_as_obsidian_saves_it() {
     let obsidian = "<div>\n<p dir=\"auto\"><span class=\"e\" src=\"b\"><div class=\"title\">t</div><div>\
                     <div class=\"markdown-preview-view x\"><p dir=\"auto\">b</p></div></div></span></p>\n</div>";
     same(&parts, obsidian);
-    assert_eq!(Answer::Parts(parts).misplaced(obsidian), None);
+    in_the_app(&Answer::Parts(parts), obsidian);
 }
 
 #[test]
@@ -61,13 +69,11 @@ fn an_embed_in_another_place_is_found_though_the_page_reads_the_same() {
         html::parse(&beside).unwrap()
     );
     let ours = Answer::Parts(ours);
-    let found = ours.misplaced(&obsidian).unwrap();
-    assert_eq!(found.obsidian, "p[1] > p[1] > span[1]");
-    assert_eq!(found.candidate, "p[2] > span[1]");
-    assert_eq!(ours.misplaced(&beside), None);
-    assert_eq!(ours.misplaced("<p>a</p>").unwrap().obsidian, "");
+    let in_app = ours.in_the_app().unwrap().unwrap();
+    assert_ne!(in_app, html::as_written(&obsidian).unwrap());
+    in_the_app(&ours, &format!("<p>a</p><p>{whole}</p>"));
     // Only parts say where it is.
-    assert_eq!(Answer::Text(beside).misplaced(&obsidian), None);
+    assert!(Answer::Text(beside).in_the_app().is_none());
 }
 
 /// A capture where the note that is embedded embeds one more.
@@ -103,7 +109,7 @@ fn an_embedded_note_in_the_text_of_a_part_is_no_page() {
     let hatch = &deck[inner_note..inner_end];
     let right = Answer::Parts(page(&html, &[(&frame, &asks), (&inner_frame, hatch)]));
     assert_eq!(right.tree(), Ok(html::parse(capture).unwrap()));
-    assert_eq!(right.misplaced(capture), None);
+    in_the_app(&right, capture);
 
     let error = |parts: Parts| parts.tree().unwrap_err();
     let forgotten = error(page(&html, &[(&frame, deck)]));
@@ -141,7 +147,9 @@ fn a_card_is_a_part_that_is_all_frame() {
     for html in ["b", " ", "<!-- b -->"] {
         assert!(error(&ask(1), (card, html)).contains("no place"), "{html}");
     }
-    assert!(error(&ask(1), ("", "")).contains("no place"));
+    for frame in ["", " ", "b", "<!doctype html>", "<!-- b -->", "</div>"] {
+        assert!(error(&ask(1), (frame, "")).contains("no place"), "{frame}");
+    }
     // An empty note is no card.
     let note = ask(1).replace("file-embed", "markdown-embed");
     let broken = FRAME.replace("markdown-preview-view", "");
@@ -154,11 +162,8 @@ fn a_card_is_a_part_that_is_all_frame() {
 }
 
 #[test]
-fn the_cards_of_files_and_of_missing_notes_are_in_the_text() {
-    for card in [
-        "file-embed mod-generic is-loaded",
-        "file-embed mod-empty is-loaded",
-    ] {
+fn what_has_no_block_in_it_can_be_in_the_text() {
+    for card in ["pdf-embed is-loaded", "file-embed mod-empty is-loaded"] {
         let card = format!("<p><span class=\"internal-embed {card}\" src=\"b\">b</span></p>");
         let parts = page(
             &format!("{card}<span data-ns-part=\"k 1\"></span>"),
@@ -166,6 +171,10 @@ fn the_cards_of_files_and_of_missing_notes_are_in_the_text() {
         );
         let whole = FRAME.replace("x\">", &format!("x\">{card}"));
         same(&parts, &format!("{card}<span>{whole}</span>"));
+        in_the_app(
+            &Answer::Parts(parts),
+            &format!("{card}<span>{whole}</span>"),
+        );
     }
 }
 
@@ -381,37 +390,98 @@ fn a_candidate_with_parts_is_judged_by_them() {
     }
 }
 
-/// Both the report and `diff` say so, though the trees are the same.
+const NOTE: &str = r#"<span class="internal-embed markdown-embed"><div class="markdown-preview-view">b</div></span>"#;
+const ASK_NOTE: &str = r#"<span class="internal-embed markdown-embed" data-ns-part="k 1"></span>"#;
+const NOTE_FRAME: &str = r#"<div class="markdown-preview-view"></div>"#;
+const CARD: &str =
+    r#"<span class="internal-embed file-embed"><div class="file-embed-title">b</div></span>"#;
+const ASK_CARD: &str = r#"<span class="internal-embed file-embed" data-ns-part="k 1"></span>"#;
+const CARD_FRAME: &str = r#"<div class="file-embed-title">b</div>"#;
+
+/// Pages that read the same as Obsidian's, with something in another place in the app.
 #[test]
-fn an_embed_in_another_place_fails_the_case() {
-    let repository = Repository::new(&["a"]);
-    let whole = r#"<span class="internal-embed markdown-embed"><div class="markdown-preview-view">b</div></span>"#;
-    for mode in ["strict-off", "strict-on"] {
-        repository.capture(
-            &format!("html/{mode}/a.html"),
-            &format!("<p>a<p>{whole}</p></p>"),
-        );
-    }
-    repository.record(&["a"]);
-    let vaults = repository.load();
-    let beside = InParts(|| {
-        let ask = r#"<span class="internal-embed markdown-embed" data-ns-part="k 1"></span>"#;
-        let frame = r#"<div class="markdown-preview-view"></div>"#;
-        Ok(Some(page(
-            &format!("<p>a</p><p>{ask}</p><p></p>"),
-            &[(frame, "b")],
-        )))
-    });
-    let results = report::run(&vaults, &beside);
-    let pages = results
-        .cases
-        .iter()
-        .filter(|it| it.kind.starts_with("html/"));
-    for case in pages {
-        let found = case.outcome.difference().expect("a difference");
-        assert_eq!(found.feature, "embed");
-    }
+fn what_is_in_another_place_in_the_app_fails_the_case() {
+    type InPartsOf = fn() -> anyhow::Result<Option<Parts>>;
+    let cases: [(String, InPartsOf); 4] = [
+        // The paragraph of the note is not in the other one.
+        (format!("<p>a<p>{NOTE}</p></p>"), || {
+            let html = format!("<p>a</p><p>{ASK_NOTE}</p><p></p>");
+            Ok(Some(page(&html, &[(NOTE_FRAME, "b")])))
+        }),
+        // The page has one of two cards itself.
+        (format!("<p>{CARD}</p>{CARD}"), || {
+            let html = format!("<p>{CARD}</p>{ASK_CARD}");
+            Ok(Some(page(&html, &[(CARD_FRAME, "")])))
+        }),
+        // It has the only one, so there are no other parts.
+        (format!("<p>{CARD}</p>"), || {
+            Ok(Some(page(&format!("<p>{CARD}</p>"), &[])))
+        }),
+        // It is not about embeds alone.
+        (format!("<p>c<div>d</div></p>{NOTE}"), || {
+            let html = format!("<p>c</p><div>d</div><p></p>{ASK_NOTE}");
+            Ok(Some(page(&html, &[(NOTE_FRAME, "b")])))
+        }),
+    ];
     let case = "notes/a.md :: html/strict-on";
-    let shown = report::diff(repository.0.path(), &vaults, &beside, &[], case).unwrap();
-    assert!(shown.contains("in another place"), "{shown}");
+    let waiver = format!("# A class\n# Decided by the maintainer on 2026-12-26.\nparts {case}\n");
+    for (expected, parts) in cases {
+        let reads = parts().unwrap().unwrap().tree();
+        assert_eq!(reads, html::parse(&expected), "{expected}");
+        // Once as Obsidian's page, and once as the one that is decided instead.
+        for capture in [&*expected, "<p>not this</p>"] {
+            let is_decided = capture != expected;
+            let repository = Repository::new(&["a"]);
+            for mode in ["strict-off", "strict-on"] {
+                repository.capture(&format!("html/{mode}/a.html"), capture);
+            }
+            repository.record(&["a"]);
+            repository.write(&format!("{}/notes/a.md.html", waived::PAGES), &expected);
+            let vaults = repository.load();
+            let waivers = if is_decided { &*waiver } else { "" };
+            let waivers = waived::parse(waivers).unwrap();
+            let decided = Decided::read(repository.0.path(), &waivers, "parts").unwrap();
+
+            let candidate = InParts(parts);
+            let results = report::run_with(&vaults, &candidate, decided);
+            let found = results.cases.iter().find(|it| it.id == case).unwrap();
+            assert!(!found.passes() && !found.is_waived(), "{expected}");
+            let difference = match &found.waived {
+                Some(waived) => waived.other.as_ref(),
+                None => found.outcome.difference(),
+            };
+            let group = &difference.unwrap().group;
+            assert!(group.starts_with("in another place"), "{group}");
+            let shown =
+                report::diff(repository.0.path(), &vaults, &candidate, &waivers, case).unwrap();
+            assert!(shown.contains("in another place"), "{shown}");
+        }
+    }
+}
+
+/// The part that is asked for has nothing to see, and the page has the card.
+#[test]
+fn a_part_cannot_stand_in_for_a_card() {
+    let capture = include_str!(
+        "../../../test-fixtures/obsidian-parity/captures/links/html/strict-off/embed-files/other-csv.html"
+    );
+    let start = capture.find("<div class=\"file-embed-title\"").unwrap();
+    let end = capture.rfind("</span></p>").unwrap();
+    let (before, card) = (&capture[..start - 1], &capture[start..end]);
+    let rest = &capture[end + "</span></p>".len()..];
+    let ask = format!("{before} data-ns-part=\"k 1\"></span></p>");
+    let behind = format!("{ask}{card}<p></p>{rest}");
+    for frame in [
+        "<!doctype html>",
+        "<!---->",
+        " ",
+        "<span></span>",
+        "<b></b>",
+    ] {
+        let answer = Answer::Parts(page(&behind, &[(frame, "")]));
+        assert_ne!(answer.tree(), html::parse(capture), "{frame}");
+    }
+    let right = Answer::Parts(page(&format!("{ask}{rest}"), &[(card, "")]));
+    assert_eq!(right.tree(), html::parse(capture));
+    in_the_app(&right, capture);
 }

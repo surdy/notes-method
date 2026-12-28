@@ -28,6 +28,42 @@ fn a_tree_has_elements_attributes_text_and_comments() {
 }
 
 #[test]
+fn a_page_as_it_was_written() {
+    let outline = |html: &str| {
+        let tree = notesmith_parity::html::as_written(html).unwrap();
+        let line = |node: &Node| format!("{}{node}", " ".repeat(node.depth));
+        tree.iter().map(line).collect::<Vec<_>>().join("\n")
+    };
+    for (html, tree) in [
+        (
+            "<p>a<div>b</div><p>c</p></p>d",
+            "<p>\n \"a\"\n <div>\n  \"b\"\n <p>\n  \"c\"\n\"d\"",
+        ),
+        ("<table><b>a</b></table>", "<table>\n <b>\n  \"a\""),
+        ("<b><b></b></b><a><a></a></a>", "<b>\n <b>\n<a>\n <a>"),
+        (
+            "<p>a<br>b<img src=\"c\">d</p>",
+            "<p>\n \"a\"\n <br>\n \"b\"\n <img src=\"c\">\n \"d\"",
+        ),
+        ("<pre>\na</pre>", "<pre>\n \"\\na\""),
+        (
+            "<style>a > b {} </p>&amp;</style>",
+            "<style>\n \"a > b {} </p>&amp;\"",
+        ),
+        (
+            "<!-- <p> --><a title=\"<b> &amp; &quot;\">&lt;p&gt;</a>",
+            "<!-- <p> -->\n<a title=\"<b> & \\\"\">\n \"<p>\"",
+        ),
+        (
+            "<svg><path d=\"M0\"></path></svg><x-y></x-y>",
+            "<svg>\n <path d=\"M0\">\n<x-y>",
+        ),
+    ] {
+        assert_eq!(outline(html), tree, "{html}");
+    }
+}
+
+#[test]
 fn spellings_that_a_browser_reads_as_the_same_are_the_same() {
     for (a, b) in [
         ("<br />", "<br>"),

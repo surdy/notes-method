@@ -57,18 +57,25 @@ stops, is not compared and fails.
 
 A candidate can also give a page [in parts](src/parts.rs), one for each embedded note, as the app
 gets it. Then these are compared and not its text. Each part is read alone, as HTML5, and put into the
-place that asks for it, without its `data-ns-part` and `data-ns-mark`. The result is written as text and
-read again, because a capture is a text too: Obsidian has the `div`s of an embed inside of a paragraph, and
-its saved HTML does not read back like that. An embed that is in another place can read the same then, for
-example behind the paragraph and not in it. So if both pages are the same, the elements around each embedded
-note are compared too, as they are in the two texts. And each part has to be there exactly once: a wrong
-number, one that is asked for twice and one that nothing asks for fail the page. So does an embedded note
-that is in the text of a part: in the app it would fall apart, and here writing and reading again would hide
-that. The app itself puts the trees together and never writes them as HTML.
+place that asks for it, without its `data-ns-part` and `data-ns-mark`. There are two comparisons, and both count:
 
-The card of a file has a `div` in a paragraph too. It can be a part whose content is empty: then all of it is the frame,
-which needs no `.markdown-preview-view`. The `span` of a note does not take such a part. A card can also be in the
-text of a part. The app shows that as a browser reads it, and that it falls apart there is not found here.
+1. **As a browser reads it.** The page is written as text and read again, because a capture is a text too: Obsidian has
+   the `div`s of an embed inside of a paragraph, and its saved HTML does not read back like that. The report says
+   first what differs here.
+2. **As it is in the app**, which puts the trees together and never writes them as HTML. Pages that read the same can still
+   have something in another place there, such as a card behind its paragraph and not in it. A browser that
+   saves a page gives each element its end, so the capture says which tree it was written from
+   (`as_written` in [html.rs](src/html.rs)). The report calls such a difference "in another place, though the page reads the same".
+
+A [waived](#waivers) page is compared in both ways too. For the second, the file has to have all end tags, and each where the element ends.
+
+Each part has to be there exactly once: a wrong number, one that is asked for twice and one that nothing asks for fail
+the page. So does an embedded note that is in the text of a part, as it would fall apart there. The card of a file is
+a part whose content is empty: then all of it is the frame, which needs no `.markdown-preview-view`, but at least
+one element. The `span` of a note does not take such a part.
+
+What is still not found: whether the numbers in `data-ns-mark` are the right ones, what the app takes out before it
+shows a part, and where its browser reads HTML in another way than the parser here.
 
 To resolve links as Obsidian does, a candidate gets the vault, with `documents`, the paths of all
 `files`, and `made`, the notes that [are not in git](../../tools/obsidian-capture/README.md#notes-that-git-cannot-carry).
