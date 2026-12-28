@@ -213,6 +213,7 @@ test('a page never blocks the window for long, whether it is shown or refused', 
 		'one block with many in it': [`<div dir="auto">${paragraph.repeat(20_000)}</div>`],
 		'large note in a paragraph': [`<p dir="auto">${ask(1).replace(/<.?section>/g, '')}</p>`, paragraph.repeat(20_000)],
 		options: [`<select>${'<option>x</option>'.repeat(18_500)}</select>`],
+		'many in one that folds': [`<details open="">${'<b>x</b> '.repeat(5000)}</details>`],
 		shapes: [`<svg>${'<path></path>'.repeat(39_000)}</svg>`],
 		'long text in Arabic': [`<p dir="auto">${'\u0646\u0635 \u0639\u0631\u0628\u064a '.repeat(2500)}</p>`],
 		'long text in Japanese': [`<p>${'\u6f22\u5b57\u3001\u304b\u306a\u3002'.repeat(8000)}</p>`]
@@ -229,6 +230,7 @@ test('a page never blocks the window for long, whether it is shown or refused', 
 		'a word over many elements': [`<table><tbody><tr><td>${'<u>x</u>'.repeat(9000)}</td></tr></tbody></table>`],
 		'too many marks': [`<p>a${'\u0301'.repeat(99_999)}</p>`],
 		'letters as codes': [`<p>${'&#1587; '.repeat(190_000)}</p>`],
+		'letters that are all looked at': [`<div style="text-transform: capitalize">${`<p>${'some words '.repeat(1000)}</p>`.repeat(800)}</div>`],
 		'letters in both directions': [`<p>${'a\u05d0'.repeat(20_000)}</p>`]
 	};
 	const frame = '<div class="markdown-embed-content"><div class="markdown-preview-view"></div></div>';

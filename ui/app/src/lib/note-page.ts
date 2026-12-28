@@ -655,7 +655,7 @@ function splitOff(
 			return { rests, room };
 		}
 		const name = node.nodeName.toLowerCase();
-		room -= node instanceof Text ? (works.get(node) ?? 1 + node.length / LETTERS) : (HEAVY.get(name) ?? 1);
+		room -= works.get(node) ?? (node instanceof Text ? 1 + node.length / LETTERS : (HEAVY.get(name) ?? 1));
 		if (WHOLE.has(name) || name === 'table') whole ??= node;
 	}
 	return { rests, room };

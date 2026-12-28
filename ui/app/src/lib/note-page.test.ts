@@ -389,7 +389,7 @@ describe('limits', () => {
 	});
 
 	it('weigh the letters that are there, and words over other elements', async () => {
-		const large = 'one of its blocks is too large';
+		const large = /one of its (blocks|tables) is too large/;
 		for (const text of [
 			`<p>a${'\u0301'.repeat(20_000)}</p>`,
 			`<p>a${'<b>\u0301</b>'.repeat(9000)}</p>`,
@@ -398,10 +398,12 @@ describe('limits', () => {
 			`<p>${'<i>\u0633\u0644</i>'.repeat(2000)}</p>`,
 			`<p>${'a\u05d0'.repeat(4000)}</p>`,
 			`<p>${'<span>x</span>'.repeat(10)}${`<span>${'x'.repeat(90_000)}</span>`.repeat(5)}</p>`,
-			`<input placeholder="${'\u0633'.repeat(3000)}">`
+			`<input placeholder="${'\u0633'.repeat(3000)}">`,
+			`<p style="text-transform: capitalize">${'some words '.repeat(12_500)}</p>`,
+			`<table style="letter-spacing: 1px"><tbody>${`<tr><td>${'x '.repeat(1000)}</td></tr>`.repeat(60)}</tbody></table>`
 		]) {
-			expect(await why(answer(text)), text.slice(0, 50)).toContain(large);
-			expect(await why(answer(ask(1), text)), text.slice(0, 50)).toContain(large);
+			expect(await why(answer(text)), text.slice(0, 50)).toMatch(large);
+			expect(await why(answer(ask(1), text)), text.slice(0, 50)).toMatch(large);
 		}
 		const words = `<p>${'a\u0633\u0644\u0627\u0645'.repeat(100)}</p>`;
 		expect(await why(answer(`<div>${words.repeat(2000)}</div>`))).toContain('it takes too long to lay it out');
@@ -415,6 +417,23 @@ describe('limits', () => {
 		]) {
 			expect((await shown(answer(text))).element.querySelector('strong'), text.slice(0, 50)).toBeNull();
 		}
+	});
+
+	it('add less at once to an element that sorts all that is in it', async () => {
+		const most = async (name: string) => {
+			const element = document.createElement('div');
+			const seen = [0];
+			vi.spyOn(element, 'getBoundingClientRect').mockImplementation(() => {
+				seen.push(element.querySelectorAll('b').length);
+				return new DOMRect();
+			});
+			const html = `<${name}>${'<b>x</b> '.repeat(4000)}</${name}>`;
+			await showPage(element, answer(html), { vault: 'v', source: '' });
+			expect(element.innerHTML === html).toBe(true);
+			return seen.at(-1)! - seen.at(-2)!;
+		};
+		expect(await most('details')).toBeLessThan((await most('div')) / 10);
+		expect(await why(answer(`<details>${'<b>x</b> '.repeat(9000)}</details>`))).toContain('it takes too long to lay it out');
 	});
 
 	it('add a long element to the page stretch by stretch', async () => {

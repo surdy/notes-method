@@ -188,6 +188,10 @@ export class LayoutCost {
 	private pres = 0;
 	/** Elements that say themselves where lines are broken. */
 	private styled = 0;
+	/** Elements that say something about each letter. */
+	private slow = 0;
+	/** How many nodes the elements that sort them have so far. */
+	private readonly sorted = new Map<Element, number>();
 	/** In how many elements the text is that can make it narrow. */
 	private narrow = 0;
 	private readonly line = new LineCost();
@@ -200,7 +204,7 @@ export class LayoutCost {
 	) {}
 
 	/**
-	 * Counts all that is in `root`, with pauses. The result has the work of those texts that are more than they look. What
+	 * Counts all that is in `root`, with pauses. The result has the work of those nodes that are more than they look. What
 	 * comes in the next call goes on in the same line.
 	 */
 	async count(root: Node, pause: () => Promise<void>): Promise<Map<Node, number>> {
@@ -208,9 +212,13 @@ export class LayoutCost {
 		let node: Node | null = root.firstChild;
 		for (let count = 1; node; count += 1) {
 			if (count % 500 === 0) await pause();
-			const work = node instanceof Text ? this.text(node) : node instanceof Element ? this.start(node) : 0;
-			if (node instanceof Text && work > 1 + node.length / LETTERS) works.set(node, work);
-			this.add(work);
+			const usual = node instanceof Text ? 1 + node.length / LETTERS : (HEAVY.get(node.nodeName.toLowerCase()) ?? 1);
+			const own = node instanceof Text ? this.text(node) : node instanceof Element ? this.start(node) : 0;
+			const work = own + this.sort(node);
+			if (work > usual) works.set(node, work);
+			// It is no work for a block, as that comes into the page in stretches.
+			this.all += work - own;
+			this.add(own);
 			if (node.firstChild) {
 				node = node.firstChild;
 				continue;
@@ -232,6 +240,14 @@ export class LayoutCost {
 		if (this.block > this.most) this.refuse(this.tables > 0 ? 'table' : 'block');
 	}
 
+	/** WebKit goes through all that is in a `details` each time something is added. */
+	private sort({ parentNode: parent }: Node): number {
+		if (!(parent instanceof Element) || parent.localName !== 'details') return 0;
+		const count = this.sorted.get(parent) ?? 0;
+		this.sorted.set(parent, count + 1);
+		return count / 50;
+	}
+
 	private text(text: Text): number {
 		const { data, parentNode } = text;
 		// A cell and its text are one, and what is between the rows is nothing.
@@ -240,7 +256,8 @@ export class LayoutCost {
 		const isWrapped = this.pres === 0 || this.styled > 0;
 		const lines = !isWrapped ? 'as written' : this.narrow >= NARROW ? 'narrow' : 'wide';
 		const start = this.line.startText(lines) + (isMore ? 1 : 0);
-		return start + this.line.add(data, 0, data.length, this.most, lines).work;
+		const slow = this.slow > 0 ? SLOW * data.length : 0;
+		return start + slow + this.line.add(data, 0, data.length, this.most, lines).work;
 	}
 
 	private start(element: Element): number {
@@ -250,6 +267,7 @@ export class LayoutCost {
 		if (WHOLE.has(name) || WIDTHS.has(name)) this.wholes += 1;
 		if (name === 'pre') this.pres += 1;
 		if (hasBreaks(element)) this.styled += 1;
+		if (isSlow(element)) this.slow += 1;
 		this.narrow += narrowness(element);
 		const isCell = name === 'td' || name === 'th';
 		const isCheckbox = name === 'input' && element.getAttribute('type') === 'checkbox';
@@ -268,6 +286,7 @@ export class LayoutCost {
 		if (WHOLE.has(name) || WIDTHS.has(name)) this.wholes -= 1;
 		if (name === 'pre') this.pres -= 1;
 		if (hasBreaks(element)) this.styled -= 1;
+		if (isSlow(element)) this.slow -= 1;
 		this.narrow -= narrowness(element);
 		this.newLine(name);
 		this.add(this.turnsOf(element));
@@ -291,6 +310,10 @@ export class LayoutCost {
 function hasBreaks(element: Element): boolean {
 	return element.getAttribute('style')?.includes('white-space') ?? false;
 }
+
+/** With these, the browser looks at each letter and not at words. What it costs more: */
+const SLOW = 0.3;
+const isSlow = (element: Element) => /spacing|capitalize/i.test(element.getAttribute('style') ?? '');
 
 /** So many levels of a list leave little of the width. */
 const NARROW = 10;
