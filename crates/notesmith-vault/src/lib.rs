@@ -11,6 +11,7 @@ pub mod parser;
 mod rename;
 pub mod save_pipeline;
 pub mod syntax;
+pub mod task_changes;
 mod temp_file;
 pub mod wikilink_rewrite;
 

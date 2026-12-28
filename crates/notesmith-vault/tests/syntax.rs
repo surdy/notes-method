@@ -4,6 +4,7 @@
 use notesmith_core::{InlineField, Note, StatusGroup, TaskStatusMap, VaultName, VaultPath};
 use notesmith_ofm::{Document, Kind, NodeId, parse};
 use notesmith_vault::syntax::{Extracted, PlacedTask, extract, mark_of};
+use notesmith_vault::task_changes;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::Range;
 use std::path::Path;
@@ -389,7 +390,28 @@ impl<'t> Both<'t> {
         let mut found = BTreeSet::new();
         self.fields(&mut found)?;
         self.tasks(&mut found)?;
+        self.has_reasons_for_the_user()?;
         Ok(found)
+    }
+
+    /// `task_changes` finds the same, and knows a reason for each.
+    fn has_reasons_for_the_user(&self) -> Result<(), String> {
+        let found = task_changes::compare(self.text, &TaskStatusMap::default()).unwrap();
+        assert_eq!(
+            [found.before, found.now],
+            [self.old.tasks.len(), self.new.tasks.len()]
+        );
+        let count = |wanted: fn(&task_changes::Change) -> bool| {
+            let changes = found.changes.iter();
+            changes.filter(|it| wanted(it)).count()
+        };
+        let (new, gone) = (count(|it| !it.was), count(|it| !it.is));
+        assert_eq!(found.before + new, found.now + gone);
+        let unknown = found
+            .changes
+            .iter()
+            .find(|it| it.why == task_changes::Why::Unknown);
+        unknown.map_or(Ok(()), |it| Err(format!("no reason: {it:?}")))
     }
 
     fn tasks(&self, found: &mut BTreeSet<Why>) -> Result<(), String> {
