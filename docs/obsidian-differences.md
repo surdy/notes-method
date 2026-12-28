@@ -2,7 +2,7 @@
 
 Notesmith is getting a new parser, `notesmith-ofm`, which is to show and index notes as Obsidian 1.16.2 does ([epic #309](https://github.com/surdy/notes-method/issues/309)). It is compared with the real Obsidian on thousands of notes. This page lists where the two differ **on purpose**. Any other difference is a mistake to be fixed.
 
-The app does not use the new parser yet ([#325](https://github.com/surdy/notes-method/issues/325) to [#327](https://github.com/surdy/notes-method/issues/327)), so this describes what is to come. None of it changes a note on disk.
+[Tasks](#tasks) go by the new parser. The rest of the app does not use it yet ([#325](https://github.com/surdy/notes-method/issues/325) to [#327](https://github.com/surdy/notes-method/issues/327)), so for that this describes what is to come. None of it changes a note on disk.
 
 The maintainer decided all of these on 2026-12-26 and 2026-12-27. A new one needs such a decision too. The numbers stay as they are, so new ones are at the end of a table.
 
@@ -53,12 +53,13 @@ These are the cases of 10 that are known:
 
 ### Tasks
 
-What counts as a task will be **as in Obsidian**. This is a change from Notesmith today:
+What counts as a task is **as in Obsidian**: on the page, in the index, in lists and counts, in SQL, for agents and for the command line. Before, Notesmith took each line for one that begins with `- [ ] `. So there are:
 
-- **New:** tasks in numbered lists, with `*` or `+`, in quotes and callouts, with `` `code` `` in their line, and with a tab where a space is usual. They will also be in dashboards and counts.
-- **Gone:** tasks in comments, in HTML and in formulas; lines that are indented so far that they are code or go on with the text before; and those with most emoji in the box, such as `- [🎉]`. A few old signs such as `☀` still work there.
+- **New:** tasks in numbered lists, with `*` or `+`, in quotes and callouts, with `` `code` `` in their line, and with a tab or several spaces where one is usual. Also several on one line, as in `- [ ] - [ ] text`. They can all be clicked.
+- **Gone:** tasks in comments, in HTML and in formulas; lines that are indented so far that they are code or go on with the text before; and those with most emoji in the box, such as `- [🎉]`. A few old signs such as `☀` still work there. Rarely also: those behind a special space such as a no-break space, and those in a note that is so large that it cannot be parsed, about four million lines. The daemon names such a note in its warnings.
+- **Another number:** `line_number` counts from the start of the file. Before, the properties did not count. The `id` of each task in SQL is another one, once.
 
-Notesmith's own statuses and inline fields, `[key:: value]`, stay. In the reading view a click does what it does today: `[/]` becomes done, and what is done or cancelled becomes open. Obsidian does not have those. Only a field that is really something else no longer counts, such as the link `[[a:: b]]`, or `\[a:: b]`, where the backslash says that it is text.
+Notesmith's own statuses and inline fields, `[key:: value]`, stay. In the reading view a click does what it does today: `[/]` becomes done, and what is done or cancelled becomes open. Obsidian does not have those. Dates and signs in the text of a task, such as `📅 2026-01-02`, are text, as before. In a task, only a field that is really something else no longer counts, such as the link `[[a:: b]]`, or `\[a:: b]`, where the backslash says that it is text.
 
 ## Why these were chosen
 
@@ -88,7 +89,7 @@ Notes come from many places: shared vaults, clipped web pages, agents. Notesmith
 19. **Tasks in between.** A tick says "done", and a click on such a box is what makes it done. The editor has the dash already for the statuses that Notesmith knows, such as `[/]`.
 20. **`data:` addresses.** Such an address can hold a file of any kind, a web page with scripts too. In an image a browser does not run it, so this is for caution: nothing else that reads the page can take it for something to open. What is lost is an image whose address names another kind, or none, which a browser may still have shown. In HTML, `<img>`, `<audio>` and `<video>` keep all `data:` addresses, as sound and video need other kinds.
 
-**Tasks** follow Obsidian because the page and the lists of tasks must agree. Today a box can be visible that the lists do not know, and a hidden line can count as a task. With one rule for both, each box that can be clicked is a task, and each task can be seen. Whoever uses a vault in both apps finds the same tasks.
+**Tasks** follow Obsidian because the page and the lists of tasks must agree. Before, a box could be visible that the lists did not know, and a hidden line could count as a task. With one rule for both, each box that can be clicked is a task, and each task can be seen. Whoever uses a vault in both apps finds the same tasks.
 
 ## Not there yet
 

@@ -160,7 +160,7 @@ moves the function to `notesmith-vault`, or gives `notesmith-tasks` that crate (
 
 `getNote` gives tasks with their line **in the body**, without the properties, and the editor looks for the text of that line (`ui/…/editor/task-hashes.ts:12-15`). `extract` counts from the start
 of the file. If the route handed that on, the editor would tie the hash of one task to the text of another line, and a click could change the wrong one. A desktop app can also be older than its
-daemon. So **`getNote` goes on counting from the body**: the route subtracts, and a test with properties holds it. Only the index gets lines of the file.
+daemon. So **`getNote` goes on counting from the body**: the route subtracts (`syntax::count_from_body`), and a test with properties holds it. Only the index gets lines of the file.
 
 ### Statuses
 
@@ -192,9 +192,9 @@ In #325 only the fields **of tasks** come from the tree. Fields, links and tags 
 - `tasks.line_number` counts from the start of the file. In notes with properties it was too small.
 - `tasks.id` is made of path, line and hash today (`index/src/indexer.rs:708`), so two tasks on one line would get the same, and `INSERT OR REPLACE` would lose one. The place of the box replaces the line in it. So every id changes once, and
   from then on an id changes when something above the task does, as it did with the line.
-- `raw_markdown` starts with `- ` whatever the note has (`indexer.rs:730`). It gets the real marker and quote marks: the text of the line. Docs to change: `sql-views.md:89-98`, `app-guide.md:72`, `guide-custom-workflows.md:289`, `vault-configuration.md:462`.
+- `raw_markdown` starts with `- ` whatever the note has (`indexer.rs:730`). It gets the real marker and quote marks: the text of the line, and of several tasks on one line its part of it. Docs to change: `sql-views.md:89-98`, `app-guide.md:72`, `guide-custom-workflows.md:289`, `vault-configuration.md:462`.
 - **An old database**: `SCHEMA_VERSION` 6 becomes 7 (`index/src/schema.rs:3`). All tables are dropped and filled again from the notes. That is the way of today, and the daemon indexes all notes at each start anyway (`cache.rs:218`, `indexer.rs:37`).
-  The drop takes `route_log` too, but nothing in the code writes to that table or reads it.
+  The tables keep their columns, so a daemon whose tables an older command line has replaced can go on writing. The drop takes `route_log` too, but nothing in the code writes to that table or reads it.
 - **Two versions at once**, for example an old command line beside a new daemon, would each throw away the other's tables, as any change of the schema does. The release note says to update both.
 - A note that the parser refuses has no tasks, and gets a warning in the status, like one with broken properties.
 - Two parsers read each note until #326. What that costs at the start of a large vault has to be measured in that step **(open)**.
@@ -355,6 +355,21 @@ would need docs and a way out, and it lets both pages run in the same tests. It 
 9. **Going to headings and blocks.** Library first, then app.
 
 1 and 2 come first and in this order. 3 and 4 depend on nothing and can run beside them. 5 needs 2, 3 and 4; 6 needs 5; 7 needs all.
+
+### The release note of step 7
+
+At the top, not in a list of small things:
+
+> **Tasks are now the same everywhere, and the same as in Obsidian.** Every box that you can click in the reading view is a task in lists, dashboards, counts and SQL, and nothing else is. So some numbers will change.
+>
+> - **New:** tasks in numbered lists, with `*` or `+`, in quotes, callouts and footnotes, with `` `code` `` in their line, and several on one line.
+> - **Gone:** what only looked like a task: in comments, in HTML, in formulas, in text that is indented as code, and with an emoji in the box.
+> - **If you have SQL of your own:** each task has a new `id`, once. `line_number` counts from the start of the file; before, the properties did not count.
+> - Your notes are not changed. The index is made anew at the first start. Update the app, the daemon and the command line together: an old one beside a new one makes the index as it was before, until the daemon starts again.
+>
+> The whole list is in [Differences from Obsidian](../docs/obsidian-differences.md#tasks).
+
+What changes in a vault can be counted before, without changing anything: `cargo run --release -p notesmith-vault --example task_changes -- FOLDER`. It prints numbers and reasons, nothing of the notes.
 
 ## 7. Risks
 

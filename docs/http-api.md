@@ -108,7 +108,7 @@ Rich daemon status for resilient clients and diagnostics.
 - `api_schema` is the daemon compatibility contract version.
 - `vaults[*].state` is `"ready"` or `"rebuilding"`.
 - `vaults[*].parse_warning_count` is the number of notes in the vault that parsed in a degraded way (e.g. valid `---` frontmatter delimiters wrapping invalid YAML, which is silently dropped during indexing).
-- `vaults[*].parse_warnings` lists up to 100 of those notes. Each entry has `path` (vault-relative), `stage` (currently `"frontmatter"`), `reason` (the parser error), and `occurred_at`.
+- `vaults[*].parse_warnings` lists up to 100 of those notes. Each entry has `path` (vault-relative), `stage` (`"frontmatter"`, or `"tasks"` for a note that is too large to be parsed, so its tasks are in no list), `reason` (the parser error), and `occurred_at`.
 - `vaults[*].parse_warnings_truncated` is `true` when more than 100 notes have warnings and the list was capped.
 - `watchers[*].state` is `"healthy"`, `"degraded"`, or `"polling"`.
 - `watchers[*].message` is present when the daemon has an operator hint (for example, a network-drive warning or automatic resync message).
@@ -389,7 +389,7 @@ Fetch a single note with full metadata (body, links, tasks, inline fields, block
 curl http://127.0.0.1:27183/api/v/work/notes/Customers/Acme%20Corp/Acme%20Corp.md
 ```
 
-**Response:** `200 OK` — full `Note` object including `frontmatter`, `body`, `tasks`, `links`, `inline_fields`, `blocks`, and `hash`.
+**Response:** `200 OK` — full `Note` object including `frontmatter`, `body`, `tasks`, `links`, `inline_fields`, `blocks`, and `hash`. All positions in it count from the start of `body`, also those of tasks. Lists and SQL give the lines of tasks from the start of the file.
 
 **Errors:**
 - `404` — vault or note not found
@@ -1300,6 +1300,8 @@ List tasks from the vault with optional filters.
 ]
 ```
 
+What a task is, is [as in Obsidian](obsidian-differences.md#tasks). `line_number` counts from the start of the file, with the properties. Two tasks can be on one line.
+
 **Example:**
 ```bash
 curl "http://127.0.0.1:27183/api/v/work/tasks?status=todo&field=customer%3DAcme"
@@ -1348,6 +1350,8 @@ Give a task another status. The daemon changes the character in its box and runs
 }
 ```
 
+All kinds of tasks can be named so, also those in quotes and numbered lists. Several with the same line cannot be told apart, and neither can several on one line.
+
 **By its place**, as a [page in parts](#get-apivvaultpagepath) has it. `note_hash` is the `hash` of that page, and the other three are those of the task. It works for all tasks of the page, also if several have the same line, but only as long as nobody has changed the file.
 ```json
 {
@@ -1371,8 +1375,8 @@ Give a task another status. The daemon changes the character in its box and runs
 - `403` — `note_read_only`; by place also `note_is_link` and `note_outside_vault`, because a note that is a symbolic link, or in a folder that leads out of the vault, is not changed in this way
 - `404` — note not found, or no task with this hash in it
 - `409` — by hash: more than one task has it (collision). By place: `note_changed`, the file is not the one that the page was made from. In both: the note was saved again each time the change was tried; `error` says which
-- `422` — invalid status, one that cannot be in a box, or not exactly one of `task_hash` and `task`
-- `503` — by place: `too_many_pages`, with `Retry-After`: too many changes are being made at once, in all or in this vault, or this one has not begun to save the note after 30 seconds. It is given up then. Once it saves, the answer waits for the result, however slow the drive is
+- `422` — invalid status, one that cannot be in a box, not exactly one of `task_hash` and `task`, or by hash: the note is too large to be parsed
+- `503` — `too_many_pages`, with `Retry-After`: too many changes are being made at once, in all or in this vault, or this one has not begun to save the note after 30 seconds. It is given up then. Once it saves, the answer waits for the result, however slow the drive is
 
 ---
 

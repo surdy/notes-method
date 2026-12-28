@@ -450,7 +450,7 @@ category = "paper"
 
 ### Task statuses
 
-A task is `- [ ] text`, and the character in the box is its status. These are always there:
+A task is an item of a list with a box, `- [ ] text` or `1. [ ] text`, [as in Obsidian](obsidian-differences.md#tasks). The character in the box is its status. These are always there:
 
 | Box | Name | Label | Group |
 |---|---|---|---|

@@ -921,7 +921,7 @@ notesmith task add Inbox/tasks.md "Send quarterly report" -f owner=me -f stream=
 
 ### `task toggle`
 
-Toggle a task to a new status using its content hash. The hash uniquely identifies the task line and is returned by `note get` or `task list`.
+Toggle a task to a new status using its content hash. The hash is that of the task line and is returned by `note get` or `task list`.
 
 ```bash
 notesmith task toggle <note_path> <task_hash> <new_status>
@@ -939,7 +939,7 @@ notesmith task toggle <note_path> <task_hash> <new_status>
 | `done` | `todo` |
 | `cancelled` | `todo` |
 
-Returns `404` if the hash is not found, `409` if it matches more than one task, `422` if the transition is not allowed.
+Returns `404` if the hash is not found, `409` if it matches more than one task, also two on one line, `422` if the transition is not allowed.
 
 ### `task set-status`
 
