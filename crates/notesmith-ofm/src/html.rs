@@ -462,7 +462,7 @@ impl Writer<'_> {
     fn push_inner_ways_back(&mut self, id: NodeId) {
         self.push_inner_way_back(id);
         let number = self.inner.known.get(&id).copied().unwrap_or_default();
-        if self.inner.early.get(&number).copied().flatten().is_some() {
+        if self.inner.early.contains_key(&number) {
             self.push_inner_way_back(id);
         }
     }

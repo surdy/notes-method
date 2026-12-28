@@ -2261,6 +2261,11 @@ fn directions_of_cells_with_maths() {
         ("$\\sqrt[n]{2}$", "ltr"),
         ("$\\left(1\\right)$ א", "rtl"),
         ("`\\frac{}{}`", "ltr"),
+        ("$\\%\\alpha$", "ltr"),
+        ("$\\\\\\alpha$", "ltr"),
+        ("$\\{\\infty$", "auto"),
+        ("$\\\\{\\infty}$", "auto"),
+        ("$\\infty\\}$ א", "rtl"),
     ] {
         let page = page(&format!("|{source}|\n|-|"), true);
         // `page` leaves `auto` out.
