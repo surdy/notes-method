@@ -20,6 +20,7 @@ stand-ins for Obsidian and the parser.
 | `--jobs N` | Obsidians at a time, 3 by default |
 | `--html`, `--embeds` | also write raw HTML, and embeds |
 | `--usual-html` | only notes with HTML as people write it, most of it right. Together with `--embeds` some have embeds |
+| `--usual` | only ordinary notes, as people write them in Markdown, nearly all of it right. With `--html` and `--embeds` some have these |
 | `--known` | also make notes for groups that the corpus has. A round that is finished can go on with it |
 | `--notes DIR` | also ask about the notes in this folder, for example ideas of your own. Each difference in one of them is a group of its own, and not in the rate |
 | `--add` | put the new notes into `corpus/fuzz` |
@@ -48,6 +49,11 @@ and five to confirm 111 notes. More notes mostly cost more of the first, about t
    With `--html` any tag can be anywhere, so nearly all of it is broken. `--usual-html` is another grammar: tables, alone in a `div` or
    not, `details` with Markdown, centered pictures with links, figures, lists of terms, boxes with styles, indented or in one
    line, with blank lines or without, also in quotes, items, footnotes and cells. One of five notes has one mistake.
+
+   In both grammars hardly any note is one that somebody would write. `--usual` is a third one: sentences with a link, a formula or a sign that means nothing,
+   such as `$5 and $10` or `5 * 3 * 2`, cut into lines of one width or not, lists in lists with the indentation of the app or of other
+   editors, tables with even columns, real code, callouts, diagrams, properties, and block ids where the help of Obsidian puts them. It has everything
+   that this help names, except bases. One of five notes has one mistake.
 3. **Asks both.** Obsidian renders a few thousand notes in one launch, each with both settings of "Strict line
    breaks". `notesmith-parity failures` says what the parser does differently, with the
    same rules as for the corpus. A crash, a panic and more than 2 s for one note are differences, too.
