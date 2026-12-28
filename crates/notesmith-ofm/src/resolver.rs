@@ -29,7 +29,7 @@ pub trait Resolver {
 
     /// The text of a note that is embedded. `file` is a path that [`Resolver::file`] gave, with the end `.md`. A page can ask for the
     /// same one many times, so it should not take long. [`Files`] gives paths in Unicode's form C and with a space for each U+00A0, which
-    /// need not be how the file system has them.
+    /// need not be how the file system has them, see [`normal_path`](crate::normal_path).
     ///
     /// None, as here, if it cannot be read, is no text, or is longer than `most` bytes. Then the page has a card with the name of the
     /// file. Nobody asks for the note that the page is of, because its text is known.
@@ -329,7 +329,9 @@ impl Files {
     }
 }
 
-fn normal(path: &str) -> String {
+/// How [`Files`] writes a path: in Unicode's form C, and with a space for each U+00A0. Whoever has the files needs it to find the
+/// path on the disk again.
+pub fn normal(path: &str) -> String {
     normal_characters(path).collect()
 }
 
