@@ -43,6 +43,7 @@ fn build_vault_state(vault_name: &str, root: &Path) -> VaultState {
         root: root.to_path_buf(),
         vault_config: arc_swap::ArcSwap::from_pointee(vault_config),
         watcher_state: WatcherState::new(),
+        files: Default::default(),
         rebuilding: std::sync::atomic::AtomicBool::new(false),
         template_engine: std::sync::Arc::new(template_engine),
         preview_signing_key: notesmith_ops::LocalOps::new_preview_signing_key(),

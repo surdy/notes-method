@@ -85,6 +85,7 @@ impl Server {
             root: root.clone(),
             vault_config: arc_swap::ArcSwap::from_pointee(vault_config),
             watcher_state: notesmith_http::watcher::WatcherState::new(),
+            files: Default::default(),
             rebuilding: Default::default(),
             template_engine: Arc::new(notesmith_templates::TemplateEngine::new(root.clone(), None)),
             preview_signing_key: notesmith_ops::LocalOps::new_preview_signing_key(),

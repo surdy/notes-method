@@ -1,6 +1,6 @@
 //! Files of the vault in a page. Names in comments are cases of `links` in the parity corpus.
 
-use notesmith_ofm::html::{Options, encoded, write};
+use notesmith_ofm::html::{Options, encoded, media_type, write};
 use notesmith_ofm::metadata::extract;
 use notesmith_ofm::{Files, NoFiles, Refusal, Resolver, parse};
 use std::cell::RefCell;
@@ -584,4 +584,30 @@ fn metadata() {
     let note = parse("---\na: '![[b]]'\n---\n").unwrap();
     let metadata = extract(&note, "a.md", &NoFiles).unwrap();
     assert!(metadata.embeds.is_empty() && metadata.frontmatter_links.is_empty());
+}
+
+/// Whoever sends the files goes by the types, so they have to be there for just what a page loads.
+#[test]
+fn what_a_page_loads_has_a_type() {
+    for ending in
+        "avif bmp gif jpeg jpg png svg webp 3gp flac m4a mp3 oga ogg opus wav mkv mov mp4 ogv webm \
+        md pdf canvas base html js txt heic ico apng m4v"
+            .split_whitespace()
+    {
+        for file in [
+            format!("b.{ending}"),
+            format!("b.{}", ending.to_uppercase()),
+        ] {
+            let page = page_with(&format!("![[{file}]]"), &Vault(Files::new([file.as_str()])));
+            let kind = ["image", "audio", "video"]
+                .into_iter()
+                .find(|kind| page.contains(&format!("media-embed {kind}-embed")));
+            let of_type = media_type(&file).map(|it| it.split_once('/').unwrap().0);
+            assert_eq!(of_type, kind, "{file}");
+            assert_eq!(page.contains("app:"), kind.is_some(), "{file}: {page}");
+        }
+    }
+    for file in ["", "png", ".png", "a/.png", "b.png/c", "b.png ", "b.png."] {
+        assert_eq!(media_type(file), None, "{file:?}");
+    }
 }

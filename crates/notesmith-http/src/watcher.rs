@@ -250,7 +250,7 @@ pub async fn watch_vault(
     vault_name: String,
 ) -> anyhow::Result<VaultWatcher> {
     log_watch_limits();
-    let (root, cache, watcher_state, shutdown_rx) = {
+    let (root, cache, files, watcher_state, shutdown_rx) = {
         let state = state.read().await;
         let vault = state
             .vaults
@@ -259,6 +259,7 @@ pub async fn watch_vault(
         (
             vault.root.clone(),
             vault.cache.clone(),
+            vault.files.clone(),
             vault.watcher_state.clone(),
             state.shutdown_rx.clone(),
         )
@@ -278,8 +279,12 @@ pub async fn watch_vault(
 
     let (sender, mut receiver) = mpsc::unbounded_channel();
     let touched = sender.clone();
+    let (changed_files, watched_root) = (files.clone(), root.clone());
     let mut watcher = RecommendedWatcher::new(
         move |event: notify::Result<Event>| {
+            if can_change_list(&watched_root, &event) {
+                changed_files.mark_old();
+            }
             // Linux also tells of every file that is only opened. If those counted, nothing
             // would be updated for as long as somebody reads the vault.
             if event.as_ref().is_ok_and(is_change) {
@@ -289,6 +294,8 @@ pub async fn watch_vault(
         notify::Config::default(),
     )?;
     watcher.watch(&root, RecursiveMode::Recursive)?;
+    // It can be from before the watcher was there.
+    files.mark_old();
     // Agents and jobs of the daemon can be slow to tell the cache what they wrote, and the disk may
     // have something newer by then. So such a note is compared like one that changed on the disk.
     cache.on_touch(move |path| {
@@ -329,6 +336,11 @@ pub async fn watch_vault(
                 }
             }
 
+            if !pending.folders.is_empty() {
+                // The system tells nothing of what was put into a new folder at once, before it was
+                // watched. So the list may have been read too early.
+                files.mark_old();
+            }
             match process_pending(&task_state, &task_vault_name, &task_root, &mut pending).await {
                 // Also if the vault is not loaded any more. Then nothing is tried again.
                 Ok(()) => failing.is_over(&task_vault_name),
@@ -665,6 +677,26 @@ impl Pending {
             }
         }
     }
+}
+
+/// Whether a file of the vault may have come, gone or got another name. What is in the folders of
+/// Notesmith, Obsidian and git is not in the list, and git changes many files at once.
+fn can_change_list(root: &Path, event: &notify::Result<Event>) -> bool {
+    let Ok(event) = event else {
+        // Nobody knows what was missed.
+        return true;
+    };
+    let is_reserved = |path: &std::path::PathBuf| {
+        path.strip_prefix(root).is_ok_and(|path| {
+            path.iter()
+                .any(|name| notesmith_core::is_reserved_folder(&name.to_string_lossy()))
+        })
+    };
+    let moves = matches!(
+        event.kind,
+        EventKind::Create(_) | EventKind::Remove(_) | EventKind::Modify(ModifyKind::Name(_))
+    );
+    event.need_rescan() || moves && (event.paths.is_empty() || !event.paths.iter().all(is_reserved))
 }
 
 fn is_change(event: &Event) -> bool {
@@ -1042,6 +1074,7 @@ mod tests {
                         ..Default::default()
                     }),
                     watcher_state: watcher_state.clone(),
+                    files: Default::default(),
                     rebuilding: std::sync::atomic::AtomicBool::new(false),
                     template_engine: Arc::new(notesmith_templates::TemplateEngine::new(
                         vault_root.clone(),
@@ -1181,6 +1214,42 @@ mod tests {
             Ok(Event::new(EventKind::Other).set_flag(Flag::Rescan)),
         );
         assert!(pending.folders.contains(""), "lost events");
+    }
+
+    #[test]
+    fn the_list_of_files_is_old_when_a_file_comes_goes_or_is_renamed() {
+        use notify::event::{DataChange, Flag, MetadataKind, RenameMode};
+
+        let root = Path::new("/vault");
+        let is_old = |kind: EventKind, paths: &[&str]| {
+            let event = paths.iter().fold(Event::new(kind), |event, path| {
+                event.add_path(root.join(path))
+            });
+            can_change_list(root, &Ok(event))
+        };
+        let renamed = EventKind::Modify(ModifyKind::Name(RenameMode::Both));
+        for kind in [
+            EventKind::Create(CreateKind::File),
+            EventKind::Create(CreateKind::Any),
+            EventKind::Remove(RemoveKind::File),
+            EventKind::Remove(RemoveKind::Folder),
+            EventKind::Modify(ModifyKind::Name(RenameMode::From)),
+            renamed,
+        ] {
+            assert!(is_old(kind, &["a/b.png"]), "{kind:?}");
+            assert!(!is_old(kind, &["a/.git/x"]), "{kind:?}");
+            assert!(is_old(kind, &[]), "{kind:?}");
+        }
+        assert!(is_old(renamed, &[".obsidian/b.png", "b.png"]));
+        for kind in [
+            EventKind::Modify(ModifyKind::Data(DataChange::Any)),
+            EventKind::Modify(ModifyKind::Metadata(MetadataKind::Any)),
+        ] {
+            assert!(!is_old(kind, &["a/b.png"]), "{kind:?}");
+        }
+        let lost = Event::new(EventKind::Other).set_flag(Flag::Rescan);
+        assert!(can_change_list(root, &Ok(lost)));
+        assert!(can_change_list(root, &Err(notify::Error::generic("x"))));
     }
 
     #[tokio::test(start_paused = true)]
