@@ -363,7 +363,9 @@ would need docs and a way out, and it lets both pages run in the same tests. It 
 - **Two viewers for longer.** Each fix for safety in the old one is still needed until it can go.
 - **Numbers in dashboards change**: more tasks, some fewer, other ids and lines. It is approved, but somebody will be surprised. The release note has to be at the top, not in a list.
 - **Speed**: a page can now have the text of many notes. A normal one is short. Not measured: DOMPurify with many parts, the list of files on slow drives, two parsers for each note until #326.
-- **Memory**: a page may be 128 MiB, and a browser needs many times that. The daemon should ask for less; 16 MiB is a guess, to be measured in step 5. Beyond it the note is shown as text.
+- **Memory**: a page may be 128 MiB, and a browser needs many times that. The daemon asks for less: 16 MiB for a note, 16 MiB for its page and 32 MiB for the answer. Beyond it the note is shown as text.
+  Of 20 kinds of notes of 16 MiB, none took more than 0.7 s, and most were refused for their number of lines or parts. Embedded notes can add up to 4 s (`examples/vault.rs`). So the daemon makes four pages at once, and a request gives up
+  after 20 s of waiting and 30 s of work. What this does to the memory of a browser is for step 6.
 - **WebKitGTK** is tried by hand only.
 - **View and copy differ** until #327, and **links and embeds may disagree** until #326. Both should follow soon.
 - **Metadata has no memory budget** (design, "Metadata needs a budget too"). `extract` does not call `metadata::extract`, so it does not matter here. It does for #326.
