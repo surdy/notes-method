@@ -97,6 +97,8 @@
 				if (!signal.aborted) onOldDaemon(notePath);
 				return;
 			}
+			// The new page has them.
+			changes = [];
 			const [answer, note] = await Promise.all([
 				getNotePage(vault, notePath, signal).then((response) => readPage(response)),
 				getNote(vault, notePath)
