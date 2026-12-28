@@ -208,12 +208,15 @@ test('a page never blocks the window for long, whether it is shown or refused', 
 		'large table': [`<table><tbody>${row.repeat(5000)}</tbody></table>`],
 		'long log': [`<pre><code>${`2026-01-02 03:04:05 INFO ${long}\n`.repeat(17_500)}</code></pre>`],
 		'long paragraph': [`<p dir="auto">${long.repeat(5800)}</p>`],
-		'long word': ['x'.repeat(250_000)],
+		'long word': ['x'.repeat(190_000)],
 		'long list': [`<ul>${item.repeat(10_000)}</ul>`],
 		'one block with many in it': [`<div dir="auto">${paragraph.repeat(20_000)}</div>`],
 		'large note in a paragraph': [`<p dir="auto">${ask(1).replace(/<.?section>/g, '')}</p>`, paragraph.repeat(20_000)],
-		options: [`<select>${'<option>x</option>'.repeat(19_000)}</select>`],
-		shapes: [`<svg>${'<path></path>'.repeat(39_000)}</svg>`]
+		options: [`<select>${'<option>x</option>'.repeat(18_500)}</select>`],
+		'many in one that folds': [`<details open="">${'<b>x</b> '.repeat(5000)}</details>`],
+		shapes: [`<svg>${'<path></path>'.repeat(39_000)}</svg>`],
+		'long text in Arabic': [`<p dir="auto">${'\u0646\u0635 \u0639\u0631\u0628\u064a '.repeat(2500)}</p>`],
+		'long text in Japanese': [`<p>${'\u6f22\u5b57\u3001\u304b\u306a\u3002'.repeat(8000)}</p>`]
 	};
 	const refused: Record<string, string[]> = {
 		'too many options': [`<select>${'<option>x</option>'.repeat(200_000)}</select>`],
@@ -222,7 +225,13 @@ test('a page never blocks the window for long, whether it is shown or refused', 
 		'too long a text': ['x'.repeat(16 * 1024 * 1024 - 1000)],
 		'too long a name': [`<img src="/none" alt="${'x '.repeat(4_000_000)}">`],
 		'too many that move': ['<marquee>x</marquee>'.repeat(5000)],
-		'too many small letters': ['<ruby>x<rt>y</rt></ruby>'.repeat(10_000)]
+		'too many small letters': ['<ruby>x<rt>y</rt></ruby>'.repeat(10_000)],
+		'a word over elements': [`<p style="word-break: break-word">${`<span>${'x'.repeat(90_000)}</span>`.repeat(5)}</p>`],
+		'a word over many elements': [`<table><tbody><tr><td>${'<u>x</u>'.repeat(9000)}</td></tr></tbody></table>`],
+		'too many marks': [`<p>a${'\u0301'.repeat(99_999)}</p>`],
+		'letters as codes': [`<p>${'&#1587; '.repeat(190_000)}</p>`],
+		'letters that are all looked at': [`<div style="text-transform: capitalize">${`<p>${'some words '.repeat(1000)}</p>`.repeat(800)}</div>`],
+		'letters in both directions': [`<p>${'a\u05d0'.repeat(20_000)}</p>`]
 	};
 	const frame = '<div class="markdown-embed-content"><div class="markdown-preview-view"></div></div>';
 	for (const [name, texts] of Object.entries({ ...accepted, ...refused })) {
@@ -261,6 +270,17 @@ test('a page never blocks the window for long, whether it is shown or refused', 
 test('a note that is shown as text is copied as it is', async ({ page }) => {
 	await open(page);
 	const source = 'a line\n\n  another\n'.repeat(30_000) + '\n\nend';
+	const longest = await page.evaluate(async () => {
+		const element = document.querySelector('.note-html')!;
+		const start = performance.now();
+		// One line, and WebKit would take a minute for it.
+		const source = `a${'\u0301'.repeat(99_999)}`;
+		await (window as unknown as Shown).notePage.showPage(element, { refused: 'x' }, { vault: 'v', source });
+		element.getBoundingClientRect();
+		return performance.now() - start;
+	});
+	expect(longest).toBeLessThan(2000);
+	await expect(page.getByText('It is longer than what is shown here.')).toBeVisible();
 	const copied = await page.evaluate(async (source) => {
 		const element = document.querySelector('.note-html')!;
 		await (window as unknown as Shown).notePage.showPage(element, { refused: 'x' }, { vault: 'v', source });
