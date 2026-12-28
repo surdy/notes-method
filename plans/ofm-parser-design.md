@@ -191,7 +191,8 @@ The syntax is that of remark-parse 8, see "Inlines". From the captures:
   (`malformed-start-marks-two-before-one-item`, `…-item-with-paragraph`). So the second mark seems not to count for blocks in
   the item. **Open**: whether links and tags there are one early too. With two marks before each: `- [[a]] #b`, a line
   `  - c`; and `- a`, `  b`, `  - c`.
-- **An image may have `data:image/…`**, a link may not. Obsidian writes files of the computer with an address of
+- **An image may have `data:image/…`**, a link may not. In Markdown an image with any other `data:` gets no `src`,
+  which is decided (2026-12-27, difference 20 of `docs/obsidian-differences.md`); in HTML it keeps it. Obsidian writes files of the computer with an address of
   its own, `app://…`. Here **an image with `file:` gets no `src`**, which is decided (2026-12-26, "HTML in notes").
 - **An image from elsewhere is loaded when the page is shown**, with `referrerpolicy="no-referrer"`, as Obsidian does
   it. That is decided (2026-12-26): point 4 of "What is decided" below.
