@@ -394,7 +394,7 @@ fn the_report_shows_candidates_side_by_side_and_groups_their_differences() {
             .unwrap_or_else(|| panic!("{start} in\n{text}"));
         found.split_whitespace().collect::<Vec<_>>().join(" ")
     };
-    assert_eq!(line("html/strict-off"), "html/strict-off 2/2 0/2");
+    assert_eq!(line("html/strict-off"), "html/strict-off 2/2 0/2 2 failing");
     assert_eq!(
         line("metadata/resolvedLinks"),
         "metadata/resolvedLinks 0/0 2 empty 0/0 2 empty"
@@ -487,17 +487,39 @@ fn what_is_approved_is_still_a_failure() {
 fn one_case_can_be_shown_in_full() {
     let vaults = Repository::new(&["a"]).load();
     let fake = Fake(|_: &Document| Some("<p>b</p>".to_string()));
-    let text = report::diff(&vaults, &fake, "notes/a.md :: html/strict-on").unwrap();
+    let text = report::diff(
+        Path::new(""),
+        &vaults,
+        &fake,
+        &[],
+        "notes/a.md :: html/strict-on",
+    )
+    .unwrap();
     assert!(
         text.contains("-<p dir=\"auto\">\n") && text.contains("+  \"b\"\n"),
         "{text}"
     );
     assert!(
-        report::diff(&vaults, &fake, "notes/a.md :: metadata/tags")
-            .unwrap()
-            .contains("no difference")
+        report::diff(
+            Path::new(""),
+            &vaults,
+            &fake,
+            &[],
+            "notes/a.md :: metadata/tags"
+        )
+        .unwrap()
+        .contains("no difference")
     );
-    assert!(report::diff(&vaults, &fake, "notes/z.md :: html/strict-on").is_err());
+    assert!(
+        report::diff(
+            Path::new(""),
+            &vaults,
+            &fake,
+            &[],
+            "notes/z.md :: html/strict-on"
+        )
+        .is_err()
+    );
 }
 
 #[test]
@@ -597,7 +619,7 @@ fn what_obsidian_does_not_have_fails_but_is_not_in_the_total() {
     assert_eq!(failing(&results).len(), 3);
     let text = report::print(&[results], 1);
     assert!(text.contains("made up: made up: not in Obsidian"), "{text}");
-    let line = text.lines().find(|line| line.starts_with("all failures"));
+    let line = text.lines().find(|line| line.starts_with("all failing"));
     assert_eq!(line.unwrap().split_whitespace().last(), Some("3"));
     let line = text
         .lines()
@@ -790,9 +812,9 @@ fn scores_the_corpus_by_feature_and_can_be_limited_to_one() {
     });
     let text = report::print(std::slice::from_ref(&results), 0);
     for (name, scores) in [
-        ("notes", "4/6, 3/3"),
+        ("notes", "4/6 2 failing, 3/3"),
         ("tables", "2/2, 1/1"),
-        ("tags", "2/4, 2/2"),
+        ("tags", "2/4 2 failing, 2/2"),
     ] {
         let line = format!("{name:<40} {scores}");
         assert!(text.lines().any(|found| found == line), "{line}\n{text}");

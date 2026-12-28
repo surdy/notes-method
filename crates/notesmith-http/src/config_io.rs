@@ -168,6 +168,11 @@ pub fn validate_vault_config(
         }
     }
 
+    // What is wrong there does not count, and is no reason to refuse the rest.
+    for problem in config.task_statuses.problems() {
+        warnings.insert(problem.key.clone(), problem.reason.clone());
+    }
+
     (errors, warnings)
 }
 

@@ -6,6 +6,7 @@ pub mod global;
 pub mod jobs;
 pub mod lockfile;
 pub mod migration;
+pub mod task_statuses;
 pub mod vault;
 
 pub use detection::{
@@ -19,6 +20,7 @@ pub use global::{
 };
 pub use jobs::{JobAgentConfig, JobAgentField, JobConfig};
 pub use lockfile::DaemonLockfile;
+pub use task_statuses::{TaskStatusProblem, TaskStatuses};
 pub use vault::{
     AppearanceConfig, CURRENT_SCHEMA_VERSION, CaptureConfig, ClipConfig, ClipTemplate, DailyConfig,
     EditorConfig, EmbedConfig, GitConfig, HooksConfig, IngestConfig, PeriodKindConfig,

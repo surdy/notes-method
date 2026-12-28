@@ -78,7 +78,6 @@ fn anywhere_else_it_is_text() {
         "It is __count them ^step-99 time__ now.\n",
         // comments/boundary-around-id-in-one-never-closed
         "a\n\n%%\nb ^c\n",
-        "a\n\n%%\n**b ^c**\n",
     ] {
         check(source, &[]);
         let is_shown = page(source).contains('^');
@@ -96,6 +95,8 @@ fn anywhere_else_it_is_text() {
     check("- a\n  %%\n  b ^c\n", &[("c", "i0 0:0-2:6")]);
     check("> %%\n> a ^b\n\nc\n", &[("b", "s0 0:0-1:6")]);
     check("> %%\n> a ^b\n>\n", &[]);
+    // At the end of something in it, one counts before a line ending too, by a capture that is not in the corpus yet.
+    check("a\n\n%%\n**b ^c**\n", &[("c", "s1 2:0-4:0")]);
     check("%%\na ^b%%\n", &[("b", "s0 0:0-1:6")]);
     for source in ["c %%^a%%\n", "c %% ^a%%\n", "%% ^a%% b\n"] {
         assert_eq!(ids(source).len(), 1, "{source:?}");
