@@ -3,6 +3,7 @@
 use std::path::Path;
 
 use clap::Subcommand;
+use notesmith_config::task_statuses::is_unseen;
 use notesmith_config::{GlobalConfig, detect_vault};
 use reqwest::Url;
 
@@ -182,7 +183,8 @@ async fn cmd_list(
                     let text = task["text"].as_str().unwrap_or("?");
                     let note_path = task["note_path"].as_str().unwrap_or("?");
                     let due = task["fields"]["due"].as_str().unwrap_or("");
-                    let marker = status_to_marker(status);
+                    let status_char = task["status_char"].as_str().unwrap_or_default();
+                    let marker = status_to_marker(status, status_char);
                     if due.is_empty() {
                         println!("[{marker}] {text}  ({note_path})");
                     } else {
@@ -331,7 +333,8 @@ fn map_request_error<'a>(
     }
 }
 
-fn status_to_marker(status: &str) -> char {
+/// The character is that of anybody who wrote the note, so not everything is for a terminal.
+fn status_to_marker(status: &str, status_char: &str) -> char {
     match status {
         "todo" => ' ',
         "in_progress" => '/',
@@ -340,6 +343,31 @@ fn status_to_marker(status: &str) -> char {
         "on_hold" => 'h',
         "done" => 'x',
         "cancelled" => '-',
-        _ => '?',
+        _ => {
+            let mut characters = status_char.chars();
+            let mark = characters.next().filter(|mark| !is_unseen(*mark));
+            mark.unwrap_or('?')
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::status_to_marker;
+
+    #[test]
+    fn a_list_shows_the_character_of_a_status_without_a_name() {
+        for (name, mark, shown) in [
+            ("todo", " ", ' '),
+            ("done", "X", 'x'),
+            ("needs_review", "!", '!'),
+            ("!", "!", '!'),
+            ("é", "é", 'é'),
+            ("\u{1b}", "\u{1b}", '?'),
+            ("\u{202e}", "\u{202e}", '?'),
+            ("!", "", '?'),
+        ] {
+            assert_eq!(status_to_marker(name, mark), shown, "{name:?}");
+        }
     }
 }

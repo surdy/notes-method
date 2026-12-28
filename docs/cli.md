@@ -881,7 +881,7 @@ notesmith task list [--status <status>] [--field key=value] [--due-before <YYYY-
 
 | Flag | Description | Default |
 |------|-------------|---------|
-| `--status` | Filter by status (`todo`, `in_progress`, `blocked`, `waiting`, `on_hold`, `done`, `cancelled`) | all |
+| `--status` | Filter by status (`todo`, `in_progress`, `blocked`, `waiting`, `on_hold`, `done`, `cancelled`, or a [status of the vault](vault-configuration.md#task-statuses)) | all |
 | `--field key=value` | Filter by an inline field value | none |
 | `--due-before` | Only tasks due before this date | none |
 | `--limit N` | Maximum results | 200 |

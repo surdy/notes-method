@@ -75,6 +75,7 @@ fn snapshot_vault_config_full() {
         ingest: IngestConfig::default(),
         transcribe: TranscribeConfig::default(),
         jobs: Vec::new(),
+        task_statuses: Default::default(),
     };
     let temp_dir = tempfile::tempdir().unwrap();
     let path = temp_dir.path().join("vault.toml");

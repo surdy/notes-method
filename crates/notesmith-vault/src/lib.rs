@@ -25,7 +25,7 @@ pub use managed_section::{
     ManagedSectionError, ManagedSectionUpdate, begin_marker, end_marker, update_managed_section,
 };
 pub use new_note::{CreatedNote, create_note, create_note_at, numbered};
-pub use parser::parse_note;
+pub use parser::{parse_note, parse_note_with};
 pub use rename::{rename_new, same_entry};
 pub use save_pipeline::{
     apply_save_pipeline, apply_save_pipeline_with_timestamp, parse_frontmatter_mapping,
