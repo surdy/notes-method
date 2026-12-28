@@ -7,6 +7,7 @@ use notesmith_parity::candidates::{Candidate, Renderer};
 use notesmith_parity::corpus::{Document, Vault};
 use notesmith_parity::json;
 use notesmith_parity::metadata::Fields;
+use notesmith_parity::parts::{Part, Parts};
 use notesmith_parity::report::{self, Decided, Results};
 use notesmith_parity::waived::{self, Waiver};
 use std::cell::Cell;
@@ -369,6 +370,71 @@ fn metadata_can_be_waived_too() {
     repository.write(&file, "[");
     assert_eq!(waived::unmatched(path, &waivers).unwrap().len(), 1);
     assert!(Decided::read(path, &waivers, "fake").is_err());
+}
+
+/// A note in a paragraph, of which the last part has the text.
+struct InParts(&'static str);
+
+impl Candidate for InParts {
+    fn name(&self) -> &'static str {
+        "fake"
+    }
+
+    fn open<'a>(&'a self, _: &'a Vault) -> Box<dyn Renderer + 'a> {
+        Box::new(InParts(self.0))
+    }
+}
+
+impl Renderer for InParts {
+    fn html(&self, _: &Document, _: bool) -> anyhow::Result<String> {
+        Ok("not this".into())
+    }
+
+    fn parts(&self, _: &Document, _: bool) -> anyhow::Result<Option<Parts>> {
+        let part = |frame: &str, html: &str| Part {
+            frame: frame.into(),
+            html: html.into(),
+        };
+        Ok(Some(Parts {
+            key: "k".into(),
+            parts: vec![
+                part("", r#"<p>a <span data-ns-part="k 1"></span></p>"#),
+                part(r#"<div class="markdown-preview-view"></div>"#, self.0),
+            ],
+        }))
+    }
+
+    fn metadata(&self, _: &Document) -> anyhow::Result<Fields> {
+        Ok(Fields::new())
+    }
+}
+
+#[test]
+fn a_waiver_is_for_the_whole_page_that_comes_in_parts() {
+    let repository = Repository::new(&["a"]);
+    // As Obsidian saves such a page, which does not read back like that.
+    repository.write(
+        &format!("{}/notes/a.md.html", waived::PAGES),
+        "<p>a <span><div class=\"markdown-preview-view\"><p>b</p></div></span></p>\n",
+    );
+    let vaults = repository.load();
+    let waivers = waivers(&[OFF]);
+    for (part, is_waived) in [("<p>b</p>", true), ("<p>c</p>", false), ("", false)] {
+        let candidate = InParts(part);
+        let decided = Decided::read(repository.0.path(), &waivers, "fake").unwrap();
+        let results = report::run_with(&vaults, &candidate, decided);
+        for case in results
+            .cases
+            .iter()
+            .filter(|it| it.kind.starts_with("html"))
+        {
+            assert!(!case.passes());
+            assert_eq!(case.is_waived(), is_waived && case.id == OFF, "{part}");
+        }
+        let text = report::diff(repository.0.path(), &vaults, &candidate, &waivers, OFF).unwrap();
+        let ends = text.ends_with("\nWhat is decided: no difference\n");
+        assert_eq!(ends, is_waived, "{text}");
+    }
 }
 
 #[test]

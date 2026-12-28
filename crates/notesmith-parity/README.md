@@ -55,6 +55,31 @@ A field that the candidate knows nothing about fails wherever Obsidian fills it.
 with the same key twice in an object. A page nested deeper than 512 levels, where Chrome
 stops, is not compared and fails.
 
+A candidate can also give a page [in parts](src/parts.rs), one for each embedded note, as the app
+gets it. Then these are compared and not its text. Each part is read alone, as HTML5, and put into the
+place that asks for it, without its `data-ns-part` and `data-ns-mark`. There are two comparisons, and both count:
+
+1. **As a browser reads it.** The page is written as text and read again, because a capture is a text too: Obsidian has
+   the `div`s of an embed inside of a paragraph, and its saved HTML does not read back like that. The report says
+   first what differs here.
+2. **As it is in the app**, which puts the trees together and never writes them as HTML. Pages that read the same can still
+   have something in another place there, such as a card behind its paragraph and not in it. A browser that
+   saves a page gives each element its end, so the capture says which tree it was written from
+   (`as_written` in [html.rs](src/html.rs)). The nodes are compared as they were put together, so what is in an `input` or an
+   `iframe`, which no text can say, counts too. So does whether an element is one of HTML, SVG or MathML. The report calls such a difference "in another place, though the page reads the same".
+
+A [waived](#waivers) page is compared in both ways too. For the second, the file has to have all end tags, and each where the element ends:
+a missing or stray one fails the case. No page of Obsidian's in the corpus has one, and a test checks that.
+
+Each part has to be there exactly once: a wrong number, one that is asked for twice and one that nothing asks for fail
+the page. So does an embedded note that is in the text of a part, as it would fall apart there. The card of a file is
+a part whose content is empty: then all of it is the frame, which needs no `.markdown-preview-view`, but at least
+one element. The `span` of a note does not take such a part. Nothing of this may be in a `template`, where the app does not find it.
+
+The second comparison is only for pages in parts: one that the candidate gives as text is compared as text alone.
+What is still not found: whether the numbers in `data-ns-mark` are the right ones, what the app takes out before it
+shows a part, and where its browser reads HTML in another way than the parser here.
+
 To resolve links as Obsidian does, a candidate gets the vault, with `documents`, the paths of all
 `files`, and `made`, the notes that [are not in git](../../tools/obsidian-capture/README.md#notes-that-git-cannot-carry).
 
@@ -72,7 +97,7 @@ each applied. Before adding one, consider making the output match instead.
 | `vault-id` | the vault's id in Obsidian's URLs | Obsidian makes up a new one at every start. Only the id that `capture.json` records for this capture is replaced, by `vault-id` | |
 | `footnote-id` | the random end of footnote ids, in `id`, `href` and `data-footnote-id` | It is new for every render. Different numbers stay different | |
 | `math-source` | what MathJax drew. Its input, in `data-latex`, becomes the text of the container | Typesetting is MathJax's work | how a formula looks |
-| `mermaid-source` | what Mermaid drew. Its input, which `capture.json` records for each diagram, becomes the text of the container | Drawing is Mermaid's work, and the HTML has only the drawing. Applies only to Obsidian's side. An element that the note itself contains as HTML, `null` in `capture.json`, is not a drawing and stays as it is. If a page has more or fewer elements with the class `mermaid` than recorded, its capture is unusable and the case fails | how a diagram looks |
+| `mermaid-source` | what Mermaid drew. Its input, which `capture.json` records for each diagram, becomes the text of the container. If the container has exactly `style="position: relative;"`, that goes, too | Drawing is Mermaid's work, and the HTML has only the drawing. The style is on some of the containers only, and nothing of the note asks for it. Applies only to Obsidian's side. An element that the note itself contains as HTML, `null` in `capture.json`, is not a drawing and stays as it is. If a page has more or fewer elements with the class `mermaid` than recorded, its capture is unusable and the case fails | how a diagram looks |
 | `pdf-viewer` | what is inside the viewer of an embedded PDF, and the `height` in `style` that the viewer gives the embed | The viewer is a program of Obsidian's, and what it draws comes from the PDF, not from the note. See below | how a PDF looks, how high its viewer is, and that a file is broken or locked |
 | `code-highlighting` | `span.token` in `code.language-*`, but not the text in it | Colouring is Prism's work. A span around an entity, such as `&amp;`, also has a `title` with what that stands for, `&`. With exactly that, and the class `entity`, it goes too, but only on Obsidian's side | the colours |
 | `utf16-offsets` | nothing. Offsets become byte offsets into the file | Obsidian counts UTF-16 code units and does not count a byte order mark | |

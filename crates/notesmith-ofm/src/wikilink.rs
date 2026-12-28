@@ -42,7 +42,8 @@ pub(crate) fn parts(link: &str) -> Parts {
     );
     // It may be there to keep a `|` out of the cells of a table. Obsidian drops it in any case.
     let is_escape = link.get(whole.clone()).unwrap_or_default().ends_with('\\');
-    let whole = whole.start..whole.end - usize::from(is_escape);
+    // White space before it goes too, also U+00A0, by captures that are not in the corpus yet.
+    let whole = trimmed(link, whole.start..whole.end - usize::from(is_escape));
     let hash = link.get(whole.clone()).unwrap_or_default().find('#');
     let hash = hash.map(|at| whole.start + at);
     Parts {
@@ -303,6 +304,9 @@ mod tests {
         check("[[a\\|b]]", "a", None, Some("b"));
         check("[[a\\]]", "a", None, None);
         check("[[\\]]", "", None, None);
+        check("[[a \\]]", "a", None, None);
+        check("[[a \\\\]]", "a \\", None, None);
+        check("[[a#b\u{a0}\\|c]]", "a", Some("b"), Some("c"));
     }
 
     #[test]
