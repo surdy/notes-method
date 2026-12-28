@@ -343,6 +343,7 @@ export async function showPage(
  */
 async function showSource(element: Element, source: string, limits: typeof LIMITS, signal?: AbortSignal): Promise<void> {
 	const text = document.createElement('pre');
+	text.className = 'note-source';
 	text.addEventListener('copy', copyAsItIs);
 	const more = document.createElement('button');
 	more.type = 'button';

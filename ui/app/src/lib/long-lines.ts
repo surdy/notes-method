@@ -1,11 +1,14 @@
 /**
  * A paragraph that is so long that a browser would stop for seconds, or for minutes: see `LineCost`. It is parted into
- * blocks, each of which is laid out for itself. All of the text stays, and only its lines end at other places.
+ * blocks, each of which is laid out for itself. All of the text stays, and only its lines end at other places. The same for
+ * `details` with very much in it.
  */
 import { BLOCKS, LayoutCost, LETTERS, LineCost, LINES, WHOLE } from './layout-cost';
 
 /** The work of each block. */
 const STRETCH = 20_000;
+/** And the most nodes that are in it. */
+const MOST_NODES = 2000;
 /** A block ends at a space if there is one among so many letters before. */
 const NEAR = 500;
 
@@ -13,7 +16,11 @@ const nameOf = (node: Node) => node.nodeName.toLowerCase();
 const endsLine = (node: Node) => BLOCKS.has(nameOf(node)) || LINES.has(nameOf(node));
 
 /** Parts all long lines in `root`. */
-export async function partLongLines(root: Node, pause: () => Promise<void>) {
+export async function partLongLines(root: ParentNode & Node, pause: () => Promise<void>) {
+	for (const details of root.querySelectorAll('details')) {
+		await pause();
+		partDetails(details);
+	}
 	const count = new LayoutCost(Infinity, Infinity, () => {
 		throw new Error('There is no limit.');
 	});
@@ -51,11 +58,21 @@ async function partLine(parent: Node, works: Map<Node, number>, pause: () => Pro
 			else await partLine(node, works, pause);
 			continue;
 		}
-		if (sum + work > STRETCH) flush();
+		if (sum + work > STRETCH || group.length === MOST_NODES) flush();
 		group.push(node);
 		sum += work;
 	}
 	flush();
+}
+
+/** When something is added to it, WebKit goes through all that is right in it: 7 seconds for 10,000 elements, or none in blocks. */
+function partDetails(details: Element) {
+	if (details.childNodes.length <= MOST_NODES) return;
+	const nodes = [...details.childNodes];
+	const title = nodes.findIndex((node) => nameOf(node) === 'summary');
+	for (const part of [nodes.slice(0, Math.max(title, 0)), nodes.slice(title + 1)]) {
+		for (let at = 0; at < part.length; at += MOST_NODES) wrap(part.slice(at, at + MOST_NODES));
+	}
 }
 
 function wrap(nodes: Node[]) {

@@ -36,6 +36,26 @@ describe('long lines', () => {
 		expect(many.querySelector('li')!.lastElementChild!.localName).toBe('ul');
 	});
 
+	it('are parted if there is very much in them', async () => {
+		const few = await part(`<p>${'<b>x</b> '.repeat(1900)}</p>`);
+		expect(few.querySelectorAll('div')).toHaveLength(0);
+		const many = await part(`<p>${'<b>x</b> '.repeat(5000)}</p>`);
+		expect(many.querySelectorAll('p > div')).toHaveLength(5);
+		expect(many.querySelectorAll('p > div > b')).toHaveLength(5000);
+	});
+
+	it('are like what is right in a `details` with very much in it', async () => {
+		const small = await part(`<details><summary>s</summary>${'<p>x</p>'.repeat(1000)}</details>`);
+		expect(small.querySelectorAll('div')).toHaveLength(0);
+		for (const [before, after] of [[0, 5000], [5000, 5000]]) {
+			const element = await part(`<details>${'<p>x</p>'.repeat(before)}<summary>s</summary>${'<p>x</p>'.repeat(after)}</details>`);
+			expect(element.querySelectorAll('details > summary')).toHaveLength(1);
+			expect(element.querySelectorAll('details > p')).toHaveLength(0);
+			expect(element.querySelectorAll('details > div > p')).toHaveLength(before + after);
+			expect(element.firstElementChild!.childElementCount).toBeLessThan(10);
+		}
+	});
+
 	it('end at a space, a line break, or at least at a whole letter', () => {
 		const parts = (text: string, most: number) => {
 			const found = [...stretches(text, 0, text.length, most)].map(([from, to]) => text.slice(from, to));

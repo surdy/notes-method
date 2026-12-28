@@ -441,3 +441,10 @@
 .note-page mark:is([data-highlight='red'], [data-highlight='orange'], [data-highlight='yellow'], [data-highlight='green'], [data-highlight='blue'], [data-highlight='purple']) a {
 	color: inherit;
 }
+
+/* The text of a note that is no page. Its lines end at the width of the page, or the browser would draw all of a long one. */
+
+.note-page .note-source {
+	overflow-wrap: anywhere;
+	white-space: pre-wrap;
+}

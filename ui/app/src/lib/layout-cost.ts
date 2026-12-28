@@ -33,8 +33,10 @@ const SHOWN = ['alt', 'label', 'placeholder', 'value'];
 export const LETTERS = 40;
 /** and where they are. */
 const WRAPPED = 30;
-/** From here on it takes about two seconds to lay out one line of text, with all that it is broken into. */
-const LONG_LINE = 160_000;
+/** From here on it takes half a second to lay out one line of text, or up to two with many scripts in it. */
+const LONG_LINE = 40_000;
+/** And so many texts in one line, with the elements around them, are laid out once more for each stretch that is added. */
+const MANY_TEXTS = 4000;
 /** From here on it is not a word that somebody has written. */
 const LONG_WORD = 100;
 
@@ -222,14 +224,13 @@ export class LayoutCost {
 	private styled = 0;
 	/** Elements that say something about each letter. */
 	private slow = 0;
-	/** How many nodes the elements that sort them have so far. */
-	private readonly sorted = new Map<Element, number>();
 	/** In how many elements the text is that can make it narrow. */
 	private narrow = 0;
 	private readonly line = new LineCost();
 
 	/** Of the line that goes on, and the lines that take longer than they may. */
 	private inLine = 0;
+	private textsInLine = 0;
 	private lineStart: Node | null = null;
 	readonly long: Node[] = [];
 
@@ -279,13 +280,8 @@ export class LayoutCost {
 	}
 
 	/** What it costs to add this to the page, before it is laid out. */
-	private toAdd({ nodeName, parentNode: parent }: Node): number {
-		const player = /^(audio|video)$/i.test(nodeName) ? PLAYER : 0;
-		if (!(parent instanceof Element) || parent.localName !== 'details') return player;
-		// WebKit goes through all that is in it each time.
-		const count = this.sorted.get(parent) ?? 0;
-		this.sorted.set(parent, count + 1);
-		return player + count / 50;
+	private toAdd({ nodeName }: Node): number {
+		return /^(audio|video)$/i.test(nodeName) ? PLAYER : 0;
 	}
 
 	private text(text: Text): number {
@@ -300,6 +296,7 @@ export class LayoutCost {
 		const work = start + slow + this.line.add(data, 0, data.length, this.most, lines).work;
 		this.lineStart ??= text;
 		this.inLine += work;
+		this.textsInLine += 1;
 		return work;
 	}
 
@@ -345,8 +342,9 @@ export class LayoutCost {
 	/** Also at the end of all, where no element ends the line. */
 	endLine() {
 		this.line.end();
-		if (this.inLine > LONG_LINE && this.lineStart) this.long.push(this.lineStart);
+		if ((this.inLine > LONG_LINE || this.textsInLine > MANY_TEXTS) && this.lineStart) this.long.push(this.lineStart);
 		this.inLine = 0;
+		this.textsInLine = 0;
 		this.lineStart = null;
 	}
 
