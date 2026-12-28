@@ -56,7 +56,8 @@ with the same key twice in an object. A page nested deeper than 512 levels, wher
 stops, is not compared and fails.
 
 A capture is a page that a browser has written. It writes a line break at the start of a `pre` as it is, but does not read one there.
-So the judge doubles it before it reads a capture, or a page that is [waived](#waivers).
+So the judge keeps it when it reads a capture. The same goes for a page that is [waived](#waivers), also one that is written by
+hand: a line break at the start of its `pre`, `textarea` or `listing` is one that the page has, however it is spelled, such as `&#10;`.
 
 A candidate can also give a page [in parts](src/parts.rs), one for each embedded note, as the app
 gets it. Then these are compared and not its text. Each part is read alone, as HTML5, and put into the

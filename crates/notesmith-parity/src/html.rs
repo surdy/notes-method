@@ -1,8 +1,12 @@
 //! HTML as a tree that can be compared node by node.
 
 use crate::pdf::{Tag, next_tag};
-use html5ever::tendril::TendrilSink;
-use html5ever::{ParseOpts, QualName, local_name, ns, parse_fragment};
+use html5ever::tokenizer::{
+    BufferQueue, Tag as TagToken, TagKind, Token, TokenSink, TokenSinkResult, Tokenizer,
+    TokenizerOpts,
+};
+use html5ever::tree_builder::{TreeBuilder, TreeBuilderOpts, TreeSink, create_element};
+use html5ever::{QualName, TokenizerResult, local_name, ns};
 use markup5ever_rcdom::{Handle, NodeData, RcDom};
 use std::collections::BTreeMap;
 use std::fmt;
@@ -41,27 +45,9 @@ pub fn parse(html: &str) -> Result<Tree, String> {
 
 /// Parse a page that a browser has written, such as a capture, as a browser would.
 ///
-/// A line break right behind the start of a `pre` is one of its text there: a browser writes it as it is, but does
-/// not read it.
+/// But a line break right behind the start of a `pre` stays: a browser writes it as it is, though it does not read it.
 pub fn parse_written(html: &str) -> Result<Tree, String> {
-    let mut doubled = String::with_capacity(html.len());
-    let (mut done, mut at) = (0, 0);
-    while let Some(tag) = next_tag(html, at) {
-        at = tag.next;
-        let start = tag.text.end;
-        if !tag.is_end && drops_first_line_break(tag.name) && html[start..].starts_with('\n') {
-            doubled.push_str(&html[done..start]);
-            doubled.push('\n');
-            done = start;
-        }
-    }
-    doubled.push_str(&html[done..]);
-    parse(&doubled)
-}
-
-/// Whether a browser does not read a line break right behind the start of such an element.
-pub(crate) fn drops_first_line_break(name: &str) -> bool {
-    matches!(name, "pre" | "textarea" | "listing")
+    Ok(nodes(&read_as(html, true)?))
 }
 
 /// The tree that such a text was written from. A browser that writes a page gives each element its end, and a
@@ -205,25 +191,78 @@ pub(crate) fn nodes_as_written(dom: &RcDom) -> Result<Tree, String> {
 }
 
 pub(crate) fn read(html: &str) -> Result<RcDom, String> {
-    let div = QualName::new(None, ns!(html), local_name!("div"));
-    let mut parser = parse_fragment(
-        RcDom::default(),
-        ParseOpts::default(),
-        div,
+    read_as(html, false)
+}
+
+fn read_as(html: &str, is_written: bool) -> Result<RcDom, String> {
+    let dom = RcDom::default();
+    let div = create_element(
+        &dom,
+        QualName::new(None, ns!(html), local_name!("div")),
         Vec::new(),
-        true,
     );
+    let builder = TreeBuilder::new_for_fragment(dom, div, None, TreeBuilderOpts::default());
+    let options = TokenizerOpts {
+        initial_state: Some(builder.tokenizer_state_for_context_elem(true)),
+        ..TokenizerOpts::default()
+    };
+    let builder = Builder {
+        builder,
+        is_written,
+    };
+    let tokenizer = Tokenizer::new(builder, options);
+    let input = BufferQueue::default();
     let mut rest = html;
     while !rest.is_empty() {
         let end = (CHUNK..rest.len()).find(|&at| rest.is_char_boundary(at));
         let (chunk, after) = rest.split_at(end.unwrap_or(rest.len()));
-        parser.process(chunk.into());
+        input.push_back(chunk.into());
+        // It stops at the end of each script, which does not run here.
+        while !matches!(tokenizer.feed(&input), TokenizerResult::Done) {}
         rest = after;
-        check_depth(&parser.tokenizer.sink.sink, false)?;
+        check_depth(&tokenizer.sink.builder.sink, false)?;
     }
-    let dom = parser.finish();
+    tokenizer.end();
+    let dom = tokenizer.sink.builder.sink.finish();
     check_depth(&dom, true)?;
     Ok(dom)
+}
+
+/// Builds the tree from the tags and texts of a page.
+struct Builder {
+    builder: TreeBuilder<Handle, RcDom>,
+    is_written: bool,
+}
+
+impl TokenSink for Builder {
+    type Handle = Handle;
+
+    fn process_token(&self, token: Token, line: u64) -> TokenSinkResult<Handle> {
+        let is_start = matches!(
+            token,
+            Token::TagToken(TagToken {
+                kind: TagKind::StartTag,
+                ..
+            })
+        );
+        let result = self.builder.process_token(token, line);
+        if self.is_written && is_start {
+            // Only the builder knows whether this was the start of a `pre` of HTML. If so, it leaves out a line break
+            // that comes next. After anything else it does not, and an error does nothing more than that.
+            let nothing = Token::ParseError("a line break may follow".into());
+            let _ = self.builder.process_token(nothing, line);
+        }
+        result
+    }
+
+    fn end(&self) {
+        self.builder.end();
+    }
+
+    fn adjusted_current_node_present_but_not_in_html_namespace(&self) -> bool {
+        self.builder
+            .adjusted_current_node_present_but_not_in_html_namespace()
+    }
 }
 
 /// What `read` has read.

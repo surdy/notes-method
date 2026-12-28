@@ -48,7 +48,44 @@ fn a_page_that_a_browser_has_written() {
         ("<div>\na</div>", "<div>\na</div>"),
         ("<!--<pre>\na-->", "<!--<pre>\na-->"),
         ("<style><pre>\na</style>", "<style><pre>\na</style>"),
+        ("<style><pre>\na</style>b", "<style><pre>\na</style>b"),
+        (
+            "<textarea><pre>\na</textarea>",
+            "<textarea><pre>\na</textarea>",
+        ),
         ("a", "a"),
+        // However it is spelled.
+        ("<PRE>\na</PRE>", "<pre>\n\na</pre>"),
+        ("<pre\n>&#10;a</pre>", "<pre>\n\na</pre>"),
+        ("<pre>\r\na</pre>", "<pre>\n\na</pre>"),
+        ("<pre>\ra</pre>", "<pre>\n\na</pre>"),
+        ("<textarea>&#xA;a</textarea>", "<textarea>\n\na</textarea>"),
+        // Where a browser reads it by itself: the first of these is another element, and the second ends the `math`.
+        (
+            "<svg><textarea>\na</textarea></svg>",
+            "<svg><textarea>\na</textarea></svg>",
+        ),
+        (
+            "<math><listing>\na</listing></math>",
+            "<math></math><listing>\n\na</listing>",
+        ),
+        // Where one of HTML is in SVG, also below a `style`, which is no text there.
+        (
+            "<svg><style><foreignObject><pre>\na</pre></foreignObject></style></svg>",
+            "<svg><style><foreignObject><pre>\n\na</pre></foreignObject></style></svg>",
+        ),
+        (
+            "<table><tr><td><pre>\na</pre></td></tr></table>",
+            "<table><tr><td><pre>\n\na</pre></td></tr></table>",
+        ),
+        (
+            "<template><pre>\na</pre></template>",
+            "<template><pre>\n\na</pre></template>",
+        ),
+        (
+            "<pre><pre>\na</pre>\nb</pre>",
+            "<pre><pre>\n\na</pre>\nb</pre>",
+        ),
     ] {
         assert_eq!(written(html), parse(same), "{html}");
     }

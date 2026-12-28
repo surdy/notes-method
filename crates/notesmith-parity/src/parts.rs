@@ -95,8 +95,7 @@ impl Parts {
             // Nothing was put together, and it reads as the same page without parts would.
             return Ok(html::nodes(&page));
         }
-        double_first_line_breaks(&page.document);
-        html::parse(&text(&page.document)?)
+        html::parse_written(&text(&page.document)?)
     }
 
     fn in_the_app(&self) -> Result<Tree, String> {
@@ -297,22 +296,6 @@ fn remove_attribute(node: &Node, name: &str) -> Option<String> {
         attrs.borrow_mut().retain(|it| &*it.name.local != name);
     }
     Some(value)
-}
-
-/// So that they are read again, see `html::parse_written`.
-fn double_first_line_breaks(root: &Handle) {
-    for element in elements(root) {
-        if !name(&element).is_some_and(html::drops_first_line_break) {
-            continue;
-        }
-        if let Some(first) = element.children.borrow().first()
-            && let NodeData::Text { contents } = &first.data
-            && contents.borrow().starts_with('\n')
-        {
-            let more = format!("\n{}", contents.borrow());
-            contents.replace(more.into());
-        }
-    }
 }
 
 /// As a browser writes it.
