@@ -279,7 +279,7 @@ describe('limits', () => {
 			`<select>${'<option>x</option>'.repeat(20_001)}</select>`,
 			`<svg>${'<path></path>'.repeat(40_001)}</svg>`,
 			`<svg>${`<path d="${'M1 1'.repeat(100)}"></path>`.repeat(4000)}</svg>`,
-			...['x'.repeat(1_600_001), `<p>${'<b>x</b> y '.repeat(14_000)}</p>`, `<pre><code>${'\n'.repeat(200_000)}</code></pre>`],
+			...['x '.repeat(800_001), 'x'.repeat(300_000), `<p>${'<b>x</b> y '.repeat(14_000)}</p>`, `<pre><code>${'\n'.repeat(200_000)}</code></pre>`],
 			...[`<p>${'字'.repeat(100_001)}</p>`, `<img alt="${'x'.repeat(1_600_001)}">`, '<ruby>x<rt>y</rt></ruby>'.repeat(1300)]
 		]) {
 			expect(await why(answer(text)), text.slice(0, 50)).toContain('one of its blocks is too large');
@@ -291,6 +291,7 @@ describe('limits', () => {
 		for (const text of [
 			...[table(5000), `<pre><code>${log.repeat(1024 * 16)}</code></pre>`, `<p>${'Some words. '.repeat(17_000)}</p>`],
 			...[`<ul>${'<li>x</li>'.repeat(10_000)}</ul>`, `<img src="data:image/png;base64,${'A'.repeat(5_000_000)}">`],
+			`<pre>${'x'.repeat(1_000_000)}</pre>`,
 			`<div>${`<p>${'Some words. '.repeat(20)}</p>`.repeat(40_000)}</div>`
 		]) {
 			expect(() => piecesOf(text), text.slice(0, 50)).not.toThrow();

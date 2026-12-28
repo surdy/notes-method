@@ -667,7 +667,7 @@ const FORMATTING = new Set([
 const ASKED = new RegExp(`${PART}="([^"]*)"`, 'g');
 /** These take a browser longer than others, as much as so many. */
 const HEAVY = new Map(
-	Object.entries({ audio: 100, video: 100, details: 15, input: 10, marquee: 2500, ruby: 30, select: 10, td: 4, th: 4 })
+	Object.entries({ audio: 100, video: 100, details: 15, input: 10, marquee: 2500, pre: 5, ruby: 30, select: 10, td: 4, th: 4 })
 );
 /** An element takes longer to remove the more of these it is in. */
 const LISTS = new Set(['menu', 'ol', 'ul']);
@@ -723,7 +723,8 @@ export function piecesOf(html: string, limits = LIMITS): Piece[] {
 		const to = next < 0 ? html.length : next;
 		// A cell and its text are one, and what is between the rows is nothing.
 		const isMore = !isInCell && to > from + (html[from] === '\n' ? 1 : 0);
-		block += (isMore ? 1 : 0) + layOut(html, from, to, limits.block + 1).work;
+		const isWrapped = to - from > LONG_WORD && !open.includes('pre');
+		block += (isMore ? 1 : 0) + layOut(html, from, to, limits.block + 1, isWrapped).work;
 		if (block <= limits.block) return;
 		throw new TooMuch(tables > 0 ? 'one of its tables is too large' : 'one of its blocks is too large');
 	};
@@ -788,14 +789,21 @@ export function piecesOf(html: string, limits = LIMITS): Piece[] {
 /** So many are as much work as a node. */
 const LETTERS = 40;
 
+/** WebKit looks for the place to break a word again and again. One of a million letters takes seconds. */
+const LONG_WORD = 100_000;
+
 /** How much work a text is for the browser, up to where it is `most`. */
-function layOut(text: string, from: number, to: number, most: number): { work: number; end: number } {
+function layOut(text: string, from: number, to: number, most: number, isWrapped = false): { work: number; end: number } {
 	let letters = 0;
 	let end = from;
+	let word = from;
 	for (; end < to && letters < most * LETTERS; end += 1) {
 		const code = text.charCodeAt(end);
 		// A line, and a letter that is joined with others or comes from another font.
 		letters += code === 10 ? 10 : code >= 0x590 ? 16 : 1;
+		if (!isWrapped) continue;
+		if (code === 10 || code === 32) word = end;
+		else if (end - word > LONG_WORD) letters += 8;
 	}
 	return { work: letters / LETTERS, end };
 }
