@@ -66,6 +66,8 @@ export const LIMITS = {
 	tasks: 100_000,
 	/** Elements and texts. Some elements count as more, see `HEAVY`. */
 	nodes: 500_000,
+	/** Of sound and films. The others are only their names: with 2,000 of them, WebKit does nothing else for 20 seconds. */
+	players: 200,
 	/** Of elements in one another. The library stops at 400 in each part. */
 	depth: 500,
 	/** On one element. The library stops at 64, and has some of its own. */
@@ -318,6 +320,7 @@ type Cleaned = {
 class PageBuilder {
 	/** What the browser made. How much it will be is known before. */
 	private made = 0;
+	private players = 0;
 	/** The same with the length of the text, see `LARGE`. */
 	private work = 0;
 	private readonly pieces = new Map<string, Piece[]>();
@@ -340,15 +343,23 @@ class PageBuilder {
 		const holder = document.createElement('div');
 		const marked: [Element, string][] = [];
 		let shownWork = 0;
-		await this.read(this.answer.parts[0].html, holder, async (piece, next) => {
-			marked.push(...piece.marked);
-			await this.fill(piece.asked, 0, 0);
+		const showIfDue = (end: Element | null) => {
 			// The browser lays out what is new. If that is a part of all, the sum stays in proportion.
 			const more = this.work - shownWork;
 			const isDue = more > LARGE || performance.now() - this.start > FIRST;
-			if (next && !(isDue && more > shownWork / 8)) return;
-			this.show(holder, next?.open.length ? holder.lastElementChild : null);
+			if (!isDue || more <= shownWork / 8) return;
+			this.show(holder, end);
 			shownWork = this.work;
+		};
+		await this.read(this.answer.parts[0].html, holder, async (piece, next) => {
+			marked.push(...piece.marked);
+			for (const [at, asked] of piece.asked.entries()) {
+				// A few letters can ask for many large parts.
+				if (at > 0) showIfDue(childWith(holder, asked.span));
+				await this.fill([asked], 0, 0);
+			}
+			if (next) showIfDue(next.open.length > 0 ? holder.lastElementChild : null);
+			else this.show(holder, null);
 		});
 		this.findTasks(marked);
 	}
@@ -417,10 +428,18 @@ class PageBuilder {
 			if (this.made > 2 * this.limits.nodes) throw new TooMuch('it has too many elements');
 			deepest = Math.max(deepest, cleaned.depth);
 			if (deepest > this.limits.depth) throw new TooMuch('its elements are nested too deeply');
+			this.limitPlayers(cleaned.body);
 			goOn(into, cleaned.body, piece.open.length);
 			await each(cleaned, pieces[at + 1]);
 		}
 		return deepest;
+	}
+
+	private limitPlayers(body: Element) {
+		for (const player of body.querySelectorAll('audio, video')) {
+			this.players += 1;
+			if (this.players > this.limits.players) player.replaceWith(player.getAttribute('src')?.split('/').pop() ?? '');
+		}
 	}
 
 	/** Puts the parts that are asked for into their places. The others cost nothing. */
@@ -501,6 +520,13 @@ function goOn(into: Element, from: Element, levels: number) {
 	}
 }
 
+/** The child of `element` that `inner` is in. */
+function childWith(element: Element, inner: Element): Element | null {
+	let child: Element | null = inner;
+	while (child && child.parentElement !== element) child = child.parentElement;
+	return child;
+}
+
 /** The name of the note as a link to it, for what is too deep. */
 function showAsLink(span: Element) {
 	const target = span.getAttribute('src') ?? '';
@@ -512,7 +538,10 @@ function showAsLink(span: Element) {
 }
 
 function move(from: Element, to: Element) {
-	while (from.firstChild) to.append(from.firstChild);
+	// All at once: for each change, WebKit looks at all that is in an element with `dir="auto"`. As arguments they can be too many.
+	const nodes = to.ownerDocument.createDocumentFragment();
+	while (from.firstChild) nodes.append(from.firstChild);
+	to.append(nodes);
 }
 
 function depthOf(element: Element | null, root: Element): number {
@@ -532,7 +561,7 @@ const FORMATTING = new Set([
 const ASKED = new RegExp(`${PART}="([^"]*)"`, 'g');
 /** These take a browser longer than others, as much as so many. */
 const HEAVY = new Map(
-	Object.entries({ audio: 50, video: 50, details: 15, select: 10, td: 4, th: 4 })
+	Object.entries({ audio: 100, video: 100, details: 15, select: 10, td: 4, th: 4 })
 );
 /** An element takes longer to remove the more of these it is in. */
 const LISTS = new Set(['menu', 'ol', 'ul']);

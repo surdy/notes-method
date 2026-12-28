@@ -169,6 +169,20 @@ describe('a page in parts', () => {
 		expect(tasks.has(element.querySelector('input')!)).toBe(true);
 	});
 
+	it('shows large embeds one after another', async () => {
+		const element = document.createElement('div');
+		const counts: number[] = [];
+		const seen = () => counts.push(element.querySelectorAll('i').length);
+		new MutationObserver(seen).observe(element, { childList: true });
+		const large = `<i>x</i>${'<p>a</p>'.repeat(3000)}`;
+		const page = answer([1, 2, 3, 4].map((number) => ask(number)).join(''), large, large, large, large);
+		await showPage(element, page as PageAnswer, { vault: 'v', source: '' });
+		// Each with all that is in it.
+		expect(counts.length).toBeGreaterThan(2);
+		expect(counts).toEqual([1, 2, 3, 4].slice(-counts.length));
+		expect(element.querySelectorAll('p').length).toBe(4 * 3000);
+	});
+
 	it('reads only what is asked for', async () => {
 		expect(await alone('a')).toBe('a');
 		expect(await html(answer('a', '<not closed', `${'<b>'.repeat(9999)}`))).toBe('a');
@@ -238,8 +252,15 @@ describe('limits', () => {
 		expect(element.textContent).toContain('longer than what is shown');
 	});
 
+	it('show only so many players', async () => {
+		const player = '<video src="/api/v/v%201/file/a.mp4"></video>';
+		const { element } = await shown(answer(player.repeat(3) + ask(1), player), { players: 2 });
+		expect(element.querySelectorAll('video')).toHaveLength(2);
+		expect(element.textContent).toBe('a.mp4ta.mp4');
+	});
+
 	it('count some elements as more', () => {
-		expect(() => piecesOf('<video></video>'.repeat(20_000))).toThrow('too many elements');
+		expect(() => piecesOf('<video></video>'.repeat(6_000))).toThrow('too many elements');
 		expect(() => piecesOf('<details></details>'.repeat(60_000))).toThrow('too many elements');
 	});
 
