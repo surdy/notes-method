@@ -290,7 +290,13 @@ function prepareLink(link: Element, page: boolean) {
 		return;
 	}
 	// `//host` means the scheme of the page, which in the desktop app is its own.
-	const address = URL.canParse(href) ? new URL(href) : new URL(href, 'https://note.invalid/');
+	const here = 'https://note.invalid/';
+	if (!URL.canParse(href, here)) {
+		// Such as `https://[`.
+		link.removeAttribute('href');
+		return;
+	}
+	const address = new URL(href, URL.canParse(href) ? undefined : here);
 	const scheme = address.protocol.slice(0, -1);
 	if (!OUTSIDE.includes(scheme)) {
 		link.removeAttribute('href');
