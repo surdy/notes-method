@@ -186,10 +186,6 @@ fn first_difference(obsidian: &Tree, candidate: &Tree) -> Option<usize> {
 
 /// Changes the pages where they part, if a rule is about that.
 fn at_place(note: &str, obsidian: &mut Tree, candidate: &mut Tree, at: usize) -> Option<String> {
-    if let Some(rest) = without_hidden(note, obsidian, candidate, at) {
-        *candidate = rest;
-        return why("text with < beside a comment");
-    }
     if let Some(select) = around(obsidian, at, |node| node.name() == "select") {
         if keep_choices(obsidian, select) {
             return why("select with more than choices");
@@ -427,91 +423,6 @@ fn in_ascii(address: &str) -> String {
         _ => char::from(byte).to_string(),
     });
     codes.collect()
-}
-
-/// The candidate without the paragraph that Obsidian hides at this place, if the pages then go on alike.
-///
-/// Obsidian hides an element that has no other in it if there is a comment in it and its text has a `<` that could
-/// begin a tag. This is only about a paragraph that is in nothing else, with this text only once in the note, between
-/// blank lines. Nothing else in the note may have a `<` or could hide a text.
-fn without_hidden(note: &str, obsidian: &Tree, candidate: &Tree, at: usize) -> Option<Tree> {
-    let is_top = |node: &Node| node.depth == 0;
-    let start = [Some(at), Some(at + 1), around(candidate, at, is_top)];
-    let paragraph = Node {
-        depth: 0,
-        data: Data::Element {
-            name: "p".to_string(),
-            attrs: [("dir".to_string(), "auto".to_string())].into(),
-        },
-    };
-    let mut starts = start.into_iter().flatten();
-    let start = starts.find(|start| candidate.get(*start) == Some(&paragraph))?;
-    let end = subtree_ends(candidate)[start];
-    let [Data::Text(text)] = [&candidate.get(start + 1)?.data] else {
-        return None;
-    };
-    let text = text.trim();
-    let mut behind = text.split('<').skip(1).map(|rest| rest.chars().next());
-    let begins_tag = |next: Option<char>| {
-        next.is_some_and(|char| char.is_ascii_alphanumeric() || matches!(char, '_' | '/' | '!'))
-    };
-    if end != start + 2 || !behind.any(begins_tag) {
-        return None;
-    }
-
-    let (before, after) = around_hidden(note, text)?;
-    let texts = |nodes: &[Node]| nodes.iter().filter_map(text_of).collect::<String>();
-    // What is in front of it on the page is so in the note, too, and what is behind it.
-    let is_right_place = is_within(&texts(&candidate[..start]), &before)
-        && is_within(&texts(&candidate[end..]), &after);
-    if !is_right_place {
-        return None;
-    }
-    let mut rest = candidate.clone();
-    remove(&mut rest, start);
-    let goes_on = first_difference(obsidian, &rest).is_none_or(|next| next > at);
-    goes_on.then_some(rest)
-}
-
-/// What the note has in front of and behind this text, which has a comment in it or beside it.
-fn around_hidden(note: &str, text: &str) -> Option<(String, String)> {
-    let (note, mut plain, mut comments) = (note.replace("\r\n", "\n"), String::new(), Vec::new());
-    let mut rest = note.as_str();
-    while let Some((before, comment)) = rest.split_once("<!--") {
-        plain += before;
-        comments.push(plain.len());
-        rest = comment.split_once("-->")?.1;
-    }
-    plain += rest;
-    let (before, after) = plain.split_once(text)?;
-    let is_space = |char: char| matches!(char, ' ' | '\t');
-    let first = before.trim_end_matches(is_space);
-    let last = after.trim_start_matches(is_space);
-    let has_comment = comments
-        .iter()
-        .any(|at| (first.len()..=plain.len() - last.len()).contains(at));
-    let is_alone = (first.is_empty() || first.ends_with("\n\n"))
-        && (last.trim().is_empty() || last.starts_with("\n\n"));
-    let hides = |part: &str| {
-        let signs = ["<", "%%", "$$", "```", "~~~"];
-        part.starts_with("---") || signs.into_iter().any(|sign| part.contains(sign))
-    };
-    (has_comment && is_alone && !hides(before) && !hides(after))
-        .then(|| (before.to_string(), after.to_string()))
-}
-
-/// Whether the text has all these letters and digits in this order, with others between them.
-fn is_within(page: &str, note: &str) -> bool {
-    let mut note = note.chars();
-    let mut letters = page.chars().filter(|char| char.is_alphanumeric());
-    letters.all(|letter| note.any(|char| char == letter))
-}
-
-fn text_of(node: &Node) -> Option<&str> {
-    match &node.data {
-        Data::Text(text) => Some(text),
-        _ => None,
-    }
 }
 
 /// How Obsidian would show this block with a base if it had another language.

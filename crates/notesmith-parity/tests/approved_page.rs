@@ -659,6 +659,8 @@ fn a_frame_with_an_address_that_a_browser_changes() {
         "javascript://example.com/a",
         "data:text/html,a",
         "file:///a",
+        "ftp://example.com/a",
+        "ahttps://example.com/a",
         "https",
         "a",
     ] {
@@ -735,80 +737,45 @@ fn what_is_elsewhere_in_the_note_excuses_nothing() {
     assert_counts(note, &page(live), &page(code));
 }
 
+/// Obsidian hides the paragraph. No rule can tell in few lines that ours is where it belongs, so it is looked at.
 #[test]
-fn a_paragraph_with_the_start_of_a_tag_beside_a_comment() {
-    const WHY: &str = "text with < beside a comment";
-    let approved = (vec![WHY.to_string()], None);
+fn a_paragraph_that_obsidian_hides_counts() {
     let hidden = |text: &str| format!("<p dir=\"auto\">{text}</p>");
-    for (note, text) in [
-        ("I <3 this <!-- c -->", "I &lt;3 this "),
-        ("a <b c <!-- d --> e", "a &lt;b c  e"),
-        ("a <!-- c --> d <b e", "a  d &lt;b e"),
-        ("<!-- c --> a </b\r\n", "a &lt;/b"),
-    ] {
-        assert_eq!(compared(note, "", &hidden(text)), approved, "{note}");
-        // Between two others, where the line breaks around it become one text.
-        let note = format!("x *y*\n\n{note}\n\nz");
-        let (before, after) = ("<p>x <em>y</em></p>", "<p>z</p>");
-        let obsidian = format!("{before}\n\n{after}");
-        let ours = |before, after| format!("{before}\n{}\n{after}", hidden(text));
-        let found = compared(&note, &obsidian, &ours(before, after));
-        assert_eq!(found, approved, "{note}");
-        // Everything else counts, also the order.
-        for wrong in [
-            ours(before, "<p>y</p>"),
-            ours(before, ""),
-            ours("<p>x y</p>", after),
-            format!("{}\n{before}\n{after}", hidden(text)),
-            format!("{before}\n{after}\n{}", hidden(text)),
-            format!("{}\n{}", ours(before, after), hidden(text)),
-        ] {
-            assert!(
-                compared(&note, &obsidian, &wrong).1.is_some(),
-                "{note}: {wrong}"
-            );
-        }
-    }
-
-    let text = hidden("a &lt;b ");
-    for (note, ours) in [
-        // No comment, or elsewhere, or not closed.
-        ("a <b", text.as_str()),
-        ("a <b\n\nd <!-- c -->", &text),
-        ("a <b <!-- c", &text),
-        // No such sign, other text, another element or more in it.
-        ("a < b <!-- c -->", &hidden("a &lt; b ")),
-        ("a <$1 <!-- c -->", &hidden("a &lt;$1 ")),
-        ("a <b c <!-- d -->", &text),
-        ("a <b <!-- c -->", "<h1 dir=\"auto\">a &lt;b </h1>"),
+    assert_counts("a <b <!-- c -->", "", &hidden("a &lt;b "));
+    // It fell out of its list or its footnote.
+    for (note, theirs) in [
+        ("- x\n\n  a <b <!-- c -->", "<ul><li><p>x</p></li></ul>"),
+        ("1. x\n\n   a <b <!-- c -->", "<ol><li><p>x</p></li></ol>"),
         (
-            "a <b <!-- c -->",
-            "<p class=\"x\" dir=\"auto\">a &lt;b </p>",
+            "[^1]: x\n\n    a <b <!-- c -->",
+            "<section><ol><li><p>x</p></li></ol></section>",
         ),
-        ("a <b <!-- c -->", &hidden("a &lt;b <em></em>")),
-        // Not alone, twice, or where something else could hide it.
-        ("x\na <b <!-- c -->", &text),
-        ("# a <b <!-- c -->", &text),
-        ("a <b <!-- c -->\n\na <b", &text),
-        ("%%\n\na <b <!-- c -->\n\n%%", &text),
-        ("---\nx: |\n\na <b <!-- c -->\n\n---", &text),
-        ("<script>\n\na <b <!-- c -->\n\n</script>", &text),
-        ("```\n\na <b <!-- c -->\n\n```", &text),
-        ("$$\n\na <b <!-- c -->\n\n$$", &text),
     ] {
-        assert_counts(note, "", ours);
+        assert_counts(note, theirs, &format!("{theirs}{}", hidden("a &lt;b")));
     }
-    // In another place than in the note, or where Obsidian has something else.
-    let note = "x\n\na <b <!-- c -->\n\nx\n\nz";
-    let obsidian = "<p>x</p>\n\n<p>x</p>\n<p>z</p>";
-    let right = format!("<p>x</p>\n{text}\n<p>x</p>\n<p>z</p>");
-    assert_eq!(compared(note, obsidian, &right), approved);
-    assert_counts(note, obsidian, &format!("{text}{obsidian}"));
-    assert_counts(note, obsidian, &format!("{obsidian}{text}"));
-    assert_counts("a <b <!-- c -->", "<h1>x</h1>", &text);
-    // Obsidian shows it as code.
-    let code = "<pre><code>a &lt;b &lt;!-- c --&gt;</code></pre>";
-    assert_counts("a <b <!-- c -->", code, &format!("{text}{code}"));
+    // In another place, or there twice, beside blocks without a letter that could tell.
+    for (note, theirs, text) in [
+        (
+            "!!!\n\n</a <!-- c -->\n\n???",
+            "<p>!!!</p>\n\n<p>???</p>",
+            "&lt;/a ",
+        ),
+        (
+            "    </ <!-- -->",
+            "<pre><code>&lt;/ &lt;!-- --&gt;</code></pre>",
+            "&lt;/ ",
+        ),
+    ] {
+        assert_counts(note, theirs, &format!("{}\n{theirs}", hidden(text)));
+        assert_counts(note, theirs, &format!("{theirs}\n{}", hidden(text)));
+    }
+    // A definition is shown as text.
+    assert_counts(
+        "[x]: y \"a <b <!-- c -->\"",
+        "",
+        &hidden("[x]: y \"a &lt;b \""),
+    );
+    assert_counts("[^1]: a <b <!-- c -->", "", &hidden("[^1]: a &lt;b "));
 }
 
 #[test]

@@ -114,8 +114,6 @@ The rules are in `src/approved_page.rs` of the crate for pages and in `src/appro
 - **`id` and `name` that the browser has itself**, such as `title` or `links`: Obsidian takes them away, because a page could hide something of the
   browser with them. The candidate may keep them on the element that has them in the note. This is only told for elements that Markdown does not make, and if
   the note has as many tags of this name as Obsidian's page. The list is what Obsidian 1.16.2 took away when it was asked for 640 words.
-- **A paragraph that Obsidian hides**, as in `I <3 this <!-- c -->`: its text has a comment and a `<` that could begin a tag. The candidate may show
-  it if it stands alone and once in the note, in the same place, and nothing else in the note has a `<` or could hide a text.
 - **An embedded base** is compared as the card of a file, and **a block with a base** as the code of any other
   language, with exactly the text that it has in the note. That only if its fence begins a line outside of any
   quote, item or callout, and if the note has no other fence and nothing that could hide this one, such as HTML or a comment.
@@ -130,7 +128,7 @@ Some approved cases are reported all the same, because Obsidian's page does not 
 that the note has such a thing somewhere is not enough either: a heading in
 a heading, a link in a link, a link that is not closed around many blocks, a form or a dialog in a paragraph, which it splits, an embedded
 note with HTML in or around it, a quoted value over a blank line, a block with a query in an embedded
-note, `data-heading` below the title of a nested callout, and an address in capitals that begins a further line, with strict
+note, a paragraph that Obsidian hides for a comment and a `<` in it, `data-heading` below the title of a nested callout, and an address in capitals that begins a further line, with strict
 line breaks on (difference 17). So is all other broken HTML. In doubt a
 difference counts, because one that was reported without need only costs a look, and one that was forgiven
 is never seen. The tests in `tests/approved_page.rs` have to follow if more is approved.
@@ -139,7 +137,9 @@ is never seen. The tests in `tests/approved_page.rs` have to follow if more is a
 
 Before anything is asked, only what may not be asked: addresses that could be of somebody, an embed for which Obsidian waits
 for good, and texts that are too long. Without `--html` everything that looks like a tag is left out, also
-in code, and without `--embeds` every embed.
+in code, and without `--embeds` every embed. With `--usual` the target of a link in
+angle brackets is no tag. That is only told by its brackets, so such a target can also be in a note where it is none, as in `the mill](<Old Mill.md>)`.
+If such a note differs, leave it out by hand, and if shrinking ends at `](<Old>`, look at the note that it came from.
 
 ## The quick way
 
