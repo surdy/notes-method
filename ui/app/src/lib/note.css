@@ -22,11 +22,17 @@
 .note-page ul,
 .note-page ol {
 	margin: 0 0 var(--paragraph-spacing);
-	padding-left: 1.5em;
+	padding-inline: 1.5em 0;
 }
 
 .note-page li {
 	color: var(--editor-text);
+}
+
+/* The list has room for bullets at its start only. */
+.note-page :is(ul, ol):dir(ltr) > li:dir(rtl),
+.note-page :is(ul, ol):dir(rtl) > li:dir(ltr) {
+	margin-inline-start: 1.5em;
 }
 
 .note-page li > p {
@@ -193,8 +199,7 @@
 
 /* Tasks */
 
-.note-page .task-list-item > input,
-.note-page .task-list-item > p > input {
+.note-page .task-list-item-checkbox {
 	margin-inline-end: calc(3px + 0.25em);
 }
 
