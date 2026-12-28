@@ -273,38 +273,41 @@ mod tests {
         io::{Read, Write},
     };
 
-    /// Gives these answers, one for each connection, and says what was asked for.
-    fn answers(answers: Vec<(u16, &'static str)>) -> (Url, std::thread::JoinHandle<Vec<String>>) {
+    type Asked = std::sync::Arc<std::sync::Mutex<Vec<String>>>;
+
+    /// Gives these answers, one for each connection, and notes what was asked for.
+    fn answers(answers: Vec<(u16, &'static str)>) -> (Url, Asked) {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let base = Url::parse(&format!("http://{}/below/", listener.local_addr().unwrap()));
-        let server = std::thread::spawn(move || {
-            let answer = |(status, body): (u16, &str)| {
+        let asked = Asked::default();
+        let requests = asked.clone();
+        std::thread::spawn(move || {
+            for (status, body) in answers {
                 let (mut stream, _) = listener.accept().unwrap();
                 let mut buffer = [0; 4096];
                 let read = stream.read(&mut buffer).unwrap();
+                let request = String::from_utf8_lossy(&buffer[..read]).into_owned();
+                let line = request.lines().next().unwrap_or_default().to_string();
+                requests.lock().unwrap().push(line);
                 let length = body.len();
                 let head = "Content-Type: application/json\r\nConnection: close";
                 let answer = format!(
                     "HTTP/1.1 {status} A\r\n{head}\r\nContent-Length: {length}\r\n\r\n{body}"
                 );
                 stream.write_all(answer.as_bytes()).unwrap();
-                let request = String::from_utf8_lossy(&buffer[..read]).into_owned();
-                request.lines().next().unwrap_or_default().to_string()
-            };
-            answers.into_iter().map(answer).collect()
+            }
         });
-        (base.unwrap(), server)
+        (base.unwrap(), asked)
     }
 
     const LOADING: (u16, &str) = (503, r#"{"error":"vault_loading","message":"a"}"#);
 
     #[tokio::test]
     async fn a_command_waits_until_its_vault_is_loaded() {
-        let (base, server) = answers(vec![LOADING, LOADING, (200, "{}")]);
+        let (base, asked) = answers(vec![LOADING, LOADING, (200, "{}")]);
         wait_for_vault(&base, "my notes").await.unwrap();
-        let asked = server.join().unwrap();
         let expected = "GET /below/api/v/my%20notes/config HTTP/1.1";
-        assert_eq!(asked, [expected; 3]);
+        assert_eq!(*asked.lock().unwrap(), [expected; 3]);
     }
 
     #[tokio::test]
@@ -314,19 +317,20 @@ mod tests {
             (404, r#"{"error":"vault_not_found"}"#),
             (503, "busy"),
         ] {
-            let (base, server) = answers(vec![answer]);
+            // The second one would be for a command that waits.
+            let (base, asked) = answers(vec![answer, (200, "{}")]);
             wait_for_vault(&base, "work").await.unwrap();
-            assert_eq!(server.join().unwrap().len(), 1);
+            assert_eq!(asked.lock().unwrap().len(), 1);
         }
     }
 
     #[tokio::test]
     async fn a_command_says_that_it_gave_up_on_a_vault() {
-        let (base, server) = answers(vec![LOADING]);
+        let (base, asked) = answers(vec![LOADING]);
         let error = wait_for_vault_within(&base, "work", Duration::ZERO).await;
         let error = error.unwrap_err().to_string();
         assert!(error.contains("'work' is still being loaded"), "{error}");
-        server.join().unwrap();
+        assert_eq!(asked.lock().unwrap().len(), 1);
     }
 
     #[test]

@@ -3,7 +3,10 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { listNotes, type NoteSummary } from './api';
 import { vaultStore } from './stores.svelte';
 
+// Svelte is not compiled here, and nothing draws the store.
+vi.hoisted(() => Object.assign(globalThis, { $state: (value: unknown) => value }));
 vi.mock('./api', async (original) => ({ ...(await original<object>()), listNotes: vi.fn() }));
+vi.mock('./stores/api-errors.svelte.ts', () => ({ clearApiError() {}, reportApiError() {} }));
 
 afterEach(() => {
 	vaultStore.currentVault = '';
