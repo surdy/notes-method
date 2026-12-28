@@ -38,9 +38,10 @@ import {
 import { activeEditorStore } from '$lib/editor/active-editor.svelte';
 import EditorContextMenu from '$lib/components/agent/EditorContextMenu.svelte';
 import WikilinkResolvePopup from '$lib/components/WikilinkResolvePopup.svelte';
-import { createOFMDecorations, type UnresolvedWikilink } from '$lib/editor/ofm-decorations';
-import { buildTaskHashes } from '$lib/editor/task-hashes';
+import { createOFMDecorations, refreshTaskBoxes, type UnresolvedWikilink } from '$lib/editor/ofm-decorations';
+import { buildTaskGroups, buildTaskHashes } from '$lib/editor/task-hashes';
 import { splitWikilinkTarget } from '$lib/editor/wikilink-resolver';
+import { wantsNewPage } from '$lib/new-page';
 import { toastStore } from '$lib/toast-store.svelte';
 import { createSqlBlockPlugin, refreshSqlBlockResults } from '$lib/editor/sql-blocks';
 import { headingHighlightOverride, notesmithTheme } from '$lib/editor/theme';
@@ -76,6 +77,10 @@ let currentPath: string | null = null;
 let loadingPath = $state<string | null>(null);
 let activeLoadToken: symbol | null = null;
 let currentTaskHashes = new Map<string, string>();
+let currentTaskGroups: ReturnType<typeof buildTaskGroups> = new Map();
+const hasNewBoxes = wantsNewPage();
+/** How often the settings of the vault have changed, which say what the statuses mean. */
+let configChanges = 0;
 let loading = $state(false);
 let error = $state<EditorErrorState | null>(null);
 let diskNotice = $state<DiskNotice | null>(null);
@@ -316,6 +321,7 @@ return;
 }
 
 currentTaskHashes = buildTaskHashes(note);
+currentTaskGroups = buildTaskGroups(note);
 const documentText = noteSource(note);
 const state = EditorState.create({
 doc: documentText,
@@ -360,6 +366,7 @@ createSqlBlockPlugin(() => vaultStore.currentVault),
 createOFMDecorations({
 notes: () => vaultStore.notes,
 taskHashes: () => currentTaskHashes,
+taskGroups: hasNewBoxes ? () => currentTaskGroups : undefined,
 onNavigate: (path) => tabStore.selectNote(path),
 onTaskToggle: handleTaskToggle,
 onUnresolvedWikilink: (info) => {
@@ -440,6 +447,7 @@ if (opened) {
 
 try {
 if (!opened) await noteTexts.settled(vault, (candidate) => candidate === path);
+const configBefore = configChanges;
 const note = await getNote(vault, path);
 if (activeLoadToken !== token || tabStore.selectedPath !== path || vaultStore.currentVault !== vault) {
 return;
@@ -458,6 +466,7 @@ if (opened) {
 currentPath = path;
 currentFrontmatter = note.frontmatter ?? null;
 currentTaskHashes = buildTaskHashes(note);
+currentTaskGroups = buildTaskGroups(note);
 loading = false;
 await tick();
 if (activeLoadToken !== token || tabStore.selectedPath !== path || vaultStore.currentVault !== vault) {
@@ -470,6 +479,7 @@ return;
 openNote = openNoteText(vault, path, note.hash, kept?.id);
 setDashboardMode(isDashboardNote(note.frontmatter));
 createEditor(note);
+if (configChanges !== configBefore) void refreshTaskGroups();
 tabStore.markDirty(path, false);
 tabStore.noteRead(path, note.frontmatter ?? null);
 if (kept && view) {
@@ -557,6 +567,25 @@ export function handleNotesListed() {
 function openIfBack(isThere: (path: string) => boolean) {
 	const path = tabStore.selectedPath;
 	if (path && !openNote && error && isNoteGone(error.cause) && isThere(path)) void loadNote(path);
+}
+
+export function handleConfigChanged() {
+	configChanges += 1;
+	void refreshTaskGroups();
+}
+
+/** Only the boxes change, not the text, which can have changes that are not saved. */
+async function refreshTaskGroups() {
+	const [note, asked] = [openNote, configChanges];
+	if (!hasNewBoxes || !note) return;
+	try {
+		const answer = await getNote(note.vault, note.path);
+		if (note !== openNote || asked !== configChanges || !view) return;
+		currentTaskGroups = buildTaskGroups(answer);
+		view.dispatch({ effects: refreshTaskBoxes.of(null) });
+	} catch (cause) {
+		console.error('The statuses of the tasks could not be read again', cause);
+	}
 }
 
 export function refreshSqlBlocks() {
