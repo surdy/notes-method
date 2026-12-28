@@ -263,7 +263,7 @@ and sends only API/SSE traffic to the daemon.
 curl http://100.x.x.x:27183/ping
 # → {"status":"ok"}
 
-curl http://100.x.x.x:27183/api/status
+curl -H 'X-Notesmith-Client-Version: 1' http://100.x.x.x:27183/api/status
 # → JSON with version, vaults, uptime, etc.
 
 # List vaults via CLI

@@ -433,10 +433,13 @@ async fn set_cache_headers(
     response
 }
 
+/// Tells the command line that it talks to a daemon.
+pub(crate) const SERVER_VERSION: &str = "x-notesmith-server-version";
+
 async fn set_version_headers(mut response: axum::response::Response) -> axum::response::Response {
     let headers = response.headers_mut();
     headers.insert(
-        "X-Notesmith-Server-Version",
+        SERVER_VERSION,
         header::HeaderValue::from_static(env!("CARGO_PKG_VERSION")),
     );
     headers.insert(
