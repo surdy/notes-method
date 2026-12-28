@@ -66,8 +66,9 @@ number, one that is asked for twice and one that nothing asks for fail the page.
 that is in the text of a part: in the app it would fall apart, and here writing and reading again would hide
 that. The app itself puts the trees together and never writes them as HTML.
 
-Files, PDFs and canvases have a `div` in a paragraph too, and are in the text of a part, as they are in that of
-a page. The app shows them as a browser reads them, and that they fall apart there is not found here.
+The card of a file has a `div` in a paragraph too. It can be a part whose content is empty: then all of it is the frame,
+which needs no `.markdown-preview-view`. The `span` of a note does not take such a part. A card can also be in the
+text of a part. The app shows that as a browser reads it, and that it falls apart there is not found here.
 
 To resolve links as Obsidian does, a candidate gets the vault, with `documents`, the paths of all
 `files`, and `made`, the notes that [are not in git](../../tools/obsidian-capture/README.md#notes-that-git-cannot-carry).

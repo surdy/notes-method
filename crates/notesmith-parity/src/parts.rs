@@ -40,9 +40,17 @@ pub struct Parts {
 }
 
 pub struct Part {
-    /// What the embed has around the note. The first part has none.
+    /// What the embed has around the note. The first part has none. For the card of a file, it is all
+    /// there is, and `html` is empty.
     pub frame: String,
     pub html: String,
+}
+
+/// What belongs into the `span` that asks for a part.
+#[derive(Clone)]
+struct Ready {
+    nodes: Vec<Handle>,
+    is_card: bool,
 }
 
 /// What a candidate has for a page.
@@ -117,7 +125,7 @@ impl Parts {
             return Err("the page itself has a frame".into());
         }
         // From the last to the first, so that all that a part asks for is ready.
-        let mut ready: Vec<Option<Vec<Handle>>> = vec![None; self.parts.len()];
+        let mut ready: Vec<Option<Ready>> = vec![None; self.parts.len()];
         for (at, part) in embeds.iter().enumerate().rev() {
             let number = at + 1;
             let content = html::read(&part.html)?;
@@ -139,13 +147,16 @@ impl Parts {
                     places.push(element);
                 }
             }
+            let is_card = places.is_empty() && part.html.is_empty() && !part.frame.is_empty();
             match &places[..] {
                 [place] if place.children.borrow().is_empty() => {
                     place.children.replace(take(&content.document));
                 }
+                [] if is_card => {}
                 _ => return Err(format!("the frame of part {number} has no place for it")),
             }
-            ready[number] = Some(take(&frame.document));
+            let nodes = take(&frame.document);
+            ready[number] = Some(Ready { nodes, is_card });
         }
         let page = html::read(&page.html)?;
         self.fill(0, &page.document, &mut ready)?;
@@ -160,7 +171,7 @@ impl Parts {
         &self,
         number: usize,
         root: &Handle,
-        ready: &mut [Option<Vec<Handle>>],
+        ready: &mut [Option<Ready>],
     ) -> Result<(), String> {
         for element in elements(root) {
             if let Some(mark) = remove_attribute(&element, MARK) {
@@ -192,7 +203,11 @@ impl Parts {
             }
             let part = ready.get_mut(other).and_then(Option::take);
             let part = part.ok_or_else(|| wrong("not there, or used before"))?;
-            element.children.replace(part);
+            // An empty note without a place for it, by mistake.
+            if part.is_card && is_embedded_note(&element) {
+                return Err(wrong("the frame has no place for the note"));
+            }
+            element.children.replace(part.nodes);
         }
         Ok(())
     }

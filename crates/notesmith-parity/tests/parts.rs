@@ -121,6 +121,39 @@ fn an_embedded_note_in_the_text_of_a_part_is_no_page() {
 }
 
 #[test]
+fn a_card_is_a_part_that_is_all_frame() {
+    // The shape of links/embed-files/other-csv, on the page and in a note.
+    let class = "internal-embed file-embed mod-generic is-loaded";
+    let card =
+        "<div class=\"file-embed-title\"><span class=\"file-embed-icon\"></span> b.csv</div>";
+    let ask =
+        |number| format!("<p><span class=\"{class}\" data-ns-part=\"k {number}\"></span></p>");
+    let whole = format!("<p><span class=\"{class}\">{card}</span></p>");
+    let parts = page(
+        &format!("{}<span data-ns-part=\"k 2\"></span>", ask(1)),
+        &[(card, ""), (FRAME, &ask(3)), (card, "")],
+    );
+    let note = FRAME.replace("x\">", &format!("x\">{whole}"));
+    same(&parts, &format!("{whole}<span>{note}</span>"));
+
+    let error = |html: &str, part| page(html, &[part]).tree().unwrap_err();
+    // Content has to have a place, also if a browser shows nothing of it.
+    for html in ["b", " ", "<!-- b -->"] {
+        assert!(error(&ask(1), (card, html)).contains("no place"), "{html}");
+    }
+    assert!(error(&ask(1), ("", "")).contains("no place"));
+    // An empty note is no card.
+    let note = ask(1).replace("file-embed", "markdown-embed");
+    let broken = FRAME.replace("markdown-preview-view", "");
+    for frame in [card, &broken] {
+        assert!(error(&note, (frame, "")).contains("no place"), "{frame}");
+    }
+    assert!(page(&note, &[(FRAME, "")]).tree().is_ok());
+    let missing = page(&ask(1), &[(card, "")]).tree().unwrap();
+    assert_ne!(missing, page(&ask(1), &[(FRAME, "")]).tree().unwrap());
+}
+
+#[test]
 fn the_cards_of_files_and_of_missing_notes_are_in_the_text() {
     for card in [
         "file-embed mod-generic is-loaded",
