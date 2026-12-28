@@ -24,6 +24,7 @@ The maintainer decided all of these on 2026-12-26 and 2026-12-27. A new one need
 | 10 | broken HTML, wherever it would otherwise affect something outside of its place; [the cases](#broken-html) | as a browser repairs it | tidied up in another way, so it can look different |
 | 11 | a value in quotes that goes on over a blank line, `<div title="a`, blank line, `b">c</div>` | shows `c` | shows `b">c` |
 | 15 | anything but choices in a dropdown, `<select>`, such as bold text or an image | nearly all of it stays | only `<option>`, `<optgroup>` and `<hr>` stay; of the rest only the text |
+| 23 | attributes that do something by themselves or to something else in the app: `autoplay`, `popovertarget`, `popovertargetaction`, `command`, `commandfor`, `usemap`, `ismap`, `pattern`, `for`, any `tabindex` but 0 and -1, `aria-live`, `aria-modal`, `aria-owns`, and the values `alert`, `log`, `status`, `timer`, `marquee`, `dialog`, `alertdialog` and `application` of `role` | stay | go; the element and its text stay |
 
 Image files with the ending `.svg`, formulas in `$…$` and Mermaid diagrams are not affected by 9.
 
@@ -36,7 +37,10 @@ These are the cases of 10 that are known:
 - a heading that starts inside another heading
 - a link that starts inside another link, in a table but outside of its cells, or after a `<marquee>` that was not closed and that something around it has ended: only the outer link stays. In a cell, and in a `<marquee>` that is closed, both links stay.
 - a link that is not closed around more than eight blocks
-- text in a table but outside of its cells, where the table starts inside a paragraph, such as `a <table>b</table>`: Obsidian shows `b` in the same line as `a`, Notesmith in a line of its own, between `a` and the table. The order is the same.
+- a table in HTML that starts inside a paragraph, such as `a <table>…</table>`: Notesmith ends the paragraph before the table, as any browser does with a standard page, and Obsidian has the table inside it. Text that is in the table but outside of its cells is in the same line as `a` in Obsidian, and in a line of its own in Notesmith, between `a` and the table. The order is the same.
+- an unknown tag, or an `<object>`, that ends while formatting inside it is still open, such as `<x><b>a</x>b`: what looks the same can be in one element here and in two there.
+- a comment, a `<style>` or a `<title>` that starts in the title of a callout that can be folded, and is not closed: the callout has nothing below its title in both, but here it still counts as folded.
+- a value in quotes that is never closed, in a block of HTML, such as `<div title="a`, a blank line and more text: Obsidian shows nothing of what is behind it, Notesmith shows it.
 - an embedded note that has HTML, or that is within HTML of the note around it, such as a `<b>` that is never closed: some tags at the border between the two go or change, such as those of list items without a list. This is to end in the app when it puts embedded notes into the page as parts of their own, and stay only for copying as HTML.
 
 ### Other notes
@@ -88,6 +92,7 @@ Notes come from many places: shared vaults, clipped web pages, agents. Notesmith
 18. **Half a character.** The language that Notesmith is written in keeps only text that is valid, and half a character is not. No program shows it as anything useful. Only the page and the index have the sign; the file keeps what was written.
 19. **Tasks in between.** A tick says "done", and a click on such a box is what makes it done. The editor has the dash already for the statuses that Notesmith knows, such as `[/]`.
 20. **`data:` addresses.** Such an address can hold a file of any kind, a web page with scripts too. In an image a browser does not run it, so this is for caution: nothing else that reads the page can take it for something to open. What is lost is an image whose address names another kind, or none, which a browser may still have shown. In HTML, `<img>`, `<audio>` and `<video>` keep all `data:` addresses, as sound and video need other kinds.
+23. **Attributes that do something.** Opening a note must not start a sound, and a click on a word in it must not press a button of the app: `for`, `command` and `popovertarget` act on whatever has that `id`, and an `id` of a note can be the same as one of the app. `usemap` and `ismap` change where a click on an image leads. A `pattern` is run by the browser, and one that is made for it can stop the window for minutes. Another `tabindex` would put a note before the app for those who use the keyboard. With the `aria` names and the roles a note could talk over the app in a screen reader, or tell it that the app is not there. What people write to describe something, such as `aria-label`, `lang`, `width` or `align`, stays. A `<label>` around its field works without `for`. Attributes that have no effect where they stand, such as `method` or `src` on a `<div>`, go too.
 
 **Tasks** follow Obsidian because the page and the lists of tasks must agree. Today a box can be visible that the lists do not know, and a hidden line can count as a task. With one rule for both, each box that can be clicked is a task, and each task can be seen. Whoever uses a vault in both apps finds the same tasks.
 

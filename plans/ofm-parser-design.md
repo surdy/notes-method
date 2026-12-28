@@ -600,6 +600,9 @@ a browser does and writes a new one:
   addresses (`LINKS`, `MEDIA`). What is not in it goes, and its text stays, but for `script`, `style` and others whose
   content is no text. Elements and attributes that no capture shows are in the list only if they do nothing but look like
   something, such as `h3` and `colspan`. Both lists name them.
+- **Any element can have the attributes that only say how something looks or what it is** (`ANYWHERE`, `ARIA`), as in Obsidian, by captures that are not in the corpus yet (#323). What loads, sends, starts,
+  moves the focus or acts on another element is allowed element by element, or not at all: the comment of `ANYWHERE` has the reason for each that goes. In its own area a note can name things for a
+  screen reader, but it cannot pass for a window of the app, read something out at once or take over the keyboard (`ROLES`).
 - **Each tag of the note is written anew** from its name and its attributes, never copied. In values `<`,
   `>`, `&` and `"` are escaped, and in text each `<`, so that no value can end an element whose content the browser
   reads as text, such as `title` and `textarea`. Character references are decoded before a scheme is looked at. Tags
@@ -635,7 +638,11 @@ a browser does and writes a new one:
   started again, or in an element that is 400 deep, they end with their block. Tags that are there again are together at most 1 MiB, and the ones after
   that have no attributes. An element has 64 attributes. `clean` has no budget of steps: its time is that of the length times the depth.
 - `dir="auto"` is on each `blockquote` and heading of a note too, and on what has the class `callout`, whatever `dir` the note gives them; cells have a
-  direction if the page is nothing but their table, as in those of Markdown.
+  direction if the page is nothing but their table, as in those of Markdown. White space beside the table is something too.
+- **An element with a table and nothing else scrolls** (#323, captures): it gets `overflow-x: auto;` behind its own styles and, instead of its own `dir`, that of the first letter of the first cell, `auto` if there is
+  none. All cells in it have one too. A line ending, a `<br>` or an empty `<b>` beside the table is enough that nothing of this happens. A pass over the clean page does it (`with_lone_tables`), since only there it is known what is in an element.
+  `form` and `dialog` are not on our page, so what they hold counts as what is in the element around them.
+  A table in a paragraph, also in a `span` or `b` there, has none of this, see below.
 - **A `p` and an `li` have it if the element right around them has no `dir`**, be they of Markdown or of HTML (#323, about 1,000 such tags in captures). If that has one, they have only what the note
   gives them. So `> <div>`, blank, `a` has it on the `p`, and `<h2>`, blank, `a` does not. What is around them is that of the finished tree, so the last pass of `clean`
   says it, over the page as it will be. It only takes a `dir` off or changes its value. A `form` and a `dialog` are not on our page, but count as what is around; an embedded note with one of these, in a note with HTML, is an exception.
