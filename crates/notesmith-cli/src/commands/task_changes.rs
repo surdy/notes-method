@@ -369,6 +369,8 @@ mod tests {
         assert!(text.contains("\nNot there any more, and not counted: 1\n\nNotes and lines:\n  a.md: not there any more\n"), "{text}");
         assert!(report.text(&folder, false).contains("add --notes"));
         assert_eq!(report.json(&folder, true)["missing_paths"], json!(["a.md"]));
+        // Also with nothing to tell above the list.
+        assert!(!Report::default().text(&folder, true).contains("\n\n\n"));
     }
 
     #[test]
