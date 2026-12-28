@@ -387,13 +387,13 @@ mod tests {
             (gone.line, gone.is_open, gone.why),
             (8, true, Why::InComment)
         );
-        let long = format!("- [ ] a\n{}", "\n".repeat((1 << 22) + 1));
+        let long = format!("---\na: b\n---\n- [ ] a\n{}", "\n".repeat((1 << 22) + 1));
         let refused = compare(&long, &TaskStatusMap::default());
         assert_eq!((refused.before, refused.now, refused.moved), (1, 0, 0));
         assert_eq!(refused.refused, Some(Refusal::TooManyLines));
         let gone = Change {
-            line: 1,
-            mark: 3,
+            line: 4,
+            mark: 16,
             was: true,
             is: false,
             is_open: true,
