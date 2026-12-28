@@ -283,16 +283,12 @@ pub async fn toggle_task_status(
     let note_path = VaultPath::new(request.note_path);
     let root = vault.root.clone();
     let change: Change = match (request.task_hash, request.task) {
-        (Some(hash), None) => {
-            Box::new(move |note_path, waiting| {
-                toggle_by_hash(&root, note_path, &hash, new_status, waiting)
-            })
-        }
-        (None, Some(task)) => {
-            Box::new(move |note_path, waiting| {
-                toggle_by_place(&root, note_path, &task, new_status, waiting)
-            })
-        }
+        (Some(hash), None) => Box::new(move |note_path, waiting| {
+            toggle_by_hash(&root, note_path, &hash, new_status, waiting)
+        }),
+        (None, Some(task)) => Box::new(move |note_path, waiting| {
+            toggle_by_place(&root, note_path, &task, new_status, waiting)
+        }),
         _ => {
             let error = "either `task_hash` or `task` has to say which task";
             return Err(unprocessable(error).into_response());
