@@ -641,3 +641,46 @@ fn random_notes_stay_whole() {
     }
     assert!(notes > 10_000, "{notes}");
 }
+
+/// Captured, but not in the corpus yet.
+#[test]
+fn what_an_embedded_note_leaves_open_stays_in_it() {
+    let nothing = "<div>\n</div>";
+    let goes_on = "<div>\n</div>\n<p>w2 w3</p>";
+    for (html, end, expected) in [
+        (
+            "<!-- b",
+            "c --> w1",
+            "<div>\n w1<p></p>\n</div>\n<p>w2 w3</p>",
+        ),
+        ("<!-- b", "c w1", nothing),
+        (
+            "<style>b",
+            "c</style> w1",
+            "<div>\n w1<p></p>\n</div>\n<p>w2 w3</p>",
+        ),
+        ("<style>b", "c w1", nothing),
+        ("<noscript>b", "c w1", goes_on),
+        ("<b is=\"x\">b", "c w1", goes_on),
+        ("<?b", "c w1", "<div>\nc w1<p></p>\n</div>\n<p>w2 w3</p>"),
+        (
+            "<![CDATA[b",
+            "c w1",
+            "<div>\nc w1<p></p>\n</div>\n<p>w2 w3</p>",
+        ),
+    ] {
+        let text = format!("<div>\n{html}\n\n{end}\n</div>\n\nw2 w3");
+        let vault = Vault::new(&[("a.md", ""), ("b.md", &text)]);
+        let page = short(&vault.page("x1\n\n![[b]]\n\nx2"));
+        let expected = format!(
+            "<p>x1</p>\n<p><span NOTE src=\"b\" alt=\"b\">[b]{{\">{expected}}}</p>\n<p>x2</p>"
+        );
+        assert_eq!(page, expected, "{text:?}");
+    }
+    // A comment of the note around it can end in it.
+    let text = "a --> <b title=\"-->\">b\n\n<div>\n- c";
+    let vault = Vault::new(&[("a.md", ""), ("b.md", text)]);
+    let page = short(&vault.page("<div>\n<!-- x\n\n![[b]]\n</div>\n\nx2"));
+    assert!(page.contains("x2"), "{page}");
+    assert!(!page.contains("<!--"), "{page}");
+}
