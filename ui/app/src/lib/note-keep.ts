@@ -59,7 +59,8 @@ export function keepReader(element: HTMLElement, scroller: HTMLElement, { tasks,
 	const findPlace = () => {
 		const { top } = scroller.getBoundingClientRect();
 		let far = 0;
-		for (const old of texts) {
+		for (let at = firstSeen(element, scroller, texts); at < texts.length; at += 1) {
+			const old = texts[at];
 			// Chromium would lay out what is hidden there, again for each question.
 			if (old.closest('details:not([open])')) continue;
 			const rect = old.getBoundingClientRect();
@@ -122,6 +123,28 @@ export function keepReader(element: HTMLElement, scroller: HTMLElement, { tasks,
 			target.focus({ preventScroll: true });
 		}
 	};
+}
+
+/**
+ * Where in `texts` the first one is that can be seen. With tens of thousands above it, to ask each for its place takes a second.
+ * If it is not sure, the result is the start.
+ */
+function firstSeen(element: Element, scroller: Element, texts: Element[]): number {
+	const { left, top, width, height } = scroller.getBoundingClientRect();
+	for (let y = 1; y < height; y += 8) {
+		const text = document.elementFromPoint?.(left + width / 2, top + y)?.closest(TEXTS);
+		// One with others in it can begin far above.
+		if (!text || !element.contains(text) || text.querySelector(TEXTS)) continue;
+		let [from, to] = [0, texts.length];
+		while (from < to) {
+			const middle = (from + to) >> 1;
+			const isBefore = texts[middle].compareDocumentPosition(text) & Node.DOCUMENT_POSITION_FOLLOWING;
+			if (isBefore) from = middle + 1;
+			else to = middle;
+		}
+		return texts[from] === text ? from : 0;
+	}
+	return 0;
 }
 
 export function focusIn(element: Element): Element | null {
