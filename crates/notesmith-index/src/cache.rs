@@ -17,6 +17,11 @@ use crate::schema::create_schema;
 use crate::user_views::load_user_views;
 use crate::wait::{InUse, MIN_WAIT, WaitBudget, with_advice};
 
+/// How much memory SQLite uses for the pages of the cache, in KiB, which it wants as a negative
+/// number: while a vault is loaded, and otherwise.
+const INDEXING_CACHE_SIZE: i32 = -128 * 1024;
+const DEFAULT_CACHE_SIZE: i32 = -2000;
+
 /// How long an open cache waits: what rusqlite sets on every connection.
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -281,7 +286,10 @@ impl VaultCache {
     ) -> anyhow::Result<()> {
         let conn = self.connection();
         let statuses = self.statuses();
-        budget
+        // The ids of tasks are in no order, so with little memory SQLite writes the same pages of
+        // a large vault to the disk again and again.
+        conn.pragma_update(None, "cache_size", INDEXING_CACHE_SIZE)?;
+        let indexed = budget
             .spend(|timeout| {
                 conn.busy_timeout(timeout)?;
                 let begun = conn.execute_batch("BEGIN IMMEDIATE;");
@@ -294,7 +302,10 @@ impl VaultCache {
                     .with_statuses(&statuses)
                     .index_all_and_commit(vault_name, notes)
             })
-            .map_err(|error| with_advice(error, &self.cache_path))
+            .map_err(|error| with_advice(error, &self.cache_path));
+        // Also gives back the memory.
+        conn.pragma_update(None, "cache_size", DEFAULT_CACHE_SIZE)?;
+        indexed
     }
 
     /// Whether SQLite finds the database intact. An error means that it could not tell.
@@ -635,6 +646,23 @@ mod tests {
 
     fn short() -> WaitBudget {
         WaitBudget::new(Duration::from_millis(100))
+    }
+
+    #[test]
+    fn the_memory_for_loading_a_vault_is_given_back_also_when_that_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("cache.sqlite");
+        let cache = VaultCache::open(&path).unwrap();
+        let other = Connection::open(&path).unwrap();
+        let periodic = PeriodicConfig::default();
+        for lock in ["BEGIN IMMEDIATE", "ROLLBACK"] {
+            other.execute_batch(lock).unwrap();
+            let indexed = cache.first_reindex("work", &[], &periodic, &mut short());
+            assert_eq!(indexed.is_err(), lock == "BEGIN IMMEDIATE");
+            let conn = cache.connection();
+            let size = conn.query_row("PRAGMA cache_size", [], |row| row.get::<_, i32>(0));
+            assert_eq!(size.unwrap(), super::DEFAULT_CACHE_SIZE, "{lock}");
+        }
     }
 
     /// The copies of files that were moved aside.
