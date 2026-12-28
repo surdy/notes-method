@@ -239,6 +239,8 @@ In #325 only the fields **of tasks** come from the tree. Fields, links and tags 
 - **The access check** (ADR 0028) refuses requests of other pages. In the desktop app the page can be `notesmith-app://` and the daemon `http://127.0.0.1`. An `<img>` sends no `Origin` then, but `Sec-Fetch-Site: cross-site`, which is refused (`access.rs:137-150`, test at
   `:558`). With `crossorigin="anonymous"` it sends one, and the app's is allowed. So the app sets that on all media **with an address of the daemon**, and only there, because most sites do not
   answer it. The check itself does not change. Both kinds of window have to be tried **(open)**.
+- **Other sites must not learn which files there are**, not even from how an answer comes. The access check alone cannot promise that, so every address has a proof
+  (`?k=…`, a keyed hash of vault and path, with a secret of this run of the daemon) that is checked before anything is looked up. All addresses come from `file_address` in `routes/files.rs`. After a restart of the daemon the app loads the page again.
 - `Resolver::address` gives a path without a host, and the app puts the daemon's address before it (`API_BASE`).
 
 **Which files there are**: `Files` needs every path of the vault, also of images, but the daemon knows only notes, and the watcher ignores the rest (`watcher.rs:203`). A list per vault is read when
