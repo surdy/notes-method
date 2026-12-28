@@ -597,7 +597,8 @@ writer puts the HTML of the note on the page as it stands and records where, and
 a browser does and writes a new one:
 
 - **A list of what is allowed**, for elements (`ELEMENTS`), for attributes (`allowed`) and for the schemes of
-  addresses (`LINKS`, `MEDIA`). What is not in it goes, and its text stays, but for `script`, `style` and others whose
+  what an image, a sound or a video loads (`MEDIA`). A link of HTML can have any address but a program (`…script:`, `data:`), as one of Markdown and as in Obsidian, by captures that are not in the corpus yet (#323):
+  nothing happens without a click, and what a click opens is the app's own list. What is not in it goes, and its text stays, but for `script`, `style` and others whose
   content is no text. Elements and attributes that no capture shows are in the list only if they do nothing but look like
   something, such as `h3` and `colspan`. Both lists name them.
 - **Any element can have the attributes that only say how something looks or what it is** (`ANYWHERE`, `ARIA`), as in Obsidian, by captures that are not in the corpus yet (#323). What loads, sends, starts,

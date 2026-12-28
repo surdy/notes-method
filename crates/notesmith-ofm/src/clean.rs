@@ -23,19 +23,6 @@ use std::ops::Range;
 /// More of them on one tag are left out. Each is compared with all before it.
 const MOST_ATTRIBUTES: usize = 64;
 
-/// Where links may lead: those of the captures, and what the app opens today (`safe-html.ts`). An address without a
-/// scheme is one too.
-const LINKS: [&str; 9] = [
-    "http",
-    "https",
-    "mailto",
-    "tel",
-    "sms",
-    "file",
-    "obsidian",
-    "notesmith",
-    "zotero",
-];
 /// What an image, a sound or a video may load. None of them runs a program, whatever is in it.
 const MEDIA: [&str; 3] = ["http", "https", "data"];
 
@@ -163,6 +150,7 @@ const INPUTS: [&str; 19] = [
 enum Value {
     /// Anything, because it does nothing.
     Any,
+    /// Where a link leads. As in Markdown, anything but a program: what a click opens is for the app to say, which has a list.
     Link,
     Media,
     /// The same, but Obsidian has no `data:` there.
@@ -1643,7 +1631,7 @@ impl<'p> Cleaner<'p> {
                 let is_one = |it: &str| ROLES.iter().any(|role| role.eq_ignore_ascii_case(it));
                 !value.split(is_white_space).any(is_one)
             }
-            Value::Link => is_allowed(value, &LINKS) && !is_program(without_blanks(value)),
+            Value::Link => !is_program(without_blanks(value)),
             // As the images of Markdown, by `link-html/tag-picture`. For a sound and a video it is a guess.
             Value::Poster if is_program(without_blanks(value)) => false,
             Value::Media | Value::Poster => match (self.file)(value) {
@@ -1750,7 +1738,7 @@ impl<'p> Cleaner<'p> {
             return;
         };
         self.html.push("<a");
-        if is_allowed(&address, &LINKS) {
+        if !is_program(without_blanks(&address)) {
             self.html.push_attribute("href", &address);
         }
         self.html.push(r#" class="external-link""#);

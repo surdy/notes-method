@@ -672,14 +672,6 @@ fn addresses_that_are_programs() {
         "vbscript:a()",
         "data:text/html,<script>a()</script>",
         "DATA:text/html;base64,PHNjcmlwdD4=",
-        "blob:https://example.com/a",
-        "filesystem:https://example.com/a",
-        "about:blank",
-        "view-source:https://example.com",
-        "ms-msdt:a",
-        "app://a",
-        "tauri://a",
-        "a.b+c-d:e",
     ] {
         check_paragraph(
             &format!("<a href=\"{address}\">b</a>"),
@@ -696,6 +688,25 @@ fn addresses_that_are_programs() {
                 check_paragraph(&format!("a<img srcset=\"b 1x, {address} 2x\">"), image);
             }
         }
+    }
+    // No programs, but nothing that an image loads.
+    for address in [
+        "blob:https://example.com/a",
+        "filesystem:https://example.com/a",
+        "about:blank",
+        "view-source:https://example.com",
+        "ms-msdt:a",
+        "app://a",
+        "tauri://a",
+        "a.b+c-d:e",
+    ] {
+        check_paragraph(
+            &format!("<a href=\"{address}\">b</a>"),
+            &format!("<a href=\"{address}\" {LINK}>b</a>"),
+        );
+        let image = "a<img referrerpolicy=\"no-referrer\">";
+        check_paragraph(&format!("a<img src=\"{address}\">"), image);
+        check_paragraph(&format!("a<img srcset=\"b 1x, {address} 2x\">"), image);
     }
     for address in [
         "https://example.com/a?b&amp;c#d",
