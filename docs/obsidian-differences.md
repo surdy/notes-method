@@ -36,6 +36,7 @@ These are the cases of 10 that are known:
 - a heading that starts inside another heading
 - a link that starts inside another link, in a table but outside of its cells, or after a `<marquee>` that was not closed and that something around it has ended: only the outer link stays. In a cell, and in a `<marquee>` that is closed, both links stay.
 - a link that is not closed around more than eight blocks
+- text in a table but outside of its cells, where the table starts inside a paragraph, such as `a <table>b</table>`: Obsidian shows `b` in the same line as `a`, Notesmith in a line of its own, between `a` and the table. The order is the same.
 - an embedded note that has HTML, or that is within HTML of the note around it, such as a `<b>` that is never closed: some tags at the border between the two go or change, such as those of list items without a list. This is to end in the app when it puts embedded notes into the page as parts of their own, and stay only for copying as HTML.
 
 ### Other notes

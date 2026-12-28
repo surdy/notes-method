@@ -2077,7 +2077,10 @@ fn directions_by_parents() {
     let found = page("> <table>\n>\n> a", false);
     assert!(found.contains("<table>\n<p>a</p>"), "{found}");
     let found = page("<table dir=\"rtl\">\n\na", false);
-    assert!(found.contains("<table dir=\"rtl\">\n<p dir=\"auto\">a</p>"), "{found}");
+    assert!(
+        found.contains("<table dir=\"rtl\">\n<p dir=\"auto\">a</p>"),
+        "{found}"
+    );
     // The empty paragraph is there because of a table or something else.
     assert!(page("a <table><tr><td>b</td></tr></table>", false).ends_with("</table><p></p>"));
     assert!(page("a <div>b</div>", false).ends_with("</div><p dir=\"auto\"></p>"));
