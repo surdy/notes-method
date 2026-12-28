@@ -1095,6 +1095,13 @@ impl<'p> Cleaner<'p> {
         last.is_some_and(|(_, end)| at < *end as usize)
     }
 
+    /// Where a tag of the note ends in this part of it, which is no value in quotes: at the first `&gt;` of the writer, or not in there.
+    fn end_in_text(&self, part: Range<usize>) -> usize {
+        let text = self.page.get(part.clone()).unwrap_or_default();
+        let mut ends = text.match_indices("&gt;").map(|(at, _)| part.start + at);
+        ends.find(|at| !self.is_in_note(*at)).unwrap_or(part.end)
+    }
+
     /// Text without a `<`. That is all that has to be escaped, because it is text of a page already.
     fn text(&mut self, text: &str) {
         let is_blank = text.chars().all(is_space);
@@ -1348,6 +1355,7 @@ impl<'p> Cleaner<'p> {
             // An `=` at the start is a part of the name.
             let first = at + usize::from(starts(at, '='));
             let name_end = skip(first, |it| !is_space(it) && !matches!(it, '/' | '>' | '='));
+            let name_end = self.end_in_text(first..name_end);
             if name_end >= page.len() {
                 return None;
             }
@@ -1364,7 +1372,8 @@ impl<'p> Cleaner<'p> {
                     at = value.end + 1;
                 } else {
                     // `a=>` has no value.
-                    value = start..skip(start, |it| !is_space(it) && it != '>');
+                    let end = skip(start, |it| !is_space(it) && it != '>');
+                    value = start..self.end_in_text(start..end);
                     at = value.end;
                 }
             }

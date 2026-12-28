@@ -613,11 +613,11 @@ a browser does and writes a new one:
 - **HTML of the note that is open at the end of a block goes on in the next one, and ends where a browser would end it.** So the rest of a note
   is not lost, by captures that are not in the corpus yet:
   - **In what the writer wrote, `&gt;` ends a comment or a tag.** Obsidian's own page has a plain `>` there: `<!-- b`, blank line, `c -->` ends at
-    that `-->`, wherever it stands: in text, code, a heading or a value of the writer. In HTML of the note itself `--&gt;` ends nothing.
+    that `-->`, wherever it stands: in text, code, a heading or a value of the writer. In HTML of the note itself `--&gt;` ends nothing. In a tag this also ends the name of an attribute and a value without quotes: `<div title='a`, blank line, `b' y=1>c` shows the `c`. A value in quotes goes on over it.
   - **What has text as its content** (`script`, `style`, `iframe`, `xmp`, `noembed`, `noframes`) and a comment only end at their own end, a `template` and a `plaintext` too.
     Without one, the rest of the note is not on the page, as in Obsidian.
   - **Known, and not as in Obsidian:** a `noscript`, or an element with `is="…"`, that is not closed also takes the rest of the note here. In Obsidian it ends with what is around it: of `<div><noscript>b</div>`,
-    blank line, `c` it shows the `c`. A `svg` and a `math` end at the next tag of the writer, so they only take what is left of their own block, but an end tag of the note in there goes too, and what follows stays in the element around it.
+    blank line, `c` it shows the `c`. A `svg` and a `math` end at the next tag of the writer, so they take what is left of their own block. An end tag of the note in there goes too, and so do the blocks of HTML right behind it, up to that next tag of the writer: of `<div>`, `<svg>a`, `</div>`, blank line, `<div>b</div>` it does not show the `b`. What follows stays in the element around it.
     One attempt to end them earlier (2026-12-28) showed text that has to go: such an end tag can be in a value or a comment, or behind a `select` or a cell that keeps it from ending anything. A right way needs the rules of `open.rs` for what is not written, too.
 - **On the page each end tag belongs to the last start tag that has none yet, and at the end none is left.** `open.rs` follows
   what a browser does with the tags, and the page says all of it: `</p>` where a block ends a paragraph, `<tbody>` where a row has none,

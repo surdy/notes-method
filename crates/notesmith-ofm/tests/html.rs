@@ -2861,6 +2861,28 @@ fn tags_that_go_on_over_blank_lines() {
         page("<div title=a &gt; x>c</div>", false),
         "<div title=\"a\">c</div>"
     );
+    for (source, expected) in [
+        ("<div title='a\n\nb'x>c d", "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\" x=\"\">c d<p dir=\"auto\"></p></div>"),
+        ("<div title='a\n\nb' y>c d", "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\" y=\"\">c d<p dir=\"auto\"></p></div>"),
+        ("<div title='a\n\nb' y=1>c d", "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\" y=\"1\">c d<p dir=\"auto\"></p></div>"),
+        ("<div title='a\n\nb' y= >c d", "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\" y=\"\">c d<p dir=\"auto\"></p></div>"),
+        ("<div title='a\n\nb' y=>c d", "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\" y=\"\">c d<p dir=\"auto\"></p></div>"),
+        ("<div title='a\n\nb'>c d", "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\">c d<p dir=\"auto\"></p></div>"),
+        ("<div title='a\n\nb' y='1'>c d", "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\" y=\"1\">c d<p dir=\"auto\"></p></div>"),
+        ("<div title='a\n\nb' />c d", "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\">c d<p dir=\"auto\"></p></div>"),
+        ("<div title='a\n\nb' y/>c d", "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\" y=\"\">c d<p dir=\"auto\"></p></div>"),
+        ("<div title='a\n\nb' y=1/>c d", "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\" y=\"1/\">c d<p dir=\"auto\"></p></div>"),
+        ("<div title='a\n\nb' class=x>c d", "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\" class=\"x\">c d<p dir=\"auto\"></p></div>"),
+        ("<div title='a\n\nb' class=x&gt;>c d", "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\" class=\"x\">&gt;c d<p dir=\"auto\"></p></div>"),
+        ("<div title='a\n\nb' y\\>c d", "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\" y=\"\">c d<p dir=\"auto\"></p></div>"),
+        ("<div title='a\n\nb' id=\\>c d", "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\" id=\"\">c d<p dir=\"auto\"></p></div>"),
+        ("<div title='a\n\nb' id=1 >c d", "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\" id=\"1\">c d<p dir=\"auto\"></p></div>"),
+    ] {
+        assert_eq!(page(source, false), expected, "{source:?}");
+    }
+    // The comment is in HTML of the note first, and ends in its text.
+    let comment = page("<div><!-- b\n\nc <i>--> d", false);
+    assert_eq!(comment, "<div> d<p dir=\"auto\"></p></div>");
 }
 
 /// It is at the end of a `pre` that has code directly in it. Captured, but not in the corpus yet.
