@@ -29,6 +29,12 @@ use notesmith_config::migration;
 const DEBOUNCE_WINDOW: Duration = Duration::from_millis(300);
 /// Somebody who writes all the time must not hold up everything else.
 const LONGEST_WAIT: Duration = Duration::from_secs(2);
+/// How long the watcher waits before it tries again what failed. Each time takes twice as long.
+const FIRST_PAUSE: Duration = Duration::from_millis(500);
+/// Then it goes on at this pace, for as long as something is left to do.
+const LONGEST_PAUSE: Duration = Duration::from_secs(60);
+/// What fails for a shorter time is not worth a warning.
+const LONGEST_SILENCE: Duration = Duration::from_secs(60);
 const CANARY_INTERVAL: Duration = Duration::from_secs(300);
 const NETWORK_DRIVE_MESSAGE: &str = "Network drive detected — updates may take up to 30s";
 
@@ -231,7 +237,7 @@ pub async fn watch_vault(
     vault_name: String,
 ) -> anyhow::Result<VaultWatcher> {
     log_watch_limits();
-    let (root, watcher_state, shutdown_rx) = {
+    let (root, cache, watcher_state, shutdown_rx) = {
         let state = state.read().await;
         let vault = state
             .vaults
@@ -239,6 +245,7 @@ pub async fn watch_vault(
             .with_context(|| format!("vault not found: {vault_name}"))?;
         (
             vault.root.clone(),
+            vault.cache.clone(),
             vault.watcher_state.clone(),
             state.shutdown_rx.clone(),
         )
@@ -257,17 +264,23 @@ pub async fn watch_vault(
     }
 
     let (sender, mut receiver) = mpsc::unbounded_channel();
+    let touched = sender.clone();
     let mut watcher = RecommendedWatcher::new(
         move |event: notify::Result<Event>| {
             // Linux also tells of every file that is only opened. If those counted, nothing
             // would be updated for as long as somebody reads the vault.
             if event.as_ref().is_ok_and(is_change) {
-                let _ = sender.send(event);
+                let _ = sender.send(Heard::Disk(event));
             }
         },
         notify::Config::default(),
     )?;
     watcher.watch(&root, RecursiveMode::Recursive)?;
+    // Agents and jobs of the daemon can be slow to tell the cache what they wrote, and the disk may
+    // have something newer by then. So such a note is compared like one that changed on the disk.
+    cache.on_touch(move |path| {
+        let _ = touched.send(Heard::Cache(path.to_string()));
+    });
 
     let task_state = state.clone();
     let task_vault_name = vault_name.clone();
@@ -279,21 +292,34 @@ pub async fn watch_vault(
         }
 
         let mut pending = Pending::default();
-        while let Some(event) = receiver.recv().await {
-            pending.record(&task_root, event);
+        let mut failing = Failing::default();
+        loop {
+            let heard = match failing.pause() {
+                Some(pause) => timeout(pause, receiver.recv()).await,
+                None => Ok(receiver.recv().await),
+            };
+            match heard {
+                Ok(Some(heard)) => {
+                    pending.hear(&task_root, heard);
+                    failing.retries = 0;
+                }
+                Ok(None) => break,
+                // Nobody said anything, so what failed is tried again.
+                Err(_) => {}
+            }
 
             let until = Instant::now() + LONGEST_WAIT;
             while Instant::now() < until {
                 match timeout(DEBOUNCE_WINDOW, receiver.recv()).await {
-                    Ok(Some(event)) => pending.record(&task_root, event),
+                    Ok(Some(heard)) => pending.hear(&task_root, heard),
                     _ => break,
                 }
             }
 
-            if let Err(error) =
-                process_pending(&task_state, &task_vault_name, &task_root, &mut pending).await
-            {
-                tracing::warn!("watcher update failed for {task_vault_name}: {error:#}");
+            match process_pending(&task_state, &task_vault_name, &task_root, &mut pending).await {
+                // Also if the vault is not loaded any more. Then nothing is tried again.
+                Ok(()) => failing.is_over(&task_vault_name),
+                Err(error) => failing.failed(&task_vault_name, &error),
             }
         }
     });
@@ -310,6 +336,49 @@ pub async fn watch_vault(
         _canary_task: canary_task,
         state: watcher_state,
     })
+}
+
+/// Since when the watcher cannot bring the indexes in line with the disk, if that is so.
+#[derive(Default)]
+struct Failing {
+    since: Option<Instant>,
+    /// Since somebody last said something.
+    retries: u32,
+    is_told: bool,
+}
+
+impl Failing {
+    /// How long to wait for news before the next try, or `None` if nothing is left to do.
+    fn pause(&self) -> Option<Duration> {
+        self.since?;
+        // More doublings than that are beyond the longest pause anyway.
+        Some((FIRST_PAUSE * 2u32.pow(self.retries.min(10))).min(LONGEST_PAUSE))
+    }
+
+    fn failed(&mut self, vault_name: &str, error: &anyhow::Error) {
+        // The first failure is followed by the first pause.
+        self.retries = match self.since {
+            Some(_) => self.retries.saturating_add(1),
+            None => 0,
+        };
+        let since = *self.since.get_or_insert_with(Instant::now);
+        if !self.is_told && since.elapsed() >= LONGEST_SILENCE {
+            // Once, and not with each try.
+            self.is_told = true;
+            tracing::warn!(
+                "the indexes of {vault_name} cannot be updated; trying again until it works: {error:#}"
+            );
+        } else {
+            tracing::debug!("watcher update failed for {vault_name}: {error:#}");
+        }
+    }
+
+    fn is_over(&mut self, vault_name: &str) {
+        if self.is_told {
+            tracing::info!("the updates of the indexes of {vault_name} are not failing any more");
+        }
+        *self = Self::default();
+    }
 }
 
 fn spawn_canary_check(
@@ -499,7 +568,23 @@ struct Pending {
     folders: BTreeSet<String>,
 }
 
+/// Why the watcher looks.
+enum Heard {
+    Disk(notify::Result<Event>),
+    /// Somebody else updated or removed this note in the cache.
+    Cache(String),
+}
+
 impl Pending {
+    fn hear(&mut self, root: &Path, heard: Heard) {
+        match heard {
+            Heard::Disk(event) => self.record(root, event),
+            Heard::Cache(path) => {
+                self.notes.insert(path);
+            }
+        }
+    }
+
     fn record(&mut self, root: &Path, event: notify::Result<Event>) {
         let Ok(event) = event else {
             return;
@@ -1020,6 +1105,37 @@ mod tests {
             Ok(Event::new(EventKind::Other).set_flag(Flag::Rescan)),
         );
         assert!(pending.folders.contains(""), "lost events");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn what_fails_is_tried_again_with_longer_pauses_and_told_once() {
+        let error = anyhow::anyhow!("busy");
+        let mut failing = Failing::default();
+        assert_eq!(failing.pause(), None, "nothing failed");
+        let mut pauses = Vec::new();
+        let mut told = Vec::new();
+        for _ in 0..100 {
+            failing.failed("work", &error);
+            let pause = failing.pause().unwrap();
+            pauses.push(pause.as_millis());
+            told.push(failing.is_told);
+            tokio::time::advance(pause).await;
+        }
+        assert_eq!(
+            pauses[..8],
+            [500, 1000, 2000, 4000, 8000, 16_000, 32_000, 60_000]
+        );
+        assert!(pauses[8..].iter().all(|pause| *pause == 60_000));
+        assert_eq!(told.iter().position(|is_told| *is_told), Some(7));
+
+        // Something new is tried at once, and again soon.
+        failing.retries = 0;
+        failing.failed("work", &error);
+        assert_eq!(failing.pause(), Some(Duration::from_secs(1)));
+        assert!(failing.is_told, "still the same fault");
+        failing.is_over("work");
+        assert_eq!(failing.pause(), None);
+        assert!(!failing.is_told);
     }
 
     #[test]
