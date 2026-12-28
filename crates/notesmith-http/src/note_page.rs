@@ -97,7 +97,11 @@ impl NotePage {
         let is_changeable = check_changeable(&opened, &on_disk, &self.path).is_ok();
         let text = read(&opened, MOST_NOTE).map_err(|error| note_error(error, &self.path))?;
         let answer = match &text {
-            Some(text) => self.answer(text, is_changeable),
+            Some(text) => {
+                let path = path_in_vault(&opened, &on_disk);
+                let path = path.unwrap_or_else(|| self.path.to_string());
+                self.answer(&path, text, is_changeable)
+            }
             None => Err("the note is too long".to_string()),
         };
         let json = match answer {
@@ -107,7 +111,8 @@ impl NotePage {
         Ok(json)
     }
 
-    fn answer(&self, text: &str, is_changeable: bool) -> Result<Vec<u8>, String> {
+    /// `path` is that of the note, from which its links start.
+    fn answer(&self, path: &str, text: &str, is_changeable: bool) -> Result<Vec<u8>, String> {
         let refused = |refusal: notesmith_ofm::Refusal| refusal.to_string();
         let note = parse(text).map_err(refused)?;
         let mut tasks = Vec::new();
@@ -124,13 +129,13 @@ impl NotePage {
             footnotes: random(),
         };
         let vault = Embedded::new(self);
-        let page = write_parts(&note, self.path.as_str(), &options, key, &vault);
+        let page = write_parts(&note, path, &options, key, &vault);
         let page = page.map_err(refused)?;
         let part = |(number, part)| {
             let part: &notesmith_ofm::html::Part = part;
             Part {
                 file: if number == 0 {
-                    self.path.as_str()
+                    path
                 } else {
                     vault.links.on_disk(&part.file)
                 },
@@ -185,12 +190,28 @@ fn open(root: &Path, on_disk: &Path) -> io::Result<Opened> {
     }
 }
 
+/// The path that the list of files, the index and the watcher have for a note, if there is one. They do not go into folders that are
+/// links, so for `link/n.md` it is the one in the folder where that leads. A note that is a link itself is in the list where the
+/// link is.
+fn path_in_vault(opened: &Opened, on_disk: &Path) -> Option<String> {
+    let folder = opened.folder.strip_prefix(&opened.root).ok()?;
+    let path = folder.join(on_disk.file_name()?);
+    let names: Option<Vec<_>> = path.iter().map(OsStr::to_str).collect();
+    Some(names?.join("/"))
+}
+
 /// None if it is longer than `most` bytes.
 fn read(opened: &Opened, most: u64) -> io::Result<Option<String>> {
-    let mut text = String::new();
+    let mut text = Vec::new();
     // It can grow meanwhile.
-    (&opened.file).take(most + 1).read_to_string(&mut text)?;
-    Ok((text.len() as u64 <= most).then_some(text))
+    (&opened.file).take(most + 1).read_to_end(&mut text)?;
+    // Before it is read as text, because the end can be in the middle of a character.
+    if text.len() as u64 > most {
+        return Ok(None);
+    }
+    let text = String::from_utf8(text);
+    text.map(Some)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
 }
 
 fn note_error(error: io::Error, path: &VaultPath) -> NotesmithError {

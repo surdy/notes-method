@@ -618,6 +618,65 @@ async fn of_many_clicks_on_one_page_one_counts() {
     assert_eq!(server.text("n.md").matches("[x]").count(), 1);
 }
 
+/// The list of files and the index have such a note only once, by its real folder.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_note_in_a_folder_that_is_a_link_is_like_the_real_one() {
+    let note = "![[./other]]\n![[../top]]\n![[near]]\n![[#H]]\n\n# H\n\n- [ ] a\n";
+    let server = Server::start(&[
+        ("in/source/n.md", note),
+        ("in/source/other.md", "RIGHT"),
+        ("in/source/deep/near.md", "NEAR"),
+        ("x/near.md", "WRONG"),
+        ("in/top.md", "TOP"),
+        ("top.md", "WRONG"),
+    ])
+    .await;
+    symlink("in/source", server.root.join("alias")).unwrap();
+    let real = server.page("in/source/n.md").await;
+    let page = server.page("alias/n.md").await;
+    let files = |page: &Value| -> Vec<String> {
+        let parts = page["parts"].as_array().unwrap().iter();
+        parts
+            .map(|it| it["file"].as_str().unwrap().to_string())
+            .collect()
+    };
+    assert_eq!(files(&page), files(&real));
+    assert_eq!(files(&page)[0], "in/source/n.md");
+    let text = page["parts"].to_string();
+    for word in ["RIGHT", "NEAR", "TOP"] {
+        assert!(text.contains(word), "{text}");
+    }
+    assert!(!text.contains("WRONG"), "{text}");
+    let clicked = server.click("alias/n.md", &page, 0, "done").await;
+    assert_eq!(clicked.status(), StatusCode::OK);
+    assert!(server.text("in/source/n.md").contains("- [x] a"));
+    assert!(server.root.join("alias").is_symlink());
+
+    // One that is a link itself is in the list by its own name.
+    symlink("../top.md", server.root.join("in/source/link.md")).unwrap();
+    assert_eq!(
+        files(&server.page("alias/link.md").await),
+        ["in/source/link.md"]
+    );
+}
+
+/// The limit is one of bytes, and the cut can be in the middle of a character.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_note_that_is_too_long_by_a_part_of_a_character_is_refused() {
+    let text = "a".repeat(16 << 20);
+    let server = Server::start(&[("n.md", &format!("{text}\u{e9}"))]).await;
+    let refused = json!({ "refused": "the note is too long" });
+    assert_eq!(server.page("n.md").await, refused);
+    server.put("n.md", &text[1..]);
+    assert!(server.page("n.md").await != refused);
+    // What is no text is still an error.
+    server.put("n.md", b"a\xff");
+    assert_eq!(
+        server.ask("n.md").await.status(),
+        StatusCode::INTERNAL_SERVER_ERROR
+    );
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn no_click_writes_over_a_link() {
     let task = "- [ ] a\n";

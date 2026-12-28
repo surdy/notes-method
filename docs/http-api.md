@@ -440,7 +440,7 @@ Get a note as HTML in parts, as Obsidian would show it: the note itself, and eac
 
 - **Read each `frame` and each `html` alone**, as a fragment, and put the trees together. Joined as text, one part can end elements of another. The first part is the note. Each other part belongs into the empty `span` with `data-ns-part="{key} {number}"`: first its `frame`, and then its `html` into the empty `.markdown-preview-view` of that. A card, such as that of a PDF file, has only a `frame`.
 - `key` is another random one in each answer, so nothing in a note can pass for a part or a task.
-- `file` is the path in the vault as it is on the disk. Links in a part start from there.
+- `file` is the path in the vault as it is on the disk. Links in a part start from there. If a folder of the path that you ask for is a link to another folder of the vault, `file` has the real one, like the list of files.
 - `hash` is the blake3 hash of the whole file.
 - `tasks` has all tasks of the note itself, also those in quotes and numbered lists. `mark` is the place of the character in the box, in bytes from the start of the file, and the checkbox has `data-ns-mark="{key} {mark}"`. `hash` is that of the line, and `alike` says how many tasks have such a line. `group` goes by [`[task_statuses]`](vault-configuration.md). To change a task, send its place to [`tasks/toggle`](#post-apivvaulttaskstoggle). The list is empty for a note that cannot be changed in that way: one that is a symbolic link, or lies in a folder that is a link out of the vault.
 - Pictures, sounds and films have an address of the [file route](#get-apivvaultfilepathkproof), without a host and with its proof. It is good until the daemon ends, so a page from before a restart has to be asked for again.
