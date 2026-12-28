@@ -173,7 +173,9 @@ pub fn media_type(file: &str) -> Option<&'static str> {
 
 fn ending(file: &str) -> Option<&'static (&'static str, Shown, &'static str)> {
     let (_, ending) = parts(file);
-    ENDINGS.iter().find(|(it, ..)| it.eq_ignore_ascii_case(ending))
+    ENDINGS
+        .iter()
+        .find(|(it, ..)| it.eq_ignore_ascii_case(ending))
 }
 
 impl Shown {

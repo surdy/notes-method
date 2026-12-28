@@ -589,11 +589,15 @@ fn metadata() {
 /// Whoever sends the files goes by the types, so they have to be there for just what a page loads.
 #[test]
 fn what_a_page_loads_has_a_type() {
-    for ending in "avif bmp gif jpeg jpg png svg webp 3gp flac m4a mp3 oga ogg opus wav mkv mov mp4 ogv webm \
+    for ending in
+        "avif bmp gif jpeg jpg png svg webp 3gp flac m4a mp3 oga ogg opus wav mkv mov mp4 ogv webm \
         md pdf canvas base html js txt heic ico apng m4v"
-        .split_whitespace()
+            .split_whitespace()
     {
-        for file in [format!("b.{ending}"), format!("b.{}", ending.to_uppercase())] {
+        for file in [
+            format!("b.{ending}"),
+            format!("b.{}", ending.to_uppercase()),
+        ] {
             let page = page_with(&format!("![[{file}]]"), &Vault(Files::new([file.as_str()])));
             let kind = ["image", "audio", "video"]
                 .into_iter()
