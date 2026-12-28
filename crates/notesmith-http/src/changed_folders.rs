@@ -74,6 +74,21 @@ pub(crate) struct Follower {
     event_tx: EventSender,
     event_buffer: Arc<EventBuffer>,
     _turn: OwnedMutexGuard<()>,
+    /// Called with each step of a comparison, for what others do meanwhile.
+    #[cfg(test)]
+    meanwhile: Box<dyn Fn(Step) + Send + Sync>,
+}
+
+/// What a comparison has just done.
+#[cfg(test)]
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Step {
+    TookTouched,
+    ReadCache,
+    ReadDisk,
+    /// The full-text index has it, and the cache not yet.
+    Indexed,
+    Applied,
 }
 
 impl Follower {
@@ -104,6 +119,8 @@ impl Follower {
             event_tx: state.event_tx.clone(),
             event_buffer: state.event_buffer.clone(),
             _turn: turn,
+            #[cfg(test)]
+            meanwhile: Box::new(|_| {}),
         })
     }
 
@@ -144,10 +161,22 @@ impl Follower {
     }
 
     pub fn follow(&self, changed: &Changed) -> anyhow::Result<()> {
-        in_place(|| self.follow_now(changed))
+        in_place(|| {
+            // Agents and jobs of the daemon update the cache on their own, and announce nothing.
+            // This comes first: what they touch from here on is compared once more, so nothing of
+            // what follows has to be newer than what they do.
+            let touched = self.cache.take_touched(|path| changed.contains(path));
+            let followed = self.follow_now(changed, &touched);
+            if followed.is_err() {
+                self.cache.put_back_touched(touched);
+            }
+            followed
+        })
     }
 
-    fn follow_now(&self, changed: &Changed) -> anyhow::Result<()> {
+    fn follow_now(&self, changed: &Changed, touched: &HashMap<String, bool>) -> anyhow::Result<()> {
+        #[cfg(test)]
+        (self.meanwhile)(Step::TookTouched);
         let mut before = HashMap::new();
         let mut now = Vec::new();
         let mut unreadable = Vec::new();
@@ -167,6 +196,8 @@ impl Follower {
             if let Some(hash) = self.cache.hash_of_note(&self.vault_name, path)? {
                 before.insert(path.clone(), hash);
             }
+            #[cfg(test)]
+            (self.meanwhile)(Step::ReadCache);
             match self.read(path) {
                 Ok(note) => now.extend(note),
                 Err(error) => {
@@ -186,8 +217,21 @@ impl Follower {
         }
         let unreadable = Changed::everything_at(unreadable);
 
+        #[cfg(test)]
+        (self.meanwhile)(Step::ReadDisk);
+
         let there: HashSet<_> = now.iter().map(|note| note.path.to_string()).collect();
-        now.retain(|note| before.get(note.path.as_str()) != Some(&note.hash));
+        let (mut now, mut touched_notes): (Vec<_>, Vec<_>) = now
+            .into_iter()
+            .partition(|note| before.get(note.path.as_str()) != Some(&note.hash));
+        touched_notes.retain(|note| touched.contains_key(note.path.as_str()));
+        let touched_gone: Vec<_> = touched
+            .keys()
+            .filter(|path| {
+                !before.contains_key(*path) && !there.contains(*path) && !unreadable.contains(path)
+            })
+            .cloned()
+            .collect();
         let mut removed: Vec<_> = before
             .iter()
             .filter(|(path, _)| !there.contains(*path) && !unreadable.contains(path))
@@ -197,14 +241,26 @@ impl Follower {
         now.sort_by(|left, right| left.path.as_str().cmp(right.path.as_str()));
 
         let writing = self.writing()?;
+        // Two who touch a note at once can leave the cache right and the full-text index not.
+        if !touched_gone.is_empty() || !touched_notes.is_empty() {
+            self.search_index
+                .apply(&self.vault_name, &touched_gone, &touched_notes)?;
+        }
         let paths: Vec<_> = removed.iter().map(|(path, _)| path.clone()).collect();
-        if !paths.is_empty() || !now.is_empty() {
+        let is_same = paths.is_empty() && now.is_empty();
+        if !is_same {
             // The cache comes last: if one of them fails, the next comparison tries again.
             self.search_index.apply(&self.vault_name, &paths, &now)?;
+        }
+        #[cfg(test)]
+        (self.meanwhile)(Step::Indexed);
+        if !is_same {
             self.cache
                 .apply(&self.vault_name, &paths, &now, &self.config.periodic)?;
         }
         drop(writing);
+        #[cfg(test)]
+        (self.meanwhile)(Step::Applied);
         for path in &paths {
             self.parse_warnings.clear_path(path);
         }
@@ -214,24 +270,33 @@ impl Follower {
         }
 
         let mut events = self.events(&removed, &now, &before);
-        // Agents and jobs of the daemon update the cache on their own, and announce nothing.
-        let mut touched = self.cache.take_touched(|path| changed.contains(path));
-        touched.sort();
-        let announced: HashSet<_> = now
+        let gone = removed.iter().map(|(path, _)| (path.as_str(), None));
+        let there = now
             .iter()
-            .map(|note| note.path.as_str())
-            .chain(paths.iter().map(String::as_str))
+            .map(|note| (note.path.as_str(), Some(note.hash.as_str())));
+        let mut announced: HashMap<_, _> = gone.chain(there).collect();
+        let mut others: Vec<_> = touched
+            .iter()
+            .filter(|(path, is_announced)| {
+                !**is_announced && !announced.contains_key(path.as_str())
+            })
+            .map(|(path, _)| path)
             .collect();
-        for path in touched {
-            if announced.contains(path.as_str()) {
-                continue;
-            }
-            events.push(match before.get(&path) {
+        others.sort();
+        for path in others {
+            // The cache agrees with the disk about these.
+            let hash = before.get(path);
+            events.push(match hash {
                 Some(hash) => self
-                    .event(EventType::NoteUpdated, &path)
+                    .event(EventType::NoteUpdated, path)
                     .with_hash(hash.clone()),
-                None => self.event(EventType::NoteDeleted, &path),
+                None => self.event(EventType::NoteDeleted, path),
             });
+            announced.insert(path, hash.map(String::as_str));
+        }
+        // If this fails, some are announced twice.
+        if let Err(error) = self.cache.announced(&self.vault_name, &announced) {
+            tracing::warn!(reason = %error, "could not look up the notes that were touched");
         }
         if events.len() > MAX_EVENTS {
             events = vec![self.event(EventType::CacheRebuilt, "")];
@@ -503,6 +568,15 @@ mod tests {
             events.sort();
             events
         }
+
+        /// The same, but waits for so many of them first, as a busy computer takes its time.
+        async fn events_after(&mut self, count: usize) -> Vec<String> {
+            let started = Instant::now();
+            while self.events.len() < count && started.elapsed() < Duration::from_secs(30) {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            self.events().await
+        }
     }
 
     fn write(root: &Path, path: &str, text: &str) {
@@ -604,36 +678,357 @@ mod tests {
             ops.update_note(path, text, note["hash"].as_str()).unwrap();
         };
         update("a/n.md", "word of an agent");
-        assert_eq!(vault.events().await, ["note.updated a/n.md"]);
+        assert_eq!(vault.events_after(1).await, ["note.updated a/n.md"]);
 
+        // The watcher looks when all of it is done. Otherwise each text is announced on its own if
+        // there is enough time between them, and rightly.
+        let turn = Follower::new(&vault.state, "v").await.unwrap();
         fs::create_dir(vault.root.join("b")).unwrap();
         fs::write(vault.root.join("b/new.md"), "word").unwrap();
         fs::remove_file(vault.root.join("a/gone.md")).unwrap();
         update("b/new.md", "word of an agent");
         let cache = vault.state.read().await.vaults["v"].cache.clone();
         cache.remove_note("v", "a/gone.md").unwrap();
+        drop(turn);
         assert_eq!(
-            vault.events().await,
+            vault.events_after(2).await,
             ["note.deleted a/gone.md", "note.updated b/new.md"]
         );
 
-        // Somebody else changes, moves or deletes the note before the watcher looks.
+        // Somebody else changes or deletes the note before the watcher looks.
+        let turn = Follower::new(&vault.state, "v").await.unwrap();
         update("a/n.md", "word two");
         fs::write(vault.root.join("a/n.md"), "word three").unwrap();
-        assert_eq!(vault.events().await, ["note.updated a/n.md"]);
-        update("a/n.md", "word four");
-        vault.rename("a/n.md", "b/n.md");
-        assert_eq!(vault.events().await, ["note.moved a/n.md -> b/n.md"]);
+        drop(turn);
+        assert_eq!(vault.events_after(1).await, ["note.updated a/n.md"]);
+        let turn = Follower::new(&vault.state, "v").await.unwrap();
         update("b/new.md", "word five");
         fs::remove_file(vault.root.join("b/new.md")).unwrap();
-        assert_eq!(vault.events().await, ["note.deleted b/new.md"]);
-        vault.rename("b/n.md", "a/n.md");
-        assert_eq!(vault.events().await, ["note.moved b/n.md -> a/n.md"]);
+        drop(turn);
+        assert_eq!(vault.events_after(1).await, ["note.deleted b/new.md"]);
+        vault.rename("a/n.md", "b/n.md");
+        assert_eq!(vault.events_after(1).await, ["note.moved a/n.md -> b/n.md"]);
 
         // The same text again is no change.
-        let text = fs::read(vault.root.join("a/n.md")).unwrap();
-        fs::write(vault.root.join("a/n.md"), text).unwrap();
+        let text = fs::read(vault.root.join("b/n.md")).unwrap();
+        fs::write(vault.root.join("b/n.md"), text).unwrap();
         assert_eq!(vault.events().await, [""; 0]);
+    }
+
+    /// Whatever others do during a comparison, and at whichever step of it, at the end the cache
+    /// and the index are as the disk, and the last event tells of that.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn what_others_do_during_a_comparison_ends_as_on_the_disk() {
+        const ONE: Option<&str> = Some("word one");
+        const TWO: Option<&str> = Some("word two");
+        const THREE: Option<&str> = Some("word three");
+        struct Case {
+            what: &'static str,
+            /// Of the note in the cache.
+            known: Option<&'static str>,
+            /// On the disk when the comparison begins.
+            disk: Option<&'static str>,
+            /// What is written to the disk meanwhile.
+            write: Option<Option<&'static str>>,
+            /// What agents then tell the index, and after that the cache.
+            index: &'static [Option<&'static str>],
+            cache: &'static [Option<&'static str>],
+        }
+        let case = |what, known, disk, write, index, cache| Case {
+            what,
+            known,
+            disk,
+            write,
+            index,
+            cache,
+        };
+        let cases = [
+            case("update", ONE, ONE, Some(TWO), &[TWO], &[TWO]),
+            case("create", None, None, Some(TWO), &[TWO], &[TWO]),
+            case("delete", ONE, ONE, Some(None), &[None], &[None]),
+            case("update again", ONE, TWO, Some(THREE), &[THREE], &[THREE]),
+            case("create again", ONE, None, Some(THREE), &[THREE], &[THREE]),
+            case("delete again", ONE, TWO, Some(None), &[None], &[None]),
+            case("late update", ONE, THREE, None, &[TWO], &[TWO]),
+            case(
+                "late update of a note that is gone",
+                ONE,
+                None,
+                None,
+                &[TWO],
+                &[TWO],
+            ),
+            case("late create", None, THREE, None, &[TWO], &[TWO]),
+            case(
+                "late create of a note that is gone",
+                None,
+                None,
+                None,
+                &[TWO],
+                &[TWO],
+            ),
+            case("late delete", ONE, THREE, None, &[None], &[None]),
+            case("late with the same", ONE, TWO, None, &[TWO], &[TWO]),
+            case("late with what was", ONE, TWO, None, &[ONE], &[ONE]),
+            case(
+                "late with what was, now gone",
+                ONE,
+                None,
+                None,
+                &[ONE],
+                &[ONE],
+            ),
+            case(
+                "late delete of a new note",
+                None,
+                TWO,
+                None,
+                &[None],
+                &[None],
+            ),
+            case(
+                "two at once",
+                ONE,
+                THREE,
+                None,
+                &[THREE, TWO],
+                &[TWO, THREE],
+            ),
+            case(
+                "two at once, one deletes",
+                ONE,
+                None,
+                None,
+                &[None, TWO],
+                &[TWO, None],
+            ),
+        ];
+        let steps = [
+            Step::TookTouched,
+            Step::ReadCache,
+            Step::ReadDisk,
+            Step::Indexed,
+            Step::Applied,
+        ];
+        let mut vault = Vault::read(&[("a/other.md", "word")]);
+        let (cache, search_index) = {
+            let vault = &vault.state.read().await.vaults["v"];
+            (vault.cache.clone(), vault.search_index.clone())
+        };
+        for (number, case) in cases.into_iter().enumerate() {
+            // The last one is when the comparison is over.
+            for step in steps.map(Some).into_iter().chain([None]) {
+                let what = format!("{}, {step:?}", case.what);
+                let path = format!("a/{number} {step:?}.md");
+                let parse = {
+                    let path = VaultPath::new(path.as_str());
+                    move |text: &str| parse_note(&VaultName::new("v".to_string()), &path, text)
+                };
+                if let Some(text) = case.known {
+                    search_index.update_note("v", &parse(text)).unwrap();
+                    cache.update_note("v", &parse(text)).unwrap();
+                    cache.take_touched(|_| true);
+                }
+                let (root, note) = (vault.root.clone(), path.clone());
+                let on_disk = move |text: Option<&str>| match text {
+                    Some(text) => write(&root, &note, text),
+                    None => fs::remove_file(root.join(&note)).unwrap(),
+                };
+                if case.disk.is_some() {
+                    on_disk(case.disk);
+                }
+
+                // As the watcher hears of it.
+                let (tell, told) = std::sync::mpsc::channel();
+                let tell_again = tell.clone();
+                cache.on_touch(move |_| {
+                    let _ = tell.send(());
+                });
+                let (note, note_cache, index) = (path.clone(), cache.clone(), search_index.clone());
+                let others = move || {
+                    if let Some(text) = case.write {
+                        on_disk(text);
+                        tell_again.send(()).unwrap();
+                    }
+                    for text in case.index {
+                        match text {
+                            Some(text) => index.update_note("v", &parse(text)),
+                            None => index.remove_note("v", &note),
+                        }
+                        .unwrap();
+                    }
+                    for text in case.cache {
+                        match text {
+                            Some(text) => note_cache.update_note("v", &parse(text)),
+                            None => note_cache.remove_note("v", &note),
+                        }
+                        .unwrap();
+                    }
+                };
+
+                let changed = Changed {
+                    notes: [path.clone()].into(),
+                    ..Changed::default()
+                };
+                let mut follower = Follower::new(&vault.state, "v").await.unwrap();
+                let others = std::sync::Mutex::new(Some(others));
+                let now = Arc::new(move |at: Option<Step>| {
+                    if at == step {
+                        if let Some(others) = others.lock().unwrap().take() {
+                            others();
+                        }
+                    }
+                });
+                let meanwhile = now.clone();
+                follower.meanwhile = Box::new(move |step| meanwhile(Some(step)));
+                follower.follow(&changed).unwrap();
+                now(None);
+                let mut rounds = 0;
+                while told.try_recv().is_ok() {
+                    while told.try_recv().is_ok() {}
+                    rounds += 1;
+                    follower.follow(&changed).unwrap();
+                }
+                assert!(rounds <= 1, "{what}: {rounds} rounds");
+
+                assert_eq!(cache.take_touched(|_| true), HashMap::new(), "{what}");
+                let mut events = Vec::new();
+                while let Ok(event) = vault.events.try_recv() {
+                    let is_there = event.event_type == EventType::NoteUpdated;
+                    assert_eq!(event.hash.is_some(), is_there, "{what}");
+                    events.push(event.hash);
+                }
+                let is_now = case.write.unwrap_or(case.disk);
+                let paths = HashSet::from([path.clone()]);
+                for word in ["one", "two", "three"] {
+                    let found = search_index.search_in_paths(word, 10, &paths).unwrap();
+                    let is_there = is_now.is_some_and(|text| text.contains(word));
+                    assert_eq!(!found.is_empty(), is_there, "{what}: {word} in the index");
+                }
+                let hash = cache.hash_of_note("v", &path).unwrap();
+                assert_eq!(hash.is_some(), is_now.is_some(), "{what}");
+                if !events.is_empty() || is_now != case.known {
+                    assert_eq!(events.last(), Some(&hash), "{what}");
+                }
+                if case.cache.iter().all(|told| *told == is_now) {
+                    let count = events.len();
+                    events.dedup();
+                    assert_eq!(events.len(), count, "{what}: told twice");
+                }
+            }
+        }
+        vault.assert_indexed("all of them").await;
+    }
+
+    /// As in the test above, with the watcher.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_watcher_puts_right_what_the_cache_is_told_too_late() {
+        let mut vault = Vault::watched(&[("a/n.md", "word one"), ("c.md", "word")]).await;
+        let cache = vault.state.read().await.vaults["v"].cache.clone();
+        let parse = |path: &str, text: &str| {
+            let name = VaultName::new("v".to_string());
+            parse_note(&name, &VaultPath::new(path), text)
+        };
+        fs::write(vault.root.join("a/n.md"), "word three").unwrap();
+        fs::remove_file(vault.root.join("c.md")).unwrap();
+        let events = ["note.deleted c.md", "note.updated a/n.md"];
+        assert_eq!(vault.events_after(2).await, events);
+
+        cache
+            .update_note("v", &parse("a/n.md", "word two"))
+            .unwrap();
+        cache.update_note("v", &parse("c.md", "word two")).unwrap();
+        assert_eq!(vault.events_after(2).await, events);
+        vault.assert_indexed("after late updates").await;
+        cache.remove_note("v", "a/n.md").unwrap();
+        assert_eq!(vault.events_after(1).await, ["note.updated a/n.md"]);
+        vault.assert_indexed("after a late removal").await;
+    }
+
+    /// The database can be busy, or the disk full for a moment. Nobody else says anything then.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_correction_that_fails_is_tried_again() {
+        let mut vault = Vault::watched(&[("a/n.md", "word three")]).await;
+        assert_eq!(vault.events().await, [""; 0]);
+        let cache = vault.state.read().await.vaults["v"].cache.clone();
+        let run = |sql: &str| cache.connection().execute_batch(sql).unwrap();
+        let path = VaultPath::new("a/n.md");
+        let late = parse_note(&VaultName::new("v".to_string()), &path, "word two");
+
+        // The watcher waits until the fault is there.
+        let turn = Follower::new(&vault.state, "v").await.unwrap();
+        cache.update_note("v", &late).unwrap();
+        run("CREATE TRIGGER fail BEFORE DELETE ON notes BEGIN SELECT RAISE(ABORT, 'no'); END");
+        drop(turn);
+        assert_eq!(vault.events().await, [""; 0]);
+        let hash = cache.hash_of_note("v", "a/n.md").unwrap();
+        assert_eq!(hash.as_ref(), Some(&late.hash), "it failed");
+
+        run("DROP TRIGGER fail");
+        vault.wait_until_indexed("without any other change").await;
+        assert_eq!(vault.events_after(1).await, ["note.updated a/n.md"]);
+    }
+
+    /// The clock of these tests runs by itself whenever everybody waits.
+    #[tokio::test(start_paused = true)]
+    async fn a_correction_that_fails_for_long_is_tried_until_it_works() {
+        let mut vault = Vault::watched(&[("a/n.md", "word three"), ("b.md", "word")]).await;
+        let cache = vault.state.read().await.vaults["v"].cache.clone();
+        let run = |sql: &str| cache.connection().execute_batch(sql).unwrap();
+        const FAIL: &str =
+            "CREATE TRIGGER fail BEFORE DELETE ON notes BEGIN SELECT RAISE(ABORT, 'no'); END";
+        let name = VaultName::new("v".to_string());
+        let late = parse_note(&name, &VaultPath::new("a/n.md"), "word two");
+        let other = parse_note(&name, &VaultPath::new("b.md"), "word");
+        let is_late = || cache.hash_of_note("v", "a/n.md").unwrap().as_ref() == Some(&late.hash);
+        let sleep = |seconds| tokio::time::sleep(Duration::from_secs(seconds));
+        let fails_for = async |seconds| {
+            // The watcher waits until the fault is there.
+            let turn = Follower::new(&vault.state, "v").await.unwrap();
+            cache.update_note("v", &late).unwrap();
+            run(FAIL);
+            drop(turn);
+            sleep(seconds).await;
+            assert!(is_late(), "it failed");
+        };
+
+        fails_for(3600).await;
+        run("DROP TRIGGER fail");
+        sleep(62).await;
+        assert!(!is_late(), "no other note changed");
+        vault.assert_indexed("after an hour").await;
+
+        // Whatever is new does not wait for the pause.
+        for seconds in [300, 317, 334] {
+            fails_for(seconds).await;
+            run("DROP TRIGGER fail");
+            cache.update_note("v", &other).unwrap();
+            sleep(1).await;
+            assert!(!is_late(), "with the other note, after {seconds} s");
+        }
+
+        // For a vault that is not loaded nothing is tried, also when it is there again.
+        fails_for(600).await;
+        let unloaded = vault.state.write().await.vaults.remove("v").unwrap();
+        sleep(120).await;
+        run("DROP TRIGGER fail");
+        vault
+            .state
+            .write()
+            .await
+            .vaults
+            .insert("v".to_string(), unloaded);
+        sleep(3600).await;
+        assert!(is_late(), "nobody tried");
+        cache.update_note("v", &other).unwrap();
+        sleep(1).await;
+        assert!(!is_late(), "with the other note again");
+
+        // Nothing is left of a watcher that ends in the middle of it.
+        fails_for(600).await;
+        vault.watcher = None;
+        sleep(1).await;
+        assert_eq!(Arc::strong_count(&vault.state), 1);
     }
 
     #[tokio::test]
@@ -667,10 +1062,19 @@ mod tests {
         cache.update_note("v", &parse("c.md", "word two")).unwrap();
         follow("a").await;
         follow("").await;
+
+        // Somebody else moves the note before that.
+        cache
+            .update_note("v", &parse("a/n.md", "word three"))
+            .unwrap();
+        fs::remove_file(vault.root.join("a/n.md")).unwrap();
+        write(&vault.root, "b/n.md", "word three");
+        follow("").await;
         assert_eq!(
             vault.events().await,
             [
                 "note.deleted a/gone.md",
+                "note.moved a/n.md -> b/n.md",
                 "note.updated a/n.md",
                 "note.updated c.md"
             ]
@@ -684,11 +1088,15 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(500)).await;
         vault.rename("a", "b");
         let started = Instant::now();
+        let cache = vault.state.read().await.vaults["v"].cache.clone();
+        let name = VaultName::new("v".to_string());
         let mut number = 0;
         while vault.count("b").await == 0 {
             assert!(started.elapsed() < Duration::from_secs(8));
             number += 1;
             write(&vault.root, "c.md", &format!("word {number}"));
+            let late = parse_note(&name, &VaultPath::new("c.md"), &format!("late {number}"));
+            cache.update_note("v", &late).unwrap();
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
         vault.wait_until_indexed("the other note as well").await;
