@@ -49,6 +49,7 @@ These are the cases of 10 that are known:
 | 17 | only with strict line breaks on: a web address in capitals that begins a line below another one, which does not end with two spaces or a `\`, with formatting, a link or another address right behind it, such as `HTTP://EXAMPLE.COM[[Note]]` | no link for the address; what is behind it works | all of it is plain text |
 | 18 | half of a character in the properties, written as a code, such as `"\ud83d"`, which is the first half of an emoji | keeps the half, which cannot be shown | has the sign `�` in its place |
 | 19 | a task that is not done but has something in its box, such as `- [/]` or `- [?]` | its box has a tick | its box has a dash; done and cancelled ones, `- [x]` and `- [-]`, have the tick |
+| 20 | a Markdown image whose address holds the file itself, `data:`, but does not say that it is an image, such as `![](data:text/html,a)` | keeps the address | no image, only its text; those with `data:image/` stay |
 
 ### Tasks
 
@@ -85,6 +86,7 @@ Notes come from many places: shared vaults, clipped web pages, agents. Notesmith
 
 18. **Half a character.** The language that Notesmith is written in keeps only text that is valid, and half a character is not. No program shows it as anything useful. Only the page and the index have the sign; the file keeps what was written.
 19. **Tasks in between.** A tick says "done", and a click on such a box is what makes it done. The editor has the dash already for the statuses that Notesmith knows, such as `[/]`.
+20. **`data:` addresses.** Such an address can hold a file of any kind, a web page with scripts too. In an image a browser does not run it, so this is for caution: nothing else that reads the page can take it for something to open. What is lost is an image whose address names another kind, or none, which a browser may still have shown. In HTML, `<img>`, `<audio>` and `<video>` keep all `data:` addresses, as sound and video need other kinds.
 
 **Tasks** follow Obsidian because the page and the lists of tasks must agree. Today a box can be visible that the lists do not know, and a hidden line can count as a task. With one rule for both, each box that can be clicked is a task, and each task can be seen. Whoever uses a vault in both apps finds the same tasks.
 
