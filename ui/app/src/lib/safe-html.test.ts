@@ -197,6 +197,12 @@ describe('showNote', () => {
 		expect(page().filter(Boolean)).toEqual([]);
 	});
 
+	it('shows a note with an address that is none', () => {
+		for (const href of ['https://[', '//[', 'http://a:b']) {
+			expect(noteHtml(`<a href="${href}">x</a>`), href).toBe('<a>x</a>');
+		}
+	});
+
 	it('opens other sites outside the window of the app', () => {
 		for (const [href, expected] of [
 			['https://site.example/a', 'https://site.example/a'],

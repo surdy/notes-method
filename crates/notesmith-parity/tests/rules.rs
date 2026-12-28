@@ -243,6 +243,45 @@ fn mermaid_source_leaves_alone_what_the_note_has_as_html() {
 }
 
 #[test]
+fn mermaid_source_hides_only_the_style_of_a_drawing() {
+    let with = |style: &str, inside: &str| {
+        format!("<div class=\"mermaid node-insert-event\" {style}>{inside}</div>")
+    };
+    let of_drawing = r#"style="position: relative;""#;
+    let plain = parse(&with("", "C"));
+    let drawn = |style: &str| diagrams(&with(style, "<svg></svg>"), &["C"]).unwrap();
+    assert_eq!(drawn(of_drawing), plain);
+    assert_eq!(drawn(""), plain);
+
+    // Only exactly this one goes.
+    for kept in [
+        r#"style="position: relative""#,
+        r#"style="position: absolute;""#,
+        r#"style="position: relative; color: red;""#,
+        r#"style="""#,
+        r#"title="position: relative;""#,
+    ] {
+        assert_eq!(drawn(kept), parse(&with(kept, "C")), "{kept}");
+        assert_ne!(drawn(kept), plain, "hidden: {kept}");
+    }
+    let more = format!("{of_drawing} id=\"a\"");
+    assert_eq!(drawn(&more), parse(&with("id=\"a\"", "C")));
+
+    // It stays on what the note has as HTML, on what is around a drawing, and with a candidate.
+    let written = with(of_drawing, "C");
+    let obsidian = recorded_diagrams(&written, &[None]).unwrap();
+    assert_eq!(obsidian, parse(&written));
+    assert_eq!(html(&written, None).0, parse(&written));
+    let around = |inside: &str| format!("<div {of_drawing}>{inside}<p {of_drawing}>x</p></div>");
+    let page = around(&with(of_drawing, "<svg></svg>"));
+    assert_eq!(
+        diagrams(&page, &["C"]).unwrap(),
+        parse(&around(&with("", "C")))
+    );
+    assert_ne!(diagrams(&page, &["C"]).unwrap(), parse(&with("", "C")));
+}
+
+#[test]
 fn a_diagram_without_its_source_is_an_error() {
     let drawn = r#"<div class="mermaid node-insert-event"><svg></svg></div>"#;
     for (page, sources) in [

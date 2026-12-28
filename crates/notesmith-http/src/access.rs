@@ -64,9 +64,14 @@ impl GuardedRouter {
         Self(
             routes
                 .layer(middleware::from_fn_with_state(policy, guard))
-                .layer(TraceLayer::new_for_http()),
+                .layer(TraceLayer::new_for_http().make_span_with(span)),
         )
     }
+}
+
+/// For the log. Without the query, which can have what proves that a request may be answered.
+fn span(request: &Request) -> tracing::Span {
+    tracing::debug_span!("request", method = %request.method(), path = request.uri().path())
 }
 
 impl Service<Request> for GuardedRouter {
@@ -750,6 +755,35 @@ mod tests {
                 assert_eq!(outcome(policy, &request), *expected, "{method} {headers:?}");
             }
         }
+    }
+
+    /// The query of a file can have its proof.
+    #[tokio::test]
+    async fn the_log_has_the_path_of_a_request_and_not_its_query() {
+        #[derive(Clone, Default)]
+        struct Log(Arc<Mutex<Vec<u8>>>);
+        impl std::io::Write for Log {
+            fn write(&mut self, text: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().unwrap().extend(text);
+                Ok(text.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let log = Log::default();
+        let writer = log.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::TRACE)
+            .with_writer(move || writer.clone())
+            .finish();
+        let _guard = tracing::subscriber::set_default(subscriber);
+        let mut router = GuardedRouter::new(Router::new(), Arc::new(local()));
+        let asked = request("GET", "/api/some/path?k=secret", &[]);
+        router.call(asked).await.unwrap();
+        let log = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+        assert!(log.contains("/api/some/path"), "{log}");
+        assert!(!log.contains("secret"), "{log}");
     }
 
     const HOST: &str = "host_not_allowed";

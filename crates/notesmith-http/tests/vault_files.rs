@@ -12,7 +12,8 @@ use std::{
 };
 
 use notesmith_http::{
-    AppState, SharedAppState, StorageDirs, VaultState, serve_shared_with_listener, watch_vault,
+    AppState, SharedAppState, StorageDirs, VaultState, file_address, serve_shared_with_listener,
+    watch_vault,
 };
 use notesmith_index::{SearchIndex, VaultCache};
 use notesmith_vault::NativeVaultEngine;
@@ -120,10 +121,14 @@ impl Server {
     }
 
     fn request(&self, method: Method, path: &str) -> RequestBuilder {
-        let address = &self.address;
+        self.request_in("vault", method, path)
+    }
+
+    fn request_in(&self, vault: &str, method: Method, path: &str) -> RequestBuilder {
+        let (address, proof) = (&self.address, proof(vault, path));
         let path = encode(path);
-        self.client
-            .request(method, format!("http://{address}/api/v/vault/file/{path}"))
+        let url = format!("http://{address}/api/v/{vault}/file/{path}?k={proof}");
+        self.client.request(method, url)
     }
 
     async fn get(&self, path: &str) -> Response {
@@ -156,6 +161,11 @@ impl Server {
     async fn mark_old(&self) {
         self.state.read().await.vaults["vault"].files.mark_old();
     }
+}
+
+fn proof(vault: &str, path: &str) -> String {
+    let address = file_address(vault, path);
+    address.split_once("?k=").unwrap().1.to_string()
 }
 
 /// Percent-encode everything, so that no client or router normalizes the path.
@@ -304,17 +314,17 @@ async fn paths_that_leave_the_vault_or_lead_to_settings_are_refused() {
         assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{path:?}");
         assert!(!response.text().await.unwrap().contains(SECRET), "{path:?}");
     }
-    // Not even text.
+    // Not even text, so nobody can have a proof.
     let url = format!("http://{}/api/v/vault/file/%FF.png", server.address);
     let response = server.client.get(url).send().await.unwrap();
-    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
     // The client itself makes this shorter, and no other route gives the file.
     let url = format!("http://{}/api/v/vault/file/../../a.png", server.address);
     let response = server.client.get(url).send().await.unwrap();
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
 
-    let url = format!("http://{}/api/v/other/file/a.png", server.address);
-    let response = server.client.get(url).send().await.unwrap();
+    let request = server.request_in("other", Method::GET, "a.png");
+    let response = request.send().await.unwrap();
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
     for method in [Method::POST, Method::PUT, Method::DELETE, Method::PATCH] {
         let response = server.request(method, "a.png").send().await.unwrap();
@@ -337,6 +347,105 @@ async fn names_are_taken_letter_by_letter() {
     server.mark_old().await;
     server.is_sent(composed, "one").await;
     server.is_sent(decomposed, "three").await;
+}
+
+#[tokio::test]
+async fn an_address_that_was_given_out_leads_to_its_file() {
+    let server = Server::start("vault").await;
+    for path in ["a.png", "日本/größe 100%/a b+c&k=e#f?;.png", "%41.png"] {
+        server.put(path, path);
+        server.mark_old().await;
+        let address = file_address("vault", path);
+        assert!(address.starts_with("/api/v/vault/file/"), "{address}");
+        let url = format!("http://{}{address}", server.address);
+        // For films, the page adds where to begin.
+        for end in ["", "#t=0.001"] {
+            let response = server.client.get(format!("{url}{end}")).send().await;
+            let response = response.unwrap();
+            assert_eq!(response.status(), StatusCode::OK, "{address}");
+            assert_eq!(response.headers()[header::REFERRER_POLICY], "no-referrer");
+            assert_eq!(response.text().await.unwrap(), path);
+        }
+        assert_eq!(file_address("vault", path), address, "so that it is kept");
+    }
+    let address = file_address("a/b ü?", "c.png");
+    assert!(address.starts_with("/api/v/a%2Fb%20%C3%BC%3F/file/c.png?k="));
+}
+
+#[tokio::test]
+async fn without_a_proof_nothing_is_looked_up() {
+    let server = Server::start("vault").await;
+    for path in ["a.png", "b.png", ".git/a.png", "n.md"] {
+        server.put(path, SECRET);
+    }
+    let right = proof("vault", "a.png");
+    let mut wrong = right.clone();
+    let last = if wrong.pop() == Some('0') { '1' } else { '0' };
+    wrong.push(last);
+    let long = format!("{right}0");
+    let queries = [
+        None,
+        Some(String::new()),
+        Some("k=".to_string()),
+        Some("k".to_string()),
+        Some(format!("k={wrong}")),
+        Some(format!("k={long}")),
+        Some(format!("k={}", &right[..62])),
+        Some(format!("k={}", "0".repeat(64))),
+        Some(format!("K={right}")),
+        // The first one counts.
+        Some(format!("k={wrong}&k={right}")),
+        // Of another file, another vault, and with the border at another place.
+        Some(format!("k={}", proof("vault", "b.png"))),
+        Some(format!("k={}", proof("other", "a.png"))),
+        Some(format!("k={}", proof("vaulta", ".png"))),
+    ];
+
+    // The server is there.
+    server.is_sent("a.png", SECRET).await;
+    // Whoever looks up anything has to get the vault first, and here waits for this until the end.
+    let nobody_looks = server.state.write().await;
+    let mut answers = Vec::new();
+    for method in [Method::GET, Method::HEAD] {
+        for (vault, path) in [
+            ("vault", "a.png"),
+            ("vault", "gone.png"),
+            ("vault", ".git/a.png"),
+            ("vault", "../a.png"),
+            ("vault", "n.md"),
+            ("none", "a.png"),
+        ] {
+            for query in &queries {
+                let mut url = format!(
+                    "http://{}/api/v/{vault}/file/{}",
+                    server.address,
+                    encode(path)
+                );
+                if let Some(query) = query {
+                    url = format!("{url}?{query}");
+                }
+                let request = server.client.request(method.clone(), &url);
+                let request = request.timeout(Duration::from_secs(20)).send();
+                let response = request.await.expect("an answer without the vault");
+                assert_eq!(response.status(), StatusCode::FORBIDDEN, "{url}");
+                let mut headers = response.headers().clone();
+                headers.remove(header::DATE);
+                assert_eq!(headers["cross-origin-resource-policy"], "same-origin");
+                assert_eq!(headers[header::CACHE_CONTROL], "no-store");
+                let text = response.text().await.unwrap();
+                answers.push((method.clone(), headers, text));
+            }
+        }
+    }
+    answers.dedup();
+    assert_eq!(answers.len(), 2, "one for each method: {answers:?}");
+
+    // With a proof it does wait.
+    let asked = server.request(Method::GET, "a.png");
+    let asked = asked.timeout(Duration::from_millis(500)).send().await;
+    assert!(asked.unwrap_err().is_timeout());
+    drop(nobody_looks);
+    server.is_sent("a.png", SECRET).await;
 }
 
 /// What all links of the vault lead to, for a vault in the folder `vault`.

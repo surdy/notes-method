@@ -2,25 +2,32 @@
 //!
 //! This is the only route that sends files as they are. A vault can come from anybody, and links in
 //! it can lead anywhere, so [`may_be_sent`] looks at what was really opened.
+//!
+//! Other sites must not learn which files there are, and the access check cannot always tell their requests
+//! from those of a program. So each address has a proof that only the daemon can make, and that only a page
+//! which may read its answers can know: see [`file_address`].
 
 use std::{
     ffi::OsStr,
     fs::{File, Metadata},
     io::{self, Read, Seek, SeekFrom},
     path::{Path as FilePath, PathBuf},
+    sync::{Arc, LazyLock},
     time::{Duration, UNIX_EPOCH},
 };
 
 use axum::{
     Json,
     body::{Body, Bytes},
-    extract::{Path, State},
+    extract::{Path, RawPathParams, RawQuery, Request, State, rejection::RawPathParamsRejection},
     http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header},
+    middleware::Next,
     response::{IntoResponse, Response},
 };
 use futures::{Stream, StreamExt};
 use notesmith_core::{VaultPath, is_reserved_folder};
-use notesmith_ofm::html::media_type;
+use notesmith_ofm::html::{encoded, media_type};
+use notesmith_ops::LocalOps;
 use serde_json::json;
 use tokio::sync::{Semaphore, SemaphorePermit};
 
@@ -42,25 +49,94 @@ const PIECE: u64 = 128 * 1024;
 
 const RESOURCE_POLICY: HeaderName = HeaderName::from_static("cross-origin-resource-policy");
 
-/// `GET /api/v/{vault}/file/{path}`
+/// Random, and another one after each start. Whoever knows it can make the proof for any file, so it goes
+/// nowhere: not into an answer, a log or a file.
+static SECRET: LazyLock<Arc<[u8; blake3::KEY_LEN]>> =
+    LazyLock::new(LocalOps::new_preview_signing_key);
+
+/// The address, without a host, from which a page loads the file at `path` of the vault, with a proof.
+/// `path` is as on the disk. The address is the same until the daemon ends, and good for this file only.
+pub fn file_address(vault: &str, path: &str) -> String {
+    let (name, file, proof) = (encoded_name(vault), encoded(path), proof(vault, path));
+    format!("/api/v/{name}/file/{file}?k={}", proof.to_hex())
+}
+
+fn proof(vault: &str, path: &str) -> blake3::Hash {
+    let mut hasher = blake3::Hasher::new_keyed(&SECRET);
+    // With the length, so that no other pair gives the same bytes.
+    hasher.update(&(vault.len() as u64).to_le_bytes());
+    hasher.update(vault.as_bytes());
+    hasher.update(path.as_bytes());
+    hasher.finalize()
+}
+
+/// Whether the query has the proof for this file. Nothing is looked up for that.
+fn is_proven(vault: &str, path: &str, query: Option<&str>) -> bool {
+    let mut parts = query.unwrap_or_default().split('&');
+    let given = parts.find_map(|part| part.strip_prefix("k="));
+    let given = given.and_then(|given| blake3::Hash::from_hex(given).ok());
+    // Hashes are compared in constant time.
+    given.is_some_and(|given| given == proof(vault, path))
+}
+
+/// As `encodeURIComponent` does it in the app.
+fn encoded_name(name: &str) -> String {
+    let mut encoded = String::with_capacity(name.len());
+    for byte in name.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&byte) {
+            encoded.push(char::from(byte));
+        } else {
+            encoded.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    encoded
+}
+
+/// Stands before everything else that a request for a file goes through, and lets it pass only with its
+/// proof. Nothing about an answer without one may depend on what there is, not even on the vault.
+pub(crate) async fn need_proof(
+    params: Result<RawPathParams, RawPathParamsRejection>,
+    RawQuery(query): RawQuery,
+    request: Request,
+    next: Next,
+) -> Response {
+    let params = params.ok();
+    let param = |wanted: &str| {
+        let mut params = params.iter().flatten();
+        params.find_map(|(name, value)| (name == wanted).then_some(value))
+    };
+    let is_proven = match (param("vault"), param("path")) {
+        (Some(vault), Some(path)) => is_proven(vault, path, query.as_deref()),
+        _ => false,
+    };
+    let mut response = if is_proven {
+        next.run(request).await
+    } else {
+        not_proven()
+    };
+    let headers = response.headers_mut();
+    // The access check cannot tell a picture on a page of another site from one in the app. With this
+    // the browser does not show it there, nor say how large it is.
+    headers.insert(RESOURCE_POLICY, HeaderValue::from_static("same-origin"));
+    // A picture that is opened alone must not tell anybody its address.
+    headers.insert(
+        header::REFERRER_POLICY,
+        HeaderValue::from_static("no-referrer"),
+    );
+    response
+}
+
+/// `GET /api/v/{vault}/file/{path}?k={proof}`, behind [`need_proof`].
 pub async fn get_file(
     State(state): State<SharedAppState>,
     Path((vault_name, path)): Path<(String, String)>,
     method: Method,
     headers: HeaderMap,
 ) -> Response {
-    let answer = find_file(state, &vault_name, path).await;
-    let mut response = match answer {
+    match find_file(state, &vault_name, path).await {
         Ok(found) => found.answer(&method, &headers).await,
         Err(response) => response,
-    };
-    // Browsers send no `Sec-Fetch-Site` over plain HTTP to another computer, so the access check
-    // cannot tell a picture on a page of another site from one in the app. With this the browser
-    // does not show it there, nor say how large it is.
-    response
-        .headers_mut()
-        .insert(RESOURCE_POLICY, HeaderValue::from_static("same-origin"));
-    response
+    }
 }
 
 /// A file that may be sent.
@@ -155,6 +231,13 @@ fn may_be_sent(root: &FilePath, folder: &FilePath, file: &FilePath) -> bool {
     }
     let mut names = file.iter();
     is_shown(name) && !names.any(|name| is_reserved_folder(&name.to_string_lossy()))
+}
+
+fn not_proven() -> Response {
+    let body = json!({ "error": "file_address_not_valid", "message": "This is not an address that the daemon gave out since its start. Load the page with the file again." });
+    // A browser could keep it, and show the file no more.
+    let headers = [(header::CACHE_CONTROL, "no-store")];
+    (StatusCode::FORBIDDEN, headers, Json(body)).into_response()
 }
 
 /// The same for everything that is not sent, so that the answer does not tell what there is.
