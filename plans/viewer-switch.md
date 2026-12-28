@@ -74,8 +74,8 @@ A new module, `note-page.ts`, is the only one that builds a page:
 Checked with jsdom and DOMPurify 3.5.2 on the shape of `links/embed-notes/note-in-html-block-with-blank-lines`: the result is Obsidian's tree.
 
 **Limits for the whole answer.** The library has them, but the daemon can be another one. So before anything is put together, the app counts: bytes of the answer (while it is read, not afterwards), parts, tasks, and the
-nodes that cleaning has made so far, over all parts. Beyond a limit it stops and shows the source as text. Starting values are 32 MiB, 5,000 parts, 100,000 tasks and 500,000 nodes. They are guesses, to be set in step 6 so
-that no page of the library with the limits of the daemon reaches them. Only parts that a placeholder asks for are cleaned, so a part that nobody asks for costs nothing.
+nodes that cleaning has made so far, over all parts. Beyond a limit it stops and shows the source as text. Measured in step 6, in Chromium and WebKit: 16 MiB, 5,000 parts, 100,000 tasks and 500,000 nodes, of which some elements count as more (films, `details`, cells). The page
+is made in slices with pauses between, so that the window can be used meanwhile. The values and their reasons are at `LIMITS` in `note-page.ts`. Only parts that a placeholder asks for are cleaned, so a part that nobody asks for costs nothing.
 
 Depth: a browser stops nesting at 512 when it reads text, and not when nodes are put in. With five parts of 400 levels each a page could be over 2,000 deep. The app counts the
 depth, and where a part would go beyond 500 in total it shows its title as a link instead. (A page of the library today is not deeper than a browser reads.)
