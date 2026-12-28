@@ -106,7 +106,7 @@ The rules are in `src/approved_page.rs` of the crate for pages and in `src/appro
 - **One element or attribute.** `svg`, `math` and `template` are taken out, never an icon of the app. `form` and
   `dialog` are replaced by what is in them, a `file:` image is without its `src` and otherwise the same, and so is an image with a `data:` address that does not begin with
   `data:image/`. The page does not tell whether that is from Markdown, so it counts if there is `<im` anywhere in the note, or an embed. A frame is replaced by a
-  link to the same address, also if Obsidian's page has spaces and letters outside of ASCII as codes. A dropdown keeps its choices.
+  link to the same address, only of the web, also if Obsidian's page has spaces and letters outside of ASCII as codes. A dropdown keeps its choices.
   Of a style only the properties may be missing that the library does not keep. Names of the app may be missing where Obsidian cannot have
   written them for Markdown: a link that it writes has the same in `href` and `data-href`. If it could have, or the note does not have the name anywhere, the difference counts. The names and properties are the list
   of the library for [#322](https://github.com/surdy/notes-method/issues/322), and have to follow it.

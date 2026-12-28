@@ -636,6 +636,8 @@ fn a_frame_with_an_address_that_a_browser_changes() {
     let link = |href: &str| format!("<a href=\"{href}\" rel=\"noopener nofollow\">b</a>");
     for (written, src) in [
         ("https://example.com/a b", "https://example.com/a%20b"),
+        ("http://example.com/a b", "http://example.com/a%20b"),
+        ("HTTPS://example.com/a b", "HTTPS://example.com/a%20b"),
         ("https://e- x.example.com/a", "https://e-%20x.example.com/a"),
         (
             "https://example.com/é?a=ß",
@@ -649,6 +651,22 @@ fn a_frame_with_an_address_that_a_browser_changes() {
             &note,
             &frame(src),
             &link(&written.replace(' ', "+").replace('é', "e")),
+        );
+    }
+    for address in [
+        "javascript:a()",
+        "javascript:a( )",
+        "javascript://example.com/a",
+        "data:text/html,a",
+        "file:///a",
+        "https",
+        "a",
+    ] {
+        let theirs = format!("<iframe src=\"{}\"></iframe>", address.replace(' ', "%20"));
+        assert_counts(
+            &format!("<iframe src=\"{address}\">"),
+            &theirs,
+            &link(address),
         );
     }
     assert_counts(

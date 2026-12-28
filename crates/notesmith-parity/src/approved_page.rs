@@ -374,7 +374,13 @@ fn is_from_file(note: &str, image: &Node) -> bool {
 }
 
 fn is_link_to(link: &[Node], frame: &Node) -> bool {
-    let Some(src) = frame.attr("src") else {
+    // Any other address, such as one with `javascript:`, may not become a link.
+    let is_web = |src: &&str| {
+        src.split_once("://").is_some_and(|(scheme, _)| {
+            scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https")
+        })
+    };
+    let Some(src) = frame.attr("src").filter(is_web) else {
         return false;
     };
     // Obsidian's page has a `/` behind a bare host.
