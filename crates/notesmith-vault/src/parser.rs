@@ -930,15 +930,15 @@ mod tests {
         assert!(started.elapsed().as_secs() < 30);
     }
 
-    /// How many times as long the parser takes for eight times as many of `part`: about 8 if it
+    /// How many times as long `work` takes for eight times as many of `part`: about 8 if it
     /// reads each a fixed number of times, and about 64 if it reads all of them for each.
-    fn growth(part: &str) -> f64 {
+    fn growth(part: &str, work: impl Fn(&str)) -> f64 {
         let time = |count: usize| {
             let body = part.repeat(count);
             // The machine may be busy with something else during one of them.
             let times = (0..5).map(|_| {
                 let started = std::time::Instant::now();
-                parse_note(&VaultName::new("v"), &VaultPath::new("a.md"), &body);
+                work(&body);
                 started.elapsed()
             });
             times.min().unwrap().as_secs_f64()
@@ -956,9 +956,19 @@ mod tests {
             "- [ ] a `b`\n",
             "```\na\n```\nb\n",
         ] {
-            let growth = growth(part);
+            let growth = growth(part, |body| {
+                parse_note(&VaultName::new("v"), &VaultPath::new("a.md"), body);
+            });
             assert!(growth < 25.0, "{part:?}: {growth}");
         }
+        // To count characters is so fast that the rest of the parser hides it here.
+        let growth = growth("[a:: b] ", |body| {
+            let mut positions = Positions::new(body);
+            for offset in (0..body.len()).step_by(8) {
+                std::hint::black_box(positions.at(offset, 7));
+            }
+        });
+        assert!(growth < 25.0, "positions: {growth}");
     }
 
     #[test]
