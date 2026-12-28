@@ -13,7 +13,7 @@ use axum::{
 use notesmith_core::{Note, VaultEngine, VaultName, VaultPath};
 use notesmith_index::SearchResult;
 use notesmith_vault::{
-    WikilinkRewriteResult, apply_save_pipeline, parse_note, rename_new, same_entry,
+    WikilinkRewriteResult, apply_save_pipeline, parse_note, parse_note_with, rename_new, same_entry,
 };
 use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
@@ -538,7 +538,13 @@ pub async fn get_note(
         .read(&vault.root, &vault_path)
         .map_err(note_error)?;
     let vault_id = VaultName::new(vault_name.clone());
-    Ok(Json(parse_note(&vault_id, &vault_path, &content)))
+    let statuses = vault.cache.statuses();
+    Ok(Json(parse_note_with(
+        &vault_id,
+        &vault_path,
+        &content,
+        &statuses,
+    )))
 }
 
 /// The key of the marks on checkboxes. The app takes only those that begin with it.
@@ -569,7 +575,9 @@ pub async fn render_note_html(
         ))
         .into_response()
     } else {
-        let note = parse_note(&VaultName::new(vault_name), &vault_path, &content);
+        let statuses = vault.cache.statuses();
+        let vault_name = VaultName::new(vault_name);
+        let note = parse_note_with(&vault_name, &vault_path, &content, &statuses);
         let groups: HashMap<_, _> = note
             .tasks
             .into_iter()

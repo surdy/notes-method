@@ -1,5 +1,6 @@
 use crate::error::ConfigError;
 use crate::jobs::JobConfig;
+use crate::task_statuses::TaskStatuses;
 use notesmith_core::PeriodKind;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -26,6 +27,9 @@ pub struct VaultConfig {
     /// Scheduled jobs run by the daemon's generic job runner (ADR 0025).
     /// Serialized as `[[jobs]]` array-of-tables entries.
     pub jobs: Vec<JobConfig>,
+    /// What the characters in the box of a task mean, besides the defaults.
+    #[serde(skip_serializing_if = "TaskStatuses::is_empty")]
+    pub task_statuses: TaskStatuses,
 }
 
 fn default_schema_version() -> u32 {
@@ -55,6 +59,7 @@ impl Default for VaultConfig {
             ingest: Default::default(),
             transcribe: Default::default(),
             jobs: Vec::new(),
+            task_statuses: Default::default(),
         }
     }
 }
@@ -616,6 +621,8 @@ struct RawVaultConfig {
     /// a WARN instead of failing the whole vault config (ADR 0009).
     #[serde(default, deserialize_with = "crate::jobs::deserialize_jobs_lenient")]
     jobs: Vec<JobConfig>,
+    #[serde(default)]
+    task_statuses: TaskStatuses,
 }
 
 #[derive(Serialize)]
@@ -641,6 +648,8 @@ struct PersistedVaultConfig<'a> {
     transcribe: &'a TranscribeConfig,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     jobs: &'a Vec<JobConfig>,
+    #[serde(skip_serializing_if = "TaskStatuses::is_empty")]
+    task_statuses: &'a TaskStatuses,
 }
 
 fn embed_config_is_default(config: &EmbedConfig) -> bool {
@@ -728,6 +737,7 @@ impl<'de> Deserialize<'de> for VaultConfig {
             ingest: raw.ingest,
             transcribe: raw.transcribe,
             jobs: raw.jobs,
+            task_statuses: raw.task_statuses,
         })
     }
 }
@@ -792,6 +802,7 @@ impl VaultConfig {
             ingest: &self.ingest,
             transcribe: &self.transcribe,
             jobs: &self.jobs,
+            task_statuses: &self.task_statuses,
         })
         .map_err(|error| ConfigError::SerializeError {
             message: error.to_string(),
@@ -1008,6 +1019,7 @@ on_note_create = "hooks/create.py"
             ingest: IngestConfig::default(),
             transcribe: TranscribeConfig::default(),
             jobs: Vec::new(),
+            task_statuses: Default::default(),
         }
     }
 

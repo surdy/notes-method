@@ -869,7 +869,9 @@ fn open_or_repair_cache(
     vault_config: &VaultConfig,
     budget: &mut WaitBudget,
 ) -> anyhow::Result<VaultCache> {
-    let cache = VaultCache::open_or_repair(cache_path, vault_root, budget)?;
+    vault_config.task_statuses.log_problems(vault_name);
+    let cache = VaultCache::open_or_repair(cache_path, vault_root, budget)?
+        .with_statuses(vault_config.task_statuses.map().clone());
     // After the notes were read, because the drive can go meanwhile, too.
     check_indexed_vault_folder(vault_root, vault_name, &cache)?;
     cache.first_reindex(vault_name, notes, &vault_config.periodic, budget)?;

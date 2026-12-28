@@ -2057,9 +2057,10 @@ impl Ops for LocalOps {
         status: Option<&str>,
         fields: Option<&HashMap<String, String>>,
     ) -> Result<Value> {
+        let statuses = self.cache.statuses();
         let mut conditions = vec!["1=1".to_string()];
         if let Some(status) = status {
-            let status_char = parse_status_str(status).map_err(anyhow::Error::msg)?;
+            let status_char = statuses.by_name(status).map_err(anyhow::Error::msg)?;
             conditions.push(format!(
                 "t.status_char = '{}'",
                 escape_sql_string(&status_char.to_string())
@@ -2110,6 +2111,7 @@ impl Ops for LocalOps {
             "SELECT key, value FROM v_task_effective_fields \
              WHERE vault_name = ?1 AND task_id = ?2 ORDER BY key, value",
         )?;
+        let mut name = statuses.names();
         let mut rows = Vec::new();
         for (
             task_id,
@@ -2143,7 +2145,7 @@ impl Ops for LocalOps {
                 "task_hash": task_hash.as_deref().map(listed_task_hash),
                 "note_path": note_path,
                 "line_number": line_number,
-                "status": status_name_for_char(&status_char),
+                "status": name(&status_char),
                 "status_char": status_char,
                 "status_group": status_group,
                 "text": text,
@@ -2439,7 +2441,8 @@ impl Ops for LocalOps {
     }
 
     fn update_task_status(&self, note_path: &str, task_hash: &str, status: &str) -> Result<Value> {
-        let new_status = parse_status_str(status).map_err(anyhow::Error::msg)?;
+        let statuses = self.cache.statuses();
+        let new_status = statuses.by_name(status).map_err(anyhow::Error::msg)?;
         let note_path = VaultPath::new(note_path.to_string());
         self.change_content(&note_path, |current_content| {
             let line_hash = current_content
@@ -3346,27 +3349,6 @@ fn json_frontmatter_to_mapping(frontmatter: &Map<String, Value>) -> Result<Mappi
     }
 }
 
-fn parse_status_str(s: &str) -> std::result::Result<char, String> {
-    match s {
-        "todo" => Ok(' '),
-        "in_progress" => Ok('/'),
-        "blocked" => Ok('b'),
-        "waiting" => Ok('w'),
-        "on_hold" => Ok('h'),
-        "done" => Ok('x'),
-        "cancelled" => Ok('-'),
-        other => {
-            let mut chars = other.chars();
-            match (chars.next(), chars.next()) {
-                (Some(ch), None) => Ok(ch),
-                _ => Err(format!(
-                    "unknown status '{other}'; expected one of: todo, in_progress, blocked, waiting, on_hold, done, cancelled"
-                )),
-            }
-        }
-    }
-}
-
 fn load_note_frontmatter(conn: &Connection, vault_name: &str, path: &str) -> Result<Value> {
     let mut fields_stmt = conn.prepare(
         "SELECT key, value, value_type FROM fields WHERE vault_name = ?1 AND note_path = ?2 ORDER BY key",
@@ -3444,20 +3426,6 @@ fn validate_fact_status(status: &str) -> Result<()> {
             anyhow::bail!("invalid status '{other}'; expected one of active, superseded, retracted")
         }
     }
-}
-
-fn status_name_for_char(status_char: &str) -> String {
-    match status_char.chars().next().unwrap_or(' ') {
-        ' ' => "todo",
-        '/' => "in_progress",
-        'b' => "blocked",
-        'w' => "waiting",
-        'h' => "on_hold",
-        'x' | 'X' => "done",
-        '-' => "cancelled",
-        other => return other.to_string(),
-    }
-    .to_string()
 }
 
 fn sanitize_slug(input: &str) -> String {
@@ -3782,6 +3750,44 @@ mod tests {
             catch_up: false,
         });
         config
+    }
+
+    #[test]
+    fn tasks_go_by_the_statuses_of_the_vault() {
+        let tmp = TempDir::new().unwrap();
+        std::fs::write(tmp.path().join("n.md"), "- [ ] a\n- [!] b\n").unwrap();
+        let config: VaultConfig = serde_json::from_value(json!({
+            "name": "v",
+            "task_statuses": { "!": { "label": "Needs Review", "group": "done" } }
+        }))
+        .unwrap();
+        let ops = build_test_ops_with_vault_config(tmp.path(), vault_config());
+        let listed = |status| {
+            let tasks = ops.list_tasks(status, None).unwrap();
+            let tasks = tasks.as_array().unwrap().iter();
+            tasks
+                .map(|it| format!("{} {} {}", it["text"], it["status"], it["status_group"]))
+                .collect::<Vec<_>>()
+        };
+        let todo = r#""a" "todo" "open""#;
+        assert_eq!(listed(None), [todo, r#""b" "!" "open""#]);
+        ops.list_tasks(Some("needs_review"), None).unwrap_err();
+
+        ops.cache
+            .set_statuses("test-vault", config.task_statuses.map())
+            .unwrap();
+        let review = r#""b" "needs_review" "done""#;
+        assert_eq!(listed(None), [todo, review]);
+        assert_eq!(listed(Some("needs_review")), [review]);
+        assert_eq!(listed(Some("!")), [review]);
+
+        let tasks = ops.list_tasks(Some("todo"), None).unwrap();
+        let hash = tasks[0]["task_hash"].as_str().unwrap();
+        ops.update_task_status("n.md", hash, "needs_review")
+            .unwrap();
+        let text = std::fs::read_to_string(tmp.path().join("n.md")).unwrap();
+        assert_eq!(text, "- [!] a\n- [!] b\n");
+        assert_eq!(listed(Some("needs_review")).len(), 2);
     }
 
     /// Regression test for issue #279: the MCP-facing `create_daily_note`
