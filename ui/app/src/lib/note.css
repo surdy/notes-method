@@ -405,3 +405,39 @@
 		display: none;
 	}
 }
+
+/* Highlights with a colour. An ordinary one, whose `data-highlight` is empty, is as the browser has it. */
+
+.note-page mark[data-highlight='red'] {
+	--highlight: var(--red-5);
+}
+
+.note-page mark[data-highlight='orange'] {
+	--highlight: color-mix(in srgb, var(--red-5) 50%, var(--yellow-5));
+}
+
+.note-page mark[data-highlight='yellow'] {
+	--highlight: var(--yellow-5);
+}
+
+.note-page mark[data-highlight='green'] {
+	--highlight: var(--green-5);
+}
+
+.note-page mark[data-highlight='blue'] {
+	--highlight: var(--blue-5);
+}
+
+.note-page mark[data-highlight='purple'] {
+	--highlight: var(--magenta-5);
+}
+
+.note-page mark:is([data-highlight='red'], [data-highlight='orange'], [data-highlight='yellow'], [data-highlight='green'], [data-highlight='blue'], [data-highlight='purple']) {
+	background: var(--highlight);
+	color: var(--editor-text);
+}
+
+/* The colour of links is too close to some of them. */
+.note-page mark:is([data-highlight='red'], [data-highlight='orange'], [data-highlight='yellow'], [data-highlight='green'], [data-highlight='blue'], [data-highlight='purple']) a {
+	color: inherit;
+}
