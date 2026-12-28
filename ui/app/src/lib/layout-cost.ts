@@ -19,6 +19,9 @@ export const BLOCKS = new Set([
 /** Each of these is laid out in one go, with all that is in it. */
 export const WHOLE = new Set(['audio', 'optgroup', 'option', 'picture', 'select', 'svg', 'textarea', 'video']);
 
+/** WebKit makes a player for each when it comes into the page. That is no layout, but takes as long as so many elements more. */
+const PLAYER = 800;
+
 /** These are as wide as what is in them, so the browser looks at all of it when something is added. */
 const WIDTHS = new Set(['fieldset', 'marquee']);
 /** In a table or a `select`, a line ends there too. */
@@ -214,10 +217,11 @@ export class LayoutCost {
 			if (count % 500 === 0) await pause();
 			const usual = node instanceof Text ? 1 + node.length / LETTERS : (HEAVY.get(node.nodeName.toLowerCase()) ?? 1);
 			const own = node instanceof Text ? this.text(node) : node instanceof Element ? this.start(node) : 0;
-			const work = own + this.sort(node);
-			if (work > usual) works.set(node, work);
-			// It is no work for a block, as that comes into the page in stretches.
-			this.all += work - own;
+			const added = this.toAdd(node);
+			if (own + added > usual) works.set(node, own + added);
+			// A block comes into the page in stretches, but a table does not.
+			this.all += added;
+			if (this.tables > 0) this.block += added;
 			this.add(own);
 			if (node.firstChild) {
 				node = node.firstChild;
@@ -240,12 +244,14 @@ export class LayoutCost {
 		if (this.block > this.most) this.refuse(this.tables > 0 ? 'table' : 'block');
 	}
 
-	/** WebKit goes through all that is in a `details` each time something is added. */
-	private sort({ parentNode: parent }: Node): number {
-		if (!(parent instanceof Element) || parent.localName !== 'details') return 0;
+	/** What it costs to add this to the page, before it is laid out. */
+	private toAdd({ nodeName, parentNode: parent }: Node): number {
+		const player = /^(audio|video)$/i.test(nodeName) ? PLAYER : 0;
+		if (!(parent instanceof Element) || parent.localName !== 'details') return player;
+		// WebKit goes through all that is in it each time.
 		const count = this.sorted.get(parent) ?? 0;
 		this.sorted.set(parent, count + 1);
-		return count / 50;
+		return player + count / 50;
 	}
 
 	private text(text: Text): number {

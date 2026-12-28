@@ -467,6 +467,16 @@ describe('limits', () => {
 			return seen.at(-1)! - seen.at(-2)!;
 		};
 		expect(await most('details')).toBeLessThan((await most('div')) / 10);
+		const players = document.createElement('div');
+		let count = 0;
+		vi.spyOn(players, 'getBoundingClientRect').mockImplementation(() => {
+			const { length } = players.querySelectorAll('audio');
+			expect(length - count).toBeLessThan(20);
+			count = length;
+			return new DOMRect();
+		});
+		await showPage(players, answer('<audio></audio>'.repeat(100)), { vault: 'v', source: '' });
+		expect(count).toBeGreaterThan(80);
 		expect(await why(answer(`<details>${'<b>x</b> '.repeat(9000)}</details>`))).toContain('it takes too long to lay it out');
 	});
 
