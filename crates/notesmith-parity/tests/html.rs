@@ -56,10 +56,56 @@ fn a_page_as_it_was_written() {
         ),
         (
             "<svg><path d=\"M0\"></path></svg><x-y></x-y>",
-            "<svg>\n <path d=\"M0\">\n<x-y>",
+            "<svg:svg>\n <svg:path d=\"M0\">\n<x-y>",
         ),
     ] {
         assert_eq!(outline(html), tree, "{html}");
+    }
+}
+
+/// Where SVG and MathML start and end, as a browser reads it.
+#[test]
+fn a_page_as_it_was_written_says_which_elements_are_of_a_drawing() {
+    for html in [
+        "<svg><style>a &gt; b</style><g><a>b</a></g></svg><a>c</a>",
+        "<svg><foreignobject><div><svg><path></path></svg><b>a</b></div></foreignobject><path></path></svg>",
+        "<svg><style><g>a</g>&lt;</style><script>b</script></svg><style>&lt;<b></b></style>",
+        "<svg><title><b>a</b></title><desc><i>b</i></desc><title></title></svg>",
+        "<math><mi><b>a</b></mi><mrow><mi>b</mi></mrow><mtext><svg><g></g></svg></mtext></math>",
+        "<math><annotation-xml encoding=\"text/html\"><p>a</p></annotation-xml></math>",
+        "<math><annotation-xml><mi>a</mi></annotation-xml></math>",
+    ] {
+        let names = |tree: notesmith_parity::html::Tree| {
+            let name = |node: &Node| node.to_string().to_ascii_lowercase();
+            tree.iter().map(name).collect::<Vec<_>>()
+        };
+        let written = notesmith_parity::html::as_written(html).unwrap();
+        assert_eq!(names(written), names(parse(html)), "{html}");
+    }
+}
+
+#[test]
+fn a_page_that_no_browser_wrote_is_refused() {
+    for html in [
+        "<p>a",
+        "a</p>",
+        "<p><b>a</p></b>",
+        "<p><b>a</p>",
+        "<br></br>",
+        "<br/>",
+        "<p/>",
+        "<iframe>a",
+        "a < b",
+        "a <3",
+        "<!doctype html>",
+        "<!-- a",
+        "a<!-- b --><p title=\"c",
+        "<svg><path></svg>",
+    ] {
+        assert!(notesmith_parity::html::as_written(html).is_err(), "{html}");
+    }
+    for html in ["", "a > b", "a<!-- <b> --> c<!-- d -->", "<x-y></x-y><wbr>"] {
+        assert!(notesmith_parity::html::as_written(html).is_ok(), "{html}");
     }
 }
 

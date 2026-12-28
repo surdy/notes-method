@@ -100,7 +100,8 @@ impl Parts {
     }
 
     fn in_the_app(&self) -> Result<Tree, String> {
-        html::as_written(&text(&self.page()?.document)?)
+        // Not written and read again: an `input`, for example, would lose what is in it.
+        html::nodes_as_written(&self.page()?)
     }
 
     /// All in one tree, as in the app.
@@ -116,8 +117,17 @@ impl Parts {
         for (at, part) in embeds.iter().enumerate().rev() {
             let number = at + 1;
             let content = html::read(&part.html)?;
-            self.fill(number, &content.document, &mut ready)?;
             let frame = html::read(&part.frame)?;
+            // The app cannot find it there.
+            for template in elements(&frame.document) {
+                if name(&template) != Some("template") {
+                    continue;
+                }
+                if is_place(&template) || below(&template).iter().any(is_place) {
+                    return Err(format!("the place for part {number} is in a template"));
+                }
+            }
+            self.fill(number, &content.document, &mut ready)?;
             let mut places = Vec::new();
             for element in elements(&frame.document) {
                 if attribute(&element, PART)
@@ -129,8 +139,7 @@ impl Parts {
                 if is_embedded_note(&element) {
                     return Err(format!("the frame of part {number} has an embedded note"));
                 }
-                let class = attribute(&element, "class").unwrap_or_default();
-                if class.split_ascii_whitespace().any(|name| name == CONTENT) {
+                if is_place(&element) {
                     places.push(element);
                 }
             }
@@ -163,6 +172,15 @@ impl Parts {
         ready: &mut [Option<Ready>],
     ) -> Result<(), String> {
         for element in elements(root) {
+            let is_asking = |it: &Handle| {
+                attribute(it, PART)
+                    .or_else(|| attribute(it, MARK))
+                    .is_some()
+            };
+            // The app looks for neither there.
+            if name(&element) == Some("template") && below(&element).iter().any(is_asking) {
+                return Err(format!("part {number} has marks in a template"));
+            }
             if let Some(mark) = remove_attribute(&element, MARK) {
                 let is_box = name(&element) == Some("input")
                     && attribute(&element, "type").as_deref() == Some("checkbox");
@@ -212,8 +230,13 @@ impl Parts {
 /// All below the `html` element that is around what was read, in the order of the page. The content
 /// of a `template` becomes its children, or it would not be written.
 fn elements(root: &Handle) -> Vec<Handle> {
+    let wrapped = root.children.borrow();
+    wrapped.iter().flat_map(below).collect()
+}
+
+fn below(root: &Handle) -> Vec<Handle> {
     let mut elements = Vec::new();
-    let mut open = children(root);
+    let mut open = root.children.borrow().clone();
     open.reverse();
     while let Some(node) = open.pop() {
         if let NodeData::Element {
@@ -228,12 +251,6 @@ fn elements(root: &Handle) -> Vec<Handle> {
         open.extend(node.children.borrow().iter().rev().cloned());
     }
     elements
-}
-
-fn children(root: &Handle) -> Vec<Handle> {
-    let wrapped = root.children.borrow();
-    let wrapped = wrapped.iter().map(|html| html.children.borrow().clone());
-    wrapped.flatten().collect()
 }
 
 /// Out of what was read, which would empty them when it is dropped, whoever else has them.
@@ -259,6 +276,12 @@ fn attribute(node: &Node, name: &str) -> Option<String> {
     let attrs = attrs.borrow();
     let found = attrs.iter().find(|it| &*it.name.local == name);
     found.map(|it| it.value.to_string())
+}
+
+/// Where the content of a part goes. That of a `template` is not among its children.
+fn is_place(element: &Handle) -> bool {
+    let class = attribute(element, "class").unwrap_or_default();
+    class.split_ascii_whitespace().any(|name| name == CONTENT)
 }
 
 /// Without a part of its own it falls apart where the app reads the text it is in.
@@ -395,12 +418,16 @@ mod tests {
         let vaults = corpus::load(&root).unwrap();
         let documents = vaults.iter().flat_map(|vault| &vault.documents);
         let (mut pages, mut embeds, mut wrong) = (0, 0, Vec::new());
+        let mut unreadable = Vec::new();
         for document in documents {
             for page in document.pages.iter().flatten() {
                 let html = pdf::empty_viewers(&page.html, &mut Counts::default());
                 let Ok(expected) = html::parse(&html) else {
                     continue;
                 };
+                if let Err(error) = html::as_written(&html) {
+                    unreadable.push(format!("{}: {error}", document.path));
+                }
                 let parts = take_apart(&html);
                 if parts.len() == 1 {
                     continue;
@@ -417,6 +444,22 @@ mod tests {
             }
         }
         assert!(pages > 100, "{pages} pages, {embeds} embeds");
+        // What is decided instead is written by hand.
+        let mut folders = vec![root.join(crate::waived::PAGES)];
+        while let Some(folder) = folders.pop() {
+            for entry in std::fs::read_dir(folder).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    folders.push(path);
+                } else if path.extension().is_some_and(|it| it == "html") {
+                    let html = std::fs::read_to_string(&path).unwrap();
+                    if let Err(error) = html::as_written(&html) {
+                        unreadable.push(format!("{}: {error}", path.display()));
+                    }
+                }
+            }
+        }
+        assert!(unreadable.is_empty(), "{unreadable:#?}");
         assert!(wrong.is_empty(), "{} of {pages}: {wrong:#?}", wrong.len());
     }
 }

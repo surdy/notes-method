@@ -1,6 +1,6 @@
 //! HTML as a tree that can be compared node by node.
 
-use crate::pdf::next_tag;
+use crate::pdf::{Tag, next_tag};
 use html5ever::tendril::TendrilSink;
 use html5ever::{ParseOpts, QualName, local_name, ns, parse_fragment};
 use markup5ever_rcdom::{Handle, NodeData, RcDom};
@@ -42,27 +42,63 @@ pub fn parse(html: &str) -> Result<Tree, String> {
 /// The tree that such a text was written from. A browser that writes a page gives each element its end, and a
 /// `div` in a `p` stays there, though a browser that reads that text ends the `p` before it.
 ///
-/// The names are without that of SVG and MathML. A text that nobody wrote like that, without all its ends, gives another
-/// tree than a browser.
+/// Fails for a text that no browser wrote: with an element without its end, an end without its element, or a tag
+/// that is not one. Names are in lower case.
 pub fn as_written(html: &str) -> Result<Tree, String> {
     // No rule of the parser is about these names, so each element ends where the text says.
     const OTHER: &str = "x-";
     let mut other = String::with_capacity(html.len() * 5 / 4);
+    let mut open: Vec<(Tag, Space)> = Vec::new();
     let mut at = 0;
     while let Some(tag) = next_tag(html, at) {
         other.push_str(&html[at..tag.text.start]);
+        at = tag.next;
+        let wrong = |why| format!("{why}: {}", &html[tag.text.clone()]);
+        let space = if tag.is_end {
+            open.pop()
+                .filter(|(start, _)| start.name == tag.name)
+                .ok_or_else(|| wrong("the end of no element that is open"))?
+                .1
+        } else {
+            if !tag
+                .name
+                .starts_with(|first: char| first.is_ascii_alphabetic())
+            {
+                return Err(wrong("no tag"));
+            }
+            Space::of(tag.name, open.last())
+        };
         let slash = if tag.is_end { "/" } else { "" };
         let rest = &html[tag.text.start + 1 + slash.len()..tag.text.end];
-        other.push_str(&format!("<{slash}{OTHER}{rest}"));
-        if tag.is_void() && !tag.is_end {
-            other.push_str(&format!("</{OTHER}{}>", tag.name));
+        let start = format!("{slash}{OTHER}{}", space.prefix());
+        other.push_str(&format!("<{start}{rest}"));
+        if space == Space::Html {
+            // That of a `style`, for example, which has no tags.
+            let raw = &html[tag.text.end..tag.next];
+            other.push_str(&raw.replace('&', "&amp;").replace('<', "&lt;"));
+        } else {
+            // A `style` of SVG has what any other element has.
+            at = tag.text.end;
         }
-        // That of a `style`, for example, which has no tags.
-        let raw = &html[tag.text.end..tag.next];
-        other.push_str(&raw.replace('&', "&amp;").replace('<', "&lt;"));
-        at = tag.next;
+        if tag.is_end {
+            continue;
+        }
+        if space == Space::Html && tag.is_void() {
+            other.push_str(&format!("</{OTHER}{}>", tag.name));
+        } else {
+            open.push((tag, space));
+        }
     }
-    other.push_str(&html[at..]);
+    if let Some((tag, _)) = open.last() {
+        return Err(format!("no end of: <{}>", tag.name));
+    }
+    let mut rest = &html[at..];
+    other.push_str(rest);
+    while let Some(start) = rest.find('<') {
+        let comment = &rest[start..];
+        let end = comment.find("-->").filter(|_| comment.starts_with("<!--"));
+        rest = &comment[end.ok_or("a tag or a comment that does not end")? + 3..];
+    }
     let mut tree = parse(&other)?;
     for node in &mut tree {
         if let Data::Element { name, .. } = &mut node.data
@@ -70,6 +106,75 @@ pub fn as_written(html: &str) -> Result<Tree, String> {
         {
             *name = own.to_string();
         }
+    }
+    Ok(tree)
+}
+
+/// Which elements the name of one is about. A browser does not write it, but it follows from those around it.
+#[derive(Clone, Copy, PartialEq)]
+enum Space {
+    Html,
+    Svg,
+    MathMl,
+}
+
+impl Space {
+    /// The one of an element with this name in the one that is open.
+    fn of(name: &str, open: Option<&(Tag, Self)>) -> Self {
+        let is = |name: &str, names: &[&str]| names.iter().any(|it| name.eq_ignore_ascii_case(it));
+        let around = open.map_or(Self::Html, |(tag, space)| {
+            let has_html = match space {
+                Self::Html => true,
+                Self::Svg => is(tag.name, &["foreignObject", "desc", "title"]),
+                Self::MathMl if is(tag.name, &["annotation-xml"]) => tag
+                    .attribute("encoding")
+                    .is_some_and(|it| is(it, &["text/html", "application/xhtml+xml"])),
+                Self::MathMl => is(tag.name, &["mi", "mo", "mn", "ms", "mtext"]),
+            };
+            if has_html { Self::Html } else { *space }
+        });
+        match around {
+            Self::Html if is(name, &["svg"]) => Self::Svg,
+            Self::Html if is(name, &["math"]) => Self::MathMl,
+            _ => around,
+        }
+    }
+
+    fn prefix(self) -> &'static str {
+        match self {
+            Self::Html => "",
+            Self::Svg => "svg:",
+            Self::MathMl => "mathml:",
+        }
+    }
+}
+
+/// The nodes as they are, for comparing them with those of `as_written`.
+pub(crate) fn nodes_as_written(dom: &RcDom) -> Result<Tree, String> {
+    check_depth(dom, true)?;
+    let mut tree: Tree = Vec::new();
+    for mut node in nodes(dom) {
+        match &mut node.data {
+            Data::Element { name, attrs } => {
+                name.make_ascii_lowercase();
+                let lower = |(name, value): (String, String)| (name.to_ascii_lowercase(), value);
+                *attrs = std::mem::take(attrs).into_iter().map(lower).collect();
+            }
+            // Nobody can see in what is written that these are two.
+            Data::Text(text) => {
+                if let Some(Node {
+                    depth,
+                    data: Data::Text(before),
+                }) = tree.last_mut()
+                    && *depth == node.depth
+                {
+                    before.push_str(text);
+                    continue;
+                }
+            }
+            Data::Comment(_) => {}
+        }
+        tree.push(node);
     }
     Ok(tree)
 }

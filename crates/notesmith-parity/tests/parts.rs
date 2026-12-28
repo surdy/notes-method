@@ -273,6 +273,7 @@ fn parts_that_do_not_fit_are_no_page() {
         assert!(error.contains(why), "{mark}: {error}");
     }
     let twice = ask("k 1").repeat(2);
+    let in_a_template = format!("<template>{FRAME}</template>");
     let in_itself = ask("k 1");
     for (html, embeds, why) in [
         (&*twice, vec![(FRAME, "b")], "used before"),
@@ -297,6 +298,23 @@ fn parts_that_do_not_fit_are_no_page() {
         ),
         ("a", vec![(&*in_itself, "b")], "has marks"),
         ("<p data-ns-mark=\"k 1\"></p>", vec![], "wrong mark"),
+        // The app finds none of these.
+        (
+            "<template><p><span data-ns-part=\"k 1\"></span></p></template>",
+            vec![(FRAME, "b")],
+            "in a template",
+        ),
+        (
+            "<template><input type=\"checkbox\" data-ns-mark=\"k 1\"></template>",
+            vec![],
+            "in a template",
+        ),
+        ("a", vec![(&*in_a_template, "b")], "in a template"),
+        (
+            "a",
+            vec![("<template class=\"markdown-preview-view\"></template>", "b")],
+            "in a template",
+        ),
         (
             "<input type=\"checkbox\" data-ns-mark=\"j 1\">",
             vec![],
@@ -398,11 +416,19 @@ const CARD: &str =
 const ASK_CARD: &str = r#"<span class="internal-embed file-embed" data-ns-part="k 1"></span>"#;
 const CARD_FRAME: &str = r#"<div class="file-embed-title">b</div>"#;
 
+const VIEW: &str = r#"class="markdown-preview-view""#;
+
+/// A page with nothing but one part. `VIEW` in the frame says where its content goes.
+fn in_the_view(frame: &str, html: &str) -> anyhow::Result<Option<Parts>> {
+    let ask = r#"<span data-ns-part="k 1"></span>"#;
+    Ok(Some(page(ask, &[(&frame.replace("VIEW", VIEW), html)])))
+}
+
 /// Pages that read the same as Obsidian's, with something in another place in the app.
 #[test]
 fn what_is_in_another_place_in_the_app_fails_the_case() {
     type InPartsOf = fn() -> anyhow::Result<Option<Parts>>;
-    let cases: [(String, InPartsOf); 4] = [
+    let cases: Vec<(String, InPartsOf)> = vec![
         // The paragraph of the note is not in the other one.
         (format!("<p>a<p>{NOTE}</p></p>"), || {
             let html = format!("<p>a</p><p>{ASK_NOTE}</p><p></p>");
@@ -422,6 +448,31 @@ fn what_is_in_another_place_in_the_app_fails_the_case() {
             let html = format!("<p>c</p><div>d</div><p></p>{ASK_NOTE}");
             Ok(Some(page(&html, &[(NOTE_FRAME, "b")])))
         }),
+        // What these get cannot be written: nothing may be in the first, and only text in the others.
+        (format!("<span><input {VIEW}>b</span>"), || {
+            in_the_view("<input VIEW>", "<p>b</p>")
+        }),
+        (
+            format!("<span><iframe {VIEW}><p>b</p></iframe></span>"),
+            || in_the_view("<iframe VIEW></iframe>", "<p>b</p>"),
+        ),
+        (
+            format!("<span><noscript {VIEW}><p>b</p></noscript></span>"),
+            || in_the_view("<noscript VIEW></noscript>", "<p>b</p>"),
+        ),
+        (
+            format!("<span><style {VIEW}><p>b</p></style></span>"),
+            || in_the_view("<style VIEW></style>", "<p>b</p>"),
+        ),
+        (
+            format!("<span><textarea {VIEW}>&lt;p&gt;b&lt;/p&gt;</textarea></span>"),
+            || in_the_view("<textarea VIEW></textarea>", "<p>b</p>"),
+        ),
+        // A link of HTML is none in a drawing.
+        (
+            format!("<span><svg><g {VIEW}><a>b</a></g></svg></span>"),
+            || in_the_view("<svg><g VIEW></g></svg>", "<a>b</a>"),
+        ),
     ];
     let case = "notes/a.md :: html/strict-on";
     let waiver = format!("# A class\n# Decided by the maintainer on 2026-12-26.\nparts {case}\n");

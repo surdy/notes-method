@@ -65,15 +65,18 @@ place that asks for it, without its `data-ns-part` and `data-ns-mark`. There are
 2. **As it is in the app**, which puts the trees together and never writes them as HTML. Pages that read the same can still
    have something in another place there, such as a card behind its paragraph and not in it. A browser that
    saves a page gives each element its end, so the capture says which tree it was written from
-   (`as_written` in [html.rs](src/html.rs)). The report calls such a difference "in another place, though the page reads the same".
+   (`as_written` in [html.rs](src/html.rs)). The nodes are compared as they were put together, so what is in an `input` or an
+   `iframe`, which no text can say, counts too. So does whether an element is one of HTML, SVG or MathML. The report calls such a difference "in another place, though the page reads the same".
 
-A [waived](#waivers) page is compared in both ways too. For the second, the file has to have all end tags, and each where the element ends.
+A [waived](#waivers) page is compared in both ways too. For the second, the file has to have all end tags, and each where the element ends:
+a missing or stray one fails the case. No page of Obsidian's in the corpus has one, and a test checks that.
 
 Each part has to be there exactly once: a wrong number, one that is asked for twice and one that nothing asks for fail
 the page. So does an embedded note that is in the text of a part, as it would fall apart there. The card of a file is
 a part whose content is empty: then all of it is the frame, which needs no `.markdown-preview-view`, but at least
-one element. The `span` of a note does not take such a part.
+one element. The `span` of a note does not take such a part. Nothing of this may be in a `template`, where the app does not find it.
 
+The second comparison is only for pages in parts: one that the candidate gives as text is compared as text alone.
 What is still not found: whether the numbers in `data-ns-mark` are the right ones, what the app takes out before it
 shows a part, and where its browser reads HTML in another way than the parser here.
 
