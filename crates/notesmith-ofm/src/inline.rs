@@ -52,7 +52,7 @@ impl Inlines {
     }
 
     /// Adds what is in the lines of a block. The ending of the last one is not part of it. `can_have_id` says whether an
-    /// id at its end is one.
+    /// id at its end is one. At the end of an inline in it, one always is.
     pub(crate) fn parse(
         &mut self,
         source: &str,
@@ -181,9 +181,7 @@ impl Inlines {
                     } else {
                         None
                     };
-                    let is_footnote = found.is_none()
-                        && opening.starts_with(b"[^")
-                        && !self.links.is_refused(place);
+                    let is_footnote = found.is_none() && opening.starts_with(b"[^");
                     if is_footnote && tree.has_room(Kind::FootnoteReference) {
                         if let Some(close) = self.notes.label(&content, place, steps) {
                             add_text(lines, text, place, tree);
@@ -327,7 +325,7 @@ impl Inlines {
                     let words = before.trim_end_matches(is_white_space);
                     steps.add(before.len() - words.len());
                     let is_apart = words.len() < before.len() || before.is_empty();
-                    let can_be_id = can_have_id
+                    let can_be_id = (can_have_id || !around_it.is_empty())
                         && (is_apart || is_start_of_text(place))
                         && content.next_line(place).is_none();
                     if can_be_id && tag::is_block_id(content.text(place), steps) {

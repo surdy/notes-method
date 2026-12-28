@@ -86,6 +86,7 @@ Found in the captures, by #316. `tools/ofm-compare` compares each byte with them
 - **Colours of code** are not written. The judge does not count them (`code-highlighting`), and
   programs that make them are large. **Decided: the library has no highlighter.** Whether Notesmith
   wants colours is up to the UI, for which the class with the language is enough.
+- **`Mermaid` and `MERMAID` are code** that Obsidian colours, not diagrams (#323). In it `#a;` is an entity with a `title`, which is left out here like all colours.
 - **Diagrams**: code with the language `mermaid`, in this spelling only, is a `div` with its source,
   as the judge expects (`mermaid-source`). Whoever draws it has to set Mermaid's `securityLevel` to
   `strict`, since the source is the note's.
@@ -183,15 +184,16 @@ The syntax is that of remark-parse 8, see "Inlines". From the captures:
 - **An external link that starts with its address has no `aria-label`** (#323): its first text has to be the same as the address on the page, and what else is in it does not count:
   `[a:b*c*](a:b)` and `[a:b^[]](a:b)` have none, and `[*a:b*](a:b)`, `[^[]a:b](a:b)` and `[a:b[c]](a:b)` have one. An entity, an escape or a comment ends that text, so `[a&#58;b](a:b)` has one, and `[a:b&amp;](a:b)` has none.
   A comment before it does not count. Without strict line breaks a line ending is the end of a text too, so there `[a:b`, `c](a:b)` has none. `[]()` has none, and `[^[]]()` one. `[a][^1]` is text, and no
-  reference, and its second bracket starts no link either: `[a][^1](b)` is all text (#323). An item starts with the first block that the page shows, so a definition before it leaves no line ending.
+  reference, and its second bracket starts no link either: `[a][^1](b)` is all text. **It is a label that never leads anywhere** (#323), so the text before it is read like that of any reference, and a new text starts behind it: `[b][^a]#c` has a tag, and `![#c][^a]` none.
+  An item starts with the first block that the page shows, so a definition before it leaves no line ending.
 - **Of two paths of the same length Obsidian takes one or the other**, as two captures of one note show. Here it is
   the first in the alphabet. No case can ask for it.
 - **An item before a nested list, after two byte order marks,** ends one character early, if that is in the first line
   (`byte-order-mark/malformed-marks-two-before-list`). Without the list, or with a paragraph below, the end is right
-  (`malformed-start-marks-two-before-one-item`, `…-item-with-paragraph`). So the second mark seems not to count for blocks in
-  the item. **Open**: whether links and tags there are one early too. With two marks before each: `- [[a]] #b`, a line
-  `  - c`; and `- a`, `  b`, `  - c`.
-- **An image may have `data:image/…`**, a link may not. In Markdown an image with any other `data:` gets no `src`,
+  (`malformed-start-marks-two-before-one-item`, `…-item-with-paragraph`). So the second mark does not count for what is in
+  the item, and `metadata` says the same: **all that is found in the first line of a list, a quote or a footnote there is one character early** (#323), also the items further in, but not the block itself.
+  The tree has the true places. Obsidian cuts the `data-heading` of `- # [[a]]` out of the note by such a place, and has `[[a]` there. Here it is the text of the heading.
+- **An image may have `data:image/…`**, a link may not. In Markdown an image with any other `data:`, such as `![](data:)`, gets no `src`,
   which is decided (2026-12-27, difference 20 of `docs/obsidian-differences.md`); in HTML it keeps it. Obsidian writes files of the computer with an address of
   its own, `app://…`. Here **an image with `file:` gets no `src`**, which is decided (2026-12-26, "HTML in notes").
 - **An image from elsewhere is loaded when the page is shown**, with `referrerpolicy="no-referrer"`, as Obsidian does
@@ -599,7 +601,8 @@ a browser does and writes a new one:
   browsers read them in other ways, and most known ways around such lists go through them.
 - **On the page each end tag belongs to the last start tag that has none yet, and at the end none is left.** `open.rs` follows
   what a browser does with the tags, and the page says all of it: `</p>` where a block ends a paragraph, `<tbody>` where a row has none,
-  `<b>` once more in the next block. So nothing is left to repair, nothing around the page can be closed, and nothing of
+  `<b>` once more in the next block. So nothing is left to repair, with one exception: a browser puts what is in a table but in no cell
+  before the table. Therefore a document that has the page in it must not be written as HTML and read again (below, `<div><h1><table><h1>x`). Also there, nothing around the page can be closed, and nothing of
   it is open behind it, also if the page is put into a longer text, with the limit in the next point. That holds whether or not `open.rs` is right about a browser. If it is wrong, a page looks different.
 - **Where a page can go (#325).** It can begin with `<li>x`, as in Obsidian. So whoever puts it somewhere has a rule to keep, which the docs of
   `html::write` have too:
@@ -920,6 +923,7 @@ remark-parse 8 has none either. By `handwritten/block-ids`, and by captures that
 - The metadata of the library has one id for each block, as in Obsidian: the last of a section, but the first of an item. Two blocks can have the same, whatever its case: the last one counts in `blocks`, by
   `block-ids/malformed-duplicate`.
 - **At the end of a comment it is right before the last `%%`**, not behind a line ending. In one that is not closed it is where the comment ends, so there is none if a line ending of the note, or of the item, follows, or in a quote another line with `>`.
+  At the end of something in the comment there is one all the same, as in `%%~~^a~~` and `%%[b ^a](c)` with a line ending behind them (#323).
 
 ### Comments
 
@@ -940,7 +944,7 @@ remark-parse 8 has none. By the captures in `comments/`, `in-comments/` and `acr
   its links, embeds, tags and ids. Headings, items, tasks and definitions are none there, because no blocks are read in it. An `<a ` in it switches links off.
 - **Obsidian's places in the first line of a block are wrong, and `metadata` gives the same (#323).** All that it finds there, links, embeds, tags and footnotes,
   starts and ends too early, by the marks and the spaces before them. So `original` of `%%[[a]]` is `%%[[a`. That is so if the block does not end on its first line, and what is in later lines
-  is right. **The tree has the true places**, and whoever changes the note has to take them from there (#326). A place can be in the middle of a character of two UTF-16 units, as that of `#a` in `%%🙂 #a`. Then `offset` and `column` say so, and the byte is that of the character.
+  is right. **The tree has the true places**, and whoever changes the note has to take them from there (#326). A place can be in the middle of a character of two UTF-16 units, as that of `#a` in `%%🙂 #a`. Then `offset` and `column` say so, the byte is that of the character, and `original` has the whole character, of which Obsidian has half.
 - **Beyond the limit of inlines in one another it is hidden all the same**, but nothing in it is read. Quotes beyond theirs are text, so a `%%` behind their marks opens no block.
 - **After a line break it is the next node**, so the white space after it stays. Only the line break is captured, by a note of batch 5.
 
@@ -978,8 +982,9 @@ remark-parse 8 can read some, but differs, and it is not what these rules are fr
 
 - **A label** goes from `[^` to the first `]`, also behind a backslash. It has at least one character, and no space, tab or line ending. U+00A0 can be in it, and so can `[`, `*` and a backtick.
   Labels are compared in lower case, not without case: `ß` is not `SS`.
-- **`[^a]` is a reference**, whether or not there is something for it, `Document::footnote` knows. A link counts before it, a reference to a link after it. `![^a]` is a `!` and a reference. `[a][^b]` is text, all of it, also if there is a definition of `a` or of `^b`, but `[^a][^b]` is two references.
-- **`[^a]:` starts a definition**, up to three spaces in, and has blocks. It interrupts no paragraph, nor is it one if a line of `=` or `-` below makes it a heading. Of two with the same
+- **`[^a]` is a reference**, whether or not there is something for it, `Document::footnote` knows. A link counts before it, a reference to a link after it. `![^a]` is a `!` and a reference. `[a][^b]` leads nowhere, also if there is a definition of `a` or of `^b`, but `[^a][^b]` is two references.
+- **`[^a]:` starts a definition**, up to three spaces in, and has blocks. It interrupts no paragraph, nor is it one if a line of `=` or `-` below makes it a heading.
+  A line that opens a comment goes on with a definition, but not if the line below makes a heading or a table of it (#323): of `[^1]: a`, `%%`, `---` the comment is a block of its own, with the last line in it. Of two with the same
   label **the last counts**, unlike with links. It can be in a quote, an item, or another definition.
 - **What goes on with a definition:** right below one of its lines, any line that could not end a paragraph, even behind a heading or code. So a list, a quote, a fence or HTML ends it if it is not further in, and so do a table,
   a definition and a heading with a line below. A comment does not. Behind a blank line, or if nothing at all is behind the `:`, not even a space, a line has to be four columns in.
@@ -999,7 +1004,9 @@ remark-parse 8 can read some, but differs, and it is not what these rules are fr
   A `^[…]` in a `^[…]` has as its label the next number, from 1, that no definition has as its label. The list is in the order in which they first come.
   In a definition of the second list the references are as usual, so its ids can be there twice.
   A definition that is in both has the links of the first list in the second one too, and then one more with `↩`, however often it is referred to in there, by five captures that are not in the corpus yet.
-  Behind a list or code, the first stand on a line of their own and the last in a paragraph. **A comment that is a block counts there as one that shows nothing** (#323), so a text before it is a paragraph.
+  Behind a list or code, each of the first stands on a line of its own and the last in a paragraph.
+  **If one footnote of the second list has more than one part, all in the list have lines of their own, and their texts are paragraphs** (#323). A block that is not shown is a part, such as a comment or `[b]: c`,
+  and so are links back that no paragraph can take: those of the first list together, and the last. So `[^1]:` alone has one part, and two if the text refers to it as well.
   Only what the first list refers to is in the second: a `^[…]` in there gets the next number, and leads nowhere (`large-inputs/boundary-nested-inline-footnotes-300`).
 - The ids end with 16 hexadecimal digits, which Obsidian draws for each page. Here they are an option. **For #325: whoever shows several pages at once must give each another number**, or links lead to the footnotes of
   another page. The ids of the second list have none, not in Obsidian either.
@@ -1252,7 +1259,6 @@ then.
 | remark-parse 8, or a guess | Question, with a text that shows it |
 |---|---|
 | By the order in the note | Which number has a footnote that is first referred to in a definition above the text? `[^1]: a[^2]`, a blank line, `[^2]: b`, a blank line, `c[^1]` |
-| Both links back stand in the last paragraph of a definition in both lists | One with two paragraphs: `a[^1] b^[c[^1]]` with `[^1]: d`, a blank line, `    e`; and with only `[^1]: [d]: e` |
 
 | As in Markdown: none for a `p` in a quote or an item, and one for each quote | Which elements of a note in others have `dir="auto"`? `> <p>a</p>`; `- <p>a</p>`; `<blockquote><p>a</p><blockquote>b</blockquote></blockquote>`; `<ul><li><p>a</p></li></ul>` |
 | `dir="auto"`, and nothing else that a callout has | `<div class="callout" data-callout="note"><div class="callout-title">a</div></div>` |

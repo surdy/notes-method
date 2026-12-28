@@ -2,11 +2,11 @@
 
 use super::{Candidate, Renderer};
 use crate::corpus::{Document, Vault};
-use crate::json::Json;
+use crate::json::{Json, Text};
 use crate::metadata::{FRONTMATTER_ORDER, Fields, keys_in_order};
 use anyhow::{Context, anyhow};
 use notesmith_ofm::html::{self, Options};
-use notesmith_ofm::metadata::{self, Named, Position};
+use notesmith_ofm::metadata::{self, Named, Point, Position};
 use notesmith_ofm::properties::{Data, Mapping, Value};
 use notesmith_ofm::{Files, Resolver, parse};
 use std::borrow::Cow;
@@ -80,8 +80,11 @@ impl Renderer for Open<'_> {
     }
 
     fn metadata(&self, document: &Document) -> anyhow::Result<Fields> {
-        let note = parse(text(document)?)?;
+        let text = text(document)?;
+        let note = parse(text)?;
         let metadata = metadata::extract(&note, &document.path, self)?;
+        let long = long_characters(text);
+        let position = |it: Position| position(it, &long);
         // The last id of a block counts, and the last block with an id.
         let ids = metadata.block_ids.iter();
         let ids: HashMap<_, _> = ids.map(|it| (it.block, it.id)).collect();
@@ -133,7 +136,7 @@ impl Renderer for Open<'_> {
         let link = |link: &metadata::Link| {
             Json::object([
                 ("link", Json::text(&*link.link)),
-                ("original", Json::text(link.original)),
+                ("original", original(link, text, &long)),
                 ("displayText", Json::text(&*link.shown)),
                 ("position", position(link.position)),
             ])
@@ -237,10 +240,57 @@ fn text(document: &Document) -> anyhow::Result<&str> {
     std::str::from_utf8(file).context("the parser does not read files that are not UTF-8")
 }
 
-fn position(position: Position) -> Json {
+/// The characters of two UTF-16 units: the byte and the unit at which each starts.
+fn long_characters(text: &str) -> HashMap<u32, u32> {
+    let mut long = HashMap::new();
+    // A byte order mark at the start does not count.
+    let mut unit = if text.starts_with('\u{feff}') { -1 } else { 0 };
+    for (byte, character) in text.char_indices() {
+        if character.len_utf16() == 2 {
+            let place = u32::try_from(byte).ok().zip(u32::try_from(unit).ok());
+            long.extend(place);
+        }
+        unit += character.len_utf16() as i64;
+    }
+    long
+}
+
+/// Whether it is behind the first unit of such a character.
+fn is_within(point: Point, long: &HashMap<u32, u32>) -> bool {
+    let start = long.get(&point.byte);
+    start.is_some_and(|unit| point.offset > *unit)
+}
+
+/// What Obsidian finds at its places. The parser has a whole character where that starts with half of one, and none where it ends so.
+fn original(link: &metadata::Link, text: &str, long: &HashMap<u32, u32>) -> Json {
+    let Position { start, end } = link.position;
+    if !is_within(start, long) && !is_within(end, long) {
+        return Json::text(link.original);
+    }
+    let skipped = usize::from(is_within(start, long));
+    let rest = text.get(end.byte as usize..).unwrap_or_default();
+    let rest = rest.encode_utf16().take(usize::from(is_within(end, long)));
+    let units = link.original.encode_utf16().skip(skipped).chain(rest);
+    Json::Text(Text::from_utf16(&units.collect::<Vec<_>>()))
+}
+
+/// In bytes, as the judge has those of Obsidian. But no byte is in the middle of a character, where Obsidian has some places in a
+/// comment, and such a position stays as Obsidian writes it.
+fn position(position: Position, long: &HashMap<u32, u32>) -> Json {
+    let is_whole = !is_within(position.start, long) && !is_within(position.end, long);
+    let point = |point: Point| {
+        if is_whole {
+            return Json::integer(point.byte.into());
+        }
+        Json::object([
+            ("line", Json::integer(point.line.into())),
+            ("col", Json::integer(point.column.into())),
+            ("offset", Json::integer(point.offset.into())),
+        ])
+    };
     Json::object([
-        ("start", Json::integer(position.start.byte.into())),
-        ("end", Json::integer(position.end.byte.into())),
+        ("start", point(position.start)),
+        ("end", point(position.end)),
     ])
 }
 
@@ -316,10 +366,40 @@ mod tests {
             fields["tags"].as_ref().map(ToString::to_string)
         };
         assert_eq!(
+            tags("\u{feff}%%🙂🙂 #a\n%%").as_deref(),
+            Some(
+                r##"[{tag: "#a", position: {start: {line: 0, col: 5, offset: 5}, end: {line: 0, col: 7, offset: 7}}}]"##
+            )
+        );
+        assert_eq!(
             tags("é #b\n").as_deref(),
             Some(r##"[{tag: "#b", position: {start: 3, end: 5}}]"##)
         );
         assert_eq!(tags("#1\n"), None);
+    }
+
+    /// By captures, as Obsidian counts the marks of a comment wrongly.
+    #[test]
+    fn has_places_in_the_middle_of_a_character() {
+        for (note, original, position) in [
+            (
+                "%%🙂 [[a]]",
+                r"\ude42 [[a",
+                "{start: {line: 0, col: 3, offset: 3}, end: {line: 0, col: 8, offset: 8}}",
+            ),
+            (
+                " %%[[a🙂]]",
+                r" %%[[a\ud83d",
+                "{start: {line: 0, col: 0, offset: 0}, end: {line: 0, col: 7, offset: 7}}",
+            ),
+            ("%%🙂[[a]]", "🙂[[a", "{start: 2, end: 9}"),
+        ] {
+            let vault = vault(note.as_bytes(), "");
+            let fields = Ofm.open(&vault).metadata(&vault.documents[0]).unwrap();
+            let links = fields["links"].as_ref().unwrap().to_string();
+            assert!(links.contains(original), "{note:?}: {links}");
+            assert!(links.contains(position), "{note:?}: {links}");
+        }
     }
 
     #[test]
