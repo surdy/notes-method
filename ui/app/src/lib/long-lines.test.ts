@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
+import { LineCost } from './layout-cost';
 import { partLongLines, stretches } from './long-lines';
 
 const part = async (html: string) => {
@@ -28,12 +29,51 @@ describe('long lines', () => {
 		const element = await part(`<p>a <b class="x">${long}</b> z<br>next</p>`);
 		expect(element.querySelectorAll('p > b')).toHaveLength(1);
 		expect(element.querySelectorAll('b > div').length).toBeGreaterThan(5);
-		expect(element.querySelector('p')!.lastElementChild!.textContent).toBe('next');
+		expect(element.querySelector('p')!.lastElementChild!.innerHTML).toBe(' z<br>next');
 		expect((await part(long)).children.length).toBeGreaterThan(5);
 		const many = await part(`<ul><li>${`<i>${ARABIC}</i>`.repeat(20_000)}<ul><li>x</li></ul></li></ul>`);
 		expect(many.querySelectorAll('i')).toHaveLength(20_000);
 		expect(many.querySelectorAll('li > div > i')).toHaveLength(20_000);
 		expect(many.querySelector('li')!.lastElementChild!.localName).toBe('ul');
+	});
+
+	it('keep each line as one line if they are parted at `<br>`', async () => {
+		const text = Array.from({ length: 5000 }, (_, at) => `line ${at}`).join('<br>');
+		const element = await part(`<p>${text}</p>`);
+		const blocks = [...element.firstElementChild!.children];
+		expect(blocks.length).toBeGreaterThan(2);
+		expect(blocks.every((it) => it.localName === 'div')).toBe(true);
+		expect(blocks.map((it) => it.innerHTML).join('') === text).toBe(true);
+		// A break at the end of a block is no line of its own, but one at its start is.
+		for (const block of blocks.slice(0, -1)) expect(block.lastChild!.nodeName).toBe('BR');
+		for (const block of blocks) expect(block.firstChild!.nodeName).toBe('#text');
+		const after = await part(`<p>${ARABIC.repeat(20_000)}<br>next</p>`);
+		expect(after.querySelector('p')!.lastElementChild!.innerHTML).toBe('next');
+	});
+
+	it('leave a field and a dropdown in one piece', async () => {
+		const long = ARABIC.repeat(5000);
+		const [options, shapes] = ['<option>a</option>'.repeat(12_000), '<path></path>'.repeat(21_000)];
+		const element = await part(`<p>${long.repeat(4)}<textarea>${long}</textarea><select>${options}</select><svg>${shapes}</svg>${long.repeat(4)}</p>`);
+		expect(element.querySelectorAll('p > div').length).toBeGreaterThan(2);
+		expect(element.querySelectorAll('textarea div, select div, svg div')).toHaveLength(0);
+	});
+
+	it('cost more for each letter, the longer they are, in an alphabet other than Latin', () => {
+		const work = (text: string, count: number) => new LineCost().add(text.repeat(count), 0, text.length * count, Infinity, 'wide').work;
+		const [russian, english] = ['\u0441\u043b\u043e\u0432\u043e ', 'words '].map((text) => work(text, 40_000) / work(text, 4000));
+		expect(russian).toBeGreaterThan(30);
+		expect(english).toBeLessThan(12);
+	});
+
+	it('are parted before and after a list in the same element', async () => {
+		const long = ARABIC.repeat(20_000);
+		const element = await part(`<ul><li>${long}<ul><li>x</li></ul>${long}</li></ul>`);
+		const blocks = [...element.querySelector('li')!.children].map((it) => it.localName);
+		const at = blocks.indexOf('ul');
+		expect(blocks.lastIndexOf('ul')).toBe(at);
+		expect(at).toBeGreaterThan(5);
+		expect(blocks.length - at).toBeGreaterThan(5);
 	});
 
 	it('are parted if there is very much in them', async () => {

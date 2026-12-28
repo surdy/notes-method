@@ -13,7 +13,10 @@ const MOST_NODES = 2000;
 const NEAR = 500;
 
 const nameOf = (node: Node) => node.nodeName.toLowerCase();
-const endsLine = (node: Node) => BLOCKS.has(nameOf(node)) || LINES.has(nameOf(node));
+const endsLine = (node: Node) => BLOCKS.has(nameOf(node)) || (LINES.has(nameOf(node)) && nameOf(node) !== 'br');
+const endsWithBreak = (node: Node): boolean => nameOf(node) === 'br' || (!!node.lastChild && endsWithBreak(node.lastChild));
+/** Those of the blocks that go on with the line of the one before. */
+const goesOn = new WeakSet<Element>();
 
 /** Parts all long lines in `root`. */
 export async function partLongLines(root: ParentNode & Node, pause: () => Promise<void>) {
@@ -26,36 +29,56 @@ export async function partLongLines(root: ParentNode & Node, pause: () => Promis
 	});
 	const works = await count.count(root, pause);
 	count.endLine();
-	const parted = new Set<Node>();
+	// More than one line can be in the same element, between its blocks. The texts are not there any more once it is parted.
+	const parents = new Set<Node>();
 	for (const start of count.long) {
 		let parent = start.parentNode!;
 		while (parent !== root && !endsLine(parent)) parent = parent.parentNode!;
-		// More than one can be in the same element, between its blocks.
-		if (parted.has(parent)) continue;
-		parted.add(parent);
-		await partLine(parent, works, pause);
+		parents.add(parent);
 	}
+	for (const parent of parents) await partLine(parent, works, pause, { last: null });
 }
 
+/** `last` is the block before, if the line goes on after it. */
+type Line = { last: Element | null };
+
 /** Each stretch of what is in `parent` and does not end a line comes into a block. */
-async function partLine(parent: Node, works: Map<Node, number>, pause: () => Promise<void>) {
+async function partLine(parent: Node, works: Map<Node, number>, pause: () => Promise<void>, line: Line) {
 	let group: Node[] = [];
 	let sum = 0;
 	const flush = () => {
-		if (group.some(({ nodeType }) => nodeType !== Node.COMMENT_NODE)) wrap(group);
+		if (group.some(({ nodeType }) => nodeType !== Node.COMMENT_NODE)) {
+			const isEnd = endsWithBreak(group.at(-1)!);
+			const block = wrap(group);
+			if (line.last) goesOn.add(block);
+			line.last = isEnd ? null : block;
+		}
 		[group, sum] = [[], 0];
 	};
 	for (const node of [...parent.childNodes]) {
 		await pause();
 		if (endsLine(node)) {
 			flush();
+			line.last = null;
+			continue;
+		}
+		if (nameOf(node) === 'br') {
+			// It ends the line of the block that it is in. In the next one it would be an empty line.
+			if (group.length === 0 && line.last) {
+				line.last.append(node);
+				line.last = null;
+				continue;
+			}
+			group.push(node);
+			sum += 1;
+			if (sum > STRETCH / 2 || group.length > MOST_NODES / 2) flush();
 			continue;
 		}
 		const work = workOf(node, works);
 		if (work > STRETCH && !WHOLE.has(nameOf(node))) {
 			flush();
-			if (node instanceof Text) await partText(node, pause);
-			else await partLine(node, works, pause);
+			if (node instanceof Text) await partText(node, pause, line);
+			else await partLine(node, works, pause, line);
 			continue;
 		}
 		if (sum + work > STRETCH || group.length === MOST_NODES) flush();
@@ -71,23 +94,30 @@ function partDetails(details: Element) {
 	const nodes = [...details.childNodes];
 	const title = nodes.findIndex((node) => nameOf(node) === 'summary');
 	for (const part of [nodes.slice(0, Math.max(title, 0)), nodes.slice(title + 1)]) {
-		for (let at = 0; at < part.length; at += MOST_NODES) wrap(part.slice(at, at + MOST_NODES));
+		for (let at = 0; at < part.length; at += MOST_NODES) {
+			const isLine = at > 0 && !endsLine(part[at - 1]) && !endsLine(part[at]) && !endsWithBreak(part[at - 1]);
+			const block = wrap(part.slice(at, at + MOST_NODES));
+			if (isLine) goesOn.add(block);
+		}
 	}
 }
 
-function wrap(nodes: Node[]) {
+function wrap(nodes: Node[]): Element {
 	const block = document.createElement('div');
 	nodes[0].parentNode!.insertBefore(block, nodes[0]);
 	block.append(...nodes);
+	return block;
 }
 
-async function partText(text: Text, pause: () => Promise<void>) {
-	const blocks: Node[] = [];
+async function partText(text: Text, pause: () => Promise<void>, line: Line) {
+	const blocks: Element[] = [];
 	for (const [from, to] of stretches(text.data, 0, text.data.length, STRETCH)) {
 		await pause();
 		const block = document.createElement('div');
 		block.textContent = text.data.slice(from, to);
 		blocks.push(block);
+		if (line.last) goesOn.add(block);
+		line.last = block;
 	}
 	text.replaceWith(...blocks);
 }
@@ -119,3 +149,47 @@ export function* stretches(text: string, from: number, to: number, most: number)
 		from = next;
 	}
 }
+
+/**
+ * Copies what is selected as if no line in `note` was parted. A browser would write a line break after each block, and
+ * leave out the space at its end.
+ */
+export function copyWhole(event: ClipboardEvent, note: Element | undefined) {
+	const { clipboardData } = event;
+	const selection = getSelection();
+	const range = selection?.rangeCount ? selection.getRangeAt(0) : null;
+	if (event.defaultPrevented || !clipboardData || !note || !range?.intersectsNode(note)) return;
+	// In a field, that is what is copied.
+	if (/^(?:input|textarea)$/i.test(document.activeElement?.localName ?? '')) return;
+	const borders = [...note.querySelectorAll('div')].filter((block) => goesOn.has(block) && range.comparePoint(block, 0) === 0);
+	if (borders.length === 0) return;
+	const { anchorNode, anchorOffset, focusNode, focusOffset } = selection!;
+	const part = range.cloneRange();
+	let text = '';
+	/** The spaces at the last border. */
+	let spaces: string | null = null;
+	for (const border of [...borders, null]) {
+		if (border) part.setEndBefore(border);
+		else part.setEnd(range.endContainer, range.endOffset);
+		const written = part.toString();
+		selection!.removeAllRanges();
+		selection!.addRange(part);
+		let shown = selection!.toString();
+		if (spaces !== null) {
+			spaces += /^[ \t\n\r\f]*/.exec(written)![0];
+			text += part.startContainer instanceof Element && isAsWritten(part.startContainer) ? spaces : spaces && ' ';
+			shown = shown.replace(/^[ \t\n\r\f]+/, '');
+		}
+		if (border) {
+			shown = shown.replace(/[ \t\n\r\f]+$/, '');
+			spaces = /[ \t\n\r\f]*$/.exec(written)![0];
+			part.setStart(border, 0);
+		}
+		text += shown;
+	}
+	selection!.setBaseAndExtent(anchorNode!, anchorOffset, focusNode!, focusOffset);
+	clipboardData.setData('text/plain', text);
+	event.preventDefault();
+}
+
+const isAsWritten = (element: Element) => /pre|break-spaces/.test(getComputedStyle(element).whiteSpace);

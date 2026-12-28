@@ -6,9 +6,10 @@
 	import NoteLinks from '$lib/components/NoteLinks.svelte';
 	import TitleHeader from '$lib/components/TitleHeader.svelte';
 	import { displayTitleFor } from '$lib/display-title';
-	import { applySyntaxHighlighting } from '$lib/editor/code-highlighting';
+	import { applySyntaxHighlighting, MOST_CODE } from '$lib/editor/code-highlighting';
 	import { daemonHasNewPage, forgetDaemon } from '$lib/new-page';
 	import { dressNote, foldCallout, startsWithTitle } from '$lib/note-dress';
+	import { copyWhole } from '$lib/long-lines';
 	import { focusIn, keepReader, type Click, type Kept } from '$lib/note-keep';
 	import { readPage, samePage, showPage, type PageAnswer, type PageTask, type ShownPage } from '$lib/note-page';
 	import { isAffected, Reloads, type VaultChange } from '$lib/note-reload';
@@ -122,7 +123,7 @@
 					kept!.swap(change);
 				},
 				async ready(nodes: DocumentFragment, { tasks }: ShownPage, pause: () => Promise<void>) {
-					await applySyntaxHighlighting(nodes, signal);
+					await applySyntaxHighlighting(nodes, { signal, most: MOST_CODE });
 					await kept!.ready(nodes, { answer, tasks }, pause);
 				}
 			};
@@ -137,7 +138,7 @@
 			});
 			page = { ...shown, path: notePath, hash: 'hash' in answer ? answer.hash : note.hash, answer, isUsed: false };
 			kept?.end();
-			if (!kept) await applySyntaxHighlighting(element, signal);
+			if (!kept) await applySyntaxHighlighting(element, { signal, most: MOST_CODE });
 		} catch (cause) {
 			const isChanged = kept?.isBegun();
 			kept?.end();
@@ -279,7 +280,7 @@
 </script>
 
 <svelte:window onkeydowncapture={handlePress} onpointerdowncapture={handlePress} onkeyupcapture={handleRelease} onpointerupcapture={handleRelease} onpointercancelcapture={handleRelease} />
-<svelte:document onvisibilitychange={() => reloads.wake()} onfullscreenchange={() => reloads.wake()} />
+<svelte:document oncopy={(event) => copyWhole(event, noteElement)} onvisibilitychange={() => reloads.wake()} onfullscreenchange={() => reloads.wake()} />
 
 <div class="note-viewer" bind:this={scroller}>
 	{#if !path}
