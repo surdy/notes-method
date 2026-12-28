@@ -194,9 +194,9 @@ The syntax is that of remark-parse 8, see "Inlines". From the captures:
   the item, and `metadata` says the same: **all that is found in the first line of a list, a quote or a footnote there is one character early** (#323), also the items further in, but not the block itself.
   The tree has the true places. Obsidian cuts the `data-heading` of `- # [[a]]` out of the note by such a place, and has `[[a]` there. Here it is the text of the heading.
 - **What starts right behind the `%%` that ends a comment has the same mistake, by two** (#323), if it is a list, a quote, a callout or a footnote: all in its first line, but not the block itself. Of `%%`, `%%- [[a]]` the link is at 5 in `metadata`, where the item starts, and its `original` is `- [[a`. What changes a note must take its places from the tree.
-- **An image may have `data:image/…`**, a link may not. Obsidian writes files of the computer with an address of
+- **An image may have `data:image/…`**, a link may not. In Markdown an image with any other `data:`, such as `![](data:)`, gets no `src`,
+  which is decided (2026-12-27, difference 20 of `docs/obsidian-differences.md`); in HTML it keeps it. Obsidian writes files of the computer with an address of
   its own, `app://…`. Here **an image with `file:` gets no `src`**, which is decided (2026-12-26, "HTML in notes").
-  **Nor does one with any other `data:`**, such as `![](data:)` and `![](data:a)`, which Obsidian writes as they are (#323). None of them shows a picture, so what may be there stays as short as it is.
 - **An image from elsewhere is loaded when the page is shown**, with `referrerpolicy="no-referrer"`, as Obsidian does
   it. That is decided (2026-12-26): point 4 of "What is decided" below.
 - **For #325: who shows a page must go by `data-href`**, never by the `href` of an `internal-link`. `[a](//example.com/a)`
