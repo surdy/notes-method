@@ -103,9 +103,14 @@ fn check_card(part: &Part) {
     assert_eq!(part.html, "", "{part:?}");
     check_safe(&part.frame);
     let found = tree(&part.frame);
-    let outermost = found.iter().filter(|it| matches!(it, Node::Element(0, ..) | Node::Text(0, _)));
+    let outermost = found
+        .iter()
+        .filter(|it| matches!(it, Node::Element(0, ..) | Node::Text(0, _)));
     assert_eq!(outermost.count(), 1, "{part:?}");
-    assert!(matches!(&found[0], Node::Element(0, name, _) if name == "div"), "{part:?}");
+    assert!(
+        matches!(&found[0], Node::Element(0, name, _) if name == "div"),
+        "{part:?}"
+    );
 }
 
 fn check_parts(page: &Page) {
@@ -286,7 +291,11 @@ fn parts_do_not_change_one_another() {
 fn parts_of_notes_that_embed_themselves() {
     let mut next = random(0x9E37_79B9_7F4A_7C15);
     let mut cards = 0;
-    for _ in 0..if cfg!(debug_assertions) { 2_000 } else { 60_000 } {
+    for _ in 0..if cfg!(debug_assertions) {
+        2_000
+    } else {
+        60_000
+    } {
         let mut text = || -> String {
             let embeds = [" ![[n0]] ", "![[n1]]", "\n\n![[n0]]\n\n", "![[n1#a]]"];
             let pieces = (0..next(5)).map(|_| match next(3) {

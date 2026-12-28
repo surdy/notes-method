@@ -1934,6 +1934,50 @@ fn directions_by_parents() {
             "> <h2>\n>\n> a",
             "<blockquote dir=\"auto\">\n<h2 dir=\"auto\">\n<p>a</p>\n</h2></blockquote>",
         ),
+        (
+            "<div dir=\"ltr\"><p class=\"callout\">b</p></div>",
+            "<div dir=\"ltr\"><p class=\"callout\" dir=\"auto\">b</p></div>",
+        ),
+        (
+            "<div dir=\"ltr\"><ul dir=\"ltr\"><li class=\"callout\">b</li></ul></div>",
+            "<div dir=\"ltr\"><ul dir=\"ltr\"><li class=\"callout\" dir=\"auto\">b</li></ul></div>",
+        ),
+        (
+            "<div dir=\"ltr\"><p class=\"callout\" dir=\"rtl\">b</p></div>",
+            "<div dir=\"ltr\"><p class=\"callout\" dir=\"auto\">b</p></div>",
+        ),
+        (
+            "<form><div dir=\"ltr\"><p>a</p></div></form>",
+            "<div dir=\"ltr\"><p>a</p></div>",
+        ),
+        (
+            "<div dir=\"ltr\"><form><p>a</p></form></div>",
+            "<div dir=\"ltr\"><p dir=\"auto\">a</p></div>",
+        ),
+        (
+            "<div dir=\"ltr\"><form><p>a</p><div dir=\"ltr\"><p>b</p></div></form></div>",
+            "<div dir=\"ltr\"><p dir=\"auto\">a</p><div dir=\"ltr\"><p>b</p></div></div>",
+        ),
+        (
+            "<div dir=\"ltr\"><div><form>a</div><div dir=\"ltr\"><p>b</p></div></div>",
+            "<div dir=\"ltr\"><div>a</div><div dir=\"ltr\"><p>b</p></div></div>",
+        ),
+        (
+            "<div dir=\"ltr\"><div><form>a</form></div><div dir=\"ltr\"><p>b</p></div></div>",
+            "<div dir=\"ltr\"><div>a</div><div dir=\"ltr\"><p>b</p></div></div>",
+        ),
+        (
+            "<form><div dir=\"ltr\"><div dir=\"ltr\"><p>a</p></div></div></form>",
+            "<div dir=\"ltr\"><div dir=\"ltr\"><p>a</p></div></div>",
+        ),
+        (
+            "<div dir=\"ltr\"><div><dialog>a</div><div dir=\"ltr\"><p>b</p></div></div>",
+            "<div dir=\"ltr\"><div>a</div><div dir=\"ltr\"><p>b</p></div></div>",
+        ),
+        (
+            "<div dir=\"ltr\"><div><dialog><p>a</p></div><div dir=\"ltr\"><p>b</p></div></div>",
+            "<div dir=\"ltr\"><div><p dir=\"auto\">a</p></div><div dir=\"ltr\"><p>b</p></div></div>",
+        ),
         ("<h2>\n\na", "<h2 dir=\"auto\">\n<p>a</p></h2>"),
         ("<li>\n\na", "<li dir=\"auto\">\n<p>a</p></li>"),
         (
@@ -2146,6 +2190,82 @@ fn sorted(page: &str) -> String {
 #[test]
 fn tables_alone_in_an_element() {
     for (source, expected) in [
+        (
+            "<div><table><tr><td>1</td><td>2</td><td>ב</td><td>a</td></tr></table></div>",
+            "<div dir=\"auto\" style=\"overflow-x: auto;\"><table><tbody><tr><td dir=\"auto\">1</td><td dir=\"auto\">2</td><td dir=\"rtl\">ב</td><td dir=\"ltr\">a</td></tr></tbody></table></div>",
+        ),
+        (
+            "<table><tr><td>1</td><td>2</td><td>ב</td><td>a</td></tr></table>",
+            "<table><tbody><tr><td dir=\"auto\">1</td><td dir=\"auto\">2</td><td dir=\"rtl\">ב</td><td dir=\"ltr\">a</td></tr></tbody></table>",
+        ),
+        (
+            "<table><tr><td><table><tr><td>1</td><td>2</td><td>ב</td><td>a</td></tr></table></td><td>3</td><td>c</td></tr></table>",
+            "<table><tbody><tr><td dir=\"auto\" style=\"overflow-x: auto;\"><table><tbody><tr><td dir=\"auto\">1</td><td dir=\"auto\">2</td><td dir=\"rtl\">ב</td><td dir=\"ltr\">a</td></tr></tbody></table></td><td dir=\"auto\">3</td><td dir=\"ltr\">c</td></tr></tbody></table>",
+        ),
+        (
+            "<table><tr><td><table><tr><td>1</td><td>2</td><td>ב</td><td>a</td></tr></table></td></tr></table>",
+            "<table><tbody><tr><td dir=\"auto\" style=\"overflow-x: auto;\"><table><tbody><tr><td dir=\"auto\">1</td><td dir=\"auto\">2</td><td dir=\"rtl\">ב</td><td dir=\"ltr\">a</td></tr></tbody></table></td></tr></tbody></table>",
+        ),
+        (
+            "<div><table><tr><td><table><tr><td>1</td><td>2</td><td>ב</td><td>a</td></tr></table></td></tr></table></div>",
+            "<div dir=\"rtl\" style=\"overflow-x: auto;\"><table><tbody><tr><td dir=\"auto\" style=\"overflow-x: auto;\"><table><tbody><tr><td dir=\"auto\">1</td><td dir=\"auto\">2</td><td dir=\"rtl\">ב</td><td dir=\"ltr\">a</td></tr></tbody></table></td></tr></tbody></table></div>",
+        ),
+        (
+            "<div><table><tr><td><table><tr><td>1</td><td>2</td><td>ב</td><td>a</td></tr></table></td><td>c</td></tr></table></div>",
+            "<div dir=\"rtl\" style=\"overflow-x: auto;\"><table><tbody><tr><td dir=\"auto\" style=\"overflow-x: auto;\"><table><tbody><tr><td dir=\"auto\">1</td><td dir=\"auto\">2</td><td dir=\"rtl\">ב</td><td dir=\"ltr\">a</td></tr></tbody></table></td><td dir=\"ltr\">c</td></tr></tbody></table></div>",
+        ),
+        (
+            "<table><tr><td><table><tr><td>1</td><td>a</td></tr></table></td><td>c</td></tr></table>",
+            "<table><tbody><tr><td dir=\"auto\" style=\"overflow-x: auto;\"><table><tbody><tr><td dir=\"auto\">1</td><td dir=\"ltr\">a</td></tr></tbody></table></td><td dir=\"ltr\">c</td></tr></tbody></table>",
+        ),
+        (
+            "<table><tr><td><table><tr><td>1</td><td>2</td></tr></table></td><td>c</td></tr></table>",
+            "<table><tbody><tr><td dir=\"auto\" style=\"overflow-x: auto;\"><table><tbody><tr><td dir=\"auto\">1</td><td dir=\"auto\">2</td></tr></tbody></table></td><td dir=\"ltr\">c</td></tr></tbody></table>",
+        ),
+        (
+            "<table><tr><td><table><tr><td></td><td>ב</td></tr></table></td><td>c</td></tr></table>",
+            "<table><tbody><tr><td dir=\"auto\" style=\"overflow-x: auto;\"><table><tbody><tr><td dir=\"auto\"></td><td dir=\"rtl\">ב</td></tr></tbody></table></td><td dir=\"ltr\">c</td></tr></tbody></table>",
+        ),
+        (
+            "<div><table><tr><td>1</td><td>a</td></tr></table></div>",
+            "<div dir=\"auto\" style=\"overflow-x: auto;\"><table><tbody><tr><td dir=\"auto\">1</td><td dir=\"ltr\">a</td></tr></tbody></table></div>",
+        ),
+        (
+            "<div><table><tr><td></td><td>a</td></tr></table></div>",
+            "<div dir=\"auto\" style=\"overflow-x: auto;\"><table><tbody><tr><td dir=\"auto\"></td><td dir=\"ltr\">a</td></tr></tbody></table></div>",
+        ),
+        (
+            "<div><table><tr><td></td></tr><tr><td>a</td></tr></table></div>",
+            "<div dir=\"auto\" style=\"overflow-x: auto;\"><table><tbody><tr><td dir=\"auto\"></td></tr><tr><td dir=\"ltr\">a</td></tr></tbody></table></div>",
+        ),
+        (
+            "<table><tr><td><div><table><tr><td>1</td><td>ב</td></tr></table></div></td><td>a</td></tr></table>",
+            "<table><tbody><tr><td dir=\"rtl\"><div dir=\"auto\" style=\"overflow-x: auto;\"><table><tbody><tr><td dir=\"auto\">1</td><td dir=\"rtl\">ב</td></tr></tbody></table></div></td><td dir=\"ltr\">a</td></tr></tbody></table>",
+        ),
+        (
+            "<table><tr><td><table><tr><td>1</td><td><table><tr><td>2</td><td>ב</td></tr></table></td></tr></table></td><td>a</td></tr></table>",
+            "<table><tbody><tr><td dir=\"auto\" style=\"overflow-x: auto;\"><table><tbody><tr><td dir=\"auto\">1</td><td dir=\"auto\" style=\"overflow-x: auto;\"><table><tbody><tr><td dir=\"auto\">2</td><td dir=\"rtl\">ב</td></tr></tbody></table></td></tr></tbody></table></td><td dir=\"ltr\">a</td></tr></tbody></table>",
+        ),
+        (
+            "<table><tr><td>x<table><tr><td>1</td><td>ב</td></tr></table></td><td>a</td></tr></table>",
+            "<table><tbody><tr><td dir=\"ltr\">x<table><tbody><tr><td dir=\"auto\">1</td><td dir=\"rtl\">ב</td></tr></tbody></table></td><td dir=\"ltr\">a</td></tr></tbody></table>",
+        ),
+        (
+            "<table><tr><td><b></b><table><tr><td>1</td><td>ב</td></tr></table></td><td>a</td></tr></table>",
+            "<table><tbody><tr><td dir=\"rtl\"><b></b><table><tbody><tr><td dir=\"auto\">1</td><td dir=\"rtl\">ב</td></tr></tbody></table></td><td dir=\"ltr\">a</td></tr></tbody></table>",
+        ),
+        (
+            "<table><tr><td dir=\"rtl\"><table><tr><td>1</td><td>a</td></tr></table></td></tr></table>",
+            "<table><tbody><tr><td dir=\"auto\" style=\"overflow-x: auto;\"><table><tbody><tr><td dir=\"auto\">1</td><td dir=\"ltr\">a</td></tr></tbody></table></td></tr></tbody></table>",
+        ),
+        (
+            "<table><tr><td><table><tr><td>1</td><td>ב</td></tr></table><br></td><td>a</td></tr></table>",
+            "<table><tbody><tr><td dir=\"rtl\"><table><tbody><tr><td dir=\"auto\">1</td><td dir=\"rtl\">ב</td></tr></tbody></table><br></td><td dir=\"ltr\">a</td></tr></tbody></table>",
+        ),
+        (
+            "<div><table><tr><td><div><table><tr><td>1</td><td>ב</td></tr></table></div></td></tr></table></div>",
+            "<div dir=\"rtl\" style=\"overflow-x: auto;\"><table><tbody><tr><td dir=\"rtl\"><div dir=\"auto\" style=\"overflow-x: auto;\"><table><tbody><tr><td dir=\"auto\">1</td><td dir=\"rtl\">ב</td></tr></tbody></table></div></td></tr></tbody></table></div>",
+        ),
         (
             "<div><table><tr><td>a</td></tr></table></div>",
             "<div dir=\"ltr\" style=\"overflow-x: auto;\"><table><tbody><tr><td dir=\"ltr\">a</td></tr></tbody></table></div>",
@@ -2867,21 +2987,66 @@ fn tags_that_go_on_over_blank_lines() {
     );
     // Obsidian also keeps `x` and `y`, which mean something in a drawing only.
     for (source, expected) in [
-        ("<div title='a\n\nb'x>c d", "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\">c d<p dir=\"auto\"></p></div>"),
-        ("<div title='a\n\nb' y>c d", "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\">c d<p dir=\"auto\"></p></div>"),
-        ("<div title='a\n\nb' y=1>c d", "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\">c d<p dir=\"auto\"></p></div>"),
-        ("<div title='a\n\nb' y= >c d", "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\">c d<p dir=\"auto\"></p></div>"),
-        ("<div title='a\n\nb' y=>c d", "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\">c d<p dir=\"auto\"></p></div>"),
-        ("<div title='a\n\nb'>c d", "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\">c d<p dir=\"auto\"></p></div>"),
-        ("<div title='a\n\nb' y='1'>c d", "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\">c d<p dir=\"auto\"></p></div>"),
-        ("<div title='a\n\nb' />c d", "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\">c d<p dir=\"auto\"></p></div>"),
-        ("<div title='a\n\nb' y/>c d", "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\">c d<p dir=\"auto\"></p></div>"),
-        ("<div title='a\n\nb' y=1/>c d", "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\">c d<p dir=\"auto\"></p></div>"),
-        ("<div title='a\n\nb' class=x>c d", "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\" class=\"x\">c d<p dir=\"auto\"></p></div>"),
-        ("<div title='a\n\nb' class=x&gt;>c d", "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\" class=\"x\">&gt;c d<p dir=\"auto\"></p></div>"),
-        ("<div title='a\n\nb' y\\>c d", "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\">c d<p dir=\"auto\"></p></div>"),
-        ("<div title='a\n\nb' id=\\>c d", "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\" id=\"\">c d<p dir=\"auto\"></p></div>"),
-        ("<div title='a\n\nb' id=1 >c d", "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\" id=\"1\">c d<p dir=\"auto\"></p></div>"),
+        (
+            "<div title='a\n\nb'x>c d",
+            "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\">c d<p dir=\"auto\"></p></div>",
+        ),
+        (
+            "<div title='a\n\nb' y>c d",
+            "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\">c d<p dir=\"auto\"></p></div>",
+        ),
+        (
+            "<div title='a\n\nb' y=1>c d",
+            "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\">c d<p dir=\"auto\"></p></div>",
+        ),
+        (
+            "<div title='a\n\nb' y= >c d",
+            "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\">c d<p dir=\"auto\"></p></div>",
+        ),
+        (
+            "<div title='a\n\nb' y=>c d",
+            "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\">c d<p dir=\"auto\"></p></div>",
+        ),
+        (
+            "<div title='a\n\nb'>c d",
+            "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\">c d<p dir=\"auto\"></p></div>",
+        ),
+        (
+            "<div title='a\n\nb' y='1'>c d",
+            "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\">c d<p dir=\"auto\"></p></div>",
+        ),
+        (
+            "<div title='a\n\nb' />c d",
+            "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\">c d<p dir=\"auto\"></p></div>",
+        ),
+        (
+            "<div title='a\n\nb' y/>c d",
+            "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\">c d<p dir=\"auto\"></p></div>",
+        ),
+        (
+            "<div title='a\n\nb' y=1/>c d",
+            "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\">c d<p dir=\"auto\"></p></div>",
+        ),
+        (
+            "<div title='a\n\nb' class=x>c d",
+            "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\" class=\"x\">c d<p dir=\"auto\"></p></div>",
+        ),
+        (
+            "<div title='a\n\nb' class=x&gt;>c d",
+            "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\" class=\"x\">&gt;c d<p dir=\"auto\"></p></div>",
+        ),
+        (
+            "<div title='a\n\nb' y\\>c d",
+            "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\">c d<p dir=\"auto\"></p></div>",
+        ),
+        (
+            "<div title='a\n\nb' id=\\>c d",
+            "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\" id=\"\">c d<p dir=\"auto\"></p></div>",
+        ),
+        (
+            "<div title='a\n\nb' id=1 >c d",
+            "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\" id=\"1\">c d<p dir=\"auto\"></p></div>",
+        ),
     ] {
         assert_eq!(page(source, false), expected, "{source:?}");
     }

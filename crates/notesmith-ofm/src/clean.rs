@@ -805,7 +805,8 @@ fn with_what_is_inside(page: String, most: usize, is_table: bool) -> Result<Stri
     if changes.is_empty() {
         return Ok(page);
     }
-    // A cell can be around a lone table too. That says all then: it has the same first letter as that table.
+    // A cell can be around a lone table too. That says all then: the direction is that of the first cell in
+    // there, also if there is a letter only in the cells behind it, by captures too.
     changes.sort_unstable_by_key(|it| (it.tag.0, !it.is_around));
     changes.dedup_by_key(|it| it.tag.0);
     let mut html = Html::new(page.len(), most);

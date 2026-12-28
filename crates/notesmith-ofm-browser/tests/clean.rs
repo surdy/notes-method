@@ -1619,8 +1619,13 @@ fn directions_of_cells() {
         ("<td>1<table><td>2</table>3", "auto auto"),
         ("<td>1<table><b>2</b><td>3</table>a", "ltr auto"),
         ("<td>a<table><td>ב</table>3", "ltr rtl"),
+        // With nothing beside the table it is that of the first cell in there.
         (
             "<td><table><td>1<td>2<td>ב<td>a</table><td>3<td>c",
+            "auto auto auto rtl ltr auto ltr",
+        ),
+        (
+            "<td><table><td>1<td>2<td>ב<td>a</table><br><td>3<td>c",
             "rtl auto auto rtl ltr auto ltr",
         ),
         (
