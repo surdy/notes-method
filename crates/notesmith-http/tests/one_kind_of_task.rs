@@ -374,6 +374,9 @@ async fn a_note_that_cannot_be_parsed_has_no_tasks_and_says_so() {
     assert_eq!(server.text().len(), note.len());
     let state = server.state.read().await;
     let warnings = state.vaults["vault"].parse_warnings.snapshot().warnings;
-    let stages: Vec<_> = warnings.iter().map(|it| (it.path.as_str(), it.stage.as_str())).collect();
+    let stages: Vec<_> = warnings
+        .iter()
+        .map(|it| (it.path.as_str(), it.stage.as_str()))
+        .collect();
     assert_eq!(stages, [("n.md", "tasks")]);
 }
