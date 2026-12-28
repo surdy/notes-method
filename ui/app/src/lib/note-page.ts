@@ -62,6 +62,7 @@ export interface ShownPage {
  * For a whole answer, all parts together. The library stays below them with any note of a normal size: one with 1 MiB of text,
  * 2,000 tasks and 300 embeds has a fifth of it. At each of them the browser is never busy for much more than
  * three seconds, as measured in Chromium and WebKit. They are for what would stop the window, and not for long notes.
+ * Made-up text can be worse: a table with 200,000 random Chinese signs, nearly all of them rare, takes Chromium six seconds.
  */
 export const LIMITS = {
 	/** Also as one text. */
