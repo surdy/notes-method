@@ -87,7 +87,8 @@ async function expectHarmless(page: Page, outside: string[]) {
 	for (const link of await note.locator('a, button, label').all()) {
 		const target = await link.evaluate((it) => (it as HTMLAnchorElement).href ?? '');
 		expect(target).toBe('');
-		await link.click({ force: true });
+		// Pictures and films that are not found move what is below them, and the click can miss the window.
+		await expect(() => link.click({ force: true, timeout: 2000 })).toPass({ timeout: 20_000 });
 	}
 	await page.waitForTimeout(300);
 	const state = await page.evaluate(() => {
