@@ -34,30 +34,7 @@ impl VaultEngine for NativeVaultEngine {
         expected_hash: Option<&str>,
         content: &str,
     ) -> Result<WriteResult> {
-        let destination = path.resolve_for_writing(root)?;
-        // Before anything is written, as a refused save must not create folders.
-        if let Some(conflict) = conflict(&destination, path, expected_hash)? {
-            return Ok(conflict);
-        }
-        refuse_read_only(&destination, path)?;
-        if let Some(parent) = destination.parent() {
-            create_folders(parent).map_err(|err| write_error(err, path))?;
-        }
-        let temp = TempFile::write(&destination, content.as_bytes())
-            .map_err(|err| write_error(err, path))?;
-        {
-            // Of several saves with the same hash only one may succeed.
-            let _lock = lock_changes(&destination);
-            if let Some(conflict) = conflict(&destination, path, expected_hash)? {
-                return Ok(conflict);
-            }
-            temp.replace(&destination)
-                .map_err(|err| write_error(err, path))?;
-        }
-
-        Ok(WriteResult::Written {
-            hash: blake3::hash(content.as_bytes()).to_hex().to_string(),
-        })
+        write_with(root, path, expected_hash, content, &|| Ok(()))
     }
 
     fn delete(&self, root: &Path, path: &VaultPath) -> Result<()> {
@@ -81,6 +58,42 @@ impl VaultEngine for NativeVaultEngine {
     ) -> Result<WriteResult> {
         move_changed_with(root, from, to, expected_hash, content, replace, || {})
     }
+}
+
+/// [`VaultEngine::write`], which asks `may_save` when all else is done and only the new file has to take the place of the old one.
+/// Nothing is saved if that fails. It must not take long, because others wait for the lock.
+pub(crate) fn write_with<E: From<NotesmithError>>(
+    root: &Path,
+    path: &VaultPath,
+    expected_hash: Option<&str>,
+    content: &str,
+    may_save: &dyn Fn() -> std::result::Result<(), E>,
+) -> std::result::Result<WriteResult, E> {
+    let destination = path.resolve_for_writing(root)?;
+    // Before anything is written, as a refused save must not create folders.
+    if let Some(conflict) = conflict(&destination, path, expected_hash)? {
+        return Ok(conflict);
+    }
+    refuse_read_only(&destination, path)?;
+    if let Some(parent) = destination.parent() {
+        create_folders(parent).map_err(|err| write_error(err, path))?;
+    }
+    let temp =
+        TempFile::write(&destination, content.as_bytes()).map_err(|err| write_error(err, path))?;
+    {
+        // Of several saves with the same hash only one may succeed.
+        let _lock = lock_changes(&destination);
+        if let Some(conflict) = conflict(&destination, path, expected_hash)? {
+            return Ok(conflict);
+        }
+        may_save()?;
+        temp.replace(&destination)
+            .map_err(|err| write_error(err, path))?;
+    }
+
+    Ok(WriteResult::Written {
+        hash: blake3::hash(content.as_bytes()).to_hex().to_string(),
+    })
 }
 
 /// [`VaultEngine::move_path`], which calls `between` when the folder of the new place is there.

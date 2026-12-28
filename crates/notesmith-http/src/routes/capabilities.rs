@@ -17,6 +17,8 @@ pub async fn get_capabilities(request: Parts) -> Json<Value> {
         "restart_required_fields": ["daemon.bind"],
         "folder_picker": false,
         "vaults_root": null,
+        // Pages of notes in parts, and changes of a task by its place on such a page.
+        "note_page": 1,
         "add_vault_refusal": elsewhere.then_some(FromThisComputer::ADD_REFUSAL),
         "delete_vault_files_refusal": elsewhere.then_some(FromThisComputer::DELETE_REFUSAL),
         "embeddings": {

@@ -12,10 +12,11 @@ mod rename;
 pub mod save_pipeline;
 pub mod syntax;
 mod temp_file;
+mod toggle;
 pub mod wikilink_rewrite;
 
 pub use change_file::change_file;
-pub use change_note::change_note;
+pub use change_note::{change_note, change_note_if};
 pub use engine::{
     InFolder, NativeVaultEngine, delete_unchanged, file_paths, is_gone, note_paths,
     notes_in_folder, real_folder,
@@ -31,4 +32,5 @@ pub use save_pipeline::{
     apply_save_pipeline, apply_save_pipeline_with_timestamp, parse_frontmatter_mapping,
     serialize_frontmatter, sort_mapping,
 };
+pub use toggle::{NotToggled, TaskPlace, toggle_at};
 pub use wikilink_rewrite::{WikilinkRewriteResult, rewrite_wikilinks};

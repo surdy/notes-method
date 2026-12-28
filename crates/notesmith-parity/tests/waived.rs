@@ -437,6 +437,79 @@ fn a_waiver_is_for_the_whole_page_that_comes_in_parts() {
     }
 }
 
+/// A saved page has a line break at the start of a `pre` as it was there. HTML that is still to be read needs one more.
+#[test]
+fn a_line_break_at_the_start_of_a_pre_counts() {
+    let embed = |html: &str| {
+        format!("<p>a <span><div class=\"markdown-preview-view\">{html}</div></span></p>")
+    };
+    let given = [
+        "<pre>\n\nb</pre>",
+        "<pre>\nb</pre>",
+        "<pre>b</pre>",
+        "<pre>\n\n\nb</pre>",
+        "<pre>\n\nc</pre>",
+        "<pre>\n\n b</pre>",
+    ];
+    for (saved, same) in [
+        ("<pre>\nb</pre>", &given[..1]),
+        ("<PRE>\nb</PRE>", &given[..1]),
+        ("<pre>&#10;b</pre>", &given[..1]),
+        ("<pre>\r\nb</pre>", &given[..1]),
+        ("<pre>b</pre>", &given[1..3]),
+    ] {
+        let repository = Repository::new(&["a"]);
+        repository.capture("html/strict-off/a.html", &embed(saved));
+        repository.capture("html/strict-on/a.html", saved);
+        repository.write(&format!("{}/notes/a.md.html", waived::PAGES), saved);
+        let vaults = repository.load();
+        let passes = |candidate: &dyn Candidate, waivers: &[Waiver], id: &str| {
+            let decided = Decided::read(repository.0.path(), waivers, "fake").unwrap();
+            let results = report::run_with(&vaults, candidate, decided);
+            let case = results.cases.iter().find(|case| case.id == id).unwrap();
+            (case.passes(), case.is_waived())
+        };
+        for html in given {
+            let is_same = same.contains(&html);
+            // In parts, as a text, and against the page that is decided instead.
+            assert_eq!(
+                passes(&InParts(html), &[], OFF).0,
+                is_same,
+                "{saved:?} {html:?}"
+            );
+            assert_eq!(
+                passes(&Fake(html, "[]"), &[], ON).0,
+                is_same,
+                "{saved:?} {html:?}"
+            );
+            let waived = passes(&Fake(html, "[]"), &waivers(&[OFF]), OFF);
+            assert_eq!(waived, (false, is_same), "{saved:?} {html:?}");
+        }
+    }
+}
+
+/// The elements of SVG have the same names, but nothing is left out there.
+#[test]
+fn a_line_break_at_the_start_of_an_element_of_svg_counts() {
+    let repository = Repository::new(&["a"]);
+    repository.capture(
+        "html/strict-off/a.html",
+        "<svg><textarea>\nx</textarea></svg>",
+    );
+    repository.capture("html/strict-on/a.html", "<p>a</p>");
+    let vaults = repository.load();
+    for (html, is_same) in [
+        ("<svg><textarea>\nx</textarea></svg>", true),
+        ("<svg><textarea>\n\nx</textarea></svg>", false),
+        ("<svg><textarea>x</textarea></svg>", false),
+    ] {
+        let decided = Decided::read(repository.0.path(), &[], "fake").unwrap();
+        let results = report::run_with(&vaults, &Fake(html, "[]"), decided);
+        let case = results.cases.iter().find(|case| case.id == OFF).unwrap();
+        assert_eq!(case.passes(), is_same, "{html:?}");
+    }
+}
+
 #[test]
 fn diff_shows_both_pages() {
     let repository = Repository::new(&["a"]);
