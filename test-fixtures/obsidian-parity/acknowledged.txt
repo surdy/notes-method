@@ -419,3 +419,10 @@ current obsidian-sandbox/Formatting/Diagram.md :: metadata/resolvedLinks
 current obsidian-sandbox/Formatting/Embeds.md :: metadata/links
 current obsidian-sandbox/Formatting/Links.md :: metadata/headings
 current obsidian-sandbox/Formatting/Links.md :: metadata/resolvedLinks
+
+# Mermaid's drawing gives some boxes `style="position: relative;"`. That goes with the drawing now (#325), and it was
+# all that these differed in.
+ofm obsidian-export-vault/Formatting/Diagram.md :: html/strict-off
+ofm obsidian-export-vault/Formatting/Diagram.md :: html/strict-on
+ofm obsidian-sandbox/Formatting/Diagram.md :: html/strict-off
+ofm obsidian-sandbox/Formatting/Diagram.md :: html/strict-on
