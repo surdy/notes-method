@@ -1396,12 +1396,11 @@ fn text_of_links() {
 /// A link that is not there is worse than one that is missed.
 #[test]
 fn footnotes_are_no_links() {
-    // Captured, but not in the corpus yet, for `[a][^1]` and `![^1]`: the first is text, and the second a footnote.
+    // Captured, but not in the corpus yet, for `[a][^1]` and `![^1]`: the first leads nowhere, and the second is a footnote.
     for source in ["[a][^1]", "![^1]", "[a][^1]\n\n[a]: b"] {
         let source = format!("{source}\n\n[^1]: b");
         let note = parse(&source).unwrap();
-        let mut kinds = note.walk().map(|id| note.kind(id));
-        assert!(!kinds.any(|it| matches!(it, Kind::Reference | Kind::ImageReference)));
+        assert!(note.walk().all(|id| note.definition(id).is_none()));
     }
     let source = "a[^1] b^[c] ^[d](e)\n\n[^1]: f\n\n[c]: g";
     assert_eq!(short(source), "a‹[^1]› b‹^c› ‹^d›(e) ‹[^1 f› ⦅[c]→g⦆");
