@@ -1,6 +1,7 @@
 import { type Extension, type Range, RangeSet, StateField, type Text } from '@codemirror/state';
 import { Decoration, type DecorationSet, EditorView, GutterMarker, ViewPlugin, WidgetType, gutterLineClass } from '@codemirror/view';
 import type { NoteSummary, TaskMutationStatus } from '$lib/api';
+import { taskBox, type TaskGroup } from '../task-box';
 import { uniqueTaskHashes } from './task-hashes';
 import { nextTaskStatus, TASK_MARKER_PATTERN, taskMarkerToStatus, taskStatusClass } from './task-markers';
 import { resolveWikilink } from './wikilink-resolver';
@@ -10,6 +11,8 @@ const TAG_RE = /(^|[\s([{])#([A-Za-z0-9/_-]+)/g;
 const INLINE_FIELD_RE = /(^|\s)([A-Za-z][\w-]*)::(?=\s|\S)/g;
 const CALLOUT_RE = /^>\s+\[!([A-Za-z0-9_-]+)\]/;
 const TASK_RE = new RegExp(`^(\\s*[-*+]\\s+)\\[([${TASK_MARKER_PATTERN}])\\]`);
+/** Any character, as in the reading view. After the box there is a space, or it is a link such as `[1](a)`. */
+const ANY_TASK_RE = /^(\s*[-*+]\s+)\[(.)\](?=\s|$)/u;
 const FENCE_RE = /^(```|~~~)/;
 
 export interface UnresolvedWikilink {
@@ -25,6 +28,8 @@ export interface UnresolvedWikilink {
 export interface OFMDecorationOptions {
 notes: () => NoteSummary[];
 taskHashes: () => Map<string, string>;
+/** The boxes are as in the reading view (#325). What the vault says about the statuses of the note as it was saved, by their character. */
+taskGroups?: () => Map<string, TaskGroup>;
 onNavigate: (path: string) => void;
 onTaskToggle: (taskHash: string, status: TaskMutationStatus) => Promise<void> | void;
 onUnresolvedWikilink?: (info: UnresolvedWikilink) => void;
@@ -35,9 +40,29 @@ class FrontmatterGutterMarker extends GutterMarker {
 }
 const frontmatterGutterMarker = new FrontmatterGutterMarker();
 
+/** What a box looks like, and what a click on it asks for. */
+interface TaskLook {
+box: 'empty' | 'tick' | 'dash';
+next: TaskMutationStatus;
+label: string;
+className: string;
+/** The character, for styles. Only with the boxes of the reading view. */
+character?: string;
+}
+
+function lookOf(character: string, groups: Map<string, TaskGroup> | undefined): TaskLook | null {
+const status = taskMarkerToStatus(character);
+const label = status ? taskStatusLabel(status) : `Status “${character}”`;
+const className = status ? taskStatusClass(status) : '';
+if (groups) return { ...taskBox(character, groups.get(character)), label, className, character };
+if (!status) return null;
+const box = status === 'done' ? 'tick' : status === 'todo' || status === 'cancelled' ? 'empty' : 'dash';
+return { box, next: nextTaskStatus(status), label, className };
+}
+
 class TaskCheckboxWidget extends WidgetType {
 constructor(
-private readonly status: TaskMutationStatus,
+private readonly look: TaskLook,
 private readonly taskHash: string | null,
 private readonly whyDisabled: string,
 private readonly onToggle: OFMDecorationOptions['onTaskToggle']
@@ -47,7 +72,7 @@ super();
 
 eq(other: TaskCheckboxWidget): boolean {
 return (
-this.status === other.status &&
+JSON.stringify(this.look) === JSON.stringify(other.look) &&
 this.taskHash === other.taskHash &&
 (this.taskHash !== null || this.whyDisabled === other.whyDisabled)
 );
@@ -57,12 +82,13 @@ toDOM(): HTMLElement {
 const checkbox = document.createElement('input');
 checkbox.type = 'checkbox';
 checkbox.className = 'cm-ofm-task-toggle';
-checkbox.checked = this.status === 'done';
-checkbox.indeterminate = this.status === 'in_progress' || this.status === 'blocked' || this.status === 'waiting' || this.status === 'on_hold';
+checkbox.checked = this.look.box === 'tick';
+checkbox.indeterminate = this.look.box === 'dash';
 checkbox.disabled = !this.taskHash;
-checkbox.title = this.taskHash ? `${taskStatusLabel(this.status)} — toggle task status` : this.whyDisabled;
-checkbox.setAttribute('aria-label', `${taskStatusLabel(this.status)} task`);
-checkbox.classList.add(taskStatusClass(this.status));
+checkbox.title = this.taskHash ? `${this.look.label} — toggle task status` : this.whyDisabled;
+checkbox.setAttribute('aria-label', `${this.look.label} task`);
+if (this.look.className) checkbox.classList.add(this.look.className);
+if (this.look.character) checkbox.dataset.task = this.look.character.trim();
 checkbox.addEventListener('mousedown', (event) => {
 event.preventDefault();
 });
@@ -70,7 +96,7 @@ checkbox.addEventListener('click', (event) => {
 event.preventDefault();
 event.stopPropagation();
 if (!this.taskHash) return;
-void this.onToggle(this.taskHash, nextTaskStatus(this.status));
+void this.onToggle(this.taskHash, this.look.next);
 });
 return checkbox;
 }
@@ -145,6 +171,7 @@ return [plugin, frontmatterGutterField, gutterLineClass.from(frontmatterGutterFi
 function buildDecorations(view: EditorView, options: OFMDecorationOptions): DecorationSet {
 const decorations: Range<Decoration>[] = [];
 const allTaskHashes = options.taskHashes();
+const taskGroups = options.taskGroups?.();
 const taskHashes = uniqueTaskHashes(allTaskHashes, view.state.doc.iterLines());
 let inFrontmatter = false;
 let inCodeFence = false;
@@ -177,17 +204,17 @@ if (inCodeFence) {
 continue;
 }
 
-const taskMatch = text.match(TASK_RE);
+const taskMatch = text.match(taskGroups ? ANY_TASK_RE : TASK_RE);
 if (taskMatch) {
 const markerStart = line.from + taskMatch[1].length;
-const markerEnd = markerStart + 3;
+const markerEnd = markerStart + 2 + taskMatch[2].length;
 const taskHash = taskHashes.get(text) ?? null;
-const status = taskMarkerToStatus(taskMatch[2]);
-if (status) {
+const look = lookOf(taskMatch[2], taskGroups);
+if (look) {
 decorations.push(
 Decoration.replace({
 widget: new TaskCheckboxWidget(
-status,
+look,
 taskHash,
 allTaskHashes.has(text) ? 'Another line is the same as this task' : 'Save note to refresh task anchor',
 options.onTaskToggle

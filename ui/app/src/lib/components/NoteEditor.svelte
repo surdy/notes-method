@@ -39,8 +39,9 @@ import { activeEditorStore } from '$lib/editor/active-editor.svelte';
 import EditorContextMenu from '$lib/components/agent/EditorContextMenu.svelte';
 import WikilinkResolvePopup from '$lib/components/WikilinkResolvePopup.svelte';
 import { createOFMDecorations, type UnresolvedWikilink } from '$lib/editor/ofm-decorations';
-import { buildTaskHashes } from '$lib/editor/task-hashes';
+import { buildTaskGroups, buildTaskHashes } from '$lib/editor/task-hashes';
 import { splitWikilinkTarget } from '$lib/editor/wikilink-resolver';
+import { wantsNewPage } from '$lib/new-page';
 import { toastStore } from '$lib/toast-store.svelte';
 import { createSqlBlockPlugin, refreshSqlBlockResults } from '$lib/editor/sql-blocks';
 import { headingHighlightOverride, notesmithTheme } from '$lib/editor/theme';
@@ -76,6 +77,8 @@ let currentPath: string | null = null;
 let loadingPath = $state<string | null>(null);
 let activeLoadToken: symbol | null = null;
 let currentTaskHashes = new Map<string, string>();
+let currentTaskGroups: ReturnType<typeof buildTaskGroups> = new Map();
+const hasNewBoxes = wantsNewPage();
 let loading = $state(false);
 let error = $state<EditorErrorState | null>(null);
 let diskNotice = $state<DiskNotice | null>(null);
@@ -316,6 +319,7 @@ return;
 }
 
 currentTaskHashes = buildTaskHashes(note);
+currentTaskGroups = buildTaskGroups(note);
 const documentText = noteSource(note);
 const state = EditorState.create({
 doc: documentText,
@@ -360,6 +364,7 @@ createSqlBlockPlugin(() => vaultStore.currentVault),
 createOFMDecorations({
 notes: () => vaultStore.notes,
 taskHashes: () => currentTaskHashes,
+taskGroups: hasNewBoxes ? () => currentTaskGroups : undefined,
 onNavigate: (path) => tabStore.selectNote(path),
 onTaskToggle: handleTaskToggle,
 onUnresolvedWikilink: (info) => {
@@ -458,6 +463,7 @@ if (opened) {
 currentPath = path;
 currentFrontmatter = note.frontmatter ?? null;
 currentTaskHashes = buildTaskHashes(note);
+currentTaskGroups = buildTaskGroups(note);
 loading = false;
 await tick();
 if (activeLoadToken !== token || tabStore.selectedPath !== path || vaultStore.currentVault !== vault) {
