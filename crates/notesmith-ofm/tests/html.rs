@@ -1912,3 +1912,213 @@ fn directions_do_not_move_what_is_copied() {
     assert_eq!(page.matches("dir=\"rtl\">\u{5d0}<").count(), 1, "{page}");
     assert_eq!(page.matches("dir=\"auto\">1<").count(), 1, "{page}");
 }
+
+/// A `p` and an `li` have one if the element right around them has none, or else only that of the note. Others have it always or only
+/// that of the note. Captured, but not in the corpus yet, with a `form` and a `dialog`, which are not on our page.
+#[test]
+fn directions_by_parents() {
+    for (source, expected) in [
+        (
+            "> <div>\n>\n> a",
+            "<blockquote dir=\"auto\">\n<div>\n<p dir=\"auto\">a</p>\n</div></blockquote>",
+        ),
+        (
+            "- <div>\n\n  a",
+            "<ul>\n<li dir=\"auto\">\n<div>\n<p dir=\"auto\">a</p>\n</div></li>\n</ul>",
+        ),
+        (
+            "> <summary>\n>\n> a",
+            "<blockquote dir=\"auto\">\n<summary>\n<p dir=\"auto\">a</p>\n</summary></blockquote>",
+        ),
+        (
+            "> <h2>\n>\n> a",
+            "<blockquote dir=\"auto\">\n<h2 dir=\"auto\">\n<p>a</p>\n</h2></blockquote>",
+        ),
+        ("<h2>\n\na", "<h2 dir=\"auto\">\n<p>a</p></h2>"),
+        ("<li>\n\na", "<li dir=\"auto\">\n<p>a</p></li>"),
+        (
+            "<blockquote>\n\na\n\n</blockquote>",
+            "<blockquote dir=\"auto\">\n<p>a</p>\n</blockquote>",
+        ),
+        (
+            "<div class=\"callout\" data-callout=\"note\">a\n\nb",
+            "<div class=\"callout\" data-callout=\"note\" dir=\"auto\">a\n<p>b</p></div>",
+        ),
+        (
+            "<div class=\"callout\"><div>\n\nb",
+            "<div class=\"callout\" dir=\"auto\"><div>\n<p dir=\"auto\">b</p></div></div>",
+        ),
+        (
+            "> a <li>b",
+            "<blockquote dir=\"auto\">\n<p>a </p><li>b<p dir=\"auto\"></p>\n</li></blockquote>",
+        ),
+        (
+            "# a <li>b",
+            "<h1 data-heading=\"a &lt;li&gt;b\" dir=\"auto\">a <li>b</li></h1>",
+        ),
+        (
+            "> <li>\n>\n> - a\n>\n> </li>",
+            "<blockquote dir=\"auto\">\n<li>\n<ul>\n<li dir=\"auto\">a</li>\n</ul>\n</li>\n</blockquote>",
+        ),
+        (
+            "- <li>b",
+            "<ul>\n<li dir=\"auto\">\n</li><li dir=\"auto\">b\n</li>\n</ul>",
+        ),
+        (
+            "<li><div><p>b",
+            "<li dir=\"auto\"><div><p dir=\"auto\">b</p></div></li>",
+        ),
+        (
+            "<h2><b><p>a</p></b></h2>",
+            "<h2 dir=\"auto\"><b><p dir=\"auto\">a</p></b></h2>",
+        ),
+        (
+            "<h2><b>x<p>a</p>y</b>z</h2>",
+            "<h2 dir=\"auto\"><b>x<p dir=\"auto\">a</p>y</b>z</h2>",
+        ),
+        (
+            "> [!note]\n> <h2>\n>\n> a",
+            "<div class=\"callout\" data-callout=\"note\" data-callout-fold=\"\" data-callout-metadata=\"\"><div class=\"callout-title\" dir=\"auto\"><div class=\"callout-icon\"><svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" class=\"svg-icon lucide-pencil\"><path d=\"M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z\"></path><path d=\"m15 5 4 4\"></path></svg></div><div class=\"callout-title-inner\">Note</div></div><div class=\"callout-content\">\n<h2 dir=\"auto\">\n<p>a</p>\n</h2></div></div>",
+        ),
+        (
+            "> </p>",
+            "<blockquote dir=\"auto\">\n<p></p>\n</blockquote>",
+        ),
+        ("<h2></p>", "<h2 dir=\"auto\"><p></p></h2>"),
+        (
+            "> <div></p>",
+            "<blockquote dir=\"auto\">\n<div><p dir=\"auto\"></p>\n</div></blockquote>",
+        ),
+        (
+            "<table><tr><td><p>a",
+            "<table><tbody><tr><td dir=\"ltr\"><p>a</p></td></tr></tbody></table>",
+        ),
+        (
+            "<table><tr><td class=\"callout\">a",
+            "<table><tbody><tr><td class=\"callout\" dir=\"auto\">a</td></tr></tbody></table>",
+        ),
+        (
+            "<div dir=\"ltr\">\n\na",
+            "<div dir=\"ltr\">\n<p>a</p></div>",
+        ),
+        (
+            "<div dir=\"ltr\">\n\n- a",
+            "<div dir=\"ltr\">\n<ul>\n<li dir=\"auto\">a</li>\n</ul></div>",
+        ),
+        (
+            "<ul dir=\"ltr\"><li>a</ul>",
+            "<ul dir=\"ltr\"><li>a</li></ul>",
+        ),
+        ("<p dir=\"rtl\">a</p>", "<p dir=\"auto\">a</p>"),
+        (
+            "<div dir=\"auto\"><p dir=\"rtl\">a</p></div>",
+            "<div dir=\"auto\"><p dir=\"rtl\">a</p></div>",
+        ),
+        (
+            "<li><p dir=\"rtl\">a</p></li>",
+            "<li dir=\"auto\"><p dir=\"rtl\">a</p></li>",
+        ),
+        (
+            "<h2><li dir=\"rtl\">a</li></h2>",
+            "<h2 dir=\"auto\"><li dir=\"rtl\">a</li></h2>",
+        ),
+        (
+            "<div dir=\"ltr\"><h3 dir=\"rtl\">a</h3></div>",
+            "<div dir=\"ltr\"><h3 dir=\"auto\">a</h3></div>",
+        ),
+        (
+            "<div dir=\"ltr\"><blockquote dir=\"rtl\">a</blockquote></div>",
+            "<div dir=\"ltr\"><blockquote dir=\"auto\">a</blockquote></div>",
+        ),
+        (
+            "<div class=\"callout\" dir=\"rtl\">a</div>",
+            "<div class=\"callout\" dir=\"auto\">a</div>",
+        ),
+        (
+            "<h2><b><p dir=\"rtl\">a</p></b></h2>",
+            "<h2 dir=\"auto\"><b><p dir=\"auto\">a</p></b></h2>",
+        ),
+        (
+            "<table><tr><td dir=\"rtl\">a</td></tr></table>",
+            "<table><tbody><tr><td dir=\"ltr\">a</td></tr></tbody></table>",
+        ),
+        (
+            "> <form>\n>\n> a\n>\n> </form>\n>\n> b",
+            "<blockquote dir=\"auto\">\n\n<p dir=\"auto\">a</p>\n\n<p>b</p>\n</blockquote>",
+        ),
+        (
+            "- <form>\n\n  a\n\n  </form>\n\n  b",
+            "<ul>\n<li dir=\"auto\">\n\n<p dir=\"auto\">a</p>\n\n<p>b</p>\n</li>\n</ul>",
+        ),
+        (
+            "<blockquote><form><p dir=\"rtl\">a</p></form></blockquote>",
+            "<blockquote dir=\"auto\"><p dir=\"auto\">a</p></blockquote>",
+        ),
+        (
+            "<blockquote><dialog><li>a</li></dialog></blockquote>",
+            "<blockquote dir=\"auto\"><li dir=\"auto\">a</li></blockquote>",
+        ),
+        (
+            "> <div><form>\n>\n> a\n>\n> </div>\n>\n> b",
+            "<blockquote dir=\"auto\">\n<div>\n<p dir=\"auto\">a</p>\n</div>\n<p>b</p>\n</blockquote>",
+        ),
+        (
+            "> <form><div>\n>\n> a",
+            "<blockquote dir=\"auto\">\n<div>\n<p dir=\"auto\">a</p>\n</div></blockquote>",
+        ),
+        (
+            "<h2><custom-tag><p>a</p></custom-tag></h2>",
+            "<h2 dir=\"auto\"><p>a</p></h2>",
+        ),
+    ] {
+        assert_eq!(page(source, false), expected, "{source:?}");
+    }
+    // A browser moves it before the table, into the quote.
+    let found = page("> <table>\n>\n> a", false);
+    assert!(found.contains("<table>\n<p>a</p>"), "{found}");
+    let found = page("<table dir=\"rtl\">\n\na", false);
+    assert!(found.contains("<table dir=\"rtl\">\n<p dir=\"auto\">a</p>"), "{found}");
+    // The empty paragraph is there because of a table or something else.
+    assert!(page("a <table><tr><td>b</td></tr></table>", false).ends_with("</table><p></p>"));
+    assert!(page("a <div>b</div>", false).ends_with("</div><p dir=\"auto\"></p>"));
+    assert!(page("a <table></table><div>b</div>", false).ends_with("</div><p dir=\"auto\"></p>"));
+}
+
+/// Before anything is asked about them.
+#[test]
+fn values_are_judged_without_white_space_around_them() {
+    for (source, expected) in [
+        (
+            "<a href=\" javascript:a\">b</a>",
+            "<a target=\"_blank\" rel=\"noopener nofollow\">b</a>",
+        ),
+        (
+            "<a href=\"\u{a0}javascript:a\">b</a>",
+            "<a target=\"_blank\" rel=\"noopener nofollow\">b</a>",
+        ),
+        (
+            "<a href=\"&nbsp;&#9;javascript:a\">b</a>",
+            "<a target=\"_blank\" rel=\"noopener nofollow\">b</a>",
+        ),
+        (
+            "<img src=\"\u{feff}javascript:a\">",
+            "<img referrerpolicy=\"no-referrer\">",
+        ),
+        ("<b id=\" __TAURI__\">b</b>", "<b>b</b>"),
+        ("<b id=\"\u{a0}fn-1\">b</b>", "<b>b</b>"),
+        (
+            "<a name=\"\u{2003}fnref-1\">b</a>",
+            "<a target=\"_blank\" rel=\"noopener nofollow\">b</a>",
+        ),
+        ("<b class=\"\u{a0}copy-code-button\">b</b>", "<b>b</b>"),
+        ("<b style=\"\u{a0}position: fixed\">b</b>", "<b>b</b>"),
+        ("<b title=\"\u{a0}a  b \">b</b>", "<b title=\"a  b\">b</b>"),
+    ] {
+        let page = page(&format!("a {source}"), false);
+        assert_eq!(
+            page,
+            format!("<p dir=\"auto\">a {expected}</p>"),
+            "{source:?}"
+        );
+    }
+}

@@ -625,8 +625,12 @@ a browser does and writes a new one:
 - Ours: 400 of the note's elements can be in one another (`large-inputs/malformed-open-html` has 300), and tags beyond that go. After 10,000 that were
   started again, or in an element that is 400 deep, they end with their block. Tags that are there again are together at most 1 MiB, and the ones after
   that have no attributes. An element has 64 attributes. `clean` has no budget of steps: its time is that of the length times the depth.
-- `dir="auto"` is on `p`, `li`, `blockquote` and headings of a note too, and on what has the class `callout`; cells have a
+- `dir="auto"` is on each `blockquote` and heading of a note too, and on what has the class `callout`, whatever `dir` the note gives them; cells have a
   direction if the page is nothing but their table, as in those of Markdown.
+- **A `p` and an `li` have it if the element right around them has no `dir`**, be they of Markdown or of HTML (#323, 2,700 tags in captures). If that has one, they have only what the note
+  gives them. So `> <div>`, blank, `a` has it on the `p`, and `<h2>`, blank, `a` does not. What is around them is that of the finished tree, so the last pass of `clean`
+  says it, over the page as it will be. It only takes a `dir` off or changes its value. A `form` and a `dialog` are not on our page, but count as what is around; an embedded note with one of these, in a note with HTML, is an exception.
+  Obsidian also has a `dir` that means nothing, such as `dir="x"`, and does not count it. We do not have it.
 
 What the HTML standard says in 13.2.4.3 and 13.2.6 about elements that start again (`a`, `b`, `code`, `nobr` and so on, in the
 "list of active formatting elements"), and what becomes of it on a page:
@@ -1283,7 +1287,6 @@ then.
 |---|---|
 | By the order in the note | Which number has a footnote that is first referred to in a definition above the text? `[^1]: a[^2]`, a blank line, `[^2]: b`, a blank line, `c[^1]` |
 
-| As in Markdown: none for a `p` in a quote or an item, and one for each quote | Which elements of a note in others have `dir="auto"`? `> <p>a</p>`; `- <p>a</p>`; `<blockquote><p>a</p><blockquote>b</blockquote></blockquote>`; `<ul><li><p>a</p></li></ul>` |
 | `dir="auto"`, and nothing else that a callout has | `<div class="callout" data-callout="note"><div class="callout-title">a</div></div>` |
 | These stay | Elements that no capture has: `<h3>a</h3><h6>b</h6>`; `<em>a</em> <cite>b</cite> <time datetime="2026-01-01">c</time>`; `<fieldset disabled><legend>a</legend><label for="b">c</label></fieldset>`; `<table><caption>a</caption><colgroup><col span="2"></colgroup><tfoot><tr><td colspan="2">b</td></tr></tfoot></table>`; `<menu><li>a</li></menu><nav>b</nav>` |
 | These go | Attributes that no capture has: `<b role="note" aria-hidden="true" aria-label="a">b</b>`; `<video poster="https://example.com/a.png" autoplay playsinline></video>`; `<img src="https://example.com/a.png" loading="lazy" usemap="#b">`; `<td>` with `axis`; `<b itemprop="a" translate="no" spellcheck="false">c</b>` |

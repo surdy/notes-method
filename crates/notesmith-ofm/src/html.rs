@@ -1923,7 +1923,7 @@ pub(crate) fn with_directions(page: String, directions: &mut [u32]) -> String {
 }
 
 /// Of ranges that are in it, and go to a place before them.
-fn move_back(page: &mut [u8], range: std::ops::Range<usize>, to: usize) {
+pub(crate) fn move_back(page: &mut [u8], range: std::ops::Range<usize>, to: usize) {
     if to < range.start {
         page.copy_within(range, to);
     }
