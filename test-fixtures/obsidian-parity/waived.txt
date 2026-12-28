@@ -9,6 +9,7 @@
 # - Dropdowns: no elements in a `select` but `option`, `optgroup` and `hr`.
 # - Live blocks: a block of code with `base` or `query` is shown as code.
 # - Addresses in capitals, with strict line breaks on.
+# - Broken HTML that looks different. An embedded note within a `<b>` that is never closed was one, until pages came in parts (#325).
 #
 # The dash instead of the tick in the box of a task such as `- [/]` needs none: the page is the same, and the app draws it.
 
@@ -96,11 +97,6 @@ ofm handwritten/large-inputs/boundary-nested-links-1000.md :: metadata/links
 ofm handwritten/large-inputs/boundary-nested-links-1000.md :: metadata/unresolvedLinks
 ofm malformed-vault/deeply-nested-quotes.md :: html/strict-off
 ofm malformed-vault/deeply-nested-quotes.md :: html/strict-on
-
-# Broken HTML: another repair than that of a browser, wherever it could affect something outside of its place
-# Decided by the maintainer on 2026-12-27 (#322).
-ofm links/embed-notes/note-bold-tag-never-closed-around-it.md :: html/strict-off
-ofm links/embed-notes/note-bold-tag-never-closed-around-it.md :: html/strict-on
 
 # Positions: the true ones where Obsidian has wrong ones, on the line below the title of a callout within something else
 # Decided by the maintainer on 2026-12-26 (#309).
