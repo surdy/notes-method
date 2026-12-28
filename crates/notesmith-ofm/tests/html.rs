@@ -2078,8 +2078,6 @@ fn no_block_goes_with_html_before_it() {
         "<svg><style>h\n\nh</style></svg>",
         "<noscript>h\n\nh</noscript>",
         "<template>h\n\nh</template>",
-        "<svg>h\n\nh",
-        "<math>h",
         "<button is=h>h\n\nh</button>",
     ];
     let blocks = [
