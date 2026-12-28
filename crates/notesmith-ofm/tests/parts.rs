@@ -352,6 +352,69 @@ fn tasks_have_marks() {
 }
 
 /// Whatever the HTML of a note says, in the note itself and in one that it embeds.
+/// The app adds a proof to each address, so that nobody else can make one.
+#[test]
+fn addresses_of_files_are_those_of_the_resolver() {
+    struct Proofs(Files);
+    impl Resolver for Proofs {
+        fn file(&self, note: &str, link: &str) -> Option<String> {
+            self.0.file(note, link)
+        }
+        fn address(&self, file: &str) -> Option<String> {
+            Some(format!("/file/{file}?k=a+b/c==&t=\"1\""))
+        }
+    }
+    let vault = Proofs(Files::new(["p.png", "s.mp3", "f.mp4", "b.md"]));
+    let page = |source: &str| {
+        let page = write_parts(
+            &parse(source).unwrap(),
+            "a.md",
+            &Options::default(),
+            KEY,
+            &vault,
+        );
+        page.unwrap().parts.remove(0).html
+    };
+    let good =
+        |file: &str, end: &str| format!(" src=\"/file/{file}?k=a+b/c==&amp;t=&quot;1&quot;{end}\"");
+    // HTML elsewhere in the note has all of the page looked at again.
+    for html in ["", "\n\n<b title=\"x\">x</b>"] {
+        for (source, file, end) in [
+            ("![[p.png]]", "p.png", ""),
+            ("![[s.mp3]]", "s.mp3", ""),
+            ("![[f.mp4]]", "f.mp4", "#t=0.001"),
+            ("![x](p.png)", "p.png", ""),
+            ("![x][r]\n\n[r]: p.png", "p.png", ""),
+            ("<img src=\"p.png\">", "p.png", ""),
+            ("<audio src=\"s.mp3\"></audio>", "s.mp3", ""),
+            ("<video controls src=\"f.mp4\"></video>", "f.mp4", ""),
+            (
+                "<video controls><source src=\"f.mp4\"></video>",
+                "f.mp4",
+                "",
+            ),
+        ] {
+            let page = page(&format!("{source}{html}"));
+            assert!(page.contains(&good(file, end)), "{source}: {page}");
+            assert_eq!(page.matches("k=").count(), 1, "{page}");
+        }
+        // What a note writes as an address itself gets no proof.
+        for source in [
+            "![x](/file/p.png)",
+            "<img src=\"/file/p.png\">",
+            "<img srcset=\"p.png 2x, /file/p.png 3x\">",
+            "<video poster=\"p.png\"></video>",
+            "<img data-src=\"p.png\" title=\"p.png\">",
+            "[x](p.png) [[p.png]] <a href=\"p.png\">x</a>",
+            "![[gone.png]]",
+            "![x](p.png?key=own)",
+        ] {
+            let page = page(&format!("{source}{html}"));
+            assert!(!page.contains("k="), "{source}: {page}");
+        }
+    }
+}
+
 #[test]
 fn a_note_cannot_have_the_attributes() {
     let source = "<b data-ns-part=\"00000000000000ab 1\" DATA-NS-MARK='00000000000000ab 1' data-ns-at=1 data-nsx=2 data-ns->a</b>";
