@@ -183,22 +183,6 @@ impl Element {
         self.kind & kind != 0
     }
 
-    /// Whether it ends without an end tag where the other one starts, if nothing in it [keeps](Inside::keeps) it open.
-    pub(crate) fn ends_before(&self, next: &Self) -> bool {
-        match self.name {
-            "p" => next.is(BLOCK),
-            "li" | "option" => next.name == self.name,
-            "dd" | "dt" => matches!(next.name, "dd" | "dt"),
-            _ if self.is(PART) => next.is(PART) && next.level().0 <= self.level().0,
-            _ => false,
-        }
-    }
-
-    /// Whether a block in it does not end a paragraph that is around it.
-    pub(crate) fn keeps_paragraph(&self) -> bool {
-        self.is(SCOPE) || self.name == "button"
-    }
-
     pub(crate) fn is_void(&self) -> bool {
         self.is(VOID)
     }
@@ -277,60 +261,6 @@ pub(crate) struct Insertion {
     /// it, last.
     pub(crate) order: i32,
     pub(crate) tag: Tag,
-}
-
-/// The elements that are open in one that goes, but only those that can end another one or that have its own name.
-#[derive(Default)]
-pub(crate) struct Inside {
-    open: Vec<&'static Element>,
-    /// How many are open beyond [`DEEPEST`].
-    beyond: usize,
-}
-
-impl Inside {
-    pub(crate) fn is_empty(&self) -> bool {
-        self.open.is_empty()
-    }
-
-    /// Whether anything that is open in `element` keeps it open where the next one of its kind starts.
-    pub(crate) fn keeps(&self, element: &Element) -> bool {
-        let is_item = matches!(element.name, "li" | "dd" | "dt");
-        self.open.iter().any(|it| {
-            if element.is(PART) {
-                it.name == "table"
-            } else {
-                !is_item || stops_items(it)
-            }
-        })
-    }
-
-    /// A start tag in `outer`.
-    pub(crate) fn start(
-        &mut self,
-        element: &'static Element,
-        outer: Option<&Element>,
-    ) -> Result<(), Refusal> {
-        if element.is(SPECIAL) || outer.is_some_and(|it| it.name == element.name) {
-            if self.open.len() < DEEPEST {
-                self.open.try_reserve(1).map_err(|_| Refusal::OutOfMemory)?;
-                self.open.push(element);
-            } else {
-                self.beyond += 1;
-            }
-        }
-        Ok(())
-    }
-
-    /// Whether one was open.
-    pub(crate) fn end(&mut self, element: &Element) -> bool {
-        if self.beyond > 0 {
-            self.beyond -= 1;
-            return true;
-        }
-        let at = self.open.iter().rposition(|it| it.name == element.name);
-        self.open.truncate(at.unwrap_or(self.open.len()));
-        at.is_some()
-    }
 }
 
 /// Whether an item in it does not end one that is around it.
@@ -698,7 +628,7 @@ impl Elements {
 
     /// The `p` that a block ends.
     fn paragraph(&self) -> Option<usize> {
-        self.find("p", Element::keeps_paragraph)
+        self.find("p", |it| it.is(SCOPE) || it.name == "button")
     }
 
     /// The item before this one, if that is still open.
@@ -765,39 +695,14 @@ impl Elements {
         if element.is(FORMAT) && self.end_format(element) {
             return End::Done;
         }
-        let found = self.ended_by(element);
-        if found.is_none() && element.name == "p" {
-            return End::Paragraph;
-        }
-        if let Some(at) = found {
-            self.close(at);
-            if element.name == "marquee" {
-                self.leave_place();
-            }
-        }
-        End::Done
-    }
-
-    /// Whether it is part of a table, but in none. Then its tags do not count.
-    pub(crate) fn is_lost_part(&self, element: &Element) -> bool {
-        element.is(PART) && self.find_any(Element::is_part, |_| false).is_none()
-    }
-
-    /// Whether it ends the paragraph that this is in.
-    pub(crate) fn ends_paragraph(&self, element: &Element) -> bool {
-        element.is(BLOCK) && self.paragraph().is_some()
-    }
-
-    /// Whether the end tag of something other than formatting ends one that is open.
-    pub(crate) fn has_to_end(&self, element: &Element) -> bool {
-        element.is(SPECIAL) && self.ended_by(element).is_some()
-    }
-
-    /// What its end tag ends, if it is none that starts again.
-    fn ended_by(&self, element: &Element) -> Option<usize> {
         let is_scope = |it: &Element| it.is(SCOPE);
-        match element.name {
-            "p" => self.paragraph(),
+        let found = match element.name {
+            "p" => {
+                let Some(at) = self.paragraph() else {
+                    return End::Paragraph;
+                };
+                Some(at)
+            }
             "li" => self.find("li", |it| is_scope(it) || matches!(it.name, "ol" | "ul")),
             _ if element.is_heading() => self.find_any(Element::is_heading, is_scope),
             _ if element.is(PART) || element.name == "table" => {
@@ -806,7 +711,14 @@ impl Elements {
             "button" | "marquee" | "select" => self.find(element.name, is_scope),
             _ if element.is(BLOCK) => self.find(element.name, is_scope),
             _ => self.find(element.name, |it| it.is(SPECIAL)),
+        };
+        if let Some(at) = found {
+            self.close(at);
+            if element.name == "marquee" {
+                self.leave_place();
+            }
         }
+        End::Done
     }
 
     /// The "adoption agency algorithm", for which each `block` is the next "furthest block". False if there is nothing with

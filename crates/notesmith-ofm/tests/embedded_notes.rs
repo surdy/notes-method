@@ -646,7 +646,6 @@ fn random_notes_stay_whole() {
 #[test]
 fn what_an_embedded_note_leaves_open_stays_in_it() {
     let nothing = "<div>\n</div>";
-    let goes_on = "<div>\n</div>\n<p>w2 w3</p>";
     for (html, end, expected) in [
         (
             "<!-- b",
@@ -660,8 +659,6 @@ fn what_an_embedded_note_leaves_open_stays_in_it() {
             "<div>\n w1<p></p>\n</div>\n<p>w2 w3</p>",
         ),
         ("<style>b", "c w1", nothing),
-        ("<noscript>b", "c w1", goes_on),
-        ("<b is=\"x\">b", "c w1", goes_on),
         ("<?b", "c w1", "<div>\nc w1<p></p>\n</div>\n<p>w2 w3</p>"),
         (
             "<![CDATA[b",

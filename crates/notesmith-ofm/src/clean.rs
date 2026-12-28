@@ -14,7 +14,7 @@
 
 use crate::entity::{Rules, decoded};
 use crate::html::{COPY_BUTTON, Html, is_from_right, with_directions};
-use crate::open::{self, Element, Elements, End, Insertion, Inside};
+use crate::open::{self, Element, Elements, End, Insertion};
 use crate::source::offset;
 use crate::{Refusal, style};
 use std::ops::Range;
@@ -304,51 +304,20 @@ fn is_space(character: char) -> bool {
     matches!(character, '\t' | '\n' | '\u{c}' | '\r' | ' ')
 }
 
-/// What is in an element that goes with it, which says where it ends if its own end tag is missing.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Content {
-    /// Text, whatever it looks like. Only its end tag ends it.
-    Text,
-    /// A page of its own: no end tag of what is around it ends that.
-    OwnPage,
-    /// Elements like any others: what ends one that is around it ends it too, so the rest of a note does not go with it.
-    Tags,
-    /// The same, and most tags of the writer end it for a browser.
-    Drawing,
-}
-
-/// What a tag does in an element that goes.
-enum Skipped {
-    /// The element ends before it.
-    End,
-    /// It is of something else in it.
-    Other,
-    /// It can be the end tag of the element, or the start of one more of its name that [`Element`] does not have.
-    Inside,
-}
-
-/// The elements that go with all that is in them.
-const GONE: [(&str, Content); 10] = [
-    ("script", Content::Text),
-    ("style", Content::Text),
-    ("xmp", Content::Text),
-    ("iframe", Content::Text),
-    ("noembed", Content::Text),
-    ("noframes", Content::Text),
-    ("noscript", Content::Tags),
-    ("template", Content::OwnPage),
-    ("svg", Content::Drawing),
-    ("math", Content::Drawing),
+/// The elements that go with all that is in them. For a browser the content of the first ones is text up to the end
+/// tag, and there are no others in it.
+const GONE: [(&str, bool); 10] = [
+    ("script", false),
+    ("style", false),
+    ("xmp", false),
+    ("iframe", false),
+    ("noembed", false),
+    ("noframes", false),
+    ("noscript", true),
+    ("template", true),
+    ("svg", true),
+    ("math", true),
 ];
-
-/// The element of a tag whose name starts there.
-fn element_at(page: &str, at: usize) -> Option<&'static Element> {
-    let rest = page.get(at..)?;
-    let is_end = |it: u8| is_space(it.into()) || matches!(it, b'/' | b'>');
-    // The longest name that there is has ten letters.
-    let end = rest.bytes().take(11).position(is_end)?;
-    Element::find(rest.get(..end)?)
-}
 
 /// What a browser puts before the body, if nothing else is before it.
 const OF_HEAD: [&str; 11] = [
@@ -965,12 +934,13 @@ impl<'p> Cleaner<'p> {
         let is_of_head = OF_HEAD.iter().any(|it| is(it)) || is("template") || is("title");
         let was_in_head = self.is_in_head;
         self.is_in_head &= is_of_head;
-        if let Some((name, content)) = GONE.iter().find(|(it, _)| is(it)) {
+        if let Some((name, can_nest)) = GONE.iter().find(|(it, _)| is(it)) {
             if *name == "iframe" {
                 self.frame();
             }
-            if !(*content == Content::Drawing && tag.is_closed) {
-                self.skip(name, *content);
+            let is_drawing = matches!(*name, "svg" | "math");
+            if !(is_drawing && tag.is_closed) {
+                self.skip(name, *can_nest, is_drawing);
             }
             return;
         }
@@ -983,17 +953,9 @@ impl<'p> Cleaner<'p> {
             return;
         };
         // By `raw-html/boundary-tag-is-attribute`.
-        if self.attributes.find(page, "is").is_some() && !self.open.is_lost_part(element) {
+        if self.attributes.find(page, "is").is_some() {
             if !element.is_void() {
-                let is_text = element.is_text();
-                self.skip(
-                    name,
-                    if is_text {
-                        Content::Text
-                    } else {
-                        Content::Tags
-                    },
-                );
+                self.skip(name, true, false);
             }
             return;
         }
@@ -1009,9 +971,8 @@ impl<'p> Cleaner<'p> {
             self.push_start(element);
         }
         let start = self.at;
-        let end = self.skip(name, Content::Text);
-        // Of what is in a `select`, the text stays.
-        if !is_there && !self.open.is_in_select() {
+        let end = self.skip(name, false, false);
+        if !is_there {
             return;
         }
         // The tags of the writer are text there. Obsidian adds the directions later, by `html-blocks/4768a7e1e1`.
@@ -1022,19 +983,14 @@ impl<'p> Cleaner<'p> {
                 self.push_plain(part);
             }
         }
-        if is_there {
-            self.push_end(element);
-        }
+        self.push_end(element);
     }
 
-    /// Goes on after the end tag, before a tag that ends it otherwise, see [`Content`], or at the end of the page. Returns
-    /// where the content ends.
-    fn skip(&mut self, name: &str, content: Content) -> usize {
+    /// Goes on after the end tag, or at the end of the page. Returns where the content ends. A drawing also ends where a
+    /// tag of the writer starts, as most of them do that for a browser.
+    fn skip(&mut self, name: &str, can_nest: bool, is_drawing: bool) -> usize {
         let page = self.page;
         let mut depth = 1;
-        let element = Element::find(name);
-        let is_drawing = content == Content::Drawing;
-        let mut inside = Inside::default();
         let has_name = |at: usize| {
             let end = at + name.len();
             let is_it = page
@@ -1050,19 +1006,9 @@ impl<'p> Cleaner<'p> {
                 return tag;
             }
             self.at = tag + 1;
-            if matches!(content, Content::Tags | Content::Drawing) {
-                match self.skipped(tag, element, &mut inside) {
-                    Skipped::Inside => {}
-                    Skipped::Other => continue,
-                    Skipped::End => {
-                        self.at = tag;
-                        return tag;
-                    }
-                }
-            }
             if page.as_bytes().get(tag + 1) == Some(&b'/') && has_name(tag + 2) {
                 depth -= 1;
-            } else if content != Content::Text && has_name(tag + 1) {
+            } else if can_nest && has_name(tag + 1) {
                 depth += 1;
             }
             if depth == 0 {
@@ -1073,32 +1019,6 @@ impl<'p> Cleaner<'p> {
         }
         self.at = page.len();
         self.at
-    }
-
-    /// What the tag at `at` does in the `element` that goes. `inside` is what is open in it.
-    fn skipped(&mut self, at: usize, element: Option<&Element>, inside: &mut Inside) -> Skipped {
-        let is_own = |it: &Element| element.is_some_and(|own| own.name == it.name);
-        if self.page.as_bytes().get(at + 1) == Some(&b'/') {
-            return match element_at(self.page, at + 2) {
-                Some(ended) if inside.end(ended) => Skipped::Other,
-                Some(ended) if !is_own(ended) && self.open.has_to_end(ended) => Skipped::End,
-                _ => Skipped::Inside,
-            };
-        }
-        let Some(started) = element_at(self.page, at + 1) else {
-            return Skipped::Inside;
-        };
-        if element.is_some_and(|it| it.ends_before(started) && !inside.keeps(it)) {
-            return Skipped::End;
-        }
-        let keeps = element.is_some_and(Element::keeps_paragraph);
-        if inside.is_empty() && !keeps && self.open.ends_paragraph(started) {
-            return Skipped::End;
-        }
-        if let Err(refusal) = inside.start(started, element) {
-            self.html.refusal = Some(refusal);
-        }
-        Skipped::Other
     }
 
     fn write_start(&mut self, element: &'static Element) {

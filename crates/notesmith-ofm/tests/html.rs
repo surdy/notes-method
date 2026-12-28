@@ -2058,7 +2058,7 @@ fn what_is_behind_such_html_is_there() {
     }
 }
 
-/// No block of a note goes because of HTML of the note that is before it and ends, or does not end but is in an element that does.
+/// No block of a note goes because of HTML of the note that is before it and ends.
 #[test]
 fn no_block_goes_with_html_before_it() {
     let hidden = [
@@ -2077,14 +2077,9 @@ fn no_block_goes_with_html_before_it() {
         "<title>h\n\nh</title>",
         "<svg><style>h\n\nh</style></svg>",
         "<noscript>h\n\nh</noscript>",
-        "<noscript>h\n\nh",
         "<template>h\n\nh</template>",
         "<svg>h\n\nh",
         "<math>h",
-        "<b is=h>h\n\nh",
-        "<p is=h>h\n\nh",
-        "<li is=h>h\n\nh",
-        "<td is=h>h\n\nh",
         "<button is=h>h\n\nh</button>",
     ];
     let blocks = [
@@ -2136,101 +2131,9 @@ fn no_block_goes_with_html_before_it() {
     }
 }
 
-/// What goes with its content ends with what is around it. Captured, but not in the corpus yet, the last one without its drawing.
+/// Captured, but not in the corpus yet, but for the direction in the value, which Obsidian adds later.
 #[test]
-fn ends_of_elements_that_go() {
-    for (source, expected) in [
-        (
-            "<div>\n<noscript>b\n\nc w1\n</div>\n\nw2 w3",
-            "<div>\n</div>\n<p dir=\"auto\">w2 w3</p>",
-        ),
-        (
-            "> <div>\n> <b is=\"x\">b\n> \n> c w1\n> </div>\n> \n> w2 w3\n\nw4",
-            "<blockquote dir=\"auto\">\n<div>\n</div>\n<p>w2 w3</p>\n</blockquote>\n<p dir=\"auto\">w4</p>",
-        ),
-        (
-            "a <noscript>b<div>w1</div>w2\n\nw3",
-            "<p dir=\"auto\">a </p><div>w1</div>w2<p dir=\"auto\"></p>\n<p dir=\"auto\">w3</p>",
-        ),
-        (
-            "<button><noscript>b</button>w1\n\nw2",
-            "<p dir=\"auto\"><button></button>w1</p>\n<p dir=\"auto\">w2</p>",
-        ),
-        (
-            "<div><noscript>b<div>\n\nw1\n</div>\n\nw2\n</div>\n\nw3",
-            "<div></div>\n<p dir=\"auto\">w3</p>",
-        ),
-        (
-            "<p is=\"x\">b\n\nw1\n\nw2",
-            "<p dir=\"auto\">w1</p>\n<p dir=\"auto\">w2</p>",
-        ),
-        (
-            "<td is=\"x\">b\n\nw1\n\nw2",
-            "b\n<p dir=\"auto\">w1</p>\n<p dir=\"auto\">w2</p>",
-        ),
-        (
-            "<div>\n<li is=\"x\">b\n\nw1\n\n- w2\n\nw3\n</div>\n\nw4",
-            "<div>\n</div>\n<p dir=\"auto\">w4</p>",
-        ),
-        (
-            "<div>\n<option is=\"x\">b\n\nw1\n\n- w2\n\nw3\n</div>\n\nw4",
-            "<div>\n</div>\n<p dir=\"auto\">w4</p>",
-        ),
-        (
-            "<div>\n<textarea is=\"x\">b\n\nw1\n\n- w2\n\nw3\n</div>\n\nw4",
-            "<div>\n</div>",
-        ),
-        (
-            "<table><tr><td><noscript>b</div>w0</td><td>w1</td></tr></table>\n\nw2",
-            "<table><tbody><tr><td></td><td>w1</td></tr></tbody></table>\n<p dir=\"auto\">w2</p>",
-        ),
-        (
-            "- a <noscript>b\n- w1\n\nw2",
-            "<ul>\n<li dir=\"auto\">a </li>\n<li dir=\"auto\">w1</li>\n</ul>\n<p dir=\"auto\">w2</p>",
-        ),
-        (
-            "<div>\n<button is=\"x\">b\n</div>\n\nw1\n\n- w2\n\nw3",
-            "<div>\n</div>\n<p dir=\"auto\">w1</p>\n<ul>\n<li dir=\"auto\">w2</li>\n</ul>\n<p dir=\"auto\">w3</p>",
-        ),
-        (
-            "<div>\n<svg>b\n</div>w1\n\nw2",
-            "<div>\n</div>w1\n<p dir=\"auto\">w2</p>",
-        ),
-        (
-            "a <button is=\"x\">b<div>c</div></button>d",
-            "<p dir=\"auto\">a d</p>",
-        ),
-        (
-            "<div><svg>a\n\nb</svg> c",
-            "<div><p dir=\"auto\">b c</p></div>",
-        ),
-        ("<b is=\"x\">b<i>c</i></b>d", "<p dir=\"auto\">d</p>"),
-        (
-            "<table><tr><td is=\"x\">a<td>b</table>",
-            "<table><tbody><tr><td dir=\"ltr\">b</td></tr></tbody></table>",
-        ),
-        (
-            "<table><tr is=\"x\"><td>a<tr><td>b</table>",
-            "<table><tbody><tr><td dir=\"ltr\">b</td></tr></tbody></table>",
-        ),
-        (
-            "<table><tr><td>a</td></tr><tbody is=\"x\"><tr><td>b</td></tr></tbody></table>",
-            "<table><tbody><tr><td dir=\"ltr\">a</td></tr></tbody></table>",
-        ),
-        (
-            "<ul><li is=\"x\">a<li>b</ul>",
-            "<ul><li dir=\"auto\">b</li></ul>",
-        ),
-        (
-            "<div>\n<textarea is=\"x\">a</div></textarea>b\n</div>c",
-            "<div>\nb\n</div>c",
-        ),
-        ("<p is=\"x\">a<div>b</div>c", "<div>b</div>c"),
-        ("<dl><dt is=\"x\">a<dd>b</dl>", "<dl><dd>b</dd></dl>"),
-    ] {
-        assert_eq!(page(source, false), expected, "{source:?}");
-    }
-    // Of the end of a value over a blank line Obsidian has the same, but the value has no direction.
+fn tags_that_go_on_over_blank_lines() {
     let value = page("<div title='a\n\nb' >c", false);
     assert!(
         value.ends_with("b\">c<p dir=\"auto\"></p></div>"),
@@ -2240,23 +2143,5 @@ fn ends_of_elements_that_go() {
     assert_eq!(
         page("<div title=a &gt; x>c</div>", false),
         "<div title=\"a\">c</div>"
-    );
-    // Its content is a page of its own.
-    assert_eq!(
-        page("<div>\n<template>a\n</div>\n\nb", false),
-        "<div>\n</div>"
-    );
-    assert_eq!(
-        page("<ul><li is=x><p>a<li>b</ul>", false),
-        "<ul><li dir=\"auto\">b</li></ul>"
-    );
-    assert_eq!(
-        page("<ul><li is=x><ul><li>a</ul><li>b</ul>", false),
-        "<ul><li dir=\"auto\">b</li></ul>"
-    );
-    let in_select = "<select><title>a</title><textarea>b<i></textarea>c</select>d";
-    assert_eq!(
-        page(in_select, false),
-        "<p dir=\"auto\"><select>ab&lt;i>c</select>d</p>"
     );
 }
