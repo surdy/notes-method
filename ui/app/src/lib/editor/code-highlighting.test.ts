@@ -1,6 +1,7 @@
+// @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
 
-import { highlightCodeToHtml, languageFromClassName, parseFencedCodeBlock } from './code-highlighting.ts';
+import { applySyntaxHighlighting, highlightCodeToHtml, languageFromClassName, parseFencedCodeBlock } from './code-highlighting.ts';
 
 describe('code highlighting', () => {
 	it('highlights supported languages with token spans', async () => {
@@ -9,6 +10,20 @@ describe('code highlighting', () => {
 		expect(html).toContain('<span class="tok-keyword">const</span>');
 		expect(html).toContain('<span class="tok-typeName">number</span>');
 		expect(html).toContain('<span class="tok-number">42</span>');
+	});
+
+	it('leaves a very long block as it is, and stops when it is told to', async () => {
+		const page = document.createElement('div');
+		const code = 'let a = 1;\n'.repeat(4000);
+		page.innerHTML = `<pre><code class="language-js">${code}</code></pre><pre><code class="language-js">let b;</code></pre>`;
+		await applySyntaxHighlighting(page);
+		const [long, short] = page.querySelectorAll('code');
+		expect(long.innerHTML === code).toBe(true);
+		expect(short.innerHTML).toContain('tok-keyword');
+		page.innerHTML = '<pre><code class="language-js">let a;</code></pre>'.repeat(5000);
+		const ended = applySyntaxHighlighting(page, AbortSignal.abort());
+		await expect(ended).rejects.toThrow();
+		expect(page.lastElementChild!.innerHTML).not.toContain('tok-');
 	});
 
 	it('escapes code text while preserving highlighted tokens', async () => {

@@ -66,7 +66,7 @@
 			element.style.minHeight = '';
 			if (top > 0) scroller.scrollTop = top;
 			page = { ...shown, path: notePath, hash: 'hash' in answer ? answer.hash : '' };
-			await applySyntaxHighlighting(element);
+			await applySyntaxHighlighting(element, signal);
 		} catch (cause) {
 			if (signal.aborted) return;
 			console.error('Failed to show a note', cause);
