@@ -13,7 +13,7 @@ use crate::link::{Found, Links, Span};
 use crate::marks::{self, Marks};
 use crate::raw_html::{self, Finder};
 use crate::source::{Answer, Content, Piece, Place, Steps, offset, parts};
-use crate::tree::{Builder, Kind, Refusal};
+use crate::tree::{Builder, Colour, Kind, Refusal};
 use crate::wikilink::starts_with_separator;
 use crate::{tag, wikilink};
 use std::ops::Range;
@@ -373,8 +373,7 @@ impl Inlines {
                         b'%' => comment(&content, place, steps).map(|it| (Kind::Comment, it)),
                         // Without room it is not even asked for.
                         _ if !has_room => None,
-                        b'=' => highlight(&content, place, &mut equals, steps)
-                            .map(|it| (Kind::Highlight, it)),
+                        b'=' => highlight(&content, place, &mut equals, steps),
                         _ => self.marks.find(&content, place, steps),
                     };
                     let Some((kind, found)) = found else {
@@ -537,12 +536,14 @@ fn add_code(
 
 /// The highlight that starts here. No white space and no other `==` can be right behind its start, and nothing is looked
 /// over for its end, not even code. By `highlights/boundary-…`, and by captures that are not in the corpus yet.
+///
+/// A sign of a [`Colour`] is not in its text, but that comes last: a highlight of nothing but white space behind the sign is none.
 fn highlight(
     content: &Content,
     start: Place,
     equals: &mut Answer<Place>,
     steps: &mut Steps,
-) -> Option<marks::Found> {
+) -> Option<(Kind, marks::Found)> {
     let from = start.after(2);
     let inside = content.text(from);
     if inside.is_empty() || inside.starts_with("==") || inside.starts_with(is_white_space) {
@@ -551,7 +552,11 @@ fn highlight(
     let to = equals.get(from, || find_equals(content, from, steps))?;
     let after = to.after(2);
     let is_inside = after.at <= content.end.at;
-    is_inside.then_some(marks::Found { from, to, after })
+    let sign = inside.chars().next();
+    let colour = sign.and_then(Colour::of_sign);
+    let length = sign.filter(|_| colour.is_some()).map_or(0, char::len_utf8);
+    let from = from.after(offset(length));
+    is_inside.then_some((Kind::Highlight(colour), marks::Found { from, to, after }))
 }
 
 /// Finds maths in a text.

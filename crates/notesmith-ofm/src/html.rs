@@ -20,7 +20,7 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::fmt::Write;
 
-use crate::{Alignment, Document, Fold, Kind, NodeId, Refusal, Resolver};
+use crate::{Alignment, Colour, Document, Fold, Kind, NodeId, Refusal, Resolver};
 
 mod embed;
 mod parts;
@@ -982,7 +982,11 @@ impl Writer<'_> {
             Kind::Emphasis => self.open_inline("<em>"),
             Kind::Strong => self.open_inline("<strong>"),
             Kind::Strikethrough => self.open_inline("<del>"),
-            Kind::Highlight => self.open_inline(r#"<mark data-highlight="">"#),
+            Kind::Highlight(colour) => {
+                self.html.push(r#"<mark data-highlight=""#);
+                self.html.push(colour.map_or("", Colour::name));
+                self.open_inline(r#"">"#);
+            }
             Kind::Escape => {
                 self.html.push_text(text.get(1..).unwrap_or_default());
                 self.trim = Trim::No;
@@ -1221,7 +1225,7 @@ impl Writer<'_> {
                 Kind::Emphasis => "</em>",
                 Kind::Strong => "</strong>",
                 Kind::Strikethrough => "</del>",
-                Kind::Highlight => "</mark>",
+                Kind::Highlight(_) => "</mark>",
                 _ => "",
             });
         }
@@ -1230,7 +1234,7 @@ impl Writer<'_> {
             match self.note.kind(*id) {
                 Kind::Emphasis => self.html.push("<em>"),
                 Kind::Strong => self.html.push("<strong>"),
-                Kind::Strikethrough | Kind::Highlight => {
+                Kind::Strikethrough | Kind::Highlight(_) => {
                     if self.lost.try_reserve(1).is_err() {
                         self.html.refusal = Some(Refusal::OutOfMemory);
                         return true;
@@ -1552,12 +1556,12 @@ impl Writer<'_> {
             Kind::Address => self.html.push("</a>"),
             Kind::Emphasis => self.close_inline("</em>"),
             Kind::Strong => self.close_inline("</strong>"),
-            Kind::Strikethrough | Kind::Highlight if self.lost.last() == Some(&id) => {
+            Kind::Strikethrough | Kind::Highlight(_) if self.lost.last() == Some(&id) => {
                 self.lost.pop();
                 self.close_inline("");
             }
             Kind::Strikethrough => self.close_inline("</del>"),
-            Kind::Highlight => self.close_inline("</mark>"),
+            Kind::Highlight(_) => self.close_inline("</mark>"),
             Kind::Reference if self.note.definition(id).is_none() => self.end_of_text(id),
             Kind::Link | Kind::Reference => {
                 let is_open = self.open_link == Some(id);
