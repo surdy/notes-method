@@ -1369,6 +1369,7 @@ impl Writer<'_> {
 
     /// Looks at what the open cell has got since the last time.
     fn find_direction(&mut self) {
+        // Only saves time.
         if !self.table.is_alone {
             return;
         }

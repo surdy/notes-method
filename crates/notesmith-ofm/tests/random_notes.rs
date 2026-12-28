@@ -2409,78 +2409,81 @@ fn labels_with_white_space_in_the_ids_of_the_second_list() {
     assert!(page.contains("<sup id=\"fnref-&nbsp;a\">"), "{page}");
 }
 
-/// All in the first line of a list, a quote or a footnote is found two too early if the line starts with the end of a comment.
+/// What is in the first line of a list, a quote or a footnote has its true place if the line starts with the end of a comment. Obsidian has
+/// it two too early there, which is difference 14 of docs/obsidian-differences.md. In a comment in there its other mistake stays.
 #[test]
 fn places_behind_the_end_of_a_comment() {
     for (source, expected) in [
-        ("%%\n%%- b\n\t- ", "listItems@5-6 listItems@10-12"),
-        ("%%\n%%- [[a]]", "links@5-10 listItems@5-12"),
+        ("%%\n%%- b\n\t- ", "listItems@5-8 listItems@10-12"),
+        ("%%\n%%- [[a]]", "links@7-12 listItems@5-12"),
         (
             "%%\n%%- [[a]] c\n  - d",
-            "links@5-10 listItems@5-12 listItems@17-20",
+            "links@7-12 listItems@5-14 listItems@17-20",
         ),
-        ("%%\n%%> #a", "tags@5-7"),
-        ("%%\n%%> [!a] [[b]]", "links@10-15"),
+        ("%%\n%%> #a", "tags@7-9"),
+        ("%%\n%%> [!a] [[b]]", "links@12-17"),
         ("%%\n%%> a\n> [[b]]", "links@11-16"),
         ("%%\n%%[[a]]", "links@5-10"),
         ("%%\n%%# [[a]]", "links@7-12"),
-        ("%%\n%%[^1]: [[a]]", "links@9-14 footnotes@5-16"),
-        ("%%\n%%[^1]: - a", "footnotes@5-14 listItems@9-12"),
-        ("%%\n%%- - a", "listItems@5-10 listItems@5-8"),
+        ("%%\n%%[^1]: [[a]]", "links@11-16 footnotes@5-16"),
+        ("%%\n%%[^1]: - a", "footnotes@5-14 listItems@11-14"),
+        ("%%\n%%- - a", "listItems@5-10 listItems@7-10"),
         (
             "%%\n%%- - - a",
-            "listItems@5-12 listItems@5-10 listItems@7-10",
+            "listItems@5-12 listItems@7-12 listItems@9-12",
         ),
         (
             "%%\n%%- - a\n  - b",
-            "listItems@5-16 listItems@5-8 listItems@13-16",
+            "listItems@5-16 listItems@7-10 listItems@13-16",
         ),
-        ("%%\n%%- > - a", "listItems@5-12 listItems@7-10"),
+        ("%%\n%%- > - a", "listItems@5-12 listItems@9-12"),
         ("%%\n%%- a ^b", "listItems@5-11"),
-        ("%%\n%%- %%[[a]]", "links@5-10 listItems@5-14"),
-        ("%%\n%%- a %%b%% [[c]]", "links@13-18 listItems@5-20"),
+        ("%%\n%%- %%[[a]]", "links@7-12 listItems@5-14"),
+        ("%%\n%%- a %%b%% [[c]]", "links@15-20 listItems@5-20"),
         ("%%\n%%- a\n\n  b\n  - c", "listItems@5-13 listItems@16-19"),
         (
             "%%\n%%- a\n- b\n  - c",
             "listItems@5-8 listItems@9-12 listItems@15-18",
         ),
         ("%%\n%%\n- a\n  - b", "listItems@6-9 listItems@12-15"),
-        ("%%\n%%- 🙂[[a]]", "links@7-12 listItems@5-14"),
-        ("%%\n%%  - [[a]]", "links@7-12 listItems@5-14"),
-        ("%%\n%% > - a", "listItems@6-9"),
-        ("%%\n%%- ^[a]", "footnotes@7-8 listItems@5-11"),
-        ("%%\n%%- ![[a]]", "embeds@5-11 listItems@5-13"),
-        ("%%\n%%- [^a]", "footnoteRefs@5-9 listItems@5-11"),
-        ("%%\n%%- [a]: b", "referenceLinks@5-11 listItems@5-13"),
-        ("%%\nb %%- [[a]]", "links@7-12 listItems@7-14"),
-        ("%%\n  %%- [[a]]", "links@7-12 listItems@7-14"),
-        ("> %%\n> %%- - a", "listItems@9-14 listItems@9-12"),
+        ("%%\n%%- 🙂[[a]]", "links@9-14 listItems@5-14"),
+        ("%%\n%%  - [[a]]", "links@9-14 listItems@5-14"),
+        ("%%\n%% > - a", "listItems@8-11"),
+        ("%%\n%%- ^[a]", "footnotes@9-10 listItems@5-11"),
+        ("%%\n%%- ![[a]]", "embeds@7-13 listItems@5-13"),
+        ("%%\n%%- [^a]", "footnoteRefs@7-11 listItems@5-11"),
+        ("%%\n%%- [a]: b", "referenceLinks@7-13 listItems@5-13"),
+        ("%%\nb %%- [[a]]", "links@9-14 listItems@7-14"),
+        ("%%\n  %%- [[a]]", "links@9-14 listItems@7-14"),
+        ("> %%\n> %%- - a", "listItems@9-14 listItems@11-14"),
         (
             "- %%\n  %%- a\n    - b",
-            "listItems@0-9 listItems@9-10 listItems@17-20",
+            "listItems@0-9 listItems@9-12 listItems@17-20",
         ),
         (
             "%%\n%%- - a\n%%\n%%- - b",
-            "listItems@5-10 listItems@5-8 listItems@16-21 listItems@16-19",
+            "listItems@5-10 listItems@7-10 listItems@16-21 listItems@18-21",
         ),
         (
             "\u{feff}\u{feff}%%\n%%- - a",
-            "listItems@6-11 listItems@6-9",
+            "listItems@6-11 listItems@8-11",
         ),
         ("%%a%%\n- [[a]]", "links@8-13 listItems@6-13"),
         ("%%\n%% %%b%%- [[a]]", "links@13-18"),
         // Behind another comment in the item.
         (
             "%%\n%%- %%[[a]]\n  %%- - b",
-            "links@5-10 listItems@5-19 listItems@19-24 listItems@19-22",
+            "links@7-12 listItems@5-19 listItems@19-24 listItems@21-24",
         ),
         (
             "%%\n%%- a\n  %%\n  %%- - [[b]]",
-            "links@20-25 listItems@5-18 listItems@18-27 listItems@18-25",
+            "links@22-27 listItems@5-18 listItems@18-27 listItems@20-27",
         ),
     ] {
         assert_eq!(places(source), expected, "{source:?}");
     }
+    let page = page("%%\n%%- # [[a]]", true);
+    assert!(page.contains(" data-heading=\"[[a]]\""), "{page}");
 }
 
 /// `[…]` with a `^` in it before another pair of brackets.
