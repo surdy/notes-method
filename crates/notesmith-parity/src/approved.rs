@@ -4,15 +4,20 @@
 //! that `tools/obsidian-fuzz` can count them apart from what has to be fixed. A case of the corpus
 //! needs a line in the list of known failures as ever.
 //!
-//! There is one so far. On the line right below the title of a callout that is inside something else,
-//! Obsidian takes at least as many characters for marks as there are before the callout. If there
+//! There are two, both of them difference 14.
+//!
+//! On the line right below the title of a callout that is inside something else, Obsidian takes at least as many characters for marks as there are before the callout. If there
 //! are fewer, every position on that line is too far to the right by the difference, and
 //! `original` is the text from there.
+//!
+//! The other one is in [`behind_comment`].
 //!
 //! What the true position is comes from the note and from what Obsidian has, never from the
 //! candidate, which must have exactly that. Where the note leaves a doubt, the difference counts:
 //! if Obsidian's page has other callouts than are found here, or if more than one item starts on
 //! the line.
+
+pub mod behind_comment;
 
 use crate::html::Tree;
 use crate::json::{Json, Text};
@@ -54,20 +59,33 @@ pub fn corrected(
         return None;
     }
     let note = Note::new(file, callouts)?;
-    let mut corrected = metadata.clone();
     let items = metadata.get("cache")?.get("listItems");
+    each(metadata, field, candidate, |theirs, ours| {
+        note.correct(field, theirs, ours, items)
+    })
+}
+
+/// The metadata with every entry of `field` that `correct` could change, together with the candidate's entry.
+/// `None` if there is none.
+fn each(
+    metadata: &Json,
+    field: &str,
+    candidate: &Json,
+    correct: impl Fn(&mut Json, &Json) -> Option<()>,
+) -> Option<Json> {
+    let mut corrected = metadata.clone();
     let entries = get_mut(get_mut(&mut corrected, "cache")?, field)?;
     let mut any = false;
     match (entries, candidate) {
         (Json::List(theirs), Json::List(ours)) => {
             for (theirs, ours) in theirs.iter_mut().zip(ours) {
-                any |= note.correct(field, theirs, ours, items).is_some();
+                any |= correct(theirs, ours).is_some();
             }
         }
         (Json::Object(theirs), Json::Object(_)) => {
             for (key, theirs) in theirs {
                 let ours = candidate.get(&key.to_string());
-                any |= ours.is_some_and(|ours| note.correct(field, theirs, ours, items).is_some());
+                any |= ours.is_some_and(|ours| correct(theirs, ours).is_some());
             }
         }
         _ => {}
@@ -155,22 +173,7 @@ impl Note {
         if !is_text_of(field, theirs, &self.units[..right[0].unit], true_text) {
             return None;
         }
-        for (name, right) in ["start", "end"].into_iter().zip(right) {
-            if ours.get("position")?.get(name)?.as_index()? != right.byte {
-                return None;
-            }
-        }
-        for (name, right) in ["start", "end"].into_iter().zip(right) {
-            *get_mut(get_mut(theirs, "position")?, name)? = Json::object([
-                ("line", Json::integer(right.line as i128)),
-                ("col", Json::integer(right.column as i128)),
-                ("offset", Json::integer(right.unit as i128)),
-            ]);
-        }
-        if let Some(original) = get_mut(theirs, "original") {
-            *original = Json::Text(Text::from_utf16(true_text));
-        }
-        Some(())
+        put(theirs, ours, right, true_text)
     }
 
     /// Where a point of Obsidian's should be, which is the same place if the rule is not about it.
@@ -215,6 +218,26 @@ impl Note {
     }
 }
 
+/// Gives the entry the right places, if the candidate has exactly these.
+fn put(theirs: &mut Json, ours: &Json, right: [Place; 2], text: &[u16]) -> Option<()> {
+    for (name, right) in ["start", "end"].into_iter().zip(right) {
+        if ours.get("position")?.get(name)?.as_index()? != right.byte {
+            return None;
+        }
+    }
+    for (name, right) in ["start", "end"].into_iter().zip(right) {
+        *get_mut(get_mut(theirs, "position")?, name)? = Json::object([
+            ("line", Json::integer(right.line as i128)),
+            ("col", Json::integer(right.column as i128)),
+            ("offset", Json::integer(right.unit as i128)),
+        ]);
+    }
+    if let Some(original) = get_mut(theirs, "original") {
+        *original = Json::Text(Text::from_utf16(text));
+    }
+    Some(())
+}
+
 fn integer(value: &Json) -> Option<i128> {
     match value {
         Json::Number(number) => number.parse().ok(),
@@ -255,7 +278,7 @@ fn is_text_of(field: &str, entry: &Json, before: &[u16], units: &[u16]) -> bool 
     let text = String::from_utf16_lossy(units);
     match field {
         "tags" => text_of(entry, "tag").is_some_and(|tag| tag == text),
-        "links" => text.starts_with('['),
+        "links" | "referenceLinks" => text.starts_with('['),
         "embeds" => text.starts_with("!["),
         "footnoteRefs" => text.starts_with("[^"),
         // Of an inline footnote, only what is in it.

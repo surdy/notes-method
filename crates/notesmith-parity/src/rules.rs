@@ -321,7 +321,7 @@ fn is_token(node: &Node) -> bool {
         && node.classes().next() == Some("token")
 }
 
-/// Whether the first node is the colouring's span around an entity, with what that stands for as `title`.
+/// Whether the first node is the colouring's span around an entity, with the `title` that belongs to it.
 fn is_entity(tree: &[Node]) -> bool {
     let [span, text, rest @ ..] = tree else {
         return false;
@@ -336,7 +336,14 @@ fn is_entity(tree: &[Node]) -> bool {
         && span.classes().next() == Some("token")
         && span.has_class("entity")
         && is_alone
-        && matches!(&text.data, Data::Text(text) if stands_for(text).as_deref() == span.attr("title"))
+        && matches!(&text.data, Data::Text(text) if title_of(text).as_deref() == span.attr("title"))
+}
+
+/// What an entity stands for. Other languages have entities that stand for nothing here, such as `#a;` in Mermaid. Their
+/// `title` is their text.
+fn title_of(entity: &str) -> Option<String> {
+    let other = (!entity.contains('&')).then(|| entity.to_string());
+    stands_for(entity).or(other)
 }
 
 /// What an entity stands for as part of an attribute, where the colouring writes it. An unknown one stays.
