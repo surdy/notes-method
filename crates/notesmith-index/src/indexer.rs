@@ -462,7 +462,7 @@ impl<'a> CacheIndexer<'a> {
                     task.status_char.to_string(),
                     group_name(group),
                     task.content_hash.as_deref(),
-                    render_raw_task(task),
+                    task.source.as_str(),
                 ],
             )?;
 
@@ -741,10 +741,11 @@ fn merge_ranges(ranges: Vec<Range<usize>>) -> Vec<Range<usize>> {
     merged
 }
 
+/// By the place of the box, as there can be several tasks on one line.
 fn task_id(note_path: &str, task: &Task) -> i64 {
     let seed = format!(
         "{note_path}:{}:{}",
-        task.position.line,
+        task.mark,
         task.content_hash
             .as_deref()
             .unwrap_or(task.content.as_str())
@@ -760,16 +761,6 @@ fn group_name(group: StatusGroup) -> &'static str {
         StatusGroup::Open => "open",
         StatusGroup::Done => "done",
     }
-}
-
-fn render_raw_task(task: &Task) -> String {
-    let mut rendered = format!("- [{}] {}", task.status_char, task.content);
-    let mut fields = task.inline_fields.iter().collect::<Vec<_>>();
-    fields.sort_by(|a, b| a.0.cmp(b.0));
-    for (key, value) in fields {
-        rendered.push_str(&format!(" [{key}:: {value}]"));
-    }
-    rendered
 }
 
 struct PeriodicNoteRecord {
@@ -1730,6 +1721,7 @@ mod tests {
             inline_fields: Vec::new(),
             blocks: Vec::new(),
             hash: blake3::hash(body.as_bytes()).to_hex().to_string(),
+            tasks_unknown: None,
         }
     }
 
@@ -1759,6 +1751,8 @@ mod tests {
             position: SourcePosition::new(line, 1, 0, content.len()),
             inline_fields: HashMap::new(),
             content_hash: Some(blake3::hash(content.as_bytes()).to_hex().to_string()),
+            mark: line * 100,
+            source: format!("- [{status_char}] {content}"),
         }
     }
 

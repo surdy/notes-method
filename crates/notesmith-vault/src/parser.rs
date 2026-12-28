@@ -1,16 +1,11 @@
 use crate::frontmatter::extract_frontmatter;
+use crate::syntax::extract;
 use notesmith_core::{
     Block, InlineField, Link, LinkType, Note, SourcePosition, Task, TaskStatusMap, VaultName,
     VaultPath,
 };
 use regex::Regex;
-use std::{collections::HashMap, ops::Range, sync::OnceLock};
-
-#[derive(Debug, Default, Clone)]
-struct TaskMetadata {
-    inline_fields: HashMap<String, String>,
-    cleaned_content: String,
-}
+use std::{ops::Range, sync::OnceLock};
 
 /// The groups of the tasks are those of the default statuses. The index asks for those of the vault
 /// itself. Who gives them out otherwise needs [`parse_note_with`].
@@ -33,6 +28,7 @@ pub fn parse_note_with(
     links.extend(parse_embeds(body));
     links.extend(parse_markdown_links(body));
     links.sort_by_key(|link| link.position.offset);
+    let (tasks, tasks_unknown) = tasks(content, statuses);
 
     Note {
         vault: vault_name.clone(),
@@ -42,10 +38,37 @@ pub fn parse_note_with(
         body: body.to_string(),
         links,
         inline_fields: parse_inline_fields(body),
-        tasks: parse_tasks(body, statuses),
+        tasks,
         blocks: parse_blocks(body),
         hash: blake3::hash(content.as_bytes()).to_hex().to_string(),
+        tasks_unknown,
     }
+}
+
+/// The tasks of the whole file, by its tree. If there is none, the reason for that.
+fn tasks(content: &str, statuses: &TaskStatusMap) -> (Vec<Task>, Option<String>) {
+    if !may_have_tasks(content) {
+        return (Vec::new(), None);
+    }
+    let tree = match notesmith_ofm::parse(content) {
+        Ok(tree) => tree,
+        Err(refusal) => return (Vec::new(), Some(refusal.to_string())),
+    };
+    let found = extract(&tree, statuses).tasks.into_iter();
+    let tasks = found.map(|it| Task {
+        source: content[it.source].to_string(),
+        ..it.task
+    });
+    (tasks.collect(), None)
+}
+
+/// Whether there is anything that could be the box of a task. Most notes have none, and then nobody has to
+/// read their tree.
+fn may_have_tasks(content: &str) -> bool {
+    content.match_indices('[').any(|(at, _)| {
+        let mut rest = content[at + 1..].chars();
+        rest.next().is_some() && rest.next() == Some(']')
+    })
 }
 
 pub(crate) fn find_code_block_ranges(body: &str) -> Vec<Range<usize>> {
@@ -265,87 +288,6 @@ fn parse_inline_fields(body: &str) -> Vec<InlineField> {
     fields
 }
 
-fn parse_tasks(body: &str, statuses: &TaskStatusMap) -> Vec<Task> {
-    let excluded = find_code_block_ranges(body);
-    let line_starts = line_starts(body);
-    let mut tasks = Vec::new();
-    let mut offset = 0;
-
-    for segment in body.split_inclusive('\n') {
-        let line_end = offset + segment.len();
-        if overlaps_excluded(offset, line_end, &excluded) {
-            offset = line_end;
-            continue;
-        }
-
-        let line = trim_line_ending(segment);
-        if let Some(captures) = task_regex().captures(line) {
-            // Capture group 0 (the whole match) is guaranteed to be present
-            // whenever `captures()` returns `Some` — a regex-crate invariant,
-            // not a value derived from (untrusted) note content.
-            let full = captures
-                .get(0)
-                .expect("capture group 0 always exists on a match");
-            let status_char = captures
-                .name("marker")
-                .and_then(|marker| marker.as_str().chars().next())
-                .unwrap_or(' ');
-            let content = captures
-                .name("content")
-                .map(|content| content.as_str())
-                .unwrap_or_default();
-            let metadata = parse_task_metadata(content);
-
-            tasks.push(Task {
-                status_char,
-                status_group: statuses.resolve_group(status_char),
-                content: metadata.cleaned_content,
-                position: source_position(
-                    body,
-                    &line_starts,
-                    offset + full.start(),
-                    full.end() - full.start(),
-                ),
-                inline_fields: metadata.inline_fields,
-                content_hash: Some(blake3::hash(line.as_bytes()).to_hex().to_string()),
-            });
-        }
-
-        offset = line_end;
-    }
-
-    tasks
-}
-
-fn parse_task_metadata(content: &str) -> TaskMetadata {
-    let mut inline_fields = HashMap::new();
-    let mut cleaned = String::new();
-    let mut scanner = InlineFieldScanner::new(content);
-    let mut index = 0;
-
-    while index < content.len() {
-        let current = content[index..].chars().next().unwrap_or_default();
-        if current == '[' && !content[index..].starts_with("[[") {
-            if let Some((end, key, value)) = scanner.field_at(index) {
-                inline_fields.insert(key, value);
-                if !cleaned.ends_with(' ') && !cleaned.is_empty() {
-                    cleaned.push(' ');
-                }
-                index = end;
-                continue;
-            }
-        }
-
-        cleaned.push(current);
-        index += current.len_utf8().max(1);
-    }
-
-    TaskMetadata {
-        inline_fields,
-        cleaned_content: normalize_whitespace(&cleaned),
-    }
-}
-
 fn parse_blocks(body: &str) -> Vec<Block> {
     let excluded = find_code_block_ranges(body);
     let line_starts = line_starts(body);
@@ -541,7 +483,7 @@ fn classify_wikilink(target: &str) -> (LinkType, String) {
     (LinkType::WikiLink, target.to_string())
 }
 
-fn source_position(
+pub(crate) fn source_position(
     body: &str,
     line_starts: &[usize],
     offset: usize,
@@ -553,7 +495,7 @@ fn source_position(
     SourcePosition::new(line_index + 1, column, offset, length)
 }
 
-fn line_starts(body: &str) -> Vec<usize> {
+pub(crate) fn line_starts(body: &str) -> Vec<usize> {
     let mut starts = vec![0];
     starts.extend(
         body.char_indices()
@@ -627,13 +569,13 @@ fn merge_ranges(ranges: &[Range<usize>]) -> Vec<Range<usize>> {
     merged
 }
 
-fn overlaps_excluded(start: usize, end: usize, excluded: &[Range<usize>]) -> bool {
+pub(crate) fn overlaps_excluded(start: usize, end: usize, excluded: &[Range<usize>]) -> bool {
     excluded
         .iter()
         .any(|range| start < range.end && end > range.start)
 }
 
-fn trim_line_ending(line: &str) -> &str {
+pub(crate) fn trim_line_ending(line: &str) -> &str {
     line.trim_end_matches(['\r', '\n'])
 }
 
@@ -656,14 +598,6 @@ fn markdown_link_regex() -> &'static Regex {
     REGEX.get_or_init(|| {
         Regex::new(r#"\[(?P<text>[^\]\n]+)\]\((?P<target>[^)\s]+)(?:\s+"[^"]*")?\)"#)
             .expect("valid markdown link regex")
-    })
-}
-
-fn task_regex() -> &'static Regex {
-    static REGEX: OnceLock<Regex> = OnceLock::new();
-    REGEX.get_or_init(|| {
-        Regex::new(r"^(?P<indent>\s*)- \[(?P<marker>.)\] (?P<content>.*)$")
-            .expect("valid task regex")
     })
 }
 
@@ -792,7 +726,7 @@ mod tests {
     #[test]
     fn parse_task_all_statuses() {
         let body = "- [ ] Todo\n- [/] In progress\n- [b] Blocked\n- [w] Waiting\n- [h] On hold\n- [x] Done\n- [-] Cancelled";
-        let tasks = parse_tasks(body, &TaskStatusMap::default());
+        let tasks = tasks(body, &TaskStatusMap::default()).0;
         assert_eq!(tasks.len(), 7);
         assert_eq!(tasks[0].status_char, ' ');
         assert_eq!(tasks[1].status_char, '/');
@@ -809,7 +743,7 @@ mod tests {
     #[test]
     fn parse_task_extracts_inline_fields() {
         let body = "- [ ] Plan rollout [customer:: [[Acme Corp]]] [due:: 2025-03-15]";
-        let tasks = parse_tasks(body, &TaskStatusMap::default());
+        let tasks = tasks(body, &TaskStatusMap::default()).0;
         assert_eq!(tasks.len(), 1);
         assert_eq!(tasks[0].content, "Plan rollout");
         assert_eq!(
@@ -825,7 +759,7 @@ mod tests {
     #[test]
     fn parse_task_keeps_non_field_metadata_in_content() {
         let body = "- [ ] Something 📅 2025-03-15 🔼";
-        let tasks = parse_tasks(body, &TaskStatusMap::default());
+        let tasks = tasks(body, &TaskStatusMap::default()).0;
         assert_eq!(tasks.len(), 1);
         assert_eq!(tasks[0].content, "Something 📅 2025-03-15 🔼");
     }
@@ -918,7 +852,7 @@ mod tests {
             for close in ["", "]"] {
                 let line = part.repeat(40_000) + &close.repeat(40_000);
                 parse_note(&VaultName::new("v"), &VaultPath::new("a.md"), &line);
-                parse_tasks(&format!("- [ ] {line}"), &TaskStatusMap::default());
+                tasks(&format!("- [ ] {line}"), &TaskStatusMap::default());
             }
         }
         assert!(started.elapsed().as_secs() < 30);

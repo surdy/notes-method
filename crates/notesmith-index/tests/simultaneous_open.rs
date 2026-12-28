@@ -103,6 +103,7 @@ fn note(index: i64) -> Note {
         inline_fields: Vec::new(),
         blocks: Vec::new(),
         hash: format!("hash-{index}"),
+        tasks_unknown: None,
     }
 }
 

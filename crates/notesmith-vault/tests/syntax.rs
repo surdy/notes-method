@@ -1,9 +1,11 @@
-//! What `syntax::extract` finds, and how that differs from `parse_note`, which is used until #325 and #326. Every difference on
+//! What `syntax::extract` finds, and how that differs from the regular expressions that `parse_note` had for tasks before #325, and
+//! has for fields until #326. Every difference on
 //! the notes of the repository and on random ones must have one of the reasons in this file.
 
 use notesmith_core::{InlineField, Note, StatusGroup, TaskStatusMap, VaultName, VaultPath};
 use notesmith_ofm::{Document, Kind, NodeId, parse};
 use notesmith_vault::syntax::{Extracted, PlacedTask, extract, mark_of};
+use notesmith_vault::task_changes::{self, tasks_before};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::Range;
 use std::path::Path;
@@ -318,7 +320,9 @@ struct Both<'t> {
 impl<'t> Both<'t> {
     fn new(text: &'t str) -> Self {
         let tree = parse(text).unwrap();
-        let old = notesmith_vault::parse_note(&VaultName::new("v"), &VaultPath::new("a.md"), text);
+        let mut old =
+            notesmith_vault::parse_note(&VaultName::new("v"), &VaultPath::new("a.md"), text);
+        old.tasks = tasks_before(&old.body, &TaskStatusMap::default());
         let new = extract(&tree, &TaskStatusMap::default());
         let body = text.len() - old.body.len();
         Self {
@@ -389,7 +393,28 @@ impl<'t> Both<'t> {
         let mut found = BTreeSet::new();
         self.fields(&mut found)?;
         self.tasks(&mut found)?;
+        self.has_reasons_for_the_user()?;
         Ok(found)
+    }
+
+    /// `task_changes` finds the same, and knows a reason for each.
+    fn has_reasons_for_the_user(&self) -> Result<(), String> {
+        let found = task_changes::compare(self.text, &TaskStatusMap::default()).unwrap();
+        assert_eq!(
+            [found.before, found.now],
+            [self.old.tasks.len(), self.new.tasks.len()]
+        );
+        let count = |wanted: fn(&task_changes::Change) -> bool| {
+            let changes = found.changes.iter();
+            changes.filter(|it| wanted(it)).count()
+        };
+        let (new, gone) = (count(|it| !it.was), count(|it| !it.is));
+        assert_eq!(found.before + new, found.now + gone);
+        let unknown = found
+            .changes
+            .iter()
+            .find(|it| it.why == task_changes::Why::Unknown);
+        unknown.map_or(Ok(()), |it| Err(format!("no reason: {it:?}")))
     }
 
     fn tasks(&self, found: &mut BTreeSet<Why>) -> Result<(), String> {

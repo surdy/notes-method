@@ -11,6 +11,7 @@ pub mod parser;
 mod rename;
 pub mod save_pipeline;
 pub mod syntax;
+pub mod task_changes;
 mod temp_file;
 mod toggle;
 pub mod wikilink_rewrite;
@@ -32,5 +33,5 @@ pub use save_pipeline::{
     apply_save_pipeline, apply_save_pipeline_with_timestamp, parse_frontmatter_mapping,
     serialize_frontmatter, sort_mapping,
 };
-pub use toggle::{NotToggled, TaskPlace, toggle_at};
+pub use toggle::{NotToggled, TaskPlace, replace_mark, toggle_at};
 pub use wikilink_rewrite::{WikilinkRewriteResult, rewrite_wikilinks};
