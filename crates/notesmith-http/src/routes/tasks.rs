@@ -273,6 +273,15 @@ pub async fn toggle_task_status(
     Path(vault_name): Path<String>,
     Json(request): Json<ToggleTaskRequest>,
 ) -> Result<Json<WriteNoteResponse>, Response> {
+    toggle_by(&CHANGES, state, vault_name, request).await
+}
+
+async fn toggle_by(
+    workers: &'static Workers,
+    state: SharedAppState,
+    vault_name: String,
+    request: ToggleTaskRequest,
+) -> Result<Json<WriteNoteResponse>, Response> {
     let state = state.read().await;
     let vault = vault(&state, &vault_name).map_err(IntoResponse::into_response)?;
     let statuses = vault.cache.statuses();
@@ -305,7 +314,7 @@ pub async fn toggle_task_status(
         events::emit(&sender, &buffer, event);
         Ok(changed)
     };
-    let changed: Changed = CHANGES.run(&turns_of, work).await?;
+    let changed: Changed = workers.run(&turns_of, work).await?;
     Ok(Json(changed.map_err(IntoResponse::into_response)?))
 }
 
@@ -430,9 +439,13 @@ fn escape_sql_char(ch: char) -> String {
 
 #[cfg(all(test, unix))]
 mod tests {
-    use std::{fs, os::unix::fs::symlink, path::Path};
+    use std::{fs, os::unix::fs::symlink, path::Path, sync::Arc};
+
+    use notesmith_config::GlobalConfig;
+    use tokio::sync::RwLock;
 
     use super::*;
+    use crate::{StorageDirs, build_app_state, create_vault_state};
 
     const NOTE: &str = "- [ ] a\n";
 
@@ -507,27 +520,43 @@ mod tests {
             let dir = folders();
             let root = dir.path().join("vault");
             let note = root.join("sub/n.md");
-            let run = async || {
-                let root = root.clone();
-                let work = move |waiting: &Waiting| {
-                    if !by_hash {
-                        return click(&root, waiting).is_ok();
-                    }
-                    let hash = notesmith_tasks::task_content_hash(NOTE);
-                    toggle_by_hash(&root, &"sub/n.md".into(), &hash, 'x', waiting).is_ok()
-                };
-                WORKERS.run("vault", work).await.map_err(|it| it.status())
+            let dirs = StorageDirs::under(&dir.path().join("storage"));
+            let mut state = build_app_state(&GlobalConfig::default(), &dirs).unwrap();
+            let vault = create_vault_state("vault", &root, &dirs).unwrap();
+            state.vaults.insert("vault".to_string(), vault);
+            let mut events = state.event_tx.subscribe();
+            let state = Arc::new(RwLock::new(state));
+            let hash = notesmith_tasks::task_content_hash(NOTE);
+            let note_hash = blake3::hash(NOTE.as_bytes()).to_hex().to_string();
+            let place = json!({ "mark": 3, "hash": hash, "alike": 1, "note_hash": note_hash });
+            let request = || -> ToggleTaskRequest {
+                let mut request = json!({ "note_path": "sub/n.md", "status": "done" });
+                if by_hash {
+                    request["task_hash"] = json!(hash);
+                } else {
+                    request["task"] = place.clone();
+                }
+                serde_json::from_value(request).unwrap()
             };
+            let files = fs::read_dir(root.join("sub")).unwrap().count();
+
             let folder = fs::File::open(root.join("sub")).unwrap();
             folder.lock().unwrap();
-            assert_eq!(run().await, Err(StatusCode::SERVICE_UNAVAILABLE));
+            let late = toggle_by(&WORKERS, state.clone(), "vault".to_string(), request()).await;
+            assert_eq!(late.unwrap_err().status(), StatusCode::SERVICE_UNAVAILABLE);
             drop(folder);
             // The turn is given back when the work has ended.
             drop(WORKERS.most.acquire().await.unwrap());
             assert_eq!(fs::read_to_string(&note).unwrap(), NOTE);
-            assert_eq!(fs::read_dir(root.join("sub")).unwrap().count(), 1);
-            assert_eq!(run().await, Ok(true));
+            assert_eq!(fs::read_dir(root.join("sub")).unwrap().count(), files);
+            assert!(events.try_recv().is_err(), "nothing was changed");
+
+            // The same request is right if nothing holds it up.
+            let path = axum::extract::Path("vault".to_string());
+            let done = toggle_task_status(State(state), path, Json(request())).await;
+            assert!(done.is_ok());
             assert!(fs::read_to_string(&note).unwrap().contains("- [x] a"));
+            assert!(events.try_recv().is_ok());
         }
     }
 }
