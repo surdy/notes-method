@@ -73,6 +73,18 @@ describe('Reloads', () => {
 		expect(state.loads.at(-1)).toBeGreaterThanOrEqual(29_900);
 	});
 
+	it('is never old for long, however long a load takes', async () => {
+		const { state, reloads } = make(60_000);
+		reloads.ask();
+		await vi.advanceTimersByTimeAsync(1000);
+		reloads.ask();
+		// The first load began after 200 ms.
+		await vi.advanceTimersByTimeAsync(60_200 + 10_000 - 1000 - 100);
+		expect(state.loads).toEqual([200]);
+		await vi.advanceTimersByTimeAsync(200);
+		expect(state.loads).toEqual([200, 70_200]);
+	});
+
 	it('waits until the page is seen', async () => {
 		const { state, reloads } = make();
 		state.isSeen = false;
