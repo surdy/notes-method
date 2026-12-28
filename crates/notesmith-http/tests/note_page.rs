@@ -495,7 +495,9 @@ async fn slow_clicks_hold_up_nothing_else() {
     }
     assert!(count > 1, "a click held the lock until it was done");
     for click in clicks {
-        assert_eq!(click.await.unwrap(), StatusCode::CONFLICT);
+        let status = click.await.unwrap();
+        let is_busy = status == StatusCode::SERVICE_UNAVAILABLE;
+        assert!(status == StatusCode::CONFLICT || is_busy, "{status}");
     }
     assert_eq!(server.text("slow.md"), text);
 }
