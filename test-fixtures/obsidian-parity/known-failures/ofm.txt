@@ -52,15 +52,7 @@ handwritten/raw-html/malformed-element-attribute-with-blank-line.md :: html/stri
 handwritten/raw-html/malformed-element-attribute-with-blank-line.md :: html/strict-on
 links/embed-files/other-base.md :: html/strict-off
 links/embed-files/other-base.md :: html/strict-on
-links/embed-notes/note-bold-tag-never-closed-around-it.md :: html/strict-off
-links/embed-notes/note-bold-tag-never-closed-around-it.md :: html/strict-on
-links/embed-notes/note-in-html-block-with-blank-lines.md :: html/strict-off
-links/embed-notes/note-in-html-block-with-blank-lines.md :: html/strict-on
 links/link-html/tag-note-as-the-app-writes-it.md :: html/strict-off
 links/link-html/tag-note-as-the-app-writes-it.md :: html/strict-on
 malformed-vault/deeply-nested-quotes.md :: html/strict-off
 malformed-vault/deeply-nested-quotes.md :: html/strict-on
-obsidian-export-vault/Formatting/Diagram.md :: html/strict-off
-obsidian-export-vault/Formatting/Diagram.md :: html/strict-on
-obsidian-sandbox/Formatting/Diagram.md :: html/strict-off
-obsidian-sandbox/Formatting/Diagram.md :: html/strict-on

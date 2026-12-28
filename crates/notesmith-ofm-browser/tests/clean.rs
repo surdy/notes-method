@@ -645,6 +645,9 @@ fn addresses_that_are_programs() {
         "javascript:a()",
         "JavaScript:a()",
         " javascript:a()",
+        "\u{a0}javascript:a()",
+        "java\u{3000}script:a()",
+        "ascript:a()",
         "&#1;javascript:a()",
         "&#x1f;&#32;javascript:a()",
         "java&#9;script:a()",
@@ -675,8 +678,8 @@ fn addresses_that_are_programs() {
         if !address.to_ascii_lowercase().starts_with("data") {
             let image = "a<img referrerpolicy=\"no-referrer\">";
             check_paragraph(&format!("a<img src=\"{address}\">"), image);
-            // White space ends an address there.
-            if !["Tab", "&#9", "\t", "&#13"]
+            // White space ends an address there, and is no part of a scheme.
+            if !["Tab", "&#9", "\t", "&#13", "\u{a0}", "\u{3000}"]
                 .iter()
                 .any(|it| address.contains(it))
             {
@@ -705,7 +708,6 @@ fn addresses_that_are_programs() {
         ":a",
         "java%09script:a",
         "java&#0;script:a",
-        "\u{a0}javascript:a",
         "javascript&copy=c",
     ] {
         let address = address.replace("&#0;", "\u{fffd}");
@@ -725,9 +727,13 @@ fn addresses_of_images() {
         "b.png",
         "//a/b.png",
     ] {
-        let image = format!(
-            "<img src=\"{address}\" srcset=\"{address} 2x\" referrerpolicy=\"no-referrer\">"
-        );
+        // As in Obsidian, by captures that are not in the corpus yet.
+        let set = if address.starts_with("data:") {
+            String::new()
+        } else {
+            format!(" srcset=\"{address} 2x\"")
+        };
+        let image = format!("<img src=\"{address}\"{set} referrerpolicy=\"no-referrer\">");
         check_paragraph(
             &format!("a<img src=\"{address}\" srcset=\"{address} 2x\">"),
             &format!("a{image}"),
@@ -1432,7 +1438,7 @@ fn styles_and_media() {
     for kept in [
         " src=\"https://example.com/a\"",
         " src=\"data:image/png;base64,AAAA\"",
-        " srcset=\"data:image/png;base64,AAAA 1x, https://example.com/a 2x\"",
+        " srcset=\"https://example.com/a 1x, data:image/png;base64,AAAA 2x\"",
         " style=\"height: 1px\"",
     ] {
         check_paragraph(&format!("a<img{kept}>"), &image(kept));

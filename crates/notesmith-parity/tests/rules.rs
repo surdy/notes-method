@@ -338,6 +338,9 @@ fn code_highlighting_hides_the_title_of_an_entity() {
         ("&amp;", "&amp;#x26;"),
         ("1", "&amp;#49;"),
         ("&amp;a;", "&amp;a;"),
+        // Mermaid's own.
+        ("#a;", "#a;"),
+        ("#35;", "#35;"),
     ] {
         let page = |title: &str| {
             code(&format!(

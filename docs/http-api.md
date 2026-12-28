@@ -32,7 +32,7 @@ Note paths are relative to the vault, with `/` between folders. The daemon answe
 - into `.notesmith`, `.obsidian` or `.git`;
 - of a note to create, replace, move or delete, when its name does not end in `.md`.
 
-The answer is the same whether or not such a file exists. Paths that come from a template, a routing rule or a setting are checked in the same way. Lookups in the index, such as `related`, answer `404` instead. Symbolic links inside the vault are followed.
+The answer is the same whether or not such a file exists. Paths that come from a template, a routing rule or a setting are checked in the same way. Lookups in the index, such as `related`, answer `404` instead. Symbolic links inside the vault are followed; for [pictures, sounds and films](#get-apivvaultfilepath) there are more rules.
 
 ```json
 { "error": "Invalid path \"../a.md\": it must stay inside the vault folder" }
@@ -415,6 +415,46 @@ HTML in the note is passed through as it is, script included. A client that puts
 
 **Errors:**
 - `404` — vault or note not found
+
+### `GET /api/v/{vault}/file/{path...}?k={proof}`
+
+Get a picture, sound or film of the vault, as a page needs it that shows a note. Nothing else is sent, no notes, settings or HTML, and the app does not use this route yet.
+
+| | Endings, in any case |
+|---|---|
+| Pictures | `avif`, `bmp`, `gif`, `jpeg`, `jpg`, `png`, `svg`, `webp` |
+| Sounds | `3gp`, `flac`, `m4a`, `mp3`, `oga`, `ogg`, `opus`, `wav` |
+| Films | `mkv`, `mov`, `mp4`, `ogv`, `webm` |
+
+**Only the daemon can make the address.** `k` is a proof for this one file of this vault, made with a secret that the daemon draws anew at each start. Without the right one the answer is `403` before anything is looked up, so that other sites learn nothing about which files there are. Take the address as it is from an answer that shows a note, and do not make one yourself. After a restart of the daemon all old addresses give `403`; load the note again to get new ones.
+
+The path has to be exactly the one on the disk, with upper and lower case, and with accents written in the same way. `Content-Type` goes by the ending and never by what is in the file.
+
+- **Hidden files are not sent**, nor files in hidden folders of the vault. The names of these begin with a dot. It does not matter if the vault itself lies in a hidden folder.
+- **A symbolic link to a file is followed, also out of the vault.** Whoever can use the daemon can see that picture. What the link leads to must have one of the endings too, and must not be hidden or in a folder `.git`, `.obsidian` or `.notesmith`. Files in a linked folder are not sent.
+- A second name of the same file (a hard link) looks like any other file.
+- On systems other than Linux, macOS and Windows, or if the system does not tell where an open file really is, no file is sent.
+
+New, renamed and deleted files are followed by the watcher. Where it hears of nothing, as on some network drives, that takes up to five minutes.
+
+**Request headers:**
+
+- `Range` with one range, such as `bytes=0-1023`, `bytes=1024-` or `bytes=-500`: `206 Partial Content`. Several ranges and those that make no sense are ignored, and the whole file is sent. `If-Range` takes the `ETag`.
+- `If-None-Match`: `304 Not Modified` if the file still has this `ETag`, which is made of its size and time.
+
+**Response:** `200 OK` — the file, with `ETag`, `Accept-Ranges: bytes` and `Cache-Control: no-cache`. The address stays the same until the daemon ends, so a browser can keep the file. `Cross-Origin-Resource-Policy: same-origin` keeps pages of other sites from showing it. A page of an allowed origin, such as the app in the desktop shell, has to ask with `crossorigin="anonymous"`.
+
+```bash
+# $address is from an answer of the daemon: /api/v/work/file/Attachments/Plan%20of%20the%20house.png?k=…
+curl "http://127.0.0.1:27183$address" -o plan.png
+```
+
+**Errors:**
+- `403` — `"error": "file_address_not_valid"`: `k` is missing or wrong, or from before a restart
+- `400` — the path is not allowed, see [Note paths](#note-paths)
+- `404` — vault not found, or `"error": "file_not_found"`. That is the same answer for a file that is not there and for one that is not sent
+- `416` — `Range` begins behind the end of the file
+- `503` — the vault cannot be read now (`vault_unavailable`), or too many files are being read at once (`too_many_files`)
 
 ### `POST /api/v/{vault}/notes`
 

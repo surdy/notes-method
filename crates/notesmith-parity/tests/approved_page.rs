@@ -550,3 +550,68 @@ fn too_deep() {
         &"<ul></ul><blockquote></blockquote>".repeat(500)
     )));
 }
+
+#[test]
+fn a_markdown_image_whose_address_holds_another_file() {
+    let image = |src: &str| format!("<p>b <img src=\"{src}\" alt=\"a\" width=\"10\"> c</p>");
+    let ours = "<p>b <img alt=\"a\" width=\"10\"> c</p>";
+    for src in [
+        "data:",
+        "data:,a",
+        "data:text/html,a",
+        "Data:%20image/png,a",
+        "data:image",
+        "data:imagex/a",
+    ] {
+        let note = format!("b ![a|10](<{src}>) c");
+        assert_approved(
+            &note,
+            &image(src),
+            ours,
+            "Markdown image with a data: address that is no image",
+        );
+        for wrong in [
+            "<p>b a c</p>",
+            "<p>b <img alt=\"a\"> c</p>",
+            "<p>b <img alt=\"b\" width=\"10\"> c</p>",
+            "<p>b <img src=\"\" alt=\"a\" width=\"10\"> c</p>",
+            "<p>b <img alt=\"a\" width=\"10\"> d</p>",
+        ] {
+            assert!(compared(&note, &image(src), wrong).1.is_some(), "{wrong}");
+        }
+    }
+    let kept = |note: &str, obsidian: &str, ours: &str| {
+        let (approved, left) = compared(note, obsidian, ours);
+        assert_eq!(
+            (approved, left.is_some()),
+            (vec![], true),
+            "{note} {obsidian}"
+        );
+    };
+    // An image, or another scheme.
+    for src in [
+        "data:image/png;base64,AA==",
+        "DATA:IMAGE/png,a",
+        "xdata:,a",
+        "https://example.com/data:,a",
+        "",
+    ] {
+        kept("b ![a|10](data:,a) c", &image(src), ours);
+    }
+    // One of these images may be from HTML.
+    for note in ["<img src=\"data:,a\">", "`<IMG`", "<image src=\"data:,a\">"] {
+        kept(&format!("{note} ![a](data:,a)"), &image("data:,a"), ours);
+    }
+    let embed = "<p><span class=\"internal-embed markdown-embed\" src=\"d\"></span></p>";
+    kept(
+        "![[d]] ![a](data:,a)",
+        &(image("data:,a") + embed),
+        &(ours.to_string() + embed),
+    );
+    // Not an image.
+    kept(
+        "<video src=\"data:,a\">",
+        "<video src=\"data:,a\"></video>",
+        "<video></video>",
+    );
+}
