@@ -508,7 +508,7 @@ fn footnotes_in_footnotes_in_the_text() {
     );
     check(
         "b^[c[^1]]\n\n[^1]: [d]: e\n",
-        &format!("<p>b(1:[inline0)</p>|<1>c{inner}^1{}", list("")),
+        &format!("<p>b(1:[inline0)</p>|<1>c{inner}^1{}", blocks("\n<p>")),
     );
     let source = "b^[c[^1]]\n\n[^1]: - d\n\n    [x]: y\n\n    e\n";
     check(

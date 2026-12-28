@@ -72,6 +72,10 @@ pub(crate) const COPY_BUTTON: &str = concat!(
 /// would be out of its place. The `section` can be in an item, a cell, a quote or beside paragraphs. It must not be in a `p`, a
 /// link, a button or a `select`, which a page can end too. Then the page ends nothing around it, and nothing of it is open behind it.
 ///
+/// **Do not write a document that has the page in it as HTML and read that again.** A browser puts what is in a table but in no
+/// cell before the table, so `<div><h1><table><h1>x` becomes a heading in a heading. No HTML gives that tree, and
+/// read again it is another one. Use the page that this returns each time.
+///
 /// Goes over the tree once. Fails if the page is longer than [`Options::most_html`], or if there
 /// is no memory.
 ///
@@ -350,7 +354,7 @@ impl Writer<'_> {
             self.write_children(footnote.node);
             let last = self.note.children(footnote.node).last();
             if last.is_none_or(|it| self.note.kind(it) != Kind::Paragraph) {
-                self.push_ways_back(footnote.node);
+                self.push_ways_back(footnote.node, "");
             }
             self.html.push("</li>\n");
         }
@@ -360,6 +364,7 @@ impl Writer<'_> {
         if count == 0 {
             return;
         }
+        let has_lines = self.has_long_footnote(&self.inner.all);
         self.html.push("\n<div class=\"footnotes\">\n<hr>\n<ol>\n");
         for index in 0..count {
             let Some(id) = self.inner.all.get(index).copied() else {
@@ -373,50 +378,57 @@ impl Writer<'_> {
             self.html.push(" dir=\"auto\">");
             // The references in the text of a definition are like any other.
             self.inner.is_open = self.note.kind(id) == Kind::InlineFootnote;
-            self.write_inner_footnote(id);
+            self.write_inner_footnote(id, has_lines);
             self.html.push("</li>\n");
         }
         self.html.push("</ol>\n</div>");
     }
 
-    /// One paragraph has no element there. Other blocks have lines of their own, and links that no paragraph can take
-    /// stand behind the last, by a trial capture of `a[^1] b^[c[^1]]` with `[^1]: - d`.
-    fn write_inner_footnote(&mut self, id: NodeId) {
-        if self.note.kind(id) == Kind::InlineFootnote {
+    /// If one footnote of the second list has more than one part, all in the list have lines of their own, by captures that are not in
+    /// the corpus yet. What is not shown is a part too, and so are links back that no paragraph can take, for which there is one more.
+    fn has_long_footnote(&self, footnotes: &[NodeId]) -> bool {
+        let is_paragraph = |id| self.note.kind(id) == Kind::Paragraph;
+        footnotes.iter().any(|id| {
+            let mut parts = self.note.children(*id);
+            match (self.note.kind(*id), parts.next()) {
+                (Kind::InlineFootnote, _) => false,
+                (_, None) => self.footnotes.number(*id).is_some(),
+                (_, Some(first)) => !is_paragraph(first) || parts.next().is_some(),
+            }
+        })
+    }
+
+    /// Without lines, there is only one paragraph, which has no element there. Links that no paragraph can take stand behind the last
+    /// block, by a trial capture of `a[^1] b^[c[^1]]` with `[^1]: - d`.
+    fn write_inner_footnote(&mut self, id: NodeId, has_lines: bool) {
+        let is_inline = self.note.kind(id) == Kind::InlineFootnote;
+        if !has_lines {
+            let paragraph = self.note.first_child(id).filter(|_| !is_inline);
+            self.write_children(paragraph.unwrap_or(id));
+            if paragraph.is_some() {
+                self.push_ways_back(id, "");
+            }
+            return self.push_inner_way_back(id);
+        }
+        if is_inline {
+            self.html.push("\n<p>");
             self.write_children(id);
-            return self.push_inner_way_back(id);
+            self.push_inner_way_back(id);
+            return self.html.push("</p>\n");
         }
-        let is_paragraph = |it: &NodeId| self.note.kind(*it) == Kind::Paragraph;
-        let is_shown = |it: &NodeId| is_shown(self.note.kind(*it));
-        let mut blocks = self.note.children(id).filter(is_shown);
-        // One that is a comment is not shown, but it counts, by captures that are not in the corpus yet.
-        let is_comment = |it: NodeId| self.note.kind(it) == Kind::Comment;
-        let has_comment = self.note.children(id).any(is_comment);
-        let first = blocks.next();
-        if first.is_none() && !has_comment {
-            return self.push_inner_way_back(id);
-        }
-        let only = first.filter(|it| blocks.next().is_none() && is_paragraph(it));
-        if let Some(only) = only.filter(|_| !has_comment) {
-            self.write_children(only);
-            // A guess, for more than one block: the same links are in the last paragraph.
-            self.push_ways_back(id);
-            return self.push_inner_way_back(id);
-        }
-        let ends_with_text = self
-            .note
-            .children(id)
-            .last()
-            .is_some_and(|it| is_paragraph(&it));
+        let last = self.note.children(id).last();
+        let ends_with_text = last.is_some_and(|it| self.note.kind(it) == Kind::Paragraph);
         self.inner.last = ends_with_text.then_some(id);
-        for block in self.note.children(id).filter(is_shown) {
-            self.html.push("\n");
-            self.write_one(block);
+        for block in self.note.children(id) {
+            if is_shown(self.note.kind(block)) {
+                self.html.push("\n");
+                self.write_one(block);
+            }
         }
         self.html.push("\n");
         if !ends_with_text {
             let has_ways_back = self.footnotes.number(id).is_some();
-            self.push_ways_back(id);
+            self.push_ways_back(id, "\n");
             self.html.push(if has_ways_back { "\n<p>" } else { "<p>" });
             self.push_inner_way_back(id);
             self.html.push("</p>\n");
@@ -471,8 +483,8 @@ impl Writer<'_> {
         self.html.push(self.ending.text());
     }
 
-    /// From a footnote to each of its references.
-    fn push_ways_back(&mut self, footnote: NodeId) {
+    /// From a footnote to each of its references, with something between two.
+    fn push_ways_back(&mut self, footnote: NodeId, between: &str) {
         let number = self.footnotes.number(footnote).unwrap_or_default();
         let index = number.checked_sub(1);
         let footnote = index.and_then(|index| self.footnotes.all.get(index as usize));
@@ -480,6 +492,7 @@ impl Writer<'_> {
             if self.html.refusal.is_some() {
                 return;
             }
+            self.html.push(if before > 0 { between } else { "" });
             self.html
                 .push("<a class=\"footnote-backref footnote-link\" href=\"#");
             self.push_id("fnref-", number, before);
@@ -1400,7 +1413,7 @@ impl Writer<'_> {
             Kind::Frontmatter => self.end_code(),
             Kind::Paragraph if self.is_end_of_footnote(id) => {
                 if let Some(footnote) = self.note.parent(id) {
-                    self.push_ways_back(footnote);
+                    self.push_ways_back(footnote, "");
                     if let Some(id) = self.inner.last.take() {
                         self.push_inner_way_back(id);
                     }
@@ -1645,10 +1658,11 @@ impl Writer<'_> {
             Code::Coloured => return self.html.push_coloured(text),
             // The white space at its start goes after a line break, by captures that are not in the corpus yet.
             Code::Maths if self.trim != Trim::No => {
-                self.trim = Trim::No;
-                return self
-                    .html
-                    .push_maths(text.trim_start_matches(is_white_space));
+                let rest = text.trim_start_matches(is_white_space);
+                if !rest.is_empty() {
+                    self.trim = Trim::No;
+                }
+                return self.html.push_maths(rest);
             }
             Code::Maths => return self.html.push_maths(text),
             Code::Html => return self.html.push_note(text),
@@ -1678,6 +1692,8 @@ impl Writer<'_> {
 
     fn line_ending(&mut self) {
         match self.code {
+            // It is white space at the start too.
+            Code::Maths if self.trim != Trim::No => {}
             Code::Block | Code::Coloured | Code::Maths => self.html.push("\n"),
             Code::Html => self.html.push_note("\n"),
             Code::No if !self.strict => self.line_break(),

@@ -2,7 +2,7 @@
 //! texts that are not in the corpus yet.
 
 use notesmith_ofm::html::{Options, write};
-use notesmith_ofm::metadata::{Link, Position, extract};
+use notesmith_ofm::metadata::{Link, Named, Position, extract};
 use notesmith_ofm::{Kind, NoFiles, parse};
 
 /// Without what is there each time.
@@ -1656,4 +1656,561 @@ fn names(source: &str) -> Option<String> {
         .filter_map(|(name, _)| name.text())
         .collect();
     Some(names.join(","))
+}
+
+/// Behind the text of a reference, `[^a]` is its label, and never leads anywhere. By captures, like all below.
+#[test]
+fn a_label_that_starts_like_a_footnote() {
+    for (source, shown, expected) in [
+        (
+            "[][^]#a",
+            "<p>[][^]<a class=\"tag\" href=\"#a\">#a</a></p>",
+            "#a",
+        ),
+        ("![\u{2009}#a][^]", "<p>![\u{2009}#a][^]</p>", ""),
+        (
+            "[][^ ]#a",
+            "<p>[][^ ]<a class=\"tag\" href=\"#a\">#a</a></p>",
+            "#a",
+        ),
+        (
+            "![b][^]#a",
+            "<p>![b][^]<a class=\"tag\" href=\"#a\">#a</a></p>",
+            "#a",
+        ),
+        (
+            "[#a][^]",
+            "<p>[<a class=\"tag\" href=\"#a\">#a</a>][^]</p>",
+            "#a",
+        ),
+        ("![b #a][^c]", "<p>![b #a][^c]</p>", ""),
+        ("![b *c* #a][^]", "<p>![b *c* #a][^]</p>", ""),
+        ("![b [[c]]][^]", "<p>![b [[c]]][^]</p>", ""),
+        (
+            "[b][^ a]\n\n[^ a]: c",
+            "<p>[b][^ a]</p>\n<p>[^ a]: c</p>",
+            "",
+        ),
+        ("[b [c](d)][^e]", "<p>[b [c](d)][^e]</p>", ""),
+        (
+            "[b [[c]]][^e]",
+            "<p>[b <a class=\"internal-link\" href=\"c\" data-href=\"c\">c</a>][^e]</p>",
+            "[[c]]",
+        ),
+        (
+            "[b [^1]][^e]",
+            "<p>[b <sup><a class=\"footnote-link\" data-footref=\"1\">1</a></sup>][^e]</p>",
+            "(^1)",
+        ),
+        (
+            "[b [c][^d]][^e]",
+            "<p>[b [c]<sup><a class=\"footnote-link\" data-footref=\"d\">d</a></sup>][^e]</p>",
+            "(^d)",
+        ),
+        ("[*b*][^e]", "<p>[<em>b</em>][^e]</p>", ""),
+        ("[b][^e](c)", "<p>[b][^e](c)</p>", ""),
+        (
+            "[b][^e][c]\n\n[c]: d",
+            "<p>[b][^e]<a href=\"d\" aria-label=\"d\" data-tooltip-position=\"top\">c</a></p>",
+            "",
+        ),
+        (
+            "[b][^e][^c]",
+            "<p>[b][^e]<sup><a class=\"footnote-link\" data-footref=\"c\">c</a></sup></p>",
+            "(^c)",
+        ),
+        ("![b^[c]][^e]", "<p>![b^[c]][^e]</p>", ""),
+        (
+            "[^e][b][^c]",
+            "<p><sup><a class=\"footnote-link\" data-footref=\"e\">e</a></sup>[b][^c]</p>",
+            "(^e)",
+        ),
+        (
+            "[^1][^2]",
+            "<p><sup><a class=\"footnote-link\" data-footref=\"1\">1</a></sup><sup><a class=\"footnote-link\" data-footref=\"2\">2</a></sup></p>",
+            "(^1), (^2)",
+        ),
+        ("[b][^e\nf]", "<p>[b][^e\nf]</p>", ""),
+    ] {
+        assert_eq!(page(source, true), shown, "{source:?}");
+        let note = parse(source).unwrap();
+        let metadata = extract(&note, "a.md", &NoFiles).unwrap();
+        let mut found: Vec<_> = metadata
+            .links
+            .iter()
+            .map(|it| it.original.to_string())
+            .collect();
+        found.extend(metadata.embeds.iter().map(|it| it.original.to_string()));
+        found.extend(metadata.tags.iter().map(|it| it.tag.to_string()));
+        found.extend(
+            metadata
+                .footnote_references
+                .iter()
+                .map(|it| format!("(^{})", it.id)),
+        );
+        assert_eq!(found.join(", "), expected, "{source:?}");
+    }
+}
+
+/// In a comment that a line ending ends, an id counts at the end of something in it, but not at its own end.
+#[test]
+fn ids_at_the_end_of_something_in_a_comment() {
+    for (source, expected) in [
+        ("%%~~^1~~\n", &["1"]),
+        ("^a1\n%%~~^a1~~\n", &["a1"]),
+        ("%%~~^1~~", &["1"]),
+        ("%%*^1*\n", &["1"]),
+        ("%%**^1**\nx", &["1"]),
+        ("%%==^1==\n", &["1"]),
+        ("%%a ~~^1~~\n", &["1"]),
+        ("%%~~a ^1~~\n", &["1"]),
+        ("%%\n~~^1~~\n", &["1"]),
+        ("%%~~^1~~\n%%", &["1"]),
+        ("%%`^1`\n", &[]),
+        ("%%~~^1~~ b\n", &["1"]),
+        ("%%[^1](a)\n", &["1"]),
+        ("%%[a ^1](a)\n", &["1"]),
+        ("%%~~^1~~\n\nb", &["1"]),
+        ("%%^1\n", &[]),
+        ("%%a ^1\n", &[]),
+        ("%%^[a ^1]\n", &["1"]),
+        ("%%a %%b ^1\n", &["1"]),
+        ("%%==a== ^1\n", &[]),
+        ("%%~~a\n^1~~\nb", &["1"]),
+        ("> %%~~^1~~\n> b", &["1"]),
+        ("- %%~~^1~~\n- b", &["1"]),
+        ("- %%~~^1~~\n  b", &["1"]),
+        ("%%[^1][a]\n", &[]),
+        ("%%<b>^1</b>\n", &[]),
+        ("%%$^1$\n", &[]),
+        ("%%~~*^1*~~\n", &["1"]),
+        ("%%~~^1~~ ~~^2~~\n", &["2"]),
+        ("%%~~^1~~\n\n^2", &["2"]),
+        ("- a\n  %%~~^1~~\n", &["1"]),
+    ] as [(&str, &[&str]); _]
+    {
+        let note = parse(source).unwrap();
+        let metadata = extract(&note, "a.md", &NoFiles).unwrap();
+        let mut ids: Vec<_> = metadata.block_ids.iter().map(|it| it.id).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids, expected, "{source:?}");
+    }
+}
+
+/// If one footnote of the second list has more than one part, all in the list have lines of their own.
+#[test]
+fn lines_in_the_second_list_of_footnotes() {
+    for (source, expected) in [
+        (
+            "[^1]^[[^1]]\n\n[^1]:",
+            "<li id=\"fn-1\">\n<a class=\"footnote-backref footnote-link\" href=\"#fnref-1\">\u{21a9}\u{fe0e}</a>\n<p><a href=\"#fnref-1\" class=\"footnote-backref\">\u{21a9}</a></p>\n</li>\n",
+        ),
+        (
+            "[^1] ^[[^1]]\n\n[^1]:",
+            "<li id=\"fn-1\">\n<a class=\"footnote-backref footnote-link\" href=\"#fnref-1\">\u{21a9}\u{fe0e}</a>\n<p><a href=\"#fnref-1\" class=\"footnote-backref\">\u{21a9}</a></p>\n</li>\n",
+        ),
+        (
+            "[^1]^[b[^1]]\n\n[^1]:",
+            "<li id=\"fn-1\">\n<a class=\"footnote-backref footnote-link\" href=\"#fnref-1\">\u{21a9}\u{fe0e}</a>\n<p><a href=\"#fnref-1\" class=\"footnote-backref\">\u{21a9}</a></p>\n</li>\n",
+        ),
+        (
+            "[^1]^[[^1]]\n\n[^1]: ",
+            "<li id=\"fn-1\">\n<a class=\"footnote-backref footnote-link\" href=\"#fnref-1\">\u{21a9}\u{fe0e}</a>\n<p><a href=\"#fnref-1\" class=\"footnote-backref\">\u{21a9}</a></p>\n</li>\n",
+        ),
+        (
+            "[^1]^[[^1]]\n\n[^1]:\n",
+            "<li id=\"fn-1\">\n<a class=\"footnote-backref footnote-link\" href=\"#fnref-1\">\u{21a9}\u{fe0e}</a>\n<p><a href=\"#fnref-1\" class=\"footnote-backref\">\u{21a9}</a></p>\n</li>\n",
+        ),
+        (
+            "[^1]^[[^1]]\n\n[^1]: b",
+            "<li id=\"fn-1\">b<a class=\"footnote-backref footnote-link\" href=\"#fnref-1\">\u{21a9}\u{fe0e}</a><a href=\"#fnref-1\" class=\"footnote-backref\">\u{21a9}</a></li>\n",
+        ),
+        (
+            "^[[^1]]\n\n[^1]:",
+            "<li id=\"fn-1\"><a href=\"#fnref-1\" class=\"footnote-backref\">\u{21a9}</a></li>\n",
+        ),
+        (
+            "^[[^1]][^1]\n\n[^1]:",
+            "<li id=\"fn-1\">\n<a class=\"footnote-backref footnote-link\" href=\"#fnref-2\">\u{21a9}\u{fe0e}</a>\n<p><a href=\"#fnref-1\" class=\"footnote-backref\">\u{21a9}</a></p>\n</li>\n",
+        ),
+        (
+            "[^1]^[[^1]]\n\n[^1]:\n\nb",
+            "<li id=\"fn-1\">\n<a class=\"footnote-backref footnote-link\" href=\"#fnref-1\">\u{21a9}\u{fe0e}</a>\n<p><a href=\"#fnref-1\" class=\"footnote-backref\">\u{21a9}</a></p>\n</li>\n",
+        ),
+        (
+            "[^1]^[[^1]]\n\n[^1]: %%b%%",
+            "<li id=\"fn-1\"><a class=\"footnote-backref footnote-link\" href=\"#fnref-1\">\u{21a9}\u{fe0e}</a><a href=\"#fnref-1\" class=\"footnote-backref\">\u{21a9}</a></li>\n",
+        ),
+        (
+            "[^1]^[[^1]]\n\n[^1]: %%\nb",
+            "<li id=\"fn-1\">\n<a class=\"footnote-backref footnote-link\" href=\"#fnref-1\">\u{21a9}\u{fe0e}</a>\n<p><a href=\"#fnref-1\" class=\"footnote-backref\">\u{21a9}</a></p>\n</li>\n",
+        ),
+        (
+            "[^1]^[[^1]]\n\n[^1]: [b]: c",
+            "<li id=\"fn-1\">\n<a class=\"footnote-backref footnote-link\" href=\"#fnref-1\">\u{21a9}\u{fe0e}</a>\n<p><a href=\"#fnref-1\" class=\"footnote-backref\">\u{21a9}</a></p>\n</li>\n",
+        ),
+        (
+            "[^1]^[[^1]]\n\n[^1]: <!-- b -->",
+            "<li id=\"fn-1\">\n\n<a class=\"footnote-backref footnote-link\" href=\"#fnref-1\">\u{21a9}\u{fe0e}</a>\n<p><a href=\"#fnref-1\" class=\"footnote-backref\">\u{21a9}</a></p>\n</li>\n",
+        ),
+        (
+            "[^1]^[[^1][^2]]\n\n[^1]:\n[^2]:",
+            "<li id=\"fn-1\">\n<a class=\"footnote-backref footnote-link\" href=\"#fnref-1\">\u{21a9}\u{fe0e}</a>\n<p><a href=\"#fnref-1\" class=\"footnote-backref\">\u{21a9}</a></p>\n</li>\n<li id=\"fn-2\">\n<p><a href=\"#fnref-2\" class=\"footnote-backref\">\u{21a9}</a></p>\n</li>\n",
+        ),
+        (
+            "a[^2]^[[^1]]\n\n[^1]:\n[^2]: b",
+            "<li id=\"fn-1\"><a href=\"#fnref-1\" class=\"footnote-backref\">\u{21a9}</a></li>\n",
+        ),
+        (
+            "a[^2]^[[^1]]\n\n[^1]:\n\n[^2]: b",
+            "<li id=\"fn-1\"><a href=\"#fnref-1\" class=\"footnote-backref\">\u{21a9}</a></li>\n",
+        ),
+        (
+            "^[[^1]]\n\n[^1]:\n",
+            "<li id=\"fn-1\"><a href=\"#fnref-1\" class=\"footnote-backref\">\u{21a9}</a></li>\n",
+        ),
+        (
+            "^[[^1]]\n\n[^1]:\n\nb",
+            "<li id=\"fn-1\"><a href=\"#fnref-1\" class=\"footnote-backref\">\u{21a9}</a></li>\n",
+        ),
+        (
+            "^[[^1]]\n\n[^1]:\n[^2]:",
+            "<li id=\"fn-1\"><a href=\"#fnref-1\" class=\"footnote-backref\">\u{21a9}</a></li>\n",
+        ),
+        (
+            "^[[^2]]\n\n[^1]:\n[^2]:",
+            "<li id=\"fn-2\"><a href=\"#fnref-2\" class=\"footnote-backref\">\u{21a9}</a></li>\n",
+        ),
+        (
+            "^[[^1][^2]]\n\n[^1]:\n[^2]:",
+            "<li id=\"fn-1\"><a href=\"#fnref-1\" class=\"footnote-backref\">\u{21a9}</a></li>\n<li id=\"fn-2\"><a href=\"#fnref-2\" class=\"footnote-backref\">\u{21a9}</a></li>\n",
+        ),
+        (
+            "^[[^1]]\n\n[^1]: [b]: c",
+            "<li id=\"fn-1\">\n<p><a href=\"#fnref-1\" class=\"footnote-backref\">\u{21a9}</a></p>\n</li>\n",
+        ),
+        (
+            "^[[^1]]\n\n[^1]: %%\nb",
+            "<li id=\"fn-1\">\n<p><a href=\"#fnref-1\" class=\"footnote-backref\">\u{21a9}</a></p>\n</li>\n",
+        ),
+        (
+            "^[[^1]]\n\n[^1]: <!-- b -->",
+            "<li id=\"fn-1\">\n\n<p><a href=\"#fnref-1\" class=\"footnote-backref\">\u{21a9}</a></p>\n</li>\n",
+        ),
+        (
+            "^[[^1][^2]]\n\n[^1]:\n\n[^2]:",
+            "<li id=\"fn-1\"><a href=\"#fnref-1\" class=\"footnote-backref\">\u{21a9}</a></li>\n<li id=\"fn-2\"><a href=\"#fnref-2\" class=\"footnote-backref\">\u{21a9}</a></li>\n",
+        ),
+        (
+            "^[[^2][^1]]\n\n[^1]:\n[^2]:",
+            "<li id=\"fn-2\"><a href=\"#fnref-2\" class=\"footnote-backref\">\u{21a9}</a></li>\n<li id=\"fn-1\"><a href=\"#fnref-1\" class=\"footnote-backref\">\u{21a9}</a></li>\n",
+        ),
+        (
+            "[^1]^[[^2]]\n\n[^1]:\n[^2]:",
+            "<li id=\"fn-2\"><a href=\"#fnref-2\" class=\"footnote-backref\">\u{21a9}</a></li>\n",
+        ),
+        (
+            "[^1]^[[^2]]\n\n[^1]: a\n[^2]:",
+            "<li id=\"fn-2\"><a href=\"#fnref-2\" class=\"footnote-backref\">\u{21a9}</a></li>\n",
+        ),
+        (
+            "^[[^1]] a\n\n[^1]:",
+            "<li id=\"fn-1\"><a href=\"#fnref-1\" class=\"footnote-backref\">\u{21a9}</a></li>\n",
+        ),
+        (
+            "^[b[^1]]\n\n[^1]:",
+            "<li id=\"fn-1\"><a href=\"#fnref-1\" class=\"footnote-backref\">\u{21a9}</a></li>\n",
+        ),
+        (
+            "^[[^1][^2]]\n\n[^1]: b\n[^2]: - c",
+            "<li id=\"fn-1\">\n<p>b<a href=\"#fnref-1\" class=\"footnote-backref\">\u{21a9}</a></p>\n</li>\n<li id=\"fn-2\">\n<ul>\n<li>c</li>\n</ul>\n<p><a href=\"#fnref-2\" class=\"footnote-backref\">\u{21a9}</a></p>\n</li>\n",
+        ),
+        (
+            "[^1]^[[^1][^2]]\n\n[^1]:\n[^2]: b",
+            "<li id=\"fn-1\">\n<a class=\"footnote-backref footnote-link\" href=\"#fnref-1\">\u{21a9}\u{fe0e}</a>\n<p><a href=\"#fnref-1\" class=\"footnote-backref\">\u{21a9}</a></p>\n</li>\n<li id=\"fn-2\">\n<p>b<a href=\"#fnref-2\" class=\"footnote-backref\">\u{21a9}</a></p>\n</li>\n",
+        ),
+        (
+            "^[[^1]^[b]]\n\n[^1]: - c",
+            "<li id=\"fn-1\">\n<ul>\n<li>c</li>\n</ul>\n<p><a href=\"#fnref-1\" class=\"footnote-backref\">\u{21a9}</a></p>\n</li>\n<li id=\"fn-2\">\n<p>b<a href=\"#fnref-2\" class=\"footnote-backref\">\u{21a9}</a></p>\n</li>\n",
+        ),
+        (
+            "^[^[b][^1]]\n\n[^1]: - c",
+            "<li id=\"fn-2\">\n<p>b<a href=\"#fnref-2\" class=\"footnote-backref\">\u{21a9}</a></p>\n</li>\n<li id=\"fn-1\">\n<ul>\n<li>c</li>\n</ul>\n<p><a href=\"#fnref-1\" class=\"footnote-backref\">\u{21a9}</a></p>\n</li>\n",
+        ),
+        (
+            "[^2]^[[^1][^2]^[x]]\n\n[^1]: b\n[^2]:",
+            "<li id=\"fn-1\">\n<p>b<a href=\"#fnref-1\" class=\"footnote-backref\">\u{21a9}</a></p>\n</li>\n<li id=\"fn-2\">\n<a class=\"footnote-backref footnote-link\" href=\"#fnref-1\">\u{21a9}\u{fe0e}</a>\n<p><a href=\"#fnref-2\" class=\"footnote-backref\">\u{21a9}</a></p>\n</li>\n<li id=\"fn-3\">\n<p>x<a href=\"#fnref-3\" class=\"footnote-backref\">\u{21a9}</a></p>\n</li>\n",
+        ),
+        (
+            "^[[^1]^[x]]\n\n[^1]: b",
+            "<li id=\"fn-1\">b<a href=\"#fnref-1\" class=\"footnote-backref\">\u{21a9}</a></li>\n<li id=\"fn-2\">x<a href=\"#fnref-2\" class=\"footnote-backref\">\u{21a9}</a></li>\n",
+        ),
+        (
+            "^[[^1][^2]]\n\n[^1]: b\n[^2]: c\n\n    d",
+            "<li id=\"fn-1\">\n<p>b<a href=\"#fnref-1\" class=\"footnote-backref\">\u{21a9}</a></p>\n</li>\n<li id=\"fn-2\">\n<p>c</p>\n<p>d<a href=\"#fnref-2\" class=\"footnote-backref\">\u{21a9}</a></p>\n</li>\n",
+        ),
+        (
+            "[^1][^2]^[[^1][^2]]\n\n[^1]: b\n[^2]: c\n\n    d",
+            "<li id=\"fn-1\">\n<p>b<a class=\"footnote-backref footnote-link\" href=\"#fnref-1\">\u{21a9}\u{fe0e}</a><a href=\"#fnref-1\" class=\"footnote-backref\">\u{21a9}</a></p>\n</li>\n<li id=\"fn-2\">\n<p>c</p>\n<p>d<a class=\"footnote-backref footnote-link\" href=\"#fnref-2\">\u{21a9}\u{fe0e}</a><a href=\"#fnref-2\" class=\"footnote-backref\">\u{21a9}</a></p>\n</li>\n",
+        ),
+        (
+            "^[[^1]]\n\n[^1]: b\n\n    ^x",
+            "<li id=\"fn-1\">\n<p>b</p>\n<p><a href=\"#fnref-1\" class=\"footnote-backref\">\u{21a9}</a></p>\n</li>\n",
+        ),
+        (
+            "^[[^1]]\n\n[^1]: b\n\n    [c]: d",
+            "<li id=\"fn-1\">\n<p>b</p>\n<p><a href=\"#fnref-1\" class=\"footnote-backref\">\u{21a9}</a></p>\n</li>\n",
+        ),
+        (
+            "^[[^1]]\n\n[^1]: b\n    %%\n    c",
+            "<li id=\"fn-1\">\n<p>b</p>\n<p><a href=\"#fnref-1\" class=\"footnote-backref\">\u{21a9}</a></p>\n</li>\n",
+        ),
+        (
+            "^[[^1]]\n\n[^1]:\n    b",
+            "<li id=\"fn-1\">b<a href=\"#fnref-1\" class=\"footnote-backref\">\u{21a9}</a></li>\n",
+        ),
+        (
+            "^[[^1]]\n\n[^1]: # b",
+            "<li id=\"fn-1\">\n<h1 data-heading=\"b\">b</h1>\n<p><a href=\"#fnref-1\" class=\"footnote-backref\">\u{21a9}</a></p>\n</li>\n",
+        ),
+        (
+            "^[[^1]]\n\n[^1]: ^x",
+            "<li id=\"fn-1\">\n<p><a href=\"#fnref-1\" class=\"footnote-backref\">\u{21a9}</a></p>\n</li>\n",
+        ),
+        (
+            "[^1]^[[^1]]\n\n[^1]: ^x",
+            "<li id=\"fn-1\">\n<a class=\"footnote-backref footnote-link\" href=\"#fnref-1\">\u{21a9}\u{fe0e}</a>\n<p><a href=\"#fnref-1\" class=\"footnote-backref\">\u{21a9}</a></p>\n</li>\n",
+        ),
+        (
+            "[^1][^1]^[[^1]]\n\n[^1]: - b",
+            "<li id=\"fn-1\">\n<ul>\n<li>b</li>\n</ul>\n<a class=\"footnote-backref footnote-link\" href=\"#fnref-1\">\u{21a9}\u{fe0e}</a>\n<a class=\"footnote-backref footnote-link\" href=\"#fnref-1-1\">\u{21a9}\u{fe0e}</a>\n<p><a href=\"#fnref-1\" class=\"footnote-backref\">\u{21a9}</a></p>\n</li>\n",
+        ),
+        (
+            "^[[^1]^[ x ]]\n\n[^1]: - c",
+            "<li id=\"fn-1\">\n<ul>\n<li>c</li>\n</ul>\n<p><a href=\"#fnref-1\" class=\"footnote-backref\">\u{21a9}</a></p>\n</li>\n<li id=\"fn-2\">\n<p> x <a href=\"#fnref-2\" class=\"footnote-backref\">\u{21a9}</a></p>\n</li>\n",
+        ),
+        (
+            "^[[^1][^3]]\n\n[^1]: b",
+            "<li id=\"fn-1\">b<a href=\"#fnref-1\" class=\"footnote-backref\">\u{21a9}</a></li>\n",
+        ),
+    ] {
+        let page = page(source, true);
+        let list = page.split_once("<hr>\n<ol>\n").unwrap().1;
+        let list = list.strip_suffix("</ol>\n</div>");
+        assert_eq!(list, Some(expected), "{source:?}");
+    }
+}
+
+/// After a line break, maths loses its white space at the start, also line endings. By captures, like all below.
+#[test]
+fn line_endings_in_maths_behind_a_line_break() {
+    for (source, expected) in [
+        ("b\n$\n$", ["\n", ""]),
+        ("$\n$", ["\n", "\n"]),
+        ("b $\n$ c", ["\n", "\n"]),
+        ("b\n$\na$", ["\na", "a"]),
+        ("b\n$a\n$", ["a\n", "a\n"]),
+        ("b\n$\na\n$", ["\na\n", "a\n"]),
+        ("b\n$\n$ c", ["\n", ""]),
+        ("b  \n$\n$", ["", ""]),
+        ("b\n*$\n$*", ["\n", "\n"]),
+        ("# b\n$\n$", ["\n", "\n"]),
+        ("b\n%%c%%$\n$", ["\n", "\n"]),
+        ("b\n $\n$", ["\n", "\n"]),
+        ("b\n$\n\u{a0}a$", ["\n&amp;nbsp;a", "a"]),
+        ("b\n$\n\u{a0}$", ["\n&amp;nbsp;", ""]),
+    ] {
+        for (strict, expected) in [(true, expected[0]), (false, expected[1])] {
+            let page = page(source, strict);
+            let maths = page.split_once(" class=\"$\">").unwrap().1;
+            assert_eq!(
+                maths.split_once("</span>").unwrap().0,
+                expected,
+                "{source:?}"
+            );
+        }
+    }
+}
+
+/// With a line below that makes a heading or a table of it, a line that opens a comment is not in the definition above.
+#[test]
+fn comments_that_could_be_headings_below_a_footnote() {
+    for (source, end, sections) in [
+        ("[^1]:%\n%%\n-", 6, "comment"),
+        ("[^1]:%\n%%\n- a", 9, "list"),
+        ("[^1]:a\n%%\n-", 6, "comment"),
+        ("[^1]: a\n%%\n- b", 10, "list"),
+        ("[^1]: a\n%%\n\n- b", 10, "list"),
+        ("[^1]: a\n%%\nb", 12, ""),
+        ("[^1]: %\n%%\n-", 7, "comment"),
+        ("[^1]:\n%%\n- b", 5, "comment"),
+        ("[^1]: a\n%%\n    - b", 18, ""),
+        ("[^1]: a\n%%\n%%\n- b", 13, "list"),
+        ("[^1]: a\n%% %%\n- b", 13, "list"),
+        ("[^1]: a\n%%\n# b", 10, "heading"),
+        ("[^1]: a\n%%\n> b", 10, "blockquote"),
+        ("[^1]: a\n%%\n```\nb", 10, "code"),
+        ("[^1]: a\n\n%%\n- b", 7, "comment"),
+        ("[^1]: a\n%%\n1. b", 10, "list"),
+        ("[^1]: a\n%%\n---", 7, "comment"),
+        ("[^1]: a\n%%\n[^2]: b", 10, "footnoteDefinition"),
+        ("[^1]: a\nb\n%%\n- c", 12, "list"),
+        ("[^1]:%\n%%", 9, ""),
+        ("[^1]:%\n%%\n", 9, ""),
+        ("[^1]: a\n%%\n-\n- c", 7, "comment"),
+        ("[^1]: a\n%%a|b\n-|-", 7, "comment"),
+        ("[^1]: a\n%%a\n---", 7, "comment"),
+        ("[^1]: a\n%%\n===", 7, "comment"),
+        ("[^1]: a\n%%\n  -", 10, "list"),
+        ("[^1]: a\n%%\n    ---", 18, ""),
+        ("[^1]: a\n%%\n%%\n---", 10, "comment"),
+        ("[^1]: a\n%%\n-\n%%\nb", 7, "comment paragraph"),
+        ("[^1]: a\n%%\n=", 7, "comment"),
+        ("[^1]: a\n  %%\n---", 7, "comment"),
+        ("[^1]: a\n    %%\n---", 14, "thematicBreak"),
+        ("[^1]: a\n    %%\n    ---", 22, ""),
+        ("[^1]: a\n%%\n- -", 10, "list"),
+        ("[^1]: a\n%%\n***", 10, "thematicBreak"),
+        ("[^1]:\n    a\n%%\n-", 11, "comment"),
+    ] {
+        let note = parse(source).unwrap();
+        let metadata = extract(&note, "a.md", &NoFiles).unwrap();
+        assert_eq!(metadata.footnotes[0].position.end.offset, end, "{source:?}");
+        let kinds: Vec<_> = metadata
+            .sections
+            .iter()
+            .skip(1)
+            .map(|it| it.kind.name())
+            .collect();
+        assert_eq!(kinds.join(" "), sections, "{source:?}");
+    }
+}
+
+/// Of two byte order marks the second counts, but all in the first line of a list, a quote or a footnote is found one too early.
+#[test]
+fn places_behind_two_byte_order_marks() {
+    for (source, expected) in [
+        ("\u{feff}\u{feff}- [^a]", "footnoteRefs@2-6 listItems@1-7"),
+        ("\u{feff}- [^a]", "footnoteRefs@2-6 listItems@0-6"),
+        ("\u{feff}\u{feff}- a [^a]", "footnoteRefs@4-8 listItems@1-9"),
+        ("\u{feff}\u{feff}[^a]", "footnoteRefs@1-5"),
+        ("\u{feff}\u{feff}- [[a]]", "links@2-7 listItems@1-8"),
+        ("\u{feff}\u{feff}- #a", "tags@2-4 listItems@1-5"),
+        ("\u{feff}\u{feff}- ^[a]", "footnotes@4-5 listItems@1-7"),
+        ("\u{feff}\u{feff}- [^a] b", "footnoteRefs@2-6 listItems@1-9"),
+        (
+            "\u{feff}\u{feff}- b\n- [^a]",
+            "footnoteRefs@7-11 listItems@1-4 listItems@5-11",
+        ),
+        ("\u{feff}\u{feff}> [^a]", "footnoteRefs@2-6"),
+        ("\u{feff}\u{feff}# [^a]", "footnoteRefs@3-7"),
+        ("\u{feff}\u{feff}\u{feff}- [^a]", "footnoteRefs@4-8"),
+        ("\u{feff}\u{feff}1. [^a]", "footnoteRefs@3-7 listItems@1-8"),
+        ("\u{feff}\u{feff}- ![[a]]", "embeds@2-8 listItems@1-9"),
+        ("\u{feff}\u{feff}- a ^b", "listItems@1-7"),
+        (
+            "\u{feff}\u{feff}- [ ] [^a]",
+            "footnoteRefs@6-10 listItems@1-11",
+        ),
+        (
+            "\u{feff}\u{feff}- - [^a]",
+            "footnoteRefs@4-8 listItems@1-9 listItems@2-8",
+        ),
+        (
+            "\u{feff}\u{feff}- [^a]\n  [^b]",
+            "footnoteRefs@2-6 footnoteRefs@10-14 listItems@1-14",
+        ),
+        ("\u{feff}\u{feff}- a [[b]] c", "links@4-9 listItems@1-12"),
+        ("\u{feff}\u{feff}> - a", "listItems@2-5"),
+        (
+            "\u{feff}\u{feff}- - - a",
+            "listItems@1-8 listItems@2-7 listItems@4-7",
+        ),
+        ("\u{feff}\u{feff}> > [[a]]", "links@4-9"),
+        ("\u{feff}\u{feff}- > [^a]", "footnoteRefs@4-8 listItems@1-9"),
+        ("\u{feff}\u{feff}[^1]: [[a]]", "links@6-11 footnotes@1-12"),
+        ("\u{feff}\u{feff}> [!a] [[b]]", "links@7-12"),
+        ("\u{feff}\u{feff}- %%[[a]]", "links@2-7 listItems@1-10"),
+        ("\u{feff}\u{feff}- %%[[a]]\n%%", "links@2-7 listItems@1-10"),
+        ("\u{feff}\u{feff}%%[[a]]", "links@1-6"),
+        (
+            "\u{feff}\u{feff}- [a]: b",
+            "referenceLinks@2-8 listItems@1-9",
+        ),
+        ("\u{feff}\u{feff}- # [[a]]", "links@4-9 listItems@1-10"),
+        ("\u{feff}\u{feff}- é[[a]]", "links@3-8 listItems@1-9"),
+        (
+            "\u{feff}\u{feff}- - a\n  - b",
+            "listItems@1-12 listItems@2-5 listItems@9-12",
+        ),
+        ("\u{feff}\u{feff}> a\n> [[b]]", "links@7-12"),
+        ("\u{feff}\u{feff}  - [[a]]", "links@4-9 listItems@1-10"),
+        ("\u{feff}\u{feff}-\n  [[a]]", "links@5-10 listItems@1-10"),
+        ("\u{feff}\u{feff}- %%[[a]]%%", "links@4-9 listItems@1-12"),
+        ("\u{feff}\u{feff}[^1]: - a", "footnotes@1-10 listItems@6-9"),
+        (
+            "\u{feff}\u{feff}- a\n\n  [[b]]",
+            "links@8-13 listItems@1-13",
+        ),
+        ("\u{feff}\u{feff}> a ^b", ""),
+        ("\u{feff}\u{feff}- - a ^b", "listItems@1-9 listItems@2-8"),
+        (
+            "\u{feff}\u{feff}[^1]: [a]: b",
+            "footnotes@1-13 referenceLinks@6-12",
+        ),
+        ("\u{feff}\u{feff}> [a]: b", "referenceLinks@2-8"),
+        ("\u{feff}\u{feff}* - [ ] a", "listItems@1-10 listItems@2-9"),
+    ] {
+        let note = parse(source).unwrap();
+        let it = extract(&note, "a.md", &NoFiles).unwrap();
+        let at =
+            |name: &str, it: &Position| format!("{name}@{}-{}", it.start.offset, it.end.offset);
+        let mut found: Vec<_> = it
+            .links
+            .iter()
+            .map(|it| at("links", &it.position))
+            .collect();
+        found.extend(it.embeds.iter().map(|it| at("embeds", &it.position)));
+        found.extend(it.tags.iter().map(|it| at("tags", &it.position)));
+        found.extend(
+            it.footnote_references
+                .iter()
+                .map(|it| at("footnoteRefs", &it.position)),
+        );
+        found.extend(it.footnotes.iter().map(|it| at("footnotes", &it.position)));
+        found.extend(
+            it.reference_links
+                .iter()
+                .map(|it| at("referenceLinks", &it.position)),
+        );
+        found.extend(it.list_items.iter().map(|it| at("listItems", &it.position)));
+        assert_eq!(found.join(" "), expected, "{source:?}");
+    }
+}
+
+/// An id there still finds its item, which starts one too early as well.
+#[test]
+fn ids_of_items_behind_two_byte_order_marks() {
+    let note = parse("\u{feff}\u{feff}- - a ^b").unwrap();
+    let metadata = extract(&note, "a.md", &NoFiles).unwrap();
+    let id = metadata.block_ids[0];
+    assert_eq!((id.id, id.block), ("b", Named::Item(1)));
+    assert_eq!((id.position.start.offset, id.position.end.offset), (2, 8));
+}
+
+/// What starts with `[^` is never the text of a link that has a label behind it, also if it is no footnote.
+#[test]
+fn labels_behind_what_is_no_footnote() {
+    for (source, expected) in [
+        ("[^a b][c]\n\n[c]: d", r#"[^a b]<a "#),
+        ("[^][c]\n\n[c]: d", r#"[^]<a "#),
+        ("![^a b][c]\n\n[c]: d", r#"![^a b]<a "#),
+        ("[^a b][^c]\n\n[^c]: d", r#"[^a b]<sup "#),
+        ("[^a b][c]", "[^a b][c]</p>"),
+        ("[^a b][^c d]", "[^a b][^c d]</p>"),
+    ] {
+        let page = page(source, true);
+        assert!(page.contains(&format!(">{expected}")), "{source:?}: {page}");
+    }
 }
