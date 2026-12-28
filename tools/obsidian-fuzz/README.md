@@ -105,6 +105,9 @@ The rules are in `src/approved_page.rs` of the crate for pages and in `src/appro
 - **The whole note**, only beyond the limits of nesting.
 - **Positions** on the line below the title of a callout inside something else, where Obsidian's can be too far to the right. Only that line, and only if
   the candidate has the very position that follows from the note and from what Obsidian has.
+- **Positions** on the line on which a comment of several lines ends, if a list, a quote, a callout or a footnote begins right behind its `%%`.
+  Obsidian's are two places too early there, in `original` too. Again only if the candidate has the very position. If the comment is in
+  an item or a quote, or if Obsidian is wrong by more or less than two, the difference counts, and `data-heading` always does.
 
 Some approved cases are reported all the same, because Obsidian's page does not say enough to tell them from a mistake: a heading in
 a heading, a link in a link, a link that is not closed around many blocks, a form or a dialog in a paragraph, which it splits, an embedded
