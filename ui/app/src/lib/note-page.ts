@@ -17,6 +17,7 @@
  */
 import createDOMPurify, { type Config, type DOMPurify } from 'dompurify';
 import { API_BASE } from './api/core';
+import { pauses } from './pauses';
 import { localLink } from './safe-html';
 
 export interface PagePart {
@@ -56,8 +57,8 @@ export interface ShownPage {
 
 /**
  * For a whole answer, all parts together. The library stays below them with any note of a normal size: one with 1 MiB of text,
- * 2,000 tasks and 300 embeds has a fifth of it. At each of them the browser is never busy for much more than a
- * second, as measured in Chromium and WebKit. It cannot lay out half a table or half a paragraph.
+ * 2,000 tasks and 300 embeds has a fifth of it. At each of them the browser is never busy for much more than
+ * half a second, as measured in Chromium and WebKit.
  */
 export const LIMITS = {
 	/** Also as one text. */
@@ -71,7 +72,15 @@ export const LIMITS = {
 	/** Of elements in one another. The library stops at 400 in each part. */
 	depth: 500,
 	/** On one element. The library stops at 64, and has some of its own. */
-	attributes: 100
+	attributes: 100,
+	/**
+	 * Of what the browser reads or lays out in one go: a paragraph, a block of code, a table, a `select`, an icon. A node is
+	 * one, and so are 40 letters. It takes about half a second for so much. A
+	 * table of 5,000 rows and 5 columns has 30,000 of it, and a log of 1 MiB in a block of code has about as many.
+	 */
+	block: 40_000,
+	/** In one list. For each stretch that is added, WebKit lays out all of them. */
+	items: 10_000
 };
 
 /** On the empty `span` where a part belongs: the key and the number of the part. */
@@ -259,14 +268,16 @@ function pageAnswer(value: unknown, limits: typeof LIMITS): PageAnswer {
 	return { parts, key, hash, tasks };
 }
 
-/** How long the browser works on a page before it can do something else, in milliseconds. */
-const SLICE = 25;
-/** How much text of a note that is no page is shown. The browser lays it out in one go. */
+/** How much text of a note that is no page is shown. */
 const MOST_SOURCE = 4_000_000;
 /** A page that is ready within this time is shown at once, */
 const FIRST = 150;
 /** or if it is not more work than this, which takes about that long to lay out: a node is one, and so are 150 letters. */
 const LARGE = 10_000;
+/** An element with no more in it can have `dir="auto"`. */
+const SMALL = 100;
+/** The browser lays out so much at once, if it can be split: a node is one, and so are 40 letters. */
+const POUR = 10_000;
 
 /**
  * Puts the page into an element. One that is refused, or that is too much for the browser, shows the
@@ -290,14 +301,44 @@ export async function showPage(
 		const strong = document.createElement('strong');
 		strong.textContent = `This note is shown as text, because ${cause.message}.`;
 		why.append(strong);
-		const text = document.createElement('pre');
-		text.textContent = source.slice(0, MOST_SOURCE);
-		if (source.length > MOST_SOURCE) {
-			why.append(' It is longer than what is shown here.');
-		}
-		element.replaceChildren(why, text);
+		element.replaceChildren(why);
+		if (!(await showSource(element, source, limits, signal))) why.append(' It is longer than what is shown here.');
 	}
 	return shown;
+}
+
+/** Shows a text as it is, stretch by stretch, and says whether that is all of it. */
+async function showSource(element: Element, source: string, limits: typeof LIMITS, signal?: AbortSignal): Promise<boolean> {
+	const text = document.createElement('pre');
+	element.append(text);
+	// The browser lays out each of them for itself. Together they have the text as it is, also when it is copied.
+	const add = (from: number, to: number) => {
+		const lines = document.createElement('div');
+		lines.textContent = source.slice(from, to);
+		text.append(lines);
+	};
+	const pause = pauses(signal);
+	const end = Math.min(source.length, MOST_SOURCE);
+	for (let start = 0; start < end; ) {
+		let next = start;
+		let work = 0;
+		while (next < end && work < POUR) {
+			const lineEnd = source.indexOf('\n', next);
+			const to = lineEnd < 0 || lineEnd >= end ? end : lineEnd + 1;
+			const line = layOut(source, next, to, limits.block);
+			if (line.end < to) {
+				// It can only be laid out as a whole, and two of them would be copied as two lines.
+				if (next > start) add(start, next);
+				add(next, line.end);
+				return false;
+			}
+			[next, work] = [to, work + line.work];
+		}
+		add(start, next);
+		start = next;
+		await pause();
+	}
+	return end === source.length;
 }
 
 export interface ShowOptions {
@@ -328,8 +369,12 @@ class PageBuilder {
 	private readonly pieces = new Map<string, Piece[]>();
 	private readonly used = new Set<number>();
 	private readonly start = performance.now();
-	private until = this.start + SLICE;
+	private readonly pause: ReturnType<typeof pauses>;
 	private isShown = false;
+	/** What goes by the direction of its text. With `dir="auto"`, browsers look at all of the text for each change in it. */
+	private autos: HTMLElement[] = [];
+	/** How much more is laid out at once. */
+	private room = POUR;
 
 	constructor(
 		private readonly answer: Extract<PageAnswer, { parts: unknown }>,
@@ -339,60 +384,63 @@ class PageBuilder {
 		private readonly shown: ShownPage,
 		private readonly signal: AbortSignal | undefined,
 		private readonly dress: ShowOptions['dress']
-	) {}
+	) {
+		this.pause = pauses(signal);
+	}
 
 	async build() {
 		await this.look();
 		const holder = document.createElement('div');
 		const marked: [Element, string][] = [];
 		let shownWork = 0;
-		const showIfDue = (end: Element | null) => {
+		const showIfDue = async (end: Element | null) => {
 			// The browser lays out what is new. If that is a part of all, the sum stays in proportion.
 			const more = this.work - shownWork;
 			const isDue = more > LARGE || performance.now() - this.start > FIRST;
 			if (!isDue || more <= shownWork / 8) return;
-			this.show(holder, end);
+			await this.show(holder, end);
 			shownWork = this.work;
 		};
 		await this.read(this.answer.parts[0].html, holder, async (piece, next) => {
 			marked.push(...piece.marked);
 			for (const [at, asked] of piece.asked.entries()) {
 				// A few letters can ask for many large parts.
-				if (at > 0) showIfDue(childWith(holder, asked.span));
+				if (at > 0) await showIfDue(childWith(holder, asked.span));
 				await this.fill([asked], 0, 0);
 			}
-			if (next) showIfDue(next.open.length > 0 ? holder.lastElementChild : null);
-			else this.show(holder, null);
+			if (next) await showIfDue(next.open.length > 0 ? holder.lastElementChild : null);
+			else await this.show(holder, null);
 		});
 		this.findTasks(marked);
 	}
 
 	/** Moves what is ready into the page, up to an element that is not complete. */
-	private show(holder: Element, end: Element | null) {
+	private async show(holder: Element, end: Element | null) {
 		this.signal?.throwIfAborted();
 		// The holder can have too many for one call.
 		const nodes = document.createDocumentFragment();
 		while (holder.firstChild && holder.firstChild !== end) nodes.append(holder.firstChild);
 		this.dress?.(nodes, this.shown.files);
-		if (this.isShown) this.element.append(nodes);
-		else this.element.replaceChildren(nodes);
+		// Backwards, as those that are in others are skipped there.
+		for (const element of this.autos.reverse()) {
+			if (!nodes.contains(element)) continue;
+			element.dir = element.getElementsByTagName('*')[SMALL] ? directionOf(element) : 'auto';
+		}
+		this.autos = this.autos.reverse().filter((element) => !element.dir);
+		if (!this.isShown) this.element.replaceChildren();
 		this.isShown = true;
-	}
-
-	/** Gives the browser time for other things if it is due. */
-	private async pause() {
-		if (performance.now() < this.until) return;
-		await new Promise<void>((done) => {
-			// Timers wait for a second each while the window is not seen.
-			const { port1, port2 } = new MessageChannel();
-			port1.onmessage = () => {
-				port1.close();
-				done();
-			};
-			port2.postMessage(null);
-		});
-		this.signal?.throwIfAborted();
-		this.until = performance.now() + SLICE;
+		const rests: Rest[] = [{ nodes, into: this.element }];
+		for (let rest = rests.pop(); rest; rest = rests.pop()) {
+			const later = splitOff(rest.nodes, this.room);
+			this.room = later.room;
+			for (const { nodes, into } of later.rests) rests.push({ nodes, into: into ?? rest.into });
+			rest.into.append(rest.nodes);
+			if (this.room > 0) continue;
+			// Now, or the browser would do it for some of them together.
+			this.element.getBoundingClientRect();
+			this.room = POUR;
+			await this.pause(true);
+		}
 	}
 
 	/** Looks at the text of all parts that are asked for, before the browser reads any. */
@@ -426,6 +474,10 @@ class PageBuilder {
 		for (const [at, piece] of pieces.entries()) {
 			await this.pause();
 			const cleaned = cleanPart(piece.html, this.address);
+			for (const element of cleaned.body.querySelectorAll<HTMLElement>('[dir="auto"]')) {
+				element.removeAttribute('dir');
+				this.autos.push(element);
+			}
 			this.made += cleaned.nodes;
 			this.work += cleaned.nodes + piece.html.length / 150;
 			// Not reached if `piecesOf` counts right.
@@ -524,6 +576,56 @@ function goOn(into: Element, from: Element, levels: number) {
 	}
 }
 
+/** The end of what is in an element, which is put there later. Without `into` that is the one of the whole. */
+type Rest<Into = Element> = { nodes: DocumentFragment; into: Into };
+
+/**
+ * Takes away what is more than `room`, if the browser can lay out the rest without it: it goes on in the same elements
+ * later. The last of the rests comes first. The browser would lay out a long list for seconds.
+ */
+function splitOff(nodes: DocumentFragment, room: number): { rests: Rest<Element | undefined>[]; room: number } {
+	const walker = document.createTreeWalker(nodes, NodeFilter.SHOW_ALL);
+	const rests: Rest<Element | undefined>[] = [];
+	let whole: Node | null = null;
+	for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+		if (whole && !whole.contains(node)) whole = null;
+		if (!whole && room <= 0 && node !== nodes.firstChild) {
+			for (let first: Node | null = node, parent = node.parentNode; parent; ) {
+				if (first) {
+					const nodes = document.createDocumentFragment();
+					while (first) {
+						const next: Node | null = first.nextSibling;
+						nodes.append(first);
+						first = next;
+					}
+					rests.unshift({ nodes, into: parent instanceof Element ? parent : undefined });
+				}
+				[first, parent] = [parent.nextSibling, parent.parentNode];
+			}
+			return { rests, room };
+		}
+		const name = node.nodeName.toLowerCase();
+		room -= node instanceof Text ? 1 + node.length / LETTERS : (HEAVY.get(name) ?? 1);
+		if (WHOLE.has(name) || name === 'table') whole ??= node;
+	}
+	return { rests, room };
+}
+
+const RTL = /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufeff\u{10800}-\u{10fff}\u{1e800}-\u{1efff}]/u;
+
+/** That of the first letter that has one, as for `dir="auto"`. */
+function directionOf(element: Element): 'ltr' | 'rtl' {
+	const walker = document.createTreeWalker(element, NodeFilter.SHOW_ALL, (node) =>
+		node instanceof Element && node.hasAttribute('dir') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT
+	);
+	while (walker.nextNode()) {
+		const { nodeType, nodeValue } = walker.currentNode;
+		const letter = nodeType === Node.TEXT_NODE && /\p{L}/u.exec(nodeValue!)?.[0];
+		if (letter) return RTL.test(letter) ? 'rtl' : 'ltr';
+	}
+	return 'ltr';
+}
+
 /** The child of `element` that `inner` is in. */
 function childWith(element: Element, inner: Element): Element | null {
 	let child: Element | null = inner;
@@ -565,10 +667,16 @@ const FORMATTING = new Set([
 const ASKED = new RegExp(`${PART}="([^"]*)"`, 'g');
 /** These take a browser longer than others, as much as so many. */
 const HEAVY = new Map(
-	Object.entries({ audio: 100, video: 100, details: 15, select: 10, td: 4, th: 4 })
+	Object.entries({ audio: 100, video: 100, details: 15, input: 10, marquee: 2500, ruby: 30, select: 10, td: 4, th: 4 })
 );
 /** An element takes longer to remove the more of these it is in. */
 const LISTS = new Set(['menu', 'ol', 'ul']);
+/** Where one ends or starts, the browser begins a new line. So what is before it is laid out for itself. */
+const BLOCKS = new Set([
+	...['address', 'article', 'aside', 'blockquote', 'caption', 'center', 'dd', 'details', 'dir', 'div', 'dl', 'dt'],
+	...['fieldset', 'figcaption', 'figure', 'footer', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'header', 'hgroup', 'hr'],
+	...['legend', 'li', 'main', 'menu', 'nav', 'ol', 'p', 'pre', 'section', 'summary', 'table', 'ul']
+]);
 /** What is in these is not read like the rest, so no piece can start there. */
 const WHOLE = new Set(['audio', 'optgroup', 'option', 'picture', 'select', 'svg', 'textarea', 'video']);
 
@@ -593,7 +701,11 @@ const PIECE = { nodes: 1000, length: 128 * 1024 };
 export function piecesOf(html: string, limits = LIMITS): Piece[] {
 	const pieces: Piece[] = [];
 	const open: string[] = [];
-	let [formatting, whole, lists] = [0, 0, 0];
+	let [formatting, whole, lists, tables] = [0, 0, 0, 0];
+	/** Of what is laid out at once, see `LIMITS`. */
+	let block = 0;
+	/** For each element that is open, the items of a list that are in it. */
+	const items = [0];
 	/** Of the pieces before, and of this one. */
 	let [before, nodes] = [0, 1];
 	let goesOn: string[] = [];
@@ -606,36 +718,60 @@ export function piecesOf(html: string, limits = LIMITS): Piece[] {
 		// The browser makes those that go on once more.
 		[start, goesOn, nodes] = [at, [...open], 1 + open.length];
 	};
+	const addText = (from: number, isInCell = false) => {
+		const next = html.indexOf('<', from);
+		const to = next < 0 ? html.length : next;
+		// A cell and its text are one, and what is between the rows is nothing.
+		const isMore = !isInCell && to > from + (html[from] === '\n' ? 1 : 0);
+		block += (isMore ? 1 : 0) + layOut(html, from, to, limits.block + 1).work;
+		if (block <= limits.block) return;
+		throw new TooMuch(tables > 0 ? 'one of its tables is too large' : 'one of its blocks is too large');
+	};
+	addText(0);
 	for (let at = html.indexOf('<'); at >= 0; at = html.indexOf('<', at)) {
 		TAG.lastIndex = at;
 		const tag = TAG.exec(html);
 		if (!tag) throw new TooMuch('its HTML is not well formed');
 		const [{ length }, slash, name] = tag;
+		const isCell = !slash && (name === 'td' || name === 'th');
 		at += length;
+		if (tables === 0 && whole === 0 && BLOCKS.has(name)) block = 0;
 		if (slash) {
 			if (open.pop() !== name) throw new TooMuch('its HTML is not well formed');
+			items.pop();
 			if (FORMATTING.has(name)) formatting -= 1;
 			if (WHOLE.has(name)) whole -= 1;
 			if (LISTS.has(name)) lists -= 1;
+			if (name === 'table') tables -= 1;
 		} else {
+			let letters = 0;
 			for (let count = 0; ; count += 1) {
 				ATTRIBUTE.lastIndex = at;
 				if (!ATTRIBUTE.test(html)) break;
 				if (count >= limits.attributes) throw new TooMuch('an element has too many attributes');
+				// Some are shown as text. Pictures can be in the page as a long `data:`.
+				if (!html.startsWith(' src=', at)) letters += ATTRIBUTE.lastIndex - at;
 				at = ATTRIBUTE.lastIndex;
 			}
+			if (name === 'li' && ++items[items.length - 1] > limits.items) throw new TooMuch('one of its lists is too long');
 			if (!VOID.has(name)) {
 				open.push(name);
+				items.push(0);
 				if (open.length > limits.depth) throw new TooMuch('its elements are nested too deeply');
 				if (FORMATTING.has(name)) formatting += 1;
 				if (WHOLE.has(name)) whole += 1;
 				if (LISTS.has(name)) lists += 1;
+				if (name === 'table') tables += 1;
 			}
-			nodes += (HEAVY.get(name) ?? 1) + (lists >> 4);
+			const isCheckbox = name === 'input' && html.slice(tag.index, at).includes(' type="checkbox"');
+			const work = isCheckbox ? 1 : (HEAVY.get(name) ?? 1);
+			nodes += work + (lists >> 4);
+			block += (isCell ? 1 : work) + letters / LETTERS;
 		}
 		if (html[at] !== '>') throw new TooMuch('its HTML is not well formed');
 		at += 1;
 		if (at < html.length && html[at] !== '<') nodes += 1;
+		addText(at, isCell);
 		nodes += formatting;
 		if (before + nodes > limits.nodes) throw new TooMuch('it has too many elements');
 		// At least as much is new as is only there once more.
@@ -647,6 +783,21 @@ export function piecesOf(html: string, limits = LIMITS): Piece[] {
 	if (open.length > 0) throw new TooMuch('its HTML is not well formed');
 	end(html.length);
 	return pieces;
+}
+
+/** So many are as much work as a node. */
+const LETTERS = 40;
+
+/** How much work a text is for the browser, up to where it is `most`. */
+function layOut(text: string, from: number, to: number, most: number): { work: number; end: number } {
+	let letters = 0;
+	let end = from;
+	for (; end < to && letters < most * LETTERS; end += 1) {
+		const code = text.charCodeAt(end);
+		// A line, and a letter that is joined with others or comes from another font.
+		letters += code === 10 ? 10 : code >= 0x590 ? 16 : 1;
+	}
+	return { work: letters / LETTERS, end };
 }
 
 /** Where a page loads a file from, or `null`. `isOwn` if that is the daemon. */

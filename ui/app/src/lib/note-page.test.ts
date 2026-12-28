@@ -229,6 +229,15 @@ describe('tasks', () => {
 	});
 });
 
+it('says the direction of a long text itself', async () => {
+	const long = '<p dir="auto">abc</p>'.repeat(101);
+	const page = async (start: string) => (await shown(answer(`<div dir="auto">${start}${long}</div>`))).element;
+	expect((await page('1. שלום abc')).firstElementChild!.getAttribute('dir')).toBe('rtl');
+	expect((await page('<b dir="ltr">abc</b> שלום')).firstElementChild!.getAttribute('dir')).toBe('rtl');
+	expect((await page('')).firstElementChild!.getAttribute('dir')).toBe('ltr');
+	expect((await page('')).querySelector('p')!.getAttribute('dir')).toBe('auto');
+});
+
 describe('limits', () => {
 	const depth = (count: number, inside = '') => '<div>'.repeat(count) + inside + '</div>'.repeat(count);
 
@@ -248,8 +257,59 @@ describe('limits', () => {
 	it('show only the start of a very long source', async () => {
 		const element = document.createElement('div');
 		await showPage(element, { refused: 'x' }, { vault: 'v', source: 'a'.repeat(5_000_000) });
+		expect(element.querySelector('pre')!.textContent).toHaveLength(1_600_000);
+		expect(element.textContent).toContain('longer than what is shown');
+		await showPage(element, { refused: 'x' }, { vault: 'v', source: 'a line\n'.repeat(700_000) });
 		expect(element.querySelector('pre')!.textContent).toHaveLength(4_000_000);
 		expect(element.textContent).toContain('longer than what is shown');
+	});
+
+	it('show the source as it is', async () => {
+		const element = document.createElement('div');
+		const source = `\n\n${'a line\n\n  another\n'.repeat(50_000)}\n${'x'.repeat(300_000)}\n\nend`;
+		await showPage(element, { refused: 'x' }, { vault: 'v', source });
+		expect(element.querySelector('pre')!.textContent === source).toBe(true);
+		expect(element.textContent).not.toContain('longer than');
+	});
+
+	it('refuse what a browser would have to do in one go', async () => {
+		const table = (rows: number) => `<table><tbody>${`<tr>${'<td>x</td>'.repeat(5)}</tr>\n`.repeat(rows)}</tbody></table>`;
+		const log = '2026-01-02 03:04:05 INFO a line of a log, as programs write them\n';
+		for (const text of [
+			`<select>${'<option>x</option>'.repeat(20_001)}</select>`,
+			`<svg>${'<path></path>'.repeat(40_001)}</svg>`,
+			`<svg>${`<path d="${'M1 1'.repeat(100)}"></path>`.repeat(4000)}</svg>`,
+			...['x'.repeat(1_600_001), `<p>${'<b>x</b> y '.repeat(14_000)}</p>`, `<pre><code>${'\n'.repeat(200_000)}</code></pre>`],
+			...[`<p>${'字'.repeat(100_001)}</p>`, `<img alt="${'x'.repeat(1_600_001)}">`, '<ruby>x<rt>y</rt></ruby>'.repeat(1300)]
+		]) {
+			expect(await why(answer(text)), text.slice(0, 50)).toContain('one of its blocks is too large');
+			expect(await why(answer(ask(1), text)), text.slice(0, 50)).toContain('one of its blocks is too large');
+		}
+		expect(() => piecesOf(table(8000))).toThrow('one of its tables is too large');
+		expect(() => piecesOf(`<ul>${'<li>x</li>'.repeat(10_001)}</ul>`)).toThrow('one of its lists is too long');
+		// Large, but such notes there are.
+		for (const text of [
+			...[table(5000), `<pre><code>${log.repeat(1024 * 16)}</code></pre>`, `<p>${'Some words. '.repeat(17_000)}</p>`],
+			...[`<ul>${'<li>x</li>'.repeat(10_000)}</ul>`, `<img src="data:image/png;base64,${'A'.repeat(5_000_000)}">`],
+			`<div>${`<p>${'Some words. '.repeat(20)}</p>`.repeat(40_000)}</div>`
+		]) {
+			expect(() => piecesOf(text), text.slice(0, 50)).not.toThrow();
+		}
+	});
+
+	it('add a long element to the page stretch by stretch', async () => {
+		const items = (from: number) => Array.from({ length: 4000 }, (_, at) => `<li>${from + at} <b>b</b></li>`).join('');
+		const text = `<ol>${items(0)}<li><ul>${items(5000)}</ul>after</li>${items(10_000)}</ol><p>end</p>`;
+		const element = document.createElement('div');
+		const seen: number[] = [];
+		vi.spyOn(element, 'getBoundingClientRect').mockImplementation(() => {
+			seen.push(element.querySelectorAll('*').length);
+			return new DOMRect();
+		});
+		await showPage(element, answer(`<div>${ask(1)}</div>`, text), { vault: 'v', source: '' });
+		expect(element.querySelector('.markdown-preview-view')!.innerHTML === text).toBe(true);
+		expect(seen.length).toBeGreaterThan(2);
+		for (const [at, count] of seen.entries()) expect(count - (seen[at - 1] ?? 0)).toBeLessThan(11_000);
 	});
 
 	it('show only so many players', async () => {
@@ -260,7 +320,7 @@ describe('limits', () => {
 	});
 
 	it('count some elements as more', () => {
-		expect(() => piecesOf('<video></video>'.repeat(6_000))).toThrow('too many elements');
+		expect(() => piecesOf('<p><video></video></p>'.repeat(6_000))).toThrow('too many elements');
 		expect(() => piecesOf('<details></details>'.repeat(60_000))).toThrow('too many elements');
 	});
 
