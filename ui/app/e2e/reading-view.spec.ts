@@ -4,7 +4,7 @@ const KEY = '0123456789abcdef';
 const FRAME =
 	'<div class="embed-title markdown-embed-title">Other</div><div class="markdown-embed-content"><div class="markdown-preview-view markdown-rendered"></div></div>';
 const box = (mark: number, checked = '') =>
-	`<li class="task-list-item"><input type="checkbox" class="task-list-item-checkbox"${checked} data-ns-mark="${KEY} ${mark}"> Task ${mark}</li>`;
+	`<li class="task-list-item" data-task="${checked && 'x'}"><input type="checkbox" class="task-list-item-checkbox"${checked} data-ns-mark="${KEY} ${mark}"> Task ${mark}</li>`;
 const EMBED = `<p dir="auto">see <span class="internal-embed markdown-embed" src="Other" alt="Other" data-ns-part="${KEY} 1"></span></p>`;
 const task = (mark: number, group: 'open' | 'done' = 'open') => ({
 	...{ mark, hash: `line ${mark}`, alike: 1, status_char: group === 'open' ? ' ' : 'x', group }
@@ -74,6 +74,45 @@ test('a note is shown with what is embedded in it', async ({ page }) => {
 	await expect(page.locator('.note-html input:enabled')).toHaveCount(2);
 	await place.getByText('other').click();
 	await expect.poll(() => asked.some((path) => path.endsWith('/notes/Third.md'))).toBe(true);
+});
+
+test('what is on the page can be folded, copied and opened, also with the keyboard', async ({ page }) => {
+	const html = `<h1 data-heading="Note">Note</h1>
+<div class="callout is-collapsible is-collapsed" data-callout="tip" data-callout-fold="-"><div class="callout-title"><div class="callout-title-inner">Closed</div><div class="callout-fold is-collapsed"></div></div><div class="callout-content" style="display: none;"><p>hidden text</p></div></div>
+<pre><code class="language-js">let a = 1;</code></pre>
+<p><span class="internal-embed is-loaded file-embed mod-empty" src="Not there">“Not there” is not created yet. Click to create.</span></p>${EMBED}`;
+	await page.addInitScript(() => {
+		const copied: string[] = [];
+		Object.assign(window, { copied });
+		const clipboard = { writeText: async (text: string) => void copied.push(text) };
+		Object.defineProperty(navigator, 'clipboard', { value: clipboard });
+	});
+	const parts = [{ file: 'Note.md', frame: '', html }, PAGE.parts[1]];
+	const asked = await open(page, { page: (route) => route.fulfill({ json: { ...PAGE, parts, tasks: [] } }) });
+	const note = page.locator('.note-html');
+	await expect(note.locator('h1')).toHaveCount(0);
+
+	const inside = note.getByText('hidden text');
+	await expect(inside).toBeHidden();
+	await note.getByText('Closed').click();
+	await expect(inside).toBeVisible();
+	const fold = note.getByRole('button', { name: 'Closed' });
+	await expect(fold).toHaveAttribute('aria-expanded', 'true');
+	await fold.press('Enter');
+	await expect(inside).toBeHidden();
+	await fold.press('Space');
+	await expect(inside).toBeVisible();
+
+	await note.locator('pre').hover();
+	await note.getByRole('button', { name: 'Copy code' }).click();
+	expect(await page.evaluate(() => (window as unknown as { copied: string[] }).copied)).toEqual(['let a = 1;']);
+
+	await note.getByRole('button', { name: 'Not there' }).press('Enter');
+	await expect(page.getByRole('button', { name: /create/i }).last()).toBeVisible();
+	expect(asked.filter((path) => path.endsWith('/capture'))).toEqual([]);
+	await page.keyboard.press('Escape');
+	await note.getByRole('link', { name: 'Other', exact: true }).press('Enter');
+	await expect.poll(() => asked.some((path) => path.endsWith('/notes/Other.md'))).toBe(true);
 });
 
 test('without the hidden setting nobody asks for the new page', async ({ page }) => {

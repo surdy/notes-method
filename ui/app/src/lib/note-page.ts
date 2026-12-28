@@ -109,7 +109,7 @@ const DATA = [
 /** They say how something looks or what it is. What an address does is in `prepare`. */
 const ATTRIBUTES = [
 	...['abbr', 'align', 'alt', 'aria-label', 'bgcolor', 'border', 'cellpadding', 'cellspacing'],
-	...['checked', 'class', 'clear', 'color', 'cols', 'colspan', 'controls', 'datetime', 'dir'],
+	...['checked', 'class', 'clear', 'color', 'cols', 'colspan', 'controls', 'controlslist', 'datetime', 'dir'],
 	...['disabled', 'face', 'headers', 'height', 'hidden', 'high', 'href', 'id', 'label', 'lang'],
 	...['loop', 'low', 'max', 'maxlength', 'min', 'multiple', 'muted', 'name', 'noshade', 'nowrap'],
 	...['open', 'optimum', 'placeholder', 'preload', 'readonly', 'referrerpolicy', 'required'],
@@ -138,7 +138,7 @@ const PAGE: Config = {
 
 const CLASSES = new Set([
 	...['audio-embed', 'callout', 'callout-content', 'callout-fold', 'callout-icon', 'callout-title'],
-	...['callout-title-inner', 'canvas-embed', 'contains-task-list', 'copy-code-button', 'embed-title'],
+	...['callout-title-inner', 'canvas-embed', 'contains-task-list', 'embed-title'],
 	...['external-link', 'file-embed', 'file-embed-icon', 'file-embed-title', 'footnote-backref'],
 	...['footnote-link', 'footnote-ref', 'footnotes', 'frontmatter', 'image-embed', 'inline-embed'],
 	...['internal-embed', 'internal-link', 'is-checked', 'is-collapsed', 'is-collapsible', 'is-loaded'],
@@ -278,12 +278,12 @@ const LARGE = 10_000;
 export async function showPage(
 	element: Element,
 	answer: PageAnswer,
-	{ vault, source, limits = LIMITS, signal }: ShowOptions
+	{ vault, source, limits = LIMITS, signal, dress }: ShowOptions
 ): Promise<ShownPage> {
 	const shown: ShownPage = { tasks: new WeakMap(), files: new WeakMap() };
 	try {
 		if ('refused' in answer) throw new TooMuch(answer.refused);
-		await new PageBuilder(answer, element, mediaAddress(vault), limits, shown, signal).build();
+		await new PageBuilder(answer, element, mediaAddress(vault), limits, shown, signal, dress).build();
 	} catch (cause) {
 		if (!(cause instanceof TooMuch)) throw cause;
 		const why = document.createElement('p');
@@ -305,6 +305,8 @@ export interface ShowOptions {
 	source: string;
 	limits?: typeof LIMITS;
 	signal?: AbortSignal;
+	/** Gets each piece of the page before it is shown, with the files of the embeds in it. */
+	dress?: (nodes: DocumentFragment, files: ShownPage['files']) => void;
 }
 
 /** A placeholder, and how deep it is in its part. */
@@ -335,7 +337,8 @@ class PageBuilder {
 		private readonly address: MediaAddress,
 		private readonly limits: typeof LIMITS,
 		private readonly shown: ShownPage,
-		private readonly signal: AbortSignal | undefined
+		private readonly signal: AbortSignal | undefined,
+		private readonly dress: ShowOptions['dress']
 	) {}
 
 	async build() {
@@ -370,6 +373,7 @@ class PageBuilder {
 		// The holder can have too many for one call.
 		const nodes = document.createDocumentFragment();
 		while (holder.firstChild && holder.firstChild !== end) nodes.append(holder.firstChild);
+		this.dress?.(nodes, this.shown.files);
 		if (this.isShown) this.element.append(nodes);
 		else this.element.replaceChildren(nodes);
 		this.isShown = true;
@@ -684,7 +688,7 @@ export function mediaAddress(vault: string): MediaAddress {
 export function cleanPart(html: string, address: MediaAddress): Cleaned {
 	const body = purify().sanitize(html, PAGE) as unknown as HTMLElement;
 	// The app has a button of its own, and properties are not to be found on the page.
-	const unwanted = body.querySelectorAll(`.copy-code-button, .frontmatter, svg :not(${SHAPES.join()})`);
+	const unwanted = body.querySelectorAll(`button.copy-code-button, .frontmatter, svg :not(${SHAPES.join()})`);
 	for (const element of unwanted) element.remove();
 
 	const cleaned: Cleaned = { body, asked: [], marked: [], depth: 0, nodes: 0 };

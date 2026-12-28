@@ -11,7 +11,7 @@
 	let popup = $state<UnresolvedWikilink | null>(null);
 
 	/** Opens the note with this name. If there is none, or more than one, it asks at the place of the click. */
-	export function open(target: string, { clientX: x, clientY: y }: MouseEvent) {
+	export function open(target: string, { x, y }: { x: number; y: number }) {
 		const { path, name, candidates } = resolveWikilink(target, vaultStore.notes);
 		if (path) tabStore.selectNote(path);
 		else popup = { target: name, candidates, x, y };

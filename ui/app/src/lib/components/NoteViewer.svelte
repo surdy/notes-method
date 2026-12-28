@@ -126,7 +126,7 @@
 		const noteTarget = link.dataset.target;
 		if (!noteTarget) return;
 
-		links.open(noteTarget, event);
+		links.open(noteTarget, { x: event.clientX, y: event.clientY });
 	}
 
 	// A link inside the vault must not load another page into the window.

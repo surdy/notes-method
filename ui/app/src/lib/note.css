@@ -1,0 +1,403 @@
+/*
+ * The page of a note, as `notesmith-ofm` writes it and `note-dress.ts` completes it. The values are those of
+ * `NoteViewer.svelte`, for the names of the new page. All rules are below `.note-page`, a class that no note can have.
+ */
+.note-page {
+	/* One long word would make all of it scroll to the side. */
+	overflow-wrap: break-word;
+}
+
+.note-page p {
+	margin: 0 0 var(--paragraph-spacing);
+}
+
+.note-page p:last-child {
+	margin-bottom: 0;
+}
+
+.note-page ul,
+.note-page ol {
+	margin: 0 0 var(--paragraph-spacing);
+	padding-left: 1.5em;
+}
+
+.note-page li {
+	color: var(--editor-text);
+}
+
+.note-page li > p {
+	margin: 0;
+}
+
+.note-page h1 {
+	margin: 0.4em 0 0.35em;
+	font-size: var(--reading-h1-size);
+	font-weight: var(--reading-h1-weight);
+	line-height: var(--reading-h1-line);
+	letter-spacing: var(--reading-h1-tracking);
+}
+
+.note-page h2 {
+	margin: 1.4em 0 0.4em;
+	font-size: var(--reading-h2-size);
+	line-height: var(--reading-h2-line);
+}
+
+.note-page h3 {
+	margin: 1.1em 0 0.3em;
+	font-size: var(--reading-h3-size);
+}
+
+/* Links */
+
+.note-page a.internal-link {
+	color: var(--editor-link);
+	cursor: pointer;
+	text-decoration: underline;
+	text-decoration-style: dotted;
+}
+
+.note-page a.external-link[href]::after {
+	content: '↗';
+	display: inline-block;
+	margin-left: 0.15em;
+	font-size: 0.85em;
+	vertical-align: baseline;
+	opacity: 0.7;
+}
+
+/* A click does nothing yet, that comes with the index (issue 326). */
+.note-page a.tag {
+	color: var(--editor-link);
+	cursor: default;
+	text-decoration: none;
+}
+
+/* Tables, quotes, pictures */
+
+.note-page .table-scroll {
+	max-width: 100%;
+	margin: 1em 0;
+	overflow-x: auto;
+}
+
+.note-page table {
+	border-collapse: collapse;
+}
+
+.note-page th,
+.note-page td {
+	padding: 6px 12px;
+	border: 1px solid var(--editor-border);
+}
+
+.note-page blockquote {
+	margin: 1em 0;
+	padding: 0.5em 1em;
+	border-left: 3px solid var(--editor-border);
+	color: var(--editor-text-faint);
+}
+
+.note-page img,
+.note-page video,
+.note-page audio {
+	max-width: 100%;
+}
+
+/* Code. Formulas are shown as their source. */
+
+.note-page code,
+.note-page kbd,
+.note-page pre,
+.note-page .math {
+	font-family: var(--font-mono);
+}
+
+.note-page code,
+.note-page .math-inline {
+	padding: 0.15em 0.35em;
+	border-radius: 4px;
+	background: var(--bg-panel);
+	font-family: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Monaco, Consolas, monospace;
+	font-size: 0.9em;
+}
+
+.note-page pre,
+.note-page .math-block {
+	display: block;
+	margin: 1em 0;
+	border: 1px solid var(--editor-border);
+	border-radius: var(--radius-sm);
+	background: var(--bg-panel);
+	padding: 1em;
+	overflow-x: auto;
+	white-space: pre;
+}
+
+.note-page .math-block {
+	font-size: 0.9em;
+}
+
+.note-page pre code {
+	padding: 0;
+	background: transparent;
+}
+
+.note-page .code-box {
+	position: relative;
+	margin: 1em 0;
+}
+
+.note-page .code-box > pre {
+	margin: 0;
+}
+
+.note-page .copy-code-button {
+	position: absolute;
+	top: 6px;
+	right: 6px;
+	display: flex;
+	padding: 5px;
+	border: 0;
+	border-radius: var(--radius-sm);
+	background: var(--bg-panel);
+	color: var(--editor-text-muted);
+	cursor: pointer;
+	opacity: 0;
+}
+
+.note-page .code-box:hover > .copy-code-button,
+.note-page .copy-code-button:focus-visible {
+	opacity: 1;
+}
+
+.note-page .copy-code-button:hover {
+	color: var(--editor-text);
+}
+
+@media (hover: none) {
+	.note-page .copy-code-button {
+		opacity: 1;
+	}
+}
+
+.note-page .svg-icon {
+	width: 16px;
+	height: 16px;
+	flex: none;
+}
+
+/* Tasks */
+
+.note-page .task-list-item > input,
+.note-page .task-list-item > p > input {
+	margin-inline-end: calc(3px + 0.25em);
+}
+
+.note-page input[type='checkbox']:enabled {
+	cursor: pointer;
+}
+
+/* Callouts. The names of each type are those of `callout.rs`, and all others look like a note. */
+
+.note-page .callout {
+	--callout-current: var(--callout-note);
+	margin: 1em 0;
+	padding: 12px 16px;
+	border: 1px solid color-mix(in srgb, var(--callout-current) 42%, transparent);
+	border-left: 4px solid var(--callout-current);
+	border-radius: var(--radius-sm);
+	background: color-mix(in srgb, var(--callout-current) 13%, var(--editor-bg));
+	color: var(--editor-text);
+}
+
+.note-page .callout-title {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	color: var(--callout-current);
+	font-weight: 700;
+}
+
+.note-page .callout-icon {
+	display: flex;
+	flex: 0 0 18px;
+	justify-content: center;
+}
+
+.note-page .callout-icon .svg-icon {
+	width: 18px;
+	height: 18px;
+}
+
+.note-page .is-collapsible > .callout-title {
+	cursor: pointer;
+}
+
+.note-page .callout-fold {
+	display: flex;
+	margin-inline-start: auto;
+	color: var(--editor-text-muted);
+}
+
+.note-page .callout-fold.is-collapsed .svg-icon {
+	transform: rotate(-90deg);
+}
+
+.note-page .callout-content > :first-child {
+	margin-top: 0;
+}
+
+.note-page .callout-content > :last-child {
+	margin-bottom: 0;
+}
+
+.note-page .callout:is([data-callout='abstract'], [data-callout='summary'], [data-callout='tldr']) {
+	--callout-current: var(--callout-abstract);
+}
+
+.note-page .callout[data-callout='info'] {
+	--callout-current: var(--callout-info);
+}
+
+.note-page .callout[data-callout='todo'] {
+	--callout-current: var(--callout-todo);
+}
+
+.note-page .callout:is([data-callout='tip'], [data-callout='hint'], [data-callout='important']) {
+	--callout-current: var(--callout-tip);
+}
+
+.note-page .callout:is([data-callout='success'], [data-callout='check'], [data-callout='done']) {
+	--callout-current: var(--callout-success);
+}
+
+.note-page .callout:is([data-callout='question'], [data-callout='help'], [data-callout='faq']) {
+	--callout-current: var(--callout-question);
+}
+
+.note-page .callout:is([data-callout='warning'], [data-callout='caution'], [data-callout='attention']) {
+	--callout-current: var(--callout-warning);
+}
+
+.note-page .callout:is([data-callout='failure'], [data-callout='fail'], [data-callout='missing']) {
+	--callout-current: var(--callout-failure);
+}
+
+.note-page .callout:is([data-callout='danger'], [data-callout='error']) {
+	--callout-current: var(--callout-danger);
+}
+
+.note-page .callout[data-callout='bug'] {
+	--callout-current: var(--callout-bug);
+}
+
+.note-page .callout[data-callout='example'] {
+	--callout-current: var(--callout-example);
+}
+
+.note-page .callout:is([data-callout='quote'], [data-callout='cite']) {
+	--callout-current: var(--callout-quote);
+}
+
+/* Embeds */
+
+.note-page .markdown-embed {
+	display: block;
+	position: relative;
+	margin: 1em 0;
+	padding-left: 1em;
+	border-left: 3px solid var(--accent);
+}
+
+.note-page .markdown-embed-title {
+	font-weight: 700;
+}
+
+.note-page .markdown-embed-title[role='link'] {
+	cursor: pointer;
+}
+
+.note-page .markdown-embed-title[role='link']:hover {
+	color: var(--editor-link);
+}
+
+.note-page .markdown-embed-content > .markdown-preview-view > :first-child {
+	margin-top: 0;
+}
+
+.note-page .markdown-embed-content > .markdown-preview-view > :last-child {
+	margin-bottom: 0;
+}
+
+.note-page .embed-open {
+	position: absolute;
+	top: 0;
+	right: 0;
+	display: flex;
+	padding: 5px;
+	color: var(--editor-text-muted);
+	cursor: pointer;
+}
+
+.note-page .embed-open:hover {
+	color: var(--editor-link);
+}
+
+/* Cards of what is not shown here: files, canvases, bases, and what is missing. */
+.note-page :is(.file-embed, .pdf-embed, .canvas-embed) {
+	display: block;
+	margin: 0.5em 0;
+	padding: 10px 14px;
+	border: 1px solid var(--editor-border);
+	border-radius: var(--radius-sm);
+	background: var(--bg-panel);
+}
+
+.note-page :is(.file-embed-title, .canvas-embed > .embed-title) {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+}
+
+.note-page .file-embed-icon {
+	display: flex;
+	color: var(--editor-text-muted);
+}
+
+.note-page :is(.mod-empty, .mod-empty-attachment) {
+	color: var(--editor-text-muted);
+}
+
+.note-page .mod-empty,
+.note-page .file-embed-title[role='link'] {
+	cursor: pointer;
+}
+
+/* Footnotes */
+
+.note-page .footnotes {
+	font-size: 0.9em;
+}
+
+.note-page .footnote-link {
+	text-decoration: none;
+}
+
+/* What is no text of the note is not copied with it, and not on paper. */
+
+.note-page :is(input, .svg-icon, .callout-icon, .callout-fold, .copy-code-button, .embed-open, .footnote-backref) {
+	user-select: none;
+	-webkit-user-select: none;
+}
+
+.note-page [tabindex='0']:focus-visible {
+	outline: 2px solid var(--accent);
+	outline-offset: 2px;
+}
+
+@media print {
+	.note-page :is(.copy-code-button, .embed-open) {
+		display: none;
+	}
+}
