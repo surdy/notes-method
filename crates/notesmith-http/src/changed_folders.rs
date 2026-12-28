@@ -468,6 +468,7 @@ mod tests {
                     root: root.clone(),
                     vault_config: arc_swap::ArcSwap::from_pointee(VaultConfig::default()),
                     watcher_state: WatcherState::new(),
+                    files: Default::default(),
                     rebuilding: Default::default(),
                     template_engine: Arc::new(notesmith_templates::TemplateEngine::new(
                         root.clone(),
