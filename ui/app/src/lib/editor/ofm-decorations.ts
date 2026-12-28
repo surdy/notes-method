@@ -1,5 +1,5 @@
-import { type Extension, type Range, RangeSet, StateField, type Text } from '@codemirror/state';
-import { Decoration, type DecorationSet, EditorView, GutterMarker, ViewPlugin, WidgetType, gutterLineClass } from '@codemirror/view';
+import { type Extension, type Range, RangeSet, StateEffect, StateField, type Text } from '@codemirror/state';
+import { Decoration, type DecorationSet, EditorView, GutterMarker, ViewPlugin, type ViewUpdate, WidgetType, gutterLineClass } from '@codemirror/view';
 import type { NoteSummary, TaskMutationStatus } from '$lib/api';
 import { taskBox, type TaskGroup } from '../task-box';
 import { uniqueTaskHashes } from './task-hashes';
@@ -11,8 +11,11 @@ const TAG_RE = /(^|[\s([{])#([A-Za-z0-9/_-]+)/g;
 const INLINE_FIELD_RE = /(^|\s)([A-Za-z][\w-]*)::(?=\s|\S)/g;
 const CALLOUT_RE = /^>\s+\[!([A-Za-z0-9_-]+)\]/;
 const TASK_RE = new RegExp(`^(\\s*[-*+]\\s+)\\[([${TASK_MARKER_PATTERN}])\\]`);
-/** Any character, as in the reading view. After the box there is a space, or it is a link such as `[1](a)`. */
-const ANY_TASK_RE = /^(\s*[-*+]\s+)\[(.)\](?=\s|$)/u;
+/**
+ * Any character, as in the reading view. Most emoji are two for JavaScript, and with those it is no task there either, see
+ * `docs/obsidian-differences.md`. After the box there is a space, or it is a link such as `[1](a)`.
+ */
+const ANY_TASK_RE = /^(\s*[-*+]\s+)\[(.)\](?=\s|$)/;
 const FENCE_RE = /^(```|~~~)/;
 
 export interface UnresolvedWikilink {
@@ -34,6 +37,9 @@ onNavigate: (path: string) => void;
 onTaskToggle: (taskHash: string, status: TaskMutationStatus) => Promise<void> | void;
 onUnresolvedWikilink?: (info: UnresolvedWikilink) => void;
 }
+
+/** What `taskGroups` gives is new. */
+export const refreshTaskBoxes = StateEffect.define<null>();
 
 class FrontmatterGutterMarker extends GutterMarker {
 	elementClass = 'cm-frontmatter-gutter';
@@ -111,8 +117,9 @@ constructor(view: EditorView) {
 this.decorations = buildDecorations(view, options);
 }
 
-update(update: { docChanged: boolean; viewportChanged: boolean; view: EditorView }) {
-if (update.docChanged || update.viewportChanged) {
+update(update: ViewUpdate) {
+const isRefresh = update.transactions.some(({ effects }) => effects.some((it) => it.is(refreshTaskBoxes)));
+if (update.docChanged || update.viewportChanged || isRefresh) {
 this.decorations = buildDecorations(update.view, options);
 }
 }

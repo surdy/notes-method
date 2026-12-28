@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
+import { history, undo } from '@codemirror/commands';
 import { EditorView } from '@codemirror/view';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { NoteTask } from '$lib/api';
 import { TASK_BOX_CASES } from '../task-box-cases';
-import { createOFMDecorations } from './ofm-decorations';
+import { createOFMDecorations, refreshTaskBoxes } from './ofm-decorations';
 import { buildTaskGroups, buildTaskHashes } from './task-hashes';
 
 const views: EditorView[] = [];
@@ -22,10 +23,10 @@ function open(lines: string[], saved: { character: string; group: 'open' | 'done
 		...{ notes: () => [], onNavigate: () => {}, onTaskToggle, taskHashes: () => hashes },
 		taskGroups: isNew ? () => groups : undefined
 	});
-	const view = new EditorView({ doc: body, extensions: extension, parent: document.body });
+	const view = new EditorView({ doc: body, extensions: [extension, history()], parent: document.body });
 	views.push(view);
 	const boxes = [...view.contentDOM.querySelectorAll('input')];
-	return { view, boxes, looks: boxes.map((it) => (it.indeterminate ? 'dash' : it.checked ? 'tick' : 'empty')), onTaskToggle };
+	return { view, boxes, looks: boxes.map((it) => (it.indeterminate ? 'dash' : it.checked ? 'tick' : 'empty')), onTaskToggle, groups };
 }
 
 describe('the boxes of the editor', () => {
@@ -52,6 +53,40 @@ describe('the boxes of the editor', () => {
 		const { boxes, view } = open(['- [1](https://a.example)', '- [[note]]', '- []', '- [ab] x', 'a [x] b', '- [?]x'], []);
 		expect(boxes).toHaveLength(0);
 		expect(view.contentDOM.textContent).toContain('[1](https://a.example)');
+	});
+
+	it('are not there with an emoji of more than one character, as in the reading view', () => {
+		const { boxes, view } = open(['- [🎉] a', '- [👨‍👩‍👧] b', '- [☀️] c', '- [☀] d'], []);
+		expect(boxes).toHaveLength(1);
+		expect(view.contentDOM.textContent).toContain('- [🎉] a- [👨‍👩‍👧] b- [☀️] c');
+	});
+
+	it('replace the brackets with the character, and nothing else', () => {
+		const { view } = open(['- [ ] a', '\t* [é] b [x]', '- [☀] c'], []);
+		const shown = [...view.contentDOM.querySelectorAll('.cm-line')].map((it) => it.textContent);
+		expect(shown).toEqual(['-  a', '\t*  b [x]', '-  c']);
+	});
+
+	it('cannot be clicked if another line is the same', () => {
+		const saved = [' ', ' ', ' '].map((character) => ({ character, group: 'open' as const }));
+		const { boxes, onTaskToggle } = open(['- [ ] a', '- [ ] b', '- [ ] a'], saved);
+		expect(boxes.map(({ disabled }) => disabled)).toEqual([true, false, true]);
+		expect(boxes[0].title).toBe('Another line is the same as this task');
+		boxes[0].click();
+		expect(onTaskToggle).not.toHaveBeenCalled();
+	});
+
+	it('change with the statuses of the vault, and nothing else does', () => {
+		const { view, groups } = open(['- [d] a', '- [ ] b'], [{ character: 'd', group: 'done' }, { character: ' ', group: 'open' }]);
+		view.dispatch({ changes: { from: 7, insert: 'more' }, selection: { anchor: 3 } });
+		const [text, box] = [view.state.doc.toString(), () => view.contentDOM.querySelector('input')!];
+		expect(box().checked).toBe(true);
+		groups.set('d', 'open');
+		view.dispatch({ effects: refreshTaskBoxes.of(null) });
+		expect([box().checked, box().indeterminate]).toEqual([false, true]);
+		expect([view.state.doc.toString(), view.state.selection.main.anchor]).toEqual([text, 3]);
+		undo(view);
+		expect(view.state.doc.toString()).toBe('- [d] a\n- [ ] b');
 	});
 
 	it('are as before without the hidden setting', () => {
