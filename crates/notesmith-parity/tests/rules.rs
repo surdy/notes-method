@@ -16,6 +16,7 @@ fn parse(html: &str) -> Tree {
 fn html(text: &str, vault_id: Option<&str>) -> (Tree, Counts) {
     let mut counts = Counts::default();
     let recorded = Recorded {
+        is_obsidian: vault_id.is_some(),
         vault_id,
         mermaid: None,
     };
@@ -144,6 +145,7 @@ fn recorded_diagrams(page: &str, sources: &[Option<&str>]) -> Result<Tree, Strin
         .map(|source| source.map(String::from))
         .collect();
     let recorded = Recorded {
+        is_obsidian: true,
         vault_id: None,
         mermaid: Some(&sources),
     };
@@ -186,6 +188,7 @@ fn mermaid_source_hides_only_the_drawing() {
     let mut counts = Counts::default();
     let sources = [Some("C".to_string())];
     let recorded = Recorded {
+        is_obsidian: true,
         vault_id: None,
         mermaid: Some(&sources),
     };
@@ -227,6 +230,7 @@ fn mermaid_source_leaves_alone_what_the_note_has_as_html() {
     // Only a recorded source counts as a use of the rule.
     let mut counts = Counts::default();
     let recorded = Recorded {
+        is_obsidian: true,
         vault_id: None,
         mermaid: Some(&[None]),
     };
@@ -282,6 +286,71 @@ fn code_highlighting_hides_only_the_token_spans() {
         r#"<pre><code><span class="token">x</span></code></pre>"#,
     ] {
         assert_eq!(html(kept, None).0, parse(kept));
+    }
+}
+
+#[test]
+fn code_highlighting_hides_the_title_of_an_entity() {
+    let code = |inside: &str| format!("<pre><code class=\"language-md\">{inside}</code></pre>");
+    // What stands for nothing has its own text.
+    for (title, text) in [
+        ("&amp;", "&amp;amp;"),
+        ("&lt;", "&amp;lt;"),
+        ("&amp;", "&amp;#x26;"),
+        ("1", "&amp;#49;"),
+        ("&amp;a;", "&amp;a;"),
+    ] {
+        let page = |title: &str| {
+            code(&format!(
+                r#"<span class="token entity" title="{title}">{text}</span>"#
+            ))
+        };
+        assert_eq!(html(&page(title), Some(ID)).0, parse(&code(text)), "{text}");
+        for other in ["", "&amp;amp;", "&gt;", "a"] {
+            assert_eq!(
+                html(&page(other), Some(ID)).0,
+                parse(&page(other)),
+                "{text}"
+            );
+        }
+    }
+    let entity = r#"<span class="token entity named-entity" title="&amp;a;">&amp;a;</span>"#;
+    let inside = format!(r#"%{entity} <span class="token b">x{entity}</span>"#);
+    check(
+        &rules::HIGHLIGHTING,
+        3,
+        &code(&inside),
+        &code("%&amp;a; x&amp;a;"),
+        &[
+            &code("% x&amp;a;"),
+            &code("%&amp;b; x&amp;a;"),
+            &code("%&amp;amp;a; x&amp;a;"),
+            // We must not write it.
+            &code(&inside),
+            &code(&format!("%{entity} x&amp;a;")),
+        ],
+    );
+    let kept = |page: &str| assert_eq!(html(page, Some(ID)).0, parse(page), "{page}");
+    kept(&format!("<p>{entity}</p>"));
+    kept(&format!("<pre><code>{entity}</code></pre>"));
+    kept(&format!("<pre class=\"language-md\">{entity}</pre>"));
+    for (from, to) in [
+        (" entity", ""),
+        ("token ", ""),
+        ("token entity", "entity token"),
+        ("title=\"&amp;a;\"", "title=\"a\""),
+        ("title=\"&amp;a;\"", "title=\"\""),
+        ("title=", "id="),
+        ("title=", "id=\"i\" title="),
+        ("&amp;a;<", "&amp;a;x<"),
+        (">&amp;a;<", "><b>&amp;a;</b><"),
+        (">&amp;a;<", ">&amp;a;<b></b><"),
+        ("&amp;a;<", "<"),
+        ("span", "b"),
+    ] {
+        let other = entity.replace(from, to);
+        assert_ne!(other, entity);
+        kept(&code(&other));
     }
 }
 
