@@ -268,6 +268,18 @@ function pageAnswer(value: unknown, limits: typeof LIMITS): PageAnswer {
 	return { parts, key, hash, tasks };
 }
 
+/** Whether both show the same. The key is another one in each answer. */
+export function samePage(one: PageAnswer, other: PageAnswer): boolean {
+	if ('refused' in one || 'refused' in other) return 'refused' in one && 'refused' in other && one.refused === other.refused;
+	const withoutKey = ({ key }: { key: string }, text: string) => (key ? text.replaceAll(key, '') : text);
+	const isSamePart = (part: PagePart, at: number) => {
+		const { file, frame, html } = other.parts[at];
+		return part.file === file && part.frame === frame && withoutKey(one, part.html) === withoutKey(other, html);
+	};
+	const sameTasks = JSON.stringify(one.tasks) === JSON.stringify(other.tasks);
+	return one.hash === other.hash && one.parts.length === other.parts.length && sameTasks && one.parts.every(isSamePart);
+}
+
 /** How much text of a note that is no page is shown. */
 const MOST_SOURCE = 4_000_000;
 /** A page that is ready within this time is shown at once, */
@@ -278,6 +290,8 @@ const LARGE = 10_000;
 const SMALL = 100;
 /** The browser lays out so much at once, if it can be split: a node is one, and so are 40 letters. */
 const POUR = 10_000;
+/** And so much if it takes the place of another page: the reader is to see no gap. */
+const AT_ONCE = 40_000;
 
 /**
  * Puts the page into an element. One that is refused, or that is too much for the browser, shows the
@@ -289,19 +303,21 @@ const POUR = 10_000;
 export async function showPage(
 	element: Element,
 	answer: PageAnswer,
-	{ vault, source, limits = LIMITS, signal, dress }: ShowOptions
+	{ vault, source, limits = LIMITS, signal, dress, again }: ShowOptions
 ): Promise<ShownPage> {
 	const shown: ShownPage = { tasks: new WeakMap(), files: new WeakMap() };
 	try {
 		if ('refused' in answer) throw new TooMuch(answer.refused);
-		await new PageBuilder(answer, element, mediaAddress(vault), limits, shown, signal, dress).build();
+		await new PageBuilder(answer, element, mediaAddress(vault), limits, shown, signal, dress, again).build();
 	} catch (cause) {
 		if (!(cause instanceof TooMuch)) throw cause;
 		const why = document.createElement('p');
 		const strong = document.createElement('strong');
 		strong.textContent = `This note is shown as text, because ${cause.message}.`;
 		why.append(strong);
-		element.replaceChildren(why);
+		const change = () => element.replaceChildren(why);
+		if (again) again.swap(change);
+		else change();
 		if (!(await showSource(element, source, limits, signal))) why.append(' It is longer than what is shown here.');
 	}
 	return shown;
@@ -348,6 +364,13 @@ export interface ShowOptions {
 	signal?: AbortSignal;
 	/** Gets each piece of the page before it is shown, with the files of the embeds in it. */
 	dress?: (nodes: DocumentFragment, files: ShownPage['files']) => void;
+	/** The element has a page already. It stays until the new one is complete. */
+	again?: null | {
+		/** Does the last things to the page, which is not shown yet. */
+		ready: (nodes: DocumentFragment) => Promise<void>;
+		/** Runs what changes the element. A large page needs several changes. */
+		swap: (change: () => void) => void;
+	};
 }
 
 /** A placeholder, and how deep it is in its part. */
@@ -373,6 +396,8 @@ class PageBuilder {
 	private isShown = false;
 	/** What goes by the direction of its text. With `dir="auto"`, browsers look at all of the text for each change in it. */
 	private autos: HTMLElement[] = [];
+	/** The new page, if there is one already. */
+	private readonly complete = document.createDocumentFragment();
 	/** How much more is laid out at once. */
 	private room = POUR;
 
@@ -383,7 +408,8 @@ class PageBuilder {
 		private readonly limits: typeof LIMITS,
 		private readonly shown: ShownPage,
 		private readonly signal: AbortSignal | undefined,
-		private readonly dress: ShowOptions['dress']
+		private readonly dress: ShowOptions['dress'],
+		private readonly again: ShowOptions['again']
 	) {
 		this.pause = pauses(signal);
 	}
@@ -412,6 +438,12 @@ class PageBuilder {
 			else await this.show(holder, null);
 		});
 		this.findTasks(marked);
+		if (this.again) {
+			await this.again.ready(this.complete);
+			this.signal?.throwIfAborted();
+			this.room = AT_ONCE;
+			await this.pour(this.complete);
+		}
 	}
 
 	/** Moves what is ready into the page, up to an element that is not complete. */
@@ -427,14 +459,24 @@ class PageBuilder {
 			element.dir = element.getElementsByTagName('*')[SMALL] ? directionOf(element) : 'auto';
 		}
 		this.autos = this.autos.reverse().filter((element) => !element.dir);
-		if (!this.isShown) this.element.replaceChildren();
-		this.isShown = true;
+		if (this.again) this.complete.append(nodes);
+		else await this.pour(nodes);
+	}
+
+	/** Puts nodes at the end of the page. The first ones take the place of what was there. */
+	private async pour(nodes: DocumentFragment) {
 		const rests: Rest[] = [{ nodes, into: this.element }];
 		for (let rest = rests.pop(); rest; rest = rests.pop()) {
 			const later = splitOff(rest.nodes, this.room);
 			this.room = later.room;
 			for (const { nodes, into } of later.rests) rests.push({ nodes, into: into ?? rest.into });
-			rest.into.append(rest.nodes);
+			const change = () => {
+				if (!this.isShown) this.element.replaceChildren();
+				this.isShown = true;
+				rest.into.append(rest.nodes);
+			};
+			if (this.again) this.again.swap(change);
+			else change();
 			if (this.room > 0) continue;
 			// Now, or the browser would do it for some of them together.
 			this.element.getBoundingClientRect();
@@ -494,7 +536,7 @@ class PageBuilder {
 	private limitPlayers(body: Element) {
 		for (const player of body.querySelectorAll('audio, video')) {
 			this.players += 1;
-			if (this.players > this.limits.players) player.replaceWith(player.getAttribute('src')?.split('/').pop() ?? '');
+			if (this.players > this.limits.players) player.replaceWith(nameOfFile(player.getAttribute('src') ?? ''));
 		}
 	}
 
@@ -624,6 +666,16 @@ function directionOf(element: Element): 'ltr' | 'rtl' {
 		if (letter) return RTL.test(letter) ? 'rtl' : 'ltr';
 	}
 	return 'ltr';
+}
+
+/** The address can have a proof after the path. */
+function nameOfFile(address: string): string {
+	const name = address.replace(/[?#].*$/s, '').split('/').pop()!;
+	try {
+		return decodeURIComponent(name);
+	} catch {
+		return name;
+	}
 }
 
 /** The child of `element` that `inner` is in. */

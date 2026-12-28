@@ -2,13 +2,25 @@
 <script lang="ts">
 	import NotePageView from '$lib/components/NotePageView.svelte';
 	import NoteViewer from '$lib/components/NoteViewer.svelte';
-	import { wantsNewPage } from '$lib/new-page';
+	import { daemonHasNewPage, wantsNewPage } from '$lib/new-page';
+	import type { VaultChange } from '$lib/note-reload';
 
 	let { path }: { path: string | null } = $props();
 
 	const isNew = wantsNewPage();
 	/** The note for which the daemon said that it has no pages. */
 	let without = $state<string | null>(null);
+	let newPage = $state<NotePageView>();
+
+	export function handleVaultChange(change: VaultChange) {
+		newPage?.handleVaultChange(change);
+		// Another daemon can answer now.
+		if (without === null || change !== 'any') return;
+		void daemonHasNewPage().then(
+			(isThere) => isThere && (without = null),
+			() => {}
+		);
+	}
 </script>
 
 {#if !isNew}
@@ -16,5 +28,5 @@
 {:else if path !== null && path === without}
 	<NoteViewer {path} isOutdated />
 {:else}
-	<NotePageView {path} onOldDaemon={(path) => (without = path)} />
+	<NotePageView bind:this={newPage} {path} onOldDaemon={(path) => (without = path)} />
 {/if}

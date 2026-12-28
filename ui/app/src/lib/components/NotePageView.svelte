@@ -9,7 +9,9 @@
 	import { applySyntaxHighlighting } from '$lib/editor/code-highlighting';
 	import { daemonHasNewPage, forgetDaemon } from '$lib/new-page';
 	import { dressNote, foldCallout, keepFolds, startsWithTitle } from '$lib/note-dress';
-	import { readPage, showPage, type PageTask, type ShownPage } from '$lib/note-page';
+	import { focusIn, keepReader, type Kept } from '$lib/note-keep';
+	import { readPage, samePage, showPage, type PageAnswer, type PageTask, type ShownPage } from '$lib/note-page';
+	import { isAffected, Reloads, type VaultChange } from '$lib/note-reload';
 	import { noteTexts } from '$lib/note-text';
 	import { NOTE_CLASS } from '$lib/safe-html';
 	import { settingsStore } from '$lib/settings.svelte';
@@ -32,10 +34,15 @@
 	let scroller: HTMLElement;
 	let noteElement = $state<HTMLElement>();
 	let links: NoteLinks;
-	let page: (ShownPage & { path: string; hash: string }) | null = null;
+	let page: (ShownPage & { path: string; hash: string; answer: PageAnswer }) | null = null;
 	/** Which files the embeds show. */
 	let files: ShownPage['files'] = new WeakMap();
 	let loading = new AbortController();
+	/** A click on a task that is on its way. */
+	let toggling: Promise<void> = Promise.resolve();
+	let changes: VaultChange[] = [];
+	const isInFullscreen = () => !!document.fullscreenElement && !!noteElement?.contains(document.fullscreenElement);
+	const reloads = new Reloads(reload, () => !document.hidden && !isInFullscreen());
 
 	$effect(() => {
 		const [element, notePath] = [noteElement, path];
@@ -44,15 +51,45 @@
 		page = null;
 		element.replaceChildren();
 		void load(element, notePath);
-		return () => loading.abort();
+		return () => {
+			loading.abort();
+			reloads.forget();
+			changes = [];
+		};
 	});
 
+	export function handleVaultChange(change: VaultChange) {
+		if (!path) return;
+		// Not only the note can have changed, but also the daemon.
+		if (change === 'any') forgetDaemon();
+		if (!isOnPage(change)) return;
+		changes.push(change);
+		reloads.ask();
+	}
+
+	function isOnPage(change: VaultChange): boolean {
+		const parts = page && 'parts' in page.answer ? page.answer.parts : [];
+		const files = new Set([path!, ...parts.map(({ file }) => file)]);
+		const isMissingSome = !!noteElement?.querySelector('.internal-embed.mod-empty');
+		return isAffected({ path: path!, hash: page?.hash ?? '', files, isMissingSome }, change);
+	}
+
+	async function reload() {
+		const [element, notePath] = [noteElement, path];
+		await toggling;
+		if (!element || !notePath || element !== noteElement || notePath !== path) return;
+		// The page can have it by now.
+		const isNew = changes.splice(0).some(isOnPage);
+		if (isNew) await load(element, notePath, { isByItself: true });
+	}
+
 	/** Shows the note, or shows it again. What is there stays until the new page is ready. */
-	async function load(element: HTMLElement, notePath: string) {
+	async function load(element: HTMLElement, notePath: string, { isByItself = false, focus = focusIn(element) } = {}) {
 		loading.abort();
 		loading = new AbortController();
 		const { signal } = loading;
 		const vault = vaultStore.currentVault;
+		let kept: Kept | null = null;
 		try {
 			await noteTexts.settled(vault, (candidate) => candidate === notePath);
 			if (!(await daemonHasNewPage())) {
@@ -64,35 +101,45 @@
 				getNote(vault, notePath)
 			]);
 			signal.throwIfAborted();
+			const isSame = page && samePage(page.answer, answer) && ('hash' in answer || page.hash === note.hash);
+			if (isSame && stage === 'shown') return;
 			frontmatter = note.frontmatter ?? {};
 			stage = 'shown';
-			// The reader stays at the same place, also while the page is shorter than it was.
-			const top = scroller.scrollTop;
-			if (top > 0) element.style.minHeight = `${element.offsetHeight}px`;
 			const groups = new Map('tasks' in answer ? answer.tasks.map((task) => [task.status_char, task.group]) : []);
 			const hidesTitle = settingsStore.draftConfig?.editor.hide_duplicate_h1 ?? true;
 			const title = displayTitleFor({ path: notePath, frontmatter });
-			const fold = keepFolds(element);
 			let isStart = true;
+			if (element.firstChild) kept = keepReader(element, scroller, focus);
+			const again = kept && {
+				swap: kept.swap,
+				async ready(nodes: DocumentFragment) {
+					await applySyntaxHighlighting(nodes, signal);
+					keepFolds(element)(nodes);
+				}
+			};
 			const shown = await showPage(element, answer, {
-				...{ vault, source: note.body, signal },
+				...{ vault, source: note.body, signal, again },
 				dress(nodes, filesOfPage) {
 					files = filesOfPage;
 					if (isStart && hidesTitle) startsWithTitle(nodes, title)?.remove();
 					if (nodes.firstElementChild) isStart = false;
 					dressNote(nodes, { files, groups });
-					fold(nodes);
+					if (!kept) keepFolds(element)(nodes);
 				}
 			});
-			element.style.minHeight = '';
-			if (top > 0) scroller.scrollTop = top;
-			page = { ...shown, path: notePath, hash: 'hash' in answer ? answer.hash : '' };
-			await applySyntaxHighlighting(element, signal);
+			page = { ...shown, path: notePath, hash: 'hash' in answer ? answer.hash : note.hash, answer };
+			kept?.end();
+			if (!kept) await applySyntaxHighlighting(element, signal);
 		} catch (cause) {
+			const isChanged = kept?.isBegun();
+			kept?.end();
 			if (signal.aborted) return;
 			console.error('Failed to show a note', cause);
 			// Another daemon can answer now than the one that was asked before.
-			if (cause instanceof ApiError && cause.status === 404) forgetDaemon();
+			const isGone = cause instanceof ApiError && cause.status === 404;
+			if (isGone) forgetDaemon();
+			// The page is as good as it was. When the daemon is there again, it is loaded once more.
+			if (isByItself && page && !isGone && !isChanged) return;
 			stage = 'failed';
 			error = cause instanceof Error ? cause.message : 'Failed to load note';
 		}
@@ -103,7 +150,7 @@
 		if (target instanceof HTMLInputElement && target.type === 'checkbox') {
 			event.preventDefault();
 			const task = page?.tasks.get(target);
-			if (task) void toggle(task);
+			if (task) toggle(task);
 			return;
 		}
 		if (target.closest('.copy-code-button')) {
@@ -165,11 +212,17 @@
 		}
 	}
 
-	async function toggle(task: PageTask) {
+	function toggle(task: PageTask) {
+		toggling = sendToggle(task);
+	}
+
+	async function sendToggle(task: PageTask) {
 		const [element, shown] = [noteElement, page];
 		if (!element || !shown) return;
 		// The page has the places of before the click, so no other one counts until it is loaded again.
 		page = null;
+		loading.abort();
+		const focus = focusIn(element);
 		const boxes = [...element.querySelectorAll('input')].filter((box) => shown.tasks.has(box));
 		for (const box of boxes) box.disabled = true;
 		try {
@@ -182,9 +235,11 @@
 			toastStore.add(why, 'error');
 			console.error('Failed to toggle task', cause);
 		}
-		if (path === shown.path && noteElement === element) await load(element, shown.path);
+		if (path === shown.path && noteElement === element) await load(element, shown.path, { focus });
 	}
 </script>
+
+<svelte:document onvisibilitychange={() => reloads.wake()} onfullscreenchange={() => reloads.wake()} />
 
 <div class="note-viewer" bind:this={scroller}>
 	{#if !path}

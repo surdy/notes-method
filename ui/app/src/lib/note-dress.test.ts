@@ -63,14 +63,29 @@ describe('callouts', () => {
 	});
 
 	it('stay as the reader left them when the page is loaded again', async () => {
-		const page = callout(true) + callout(true) + callout(true).replace('>T<', '>U<');
-		const [before, after] = [await dressed(page), await dressed(page.replace('>U<', '>V<'))];
+		const named = (closed: boolean, title: string) => callout(closed).replace('>T<', `>${title}<`);
+		const details = (isOpen: boolean) => `<details${isOpen ? ' open=""' : ''}><summary>S</summary>x</details>`;
+		const page = async (...parts: string[]) => dressed(parts.join(''));
+		const before = await page(named(true, 'T'), named(true, 'T'), named(true, 'U'), named(true, 'W'), named(false, 'N'), details(false));
+		keepFolds(document.createElement('div'))(before);
+		for (const at of [1, 2]) foldCallout(before.querySelectorAll('.callout')[at]);
+		before.querySelector('details')!.open = true;
+		// One is new, one has another title, and two are not as they were in the note.
+		const after = await page(
+			...[named(true, 'new'), named(true, 'T'), named(true, 'T'), named(true, 'V')],
+			...[named(false, 'W'), named(true, 'N'), details(false)]
+		);
+		keepFolds(before)(after);
 		const folds = (element: Element) =>
 			[...element.querySelectorAll('.callout')].map((it) => it.classList.contains('is-collapsed'));
-		for (const at of [1, 2]) foldCallout(before.querySelectorAll('.callout')[at]);
-		keepFolds(before)(after);
-		expect(folds(before)).toEqual([true, false, false]);
-		expect(folds(after)).toEqual([true, false, true]);
+		expect(folds(before)).toEqual([true, false, false, true, false]);
+		expect(folds(after)).toEqual([true, true, false, true, false, true]);
+		expect(after.querySelector('details')!.open).toBe(true);
+		// And the next time.
+		const last = await page(named(true, 'T'), named(true, 'T'), details(false));
+		keepFolds(after)(last);
+		expect(folds(last)).toEqual([true, false]);
+		expect(last.querySelector('details')!.open).toBe(true);
 	});
 
 	it('have a colour for each name that the library has', () => {

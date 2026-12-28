@@ -54,6 +54,7 @@ async function open(page: Page, { notePage = 1, isNew = true, isShown = true, ..
 			const json = { path: 'Note.md', body: 'the source', frontmatter: null, tasks: [], hash: 'h' };
 			return route.fulfill({ json });
 		}
+		if (path.endsWith('/sidebar-config')) return route.fulfill({ json: { views: [] } });
 		const notes = ['Note', 'Other', 'Third'].map((title) => ({ path: `${title}.md`, title, tags: [] }));
 		return route.fulfill({ json: path.endsWith('/notes') ? notes : [] });
 	});
@@ -228,3 +229,184 @@ for (const [name, isLate] of [['answer comes late', true], ['page is long', fals
 		expect(sent[0]).toMatchObject({ note_path: 'Other.md' });
 	});
 }
+
+/** The events of the daemon, as the test sends them. */
+async function openWithEvents(page: Page, answers: Answers) {
+	await page.addInitScript(() => {
+		class Source extends EventTarget {
+			onopen?: () => void;
+			onerror?: () => void;
+			onmessage = null;
+			constructor() {
+				super();
+				Object.assign(window, { source: this });
+				setTimeout(() => this.onopen?.());
+			}
+			close() {}
+		}
+		Object.assign(window, { EventSource: Source });
+	});
+	return open(page, answers);
+}
+
+const tell = (page: Page, type: string, path: string, more: Record<string, unknown> = {}) =>
+	page.evaluate(
+		(event) => {
+			const { source } = window as unknown as { source: EventTarget };
+			source.dispatchEvent(new MessageEvent(event.type, { data: JSON.stringify(event) }));
+		},
+		{ vault: 'made-up', timestamp: '', type, path, ...more }
+	);
+const loadsOf = (asked: string[]) => asked.filter((path) => path.includes('/page/')).length;
+const topOf = (page: Page, text: string) =>
+	page.locator('.note-html').getByText(text, { exact: true }).evaluate((it) => it.getBoundingClientRect().top);
+
+test('a change on the disk is shown, and the reader stays where they are', async ({ page }) => {
+	let more = '';
+	const lines = Array.from({ length: 200 }, (_, at) => `<p>line ${at}</p>`).join('');
+	const callout = `<div class="callout is-collapsible" data-callout="tip" data-callout-fold="+"><div class="callout-title"><div class="callout-title-inner">Tip</div><div class="callout-fold"></div></div><div class="callout-content"><p>hidden text</p></div></div>`;
+	const asked = await openWithEvents(page, {
+		page: (route, count) =>
+			route.fulfill({
+				json: {
+					// Another one each time, as from the daemon.
+					...JSON.parse(JSON.stringify(PAGE).replaceAll(KEY, `key${count}`)),
+					parts: [
+						{ file: 'Note.md', frame: '', html: `${callout}${EMBED.replace(KEY, `key${count}`)}${lines}` },
+						{ file: 'in/Other.md', frame: FRAME, html: `<p>other</p>${more}` }
+					],
+					tasks: []
+				}
+			})
+	});
+	const note = page.locator('.note-html');
+	await note.getByText('Tip').click();
+	await expect(note.getByText('hidden text')).toBeHidden();
+	await note.getByText('line 150', { exact: true }).evaluate((it) => it.scrollIntoView());
+	await page.evaluate(() => Object.assign(document.querySelector('.note-html > p')!, { isOld: true }));
+	const isOld = () => page.evaluate(() => 'isOld' in document.querySelector('.note-html > p')!);
+	const before = await topOf(page, 'line 150');
+	const loads = loadsOf(asked);
+
+	// Neither of them is on the page, and the note is as the page has it.
+	await tell(page, 'note.updated', 'Third.md', { hash: 'x' });
+	await tell(page, 'note.created', 'Other.md', { hash: 'x' });
+	await tell(page, 'note.updated', 'Note.md', { hash: 'file 1' });
+	await page.waitForTimeout(700);
+	expect(loadsOf(asked)).toBe(loads);
+
+	// Loaded, but nothing is new.
+	await tell(page, 'note.updated', 'in/Other.md', { hash: 'x' });
+	await expect.poll(() => loadsOf(asked)).toBe(loads + 1);
+	await page.waitForTimeout(300);
+	expect(await isOld()).toBe(true);
+
+	more = '<p>something new</p>'.repeat(20);
+	for (let i = 0; i < 20; i += 1) await tell(page, 'note.updated', 'in/Other.md', { hash: `${i}` });
+	await expect(note.getByText('something new')).toHaveCount(20);
+	expect(loadsOf(asked)).toBe(loads + 2);
+	expect(await isOld()).toBe(false);
+	await expect(note.getByText('hidden text')).toBeHidden();
+	expect(Math.abs((await topOf(page, 'line 150')) - before)).toBeLessThan(2);
+});
+
+test('a note that changes all the time is shown now and then', async ({ page }) => {
+	const asked = await openWithEvents(page, {
+		page: (route, count) => route.fulfill({ json: { ...PAGE, hash: `file ${count}`, parts: [{ file: 'Note.md', frame: '', html: `<p>${count}</p>` }] } })
+	});
+	const seen = await page.evaluate(async () => {
+		const { source } = window as unknown as { source: EventTarget };
+		const element = document.querySelector('.note-html')!;
+		const texts = new Set<string>();
+		new MutationObserver(() => texts.add(element.textContent!)).observe(element, { childList: true, subtree: true });
+		for (let i = 0; i < 60; i += 1) {
+			const event = { vault: 'made-up', type: 'note.updated', path: 'Note.md', hash: `${i}` };
+			source.dispatchEvent(new MessageEvent(event.type, { data: JSON.stringify(event) }));
+			await new Promise((done) => setTimeout(done, 100));
+		}
+		return [...texts];
+	});
+	expect(seen.length).toBeGreaterThanOrEqual(2);
+	expect(loadsOf(asked)).toBeLessThanOrEqual(6);
+	// The page is never empty.
+	expect(seen).not.toContain('');
+});
+
+test('sound goes on after a change, and after a new start of the daemon', async ({ page }) => {
+	const [rate, seconds] = [8000, 60];
+	const wave = Buffer.alloc(44 + rate * seconds, 128);
+	wave.write('RIFF', 0);
+	wave.writeUInt32LE(wave.length - 8, 4);
+	wave.write('WAVEfmt ', 8);
+	wave.writeUInt32LE(16, 16);
+	for (const [at, value] of [[20, 1], [22, 1], [32, 1], [34, 8]]) wave.writeUInt16LE(value, at);
+	for (const at of [24, 28]) wave.writeUInt32LE(rate, at);
+	wave.write('data', 36);
+	wave.writeUInt32LE(rate * seconds, 40);
+	let [proof, text] = ['one', 'first'];
+	const asked = await openWithEvents(page, {
+		page: (route, count) => {
+			const html = `<p>${text}</p><audio controls="" src="/api/v/made-up/file/a.wav?k=${proof}"></audio>`;
+			return route.fulfill({ json: { ...PAGE, hash: `file ${count}`, parts: [{ file: 'Note.md', frame: '', html }] } });
+		}
+	});
+	const files: (string | null)[] = [];
+	await page.route('**/file/a.wav*', async (route) => {
+		const k = new URL(route.request().url()).searchParams.get('k');
+		files.push(k);
+		if (k !== proof) return route.fulfill({ status: 403 });
+		const [, from, to] = /bytes=(\d+)-(\d*)/.exec((await route.request().headerValue('range')) ?? '') ?? [];
+		const headers = { 'Content-Type': 'audio/wav', 'Accept-Ranges': 'bytes', 'Access-Control-Allow-Origin': '*' };
+		if (from === undefined) return route.fulfill({ headers, body: wave });
+		const end = Math.min(to ? Number(to) + 1 : wave.length, wave.length);
+		const range = { 'Content-Range': `bytes ${from}-${end - 1}/${wave.length}` };
+		return route.fulfill({ status: 206, headers: { ...headers, ...range }, body: wave.subarray(Number(from), end) });
+	});
+	const note = page.locator('.note-html');
+	const player = note.locator('audio');
+	await player.evaluate(async (it: HTMLAudioElement) => {
+		Object.assign(it, { isOld: true, muted: true, pauses: 0 });
+		it.addEventListener('pause', () => ((it as unknown as { pauses: number }).pauses += 1));
+		it.load();
+		await it.play();
+		it.currentTime = 20;
+	});
+	const state = () =>
+		player.evaluate((it: HTMLAudioElement) => {
+			const { isOld, pauses } = it as unknown as { isOld: boolean; pauses: number };
+			return { isOld, pauses, isPaused: it.paused, isThere: it.currentTime >= 20 };
+		});
+	const goesOn = { isOld: true, isPaused: false, isThere: true };
+	await expect.poll(state).toMatchObject(goesOn);
+	text = 'second';
+	await tell(page, 'note.updated', 'Note.md', { hash: 'x' });
+	await expect(note).toContainText('second');
+	expect(await state()).toMatchObject({ ...goesOn, pauses: 0 });
+
+	proof = 'two';
+	const loads = loadsOf(asked);
+	await page.evaluate(() => {
+		const { source } = window as unknown as { source: { onerror: () => void } };
+		source.onerror();
+	});
+	await expect.poll(() => loadsOf(asked), { timeout: 15_000 }).toBe(loads + 1);
+	await expect(player).toHaveAttribute('src', /k=two$/);
+	await expect.poll(state).toMatchObject(goesOn);
+	expect(files.at(-1)).toBe('two');
+	const at = await player.evaluate((it: HTMLAudioElement) => it.currentTime);
+	await expect.poll(() => player.evaluate((it: HTMLAudioElement) => it.currentTime)).toBeGreaterThan(at);
+});
+
+test('the page stays if the daemon cannot give the new one', async ({ page }) => {
+	let isDown = false;
+	const asked = await openWithEvents(page, {
+		page: (route) => (isDown ? route.fulfill({ status: 500, json: { error: 'broken', message: 'x' } }) : route.fulfill({ json: PAGE }))
+	});
+	isDown = true;
+	const loads = loadsOf(asked);
+	await tell(page, 'note.updated', 'Note.md', { hash: 'x' });
+	await expect.poll(() => loadsOf(asked)).toBe(loads + 1);
+	await page.waitForTimeout(300);
+	await expect(page.locator('.note-html')).toContainText('the other');
+	await expect(page.locator('.note-html input:enabled')).toHaveCount(2);
+});

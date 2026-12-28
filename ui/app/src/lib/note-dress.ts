@@ -96,6 +96,9 @@ function dressEmbed(embed: HTMLElement, file: string | undefined) {
 	}
 }
 
+/** As the note says it. */
+const startsClosed = new WeakMap<Element, boolean>();
+
 export function foldCallout(callout: Element) {
 	const isCollapsed = callout.classList.toggle('is-collapsed');
 	const title = child(callout, 'callout-title');
@@ -106,16 +109,34 @@ export function foldCallout(callout: Element) {
 	if (content) content.style.display = isCollapsed ? 'none' : '';
 }
 
-/** Remembers which callouts of a page are open. The result does the same to the page that comes next, piece by piece. */
+/**
+ * Remembers which callouts and `details` of a page the reader has opened or closed. The result does the same to the page that
+ * comes next, piece by piece.
+ */
 export function keepFolds(page: ParentNode): (nodes: ParentNode) => void {
-	const callouts = (nodes: ParentNode) => [...all(nodes, '.callout.is-collapsible')];
-	const titleOf = (callout: Element) => nameOf(child(callout, 'callout-title') ?? callout);
-	const isClosed = (callout: Element) => callout.classList.contains('is-collapsed');
-	const before = callouts(page).map((callout) => ({ title: titleOf(callout), isClosed: isClosed(callout) }));
+	const boxes = (nodes: ParentNode) => [...all(nodes, '.callout.is-collapsible, details')];
+	const isCallout = (box: Element) => box.classList.contains('callout');
+	const titleOf = (box: Element) => {
+		const title = isCallout(box) ? child(box, 'callout-title') : box.querySelector('summary');
+		return `${box.localName} ${nameOf(title ?? box)}`;
+	};
+	const isClosed = (box: Element) => (isCallout(box) ? box.classList.contains('is-collapsed') : !box.hasAttribute('open'));
+	/** For each title, whether the reader has changed the first one, the second one and so on. */
+	const before = new Map<string, { wasClosed: boolean; isClosed: boolean }[]>();
+	for (const box of boxes(page)) {
+		const title = titleOf(box);
+		const wasClosed = startsClosed.get(box) ?? isClosed(box);
+		if (!before.has(title)) before.set(title, []);
+		before.get(title)!.push({ wasClosed, isClosed: isClosed(box) });
+	}
 	return (nodes) => {
-		for (const callout of callouts(nodes)) {
-			const same = before.shift();
-			if (same?.title === titleOf(callout) && same.isClosed !== isClosed(callout)) foldCallout(callout);
+		for (const box of boxes(nodes)) {
+			startsClosed.set(box, isClosed(box));
+			const same = before.get(titleOf(box))?.shift();
+			// What the note says counts if the reader has done nothing, or if the note says something else now.
+			if (!same || same.isClosed === same.wasClosed || same.wasClosed !== isClosed(box)) continue;
+			if (isCallout(box)) foldCallout(box);
+			else box.toggleAttribute('open', !same.isClosed);
 		}
 	};
 }
@@ -178,7 +199,7 @@ function asLink(element: Element) {
 }
 
 /** The start of its text, without the lists in it. */
-function nameOf(element: Element): string {
+export function nameOf(element: Element): string {
 	const isList = (node: Node) => /^(?:UL|OL)$/.test(node.nodeName);
 	const walker = document.createTreeWalker(element, NodeFilter.SHOW_ALL, (node) =>
 		isList(node) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT

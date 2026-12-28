@@ -9,6 +9,7 @@ import {
 	mediaAddress,
 	piecesOf,
 	readPage,
+	samePage,
 	showPage,
 	type PageAnswer,
 	type PageTask
@@ -238,6 +239,39 @@ it('says the direction of a long text itself', async () => {
 	expect((await page('')).querySelector('p')!.getAttribute('dir')).toBe('auto');
 });
 
+describe('a page that is shown again', () => {
+	it('is the same if only the key is another one', () => {
+		const page = (key: string, html = 'x', more = {}) =>
+			({ ...answer(`<input data-ns-mark="${key} 1">${html}`, 'embedded'), key, tasks: [task(1)], ...more }) as PageAnswer;
+		expect(samePage(page('one'), page('two'))).toBe(true);
+		expect(samePage(page('one'), page('two', 'y'))).toBe(false);
+		expect(samePage(page('one'), page('one', 'x', { hash: 'other' }))).toBe(false);
+		expect(samePage(page('one'), page('one', 'x', { tasks: [task(2)] }))).toBe(false);
+		expect(samePage(page('one'), page('one', 'x', { parts: [] }))).toBe(false);
+		expect(samePage({ refused: 'x' }, { refused: 'x' })).toBe(true);
+		expect(samePage({ refused: 'x' }, page('one'))).toBe(false);
+	});
+
+	it('takes the place of the old one when all of it is ready', async () => {
+		const element = document.createElement('div');
+		element.innerHTML = 'old';
+		const steps: string[] = [];
+		const again = {
+			ready: async (nodes: DocumentFragment) => void steps.push(`${element.textContent} ${nodes.childNodes.length}`),
+			swap(change: () => void) {
+				change();
+				steps.push(String(element.childNodes.length));
+			}
+		};
+		await showPage(element, answer('<p>x</p>'.repeat(30_000)), { vault: 'v', source: '', again });
+		expect(steps[0]).toBe('old 30000');
+		expect(Number(steps[1])).toBeGreaterThan(10_000);
+		expect(steps.at(-1)).toBe('30000');
+		await showPage(element, { refused: 'x' }, { vault: 'v', source: '', again });
+		expect(element.querySelectorAll('p')).toHaveLength(1);
+	});
+});
+
 describe('limits', () => {
 	const depth = (count: number, inside = '') => '<div>'.repeat(count) + inside + '</div>'.repeat(count);
 
@@ -318,6 +352,8 @@ describe('limits', () => {
 		const { element } = await shown(answer(player.repeat(3) + ask(1), player), { players: 2 });
 		expect(element.querySelectorAll('video')).toHaveLength(2);
 		expect(element.textContent).toBe('a.mp4ta.mp4');
+		const named = await shown(answer(player.replace('a.mp4', 'a%20b%2Fc.mp4?k=proof/x')), { players: 0 });
+		expect(named.element.textContent).toBe('a b/c.mp4');
 	});
 
 	it('count some elements as more', () => {
