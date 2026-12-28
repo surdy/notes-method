@@ -366,6 +366,68 @@ pub fn note_paths(root: &Path) -> InFolder<String> {
     }
 }
 
+/// The paths of all files of the vault that a note can show or link to, in order. It goes into the
+/// same folders as [`VaultEngine::scan`]. Of what is hidden, by its own name or by a folder, there
+/// are only the notes, which the index has too.
+///
+/// Files whose names cannot be written as a vault path are left out: no request could name them.
+pub fn file_paths(root: &Path) -> io::Result<InFolder<String>> {
+    // A vault whose folder is gone must not look like an empty one.
+    fs::read_dir(root)?;
+    let mut files = InFolder::default();
+    let entries = WalkDir::new(root)
+        .into_iter()
+        .filter_entry(|entry| !should_skip_entry(entry));
+    for entry in entries {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(error) => {
+                if !error.io_error().is_some_and(is_gone) {
+                    tracing::warn!("skipping unreadable entry: {error}");
+                    let path = error.path().and_then(|path| path_in_vault(root, path));
+                    files.unreadable.push(path.unwrap_or_default());
+                }
+                continue;
+            }
+        };
+        if entry.file_type().is_dir() {
+            continue;
+        }
+        let Some(path) = path_in_vault(root, entry.path()) else {
+            continue;
+        };
+        let is_hidden = path.split('/').any(|name| name.starts_with('.'));
+        if is_hidden && !is_markdown_file_name(entry.path()) {
+            continue;
+        }
+        let is_file = entry.file_type().is_file()
+            || entry.file_type().is_symlink()
+                && fs::metadata(entry.path()).is_ok_and(|target| target.is_file());
+        if is_file {
+            files.found.push(path);
+        }
+    }
+    files.found.sort_unstable();
+    Ok(files)
+}
+
+/// The text that names this file in requests, if there is one that leads back to it.
+fn path_in_vault(root: &Path, path: &Path) -> Option<String> {
+    let mut text = String::new();
+    for name in path.strip_prefix(root).ok()?.components() {
+        let name = name.as_os_str().to_str()?;
+        // On Unix it can be part of a name, and requests with it are refused.
+        if name.contains('\\') {
+            return None;
+        }
+        if !text.is_empty() {
+            text.push('/');
+        }
+        text.push_str(name);
+    }
+    Some(text)
+}
+
 /// Where a folder is on the disk, if there is one with exactly this name that a scan of the
 /// vault goes into: not a link, and none that belongs to Notesmith, Obsidian or git. An error
 /// means that it could not be found out.
@@ -525,6 +587,58 @@ mod tests {
             .filter_map(std::result::Result::ok)
             .find(|entry| entry.file_name().to_str() == Some(name))
             .unwrap()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_list_has_what_a_note_can_show_and_the_notes_that_are_hidden() {
+        use std::os::unix::{ffi::OsStrExt, fs::symlink};
+
+        let outside = tempfile::tempdir().unwrap();
+        write_file(&outside, "far.png", "");
+        let dir = tempfile::tempdir().unwrap();
+        for path in [
+            "b.md",
+            "a/film.mp4",
+            "a/e\u{301}.png",
+            "No ending",
+            ".dot.md",
+            ".dot.png",
+            ".hidden/n.md",
+            ".hidden/p.png",
+            ".hidden/sub/p.png",
+            ".git/p.png",
+            "a/.obsidian/n.md",
+            ".notesmith/p.png",
+            "back\\slash.png",
+        ] {
+            write_file(&dir, path, "");
+        }
+        let root = dir.path();
+        fs::write(root.join(std::ffi::OsStr::from_bytes(b"\xff.png")), "").unwrap();
+        symlink(outside.path().join("far.png"), root.join("link.png")).unwrap();
+        symlink(outside.path(), root.join("folder")).unwrap();
+        symlink("a", root.join("inner")).unwrap();
+        symlink("round.png", root.join("round.png")).unwrap();
+        symlink("nothing", root.join("broken.png")).unwrap();
+
+        let files = file_paths(root).unwrap();
+        assert_eq!(
+            files.found,
+            [
+                ".dot.md",
+                ".hidden/n.md",
+                "No ending",
+                "a/e\u{301}.png",
+                "a/film.mp4",
+                "b.md",
+                "link.png",
+            ]
+        );
+        assert_eq!(files.unreadable, [""; 0]);
+
+        assert!(file_paths(&root.join("gone")).is_err());
+        assert!(file_paths(&root.join("b.md")).is_err());
     }
 
     const NOTE: &str = "old text";

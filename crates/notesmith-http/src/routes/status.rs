@@ -409,6 +409,7 @@ mod tests {
                     root: vault_root.to_path_buf(),
                     vault_config: arc_swap::ArcSwap::from_pointee(default_vault_config(vault_name)),
                     watcher_state: WatcherState::new(),
+                    files: Default::default(),
                     rebuilding: std::sync::atomic::AtomicBool::new(false),
                     template_engine: Arc::new(notesmith_templates::TemplateEngine::new(
                         vault_root.to_path_buf(),

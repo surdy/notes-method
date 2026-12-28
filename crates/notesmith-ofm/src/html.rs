@@ -25,6 +25,8 @@ use crate::{Alignment, Document, Fold, Kind, NodeId, Refusal, Resolver};
 mod embed;
 mod parts;
 
+pub use embed::media_type;
+
 use embed::Embeds;
 use parts::Parts;
 pub use parts::{MOST_PARTS, Page, Part, write_parts};
