@@ -12,7 +12,7 @@
 	import MiddlePane from '$lib/components/MiddlePane.svelte';
 	import NoteEditor from '$lib/components/NoteEditor.svelte';
 	import NoteToolbar from '$lib/components/NoteToolbar.svelte';
-	import NoteViewer from '$lib/components/NoteViewer.svelte';
+	import ReadingView from '$lib/components/ReadingView.svelte';
 	import RightDock from '$lib/components/RightDock.svelte';
 	import SidebarViews from '$lib/components/SidebarViews.svelte';
 	import StatusBar from '$lib/components/StatusBar.svelte';
@@ -403,7 +403,7 @@ onClose={() => (activeMiddlePaneItem = null)}
 <main class="content-area editor-surface">
 <NoteToolbar />
 {#if tabStore.activeViewMode === 'reading'}
-<NoteViewer path={tabStore.selectedPath} />
+<ReadingView path={tabStore.selectedPath} />
 {:else}
 <NoteEditor bind:this={noteEditorRef} onOpenQuickSwitcher={() => openPalette('files')} />
 {/if}

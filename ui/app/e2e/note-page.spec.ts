@@ -70,12 +70,12 @@ async function open(page: Page) {
 /** The first text is the note, the others are embedded in it. */
 const show = (page: Page, texts: string[], frame = FRAME) =>
 	page.evaluate(
-		({ texts, frame }) => {
+		async ({ texts, frame }) => {
 			const { showPage } = (window as unknown as Shown).notePage;
 			const parts = texts.map((html, at) => ({ file: `${at}.md`, frame: at ? frame : '', html }));
 			const tasks = [{ mark: 1, hash: 'h', alike: 1, status_char: ' ', group: 'open' as const }];
 			const element = document.querySelector('.note-html')!;
-			const shown = showPage(element, { parts, key: 'key', hash: 'h', tasks }, { vault: 'v', source: 'the source' });
+			const shown = await showPage(element, { parts, key: 'key', hash: 'h', tasks }, { vault: 'v', source: 'the source' });
 			return [...element.querySelectorAll('input')].map((box) => shown.tasks.has(box));
 		},
 		{ texts, frame }

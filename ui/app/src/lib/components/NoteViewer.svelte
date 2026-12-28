@@ -1,18 +1,15 @@
 <script lang="ts">
 	import { tick } from 'svelte';
 	import { reasonOr } from '$lib/api/core';
-	import { createNote, getNote, getNoteHtml, toggleTaskStatus } from '$lib/api';
+	import { getNote, getNoteHtml, toggleTaskStatus } from '$lib/api';
 	import { applySyntaxHighlighting } from '$lib/editor/code-highlighting';
 	import { displayTitleFor } from '$lib/display-title';
 	import TitleHeader from '$lib/components/TitleHeader.svelte';
-	import WikilinkResolvePopup from '$lib/components/WikilinkResolvePopup.svelte';
-	import type { UnresolvedWikilink } from '$lib/editor/ofm-decorations';
-	import { resolveWikilink, splitWikilinkTarget } from '$lib/editor/wikilink-resolver';
+	import NoteLinks from '$lib/components/NoteLinks.svelte';
 	import { stripFirstH1IfMatchesTitle } from '$lib/duplicate-h1';
 	import { localLink, NOTE_CLASS, showNote, type TaskClick } from '$lib/safe-html';
 	import { noteTexts } from '$lib/note-text';
 	import { settingsStore } from '$lib/settings.svelte';
-	import { tabStore } from '$lib/tab-store.svelte';
 	import { toastStore } from '$lib/toast-store.svelte';
 	import { vaultStore } from '$lib/stores.svelte';
 
@@ -23,13 +20,15 @@
 	let loading = $state(false);
 	let error = $state<string | null>(null);
 	let contentElement = $state<HTMLElement | null>(null);
-	let wikilinkPopup = $state<UnresolvedWikilink | null>(null);
+	let links: NoteLinks;
 
 	interface Props {
 		path: string | null;
+		/** Tasks cannot be changed here, because the daemon is older than the app. */
+		isOutdated?: boolean;
 	}
 
-	let { path }: Props = $props();
+	let { path, isOutdated = false }: Props = $props();
 
 	let title = $derived(displayTitleFor({ path: path ?? '', frontmatter }));
 	let shownHtml = $derived(
@@ -40,7 +39,7 @@
 	let tasks = new WeakMap<Element, TaskClick>();
 
 	function noteContent(element: Element) {
-		tasks = showNote(element, { html: shownHtml, source, taskKey });
+		tasks = showNote(element, { html: shownHtml, source, taskKey: isOutdated ? '' : taskKey });
 	}
 
 	$effect(() => {
@@ -127,17 +126,7 @@
 		const noteTarget = link.dataset.target;
 		if (!noteTarget) return;
 
-		const resolution = resolveWikilink(noteTarget, vaultStore.notes);
-		if (resolution.path) {
-			tabStore.selectNote(resolution.path);
-			return;
-		}
-		wikilinkPopup = {
-			target: resolution.name,
-			candidates: resolution.candidates,
-			x: event.clientX,
-			y: event.clientY
-		};
+		links.open(noteTarget, event);
 	}
 
 	// A link inside the vault must not load another page into the window.
@@ -146,38 +135,7 @@
 		if (!href) return;
 
 		event.preventDefault();
-		let target: string;
-		try {
-			target = decodeURIComponent(href);
-		} catch {
-			target = href;
-		}
-		if (target.startsWith('#')) {
-			const id = CSS.escape(target.slice(1));
-			if (id) contentElement?.querySelector(`#${id}`)?.scrollIntoView();
-			return;
-		}
-		const name = target.replace(/^\.?\//, '').replace(/\.md(?=#|$)/i, '');
-		const { path: found } = resolveWikilink(name, vaultStore.notes);
-		if (found) tabStore.selectNote(found);
-		else toastStore.add(`“${target}” is not a note of this vault.`, 'warning');
-	}
-
-	// Create a note for a clicked dead wikilink, then open it.
-	async function createNoteFromWikilink(target: string) {
-		wikilinkPopup = null;
-		const vault = vaultStore.currentVault;
-		if (!vault) return;
-		const { folder, title } = splitWikilinkTarget(target);
-		if (!title) return;
-		try {
-			const created = await createNote(vault, title, '', folder ?? 'Inbox');
-			await vaultStore.loadNotes();
-			tabStore.selectNote(created.path);
-			toastStore.add(`Created “${title}”.`);
-		} catch (err) {
-			toastStore.add(err instanceof Error ? err.message : 'Failed to create note.', 'error');
-		}
+		links.openPath(href, contentElement);
 	}
 
 	async function handleTaskToggle(checkbox: HTMLInputElement) {
@@ -210,25 +168,15 @@
 		<!-- svelte-ignore a11y_no_static_element_interactions -->
 		<div class="content" bind:this={contentElement} onclick={handleClick}>
 			<TitleHeader path={path ?? ''} frontmatter={frontmatter} variant="viewer" />
+			{#if isOutdated}
+				<p class="outdated">Update the Notesmith daemon to change tasks here.</p>
+			{/if}
 			<div class={NOTE_CLASS} {@attach noteContent}></div>
 		</div>
 	{/if}
 </div>
 
-{#if wikilinkPopup}
-	<WikilinkResolvePopup
-		target={wikilinkPopup.target}
-		candidates={wikilinkPopup.candidates}
-		x={wikilinkPopup.x}
-		y={wikilinkPopup.y}
-		onNavigate={(p) => {
-			wikilinkPopup = null;
-			tabStore.selectNote(p);
-		}}
-		onCreate={() => createNoteFromWikilink(wikilinkPopup?.target ?? '')}
-		onClose={() => (wikilinkPopup = null)}
-	/>
-{/if}
+<NoteLinks bind:this={links} />
 
 <style>
 	.note-viewer {
@@ -240,6 +188,10 @@
 		background: var(--editor-bg);
 		color: var(--editor-text);
 		line-height: var(--reading-line-height);
+	}
+
+	.outdated {
+		color: var(--editor-text-muted);
 	}
 
 	.empty-state {

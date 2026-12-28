@@ -12,6 +12,8 @@ export interface Capabilities {
 	add_vault_refusal?: string | null;
 	/** The same for deleting the files of a vault. */
 	delete_vault_files_refusal?: string | null;
+	/** The version of the route for the page of a note, and of clicks on its tasks. Older daemons have none. */
+	note_page?: number;
 	embeddings: {
 		compiled_in: boolean;
 		model: string;

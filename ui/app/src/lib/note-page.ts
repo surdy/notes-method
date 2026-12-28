@@ -8,7 +8,9 @@
  * 1. The answer has limits that hold before it is read, and the HTML has to be written as the library writes it.
  *    Then the browser has nothing to repair, and how much it has to do is known before.
  * 2. Each part is read and cleaned by itself, so what is wrong in one cannot change another.
- * 3. They are put together as elements. **Nothing writes them as text again**: an embed has a `div` also
+ * 3. This happens in slices of some milliseconds, so the window answers also while a large page is made.
+ *    The first ones are shown before the last ones are read.
+ * 4. The parts are put together as elements. **Nothing writes them as text again**: an embed has a `div` also
  *    where it is in a paragraph, and text that says so is read in another way.
  *
  * The rules are narrower than those of `safe-html.ts`, which shows the pages of the old route.
@@ -53,13 +55,16 @@ export interface ShownPage {
 }
 
 /**
- * For a whole answer, all parts together. The library stays below them with any note of a normal size.
+ * For a whole answer, all parts together. The library stays below them with any note of a normal size: one with 1 MiB of text,
+ * 2,000 tasks and 300 embeds has a tenth of it. At each of them the browser is never busy for much more than a
+ * second, as measured in Chromium and WebKit. It cannot lay out half a table or half a paragraph.
  */
 export const LIMITS = {
-	bytes: 32 * 1024 * 1024,
+	/** Also as one text. */
+	bytes: 16 * 1024 * 1024,
 	parts: 5000,
 	tasks: 100_000,
-	/** Elements and texts. */
+	/** Elements and texts. Some elements count as more, see `HEAVY`. */
 	nodes: 500_000,
 	/** Of elements in one another. The library stops at 400 in each part. */
 	depth: 500,
@@ -252,23 +257,29 @@ function pageAnswer(value: unknown, limits: typeof LIMITS): PageAnswer {
 	return { parts, key, hash, tasks };
 }
 
+/** How long the browser works on a page before it can do something else, in milliseconds. */
+const SLICE = 25;
+/** How much text of a note that is no page is shown. The browser lays it out in one go. */
+const MOST_SOURCE = 4_000_000;
+/** A page that is ready within this time is shown at once. */
+const FIRST = 150;
+
 /**
  * Puts the page into an element. One that is refused, or that is too much for the browser, shows the
  * `source` of the note. Images, sound and films of `vault` are loaded from the daemon.
+ *
+ * What was in the element stays until the start of the page is ready. When this is done, all of it is there, and
+ * its boxes can be clicked. `signal` stops it, with an `AbortError`: another page is to be shown in the element.
  */
-export function showPage(
+export async function showPage(
 	element: Element,
 	answer: PageAnswer,
-	{ vault, source, limits = LIMITS }: { vault: string; source: string; limits?: typeof LIMITS }
-): ShownPage {
+	{ vault, source, limits = LIMITS, signal }: ShowOptions
+): Promise<ShownPage> {
 	const shown: ShownPage = { tasks: new WeakMap(), files: new WeakMap() };
 	try {
 		if ('refused' in answer) throw new TooMuch(answer.refused);
-		const page = new PageBuilder(answer, vault, limits, shown).build();
-		// A note can have too many for one call.
-		const nodes = page.ownerDocument.createDocumentFragment();
-		while (page.firstChild) nodes.append(page.firstChild);
-		element.replaceChildren(nodes);
+		await new PageBuilder(answer, element, mediaAddress(vault), limits, shown, signal).build();
 	} catch (cause) {
 		if (!(cause instanceof TooMuch)) throw cause;
 		const why = document.createElement('p');
@@ -276,64 +287,163 @@ export function showPage(
 		strong.textContent = `This note is shown as text, because ${cause.message}.`;
 		why.append(strong);
 		const text = document.createElement('pre');
-		text.textContent = source;
+		text.textContent = source.slice(0, MOST_SOURCE);
+		if (source.length > MOST_SOURCE) {
+			why.append(' It is longer than what is shown here.');
+		}
 		element.replaceChildren(why, text);
 	}
 	return shown;
 }
 
+export interface ShowOptions {
+	vault: string;
+	source: string;
+	limits?: typeof LIMITS;
+	signal?: AbortSignal;
+}
+
 /** A placeholder, and how deep it is in its part. */
 type Asked = { span: Element; value: string; depth: number };
-type Cleaned = { body: Element; asked: Asked[]; marked: [Element, string][]; depth: number };
+type Cleaned = {
+	body: Element;
+	asked: Asked[];
+	marked: [Element, string][];
+	depth: number;
+	nodes: number;
+};
 
 class PageBuilder {
-	/** Of the text, before the browser reads it, and what it made of that. */
-	private expected = 0;
+	/** What the browser made. How much it will be is known before. */
 	private made = 0;
+	private readonly pieces = new Map<string, Piece[]>();
 	private readonly used = new Set<number>();
-	private readonly address: MediaAddress;
+	private readonly start = performance.now();
+	private until = this.start + SLICE;
+	private isShown = false;
 
 	constructor(
 		private readonly answer: Extract<PageAnswer, { parts: unknown }>,
-		vault: string,
+		private readonly element: Element,
+		private readonly address: MediaAddress,
 		private readonly limits: typeof LIMITS,
-		private readonly shown: ShownPage
-	) {
-		this.address = mediaAddress(vault);
+		private readonly shown: ShownPage,
+		private readonly signal: AbortSignal | undefined
+	) {}
+
+	async build() {
+		await this.look();
+		const holder = document.createElement('div');
+		const marked: [Element, string][] = [];
+		let shownNodes = 0;
+		await this.read(this.answer.parts[0].html, holder, async (piece, next) => {
+			marked.push(...piece.marked);
+			await this.fill(piece.asked, 0, 0);
+			// The browser lays out what is new. If that is a part of all, the sum stays in proportion.
+			const isMuch = this.made - shownNodes > shownNodes / 8;
+			if (next && !(isMuch && performance.now() - this.start > FIRST)) return;
+			this.show(holder, next?.open.length ? holder.lastElementChild : null);
+			shownNodes = this.made;
+		});
+		this.findTasks(marked);
 	}
 
-	/** Reads only the parts that one asks for that is read. The others cost nothing. */
-	build(): Element {
-		const page = this.clean(this.answer.parts[0].html);
-		this.findTasks(page.marked);
-		// The placeholders of each part, how deep that is in the page, and its number.
-		const open = [{ asked: page.asked, depth: 0, number: 0 }];
-		for (let part = open.pop(); part; part = open.pop()) {
-			for (const { span, value, depth } of part.asked) {
-				const number = this.number(value);
-				// Otherwise one could be in itself. What asks for a part that is not there stays empty.
-				if (number === null || number <= part.number || this.used.has(number)) continue;
-				if (number >= this.answer.parts.length || span.localName !== 'span') continue;
-				if (span.firstChild) continue;
-				this.used.add(number);
-				const { file, frame, html } = this.answer.parts[number];
-				const around = this.clean(frame);
-				const place = around.body.querySelector(`.${PLACE}`);
-				if (!place || place.firstChild) continue;
-				const content = this.clean(html);
-				const inside = part.depth + depth + depthOf(place, around.body);
-				const deepest = Math.max(inside + content.depth, part.depth + depth + around.depth);
-				if (deepest > this.limits.depth) {
-					showAsLink(span);
-					continue;
-				}
-				move(content.body, place);
-				move(around.body, span);
-				this.shown.files.set(span, file);
-				open.push({ asked: content.asked, depth: inside, number });
+	/** Moves what is ready into the page, up to an element that is not complete. */
+	private show(holder: Element, end: Element | null) {
+		this.signal?.throwIfAborted();
+		// The holder can have too many for one call.
+		const nodes = document.createDocumentFragment();
+		while (holder.firstChild && holder.firstChild !== end) nodes.append(holder.firstChild);
+		if (this.isShown) this.element.append(nodes);
+		else this.element.replaceChildren(nodes);
+		this.isShown = true;
+	}
+
+	/** Gives the browser time for other things if it is due. */
+	private async pause() {
+		if (performance.now() < this.until) return;
+		await new Promise<void>((done) => {
+			// Timers wait for a second each while the window is not seen.
+			const { port1, port2 } = new MessageChannel();
+			port1.onmessage = () => {
+				port1.close();
+				done();
+			};
+			port2.postMessage(null);
+		});
+		this.signal?.throwIfAborted();
+		this.until = performance.now() + SLICE;
+	}
+
+	/** Looks at the text of all parts that are asked for, before the browser reads any. */
+	private async look() {
+		const seen = new Set([0]);
+		let nodes = 0;
+		// A set also gives what is added on the way.
+		for (const number of seen) {
+			const { frame, html } = this.answer.parts[number];
+			for (const text of number === 0 ? [html] : [frame, html]) {
+				if (!this.pieces.has(text)) this.pieces.set(text, piecesOf(text, this.limits));
+				for (const piece of this.pieces.get(text)!) nodes += piece.nodes;
+				if (nodes > this.limits.nodes) throw new TooMuch('it has too many elements');
+				await this.pause();
+			}
+			for (const [, value] of html.matchAll(ASKED)) {
+				const other = this.number(value);
+				if (other !== null && other > number && other < this.answer.parts.length) seen.add(other);
 			}
 		}
-		return page.body;
+	}
+
+	/** Reads a text piece by piece into an element. `each` gets what is new, and the piece that comes next. */
+	private async read(
+		html: string,
+		into: Element,
+		each: (piece: Cleaned, next: Piece | undefined) => Promise<void> | void
+	): Promise<number> {
+		const pieces = this.pieces.get(html) ?? [];
+		let deepest = 0;
+		for (const [at, piece] of pieces.entries()) {
+			await this.pause();
+			const cleaned = cleanPart(piece.html, this.address);
+			this.made += cleaned.nodes;
+			// Not reached if `piecesOf` counts right.
+			if (this.made > 2 * this.limits.nodes) throw new TooMuch('it has too many elements');
+			deepest = Math.max(deepest, cleaned.depth);
+			if (deepest > this.limits.depth) throw new TooMuch('its elements are nested too deeply');
+			goOn(into, cleaned.body, piece.open.length);
+			await each(cleaned, pieces[at + 1]);
+		}
+		return deepest;
+	}
+
+	/** Puts the parts that are asked for into their places. The others cost nothing. */
+	private async fill(asked: Asked[], number: number, above: number) {
+		for (const { span, value, depth } of asked) {
+			const other = this.number(value);
+			// Otherwise one could be in itself. What asks for a part that is not there stays empty.
+			if (other === null || other <= number || this.used.has(other)) continue;
+			if (other >= this.answer.parts.length || span.localName !== 'span') continue;
+			if (span.firstChild) continue;
+			this.used.add(other);
+			const { file, frame, html } = this.answer.parts[other];
+			const around = document.createElement('div');
+			const aroundDepth = await this.read(frame, around, () => {});
+			const place = around.querySelector(`.${PLACE}`);
+			if (!place || place.firstChild) continue;
+			const content = document.createElement('div');
+			const inner: Asked[] = [];
+			const contentDepth = await this.read(html, content, (piece) => void inner.push(...piece.asked));
+			const inside = above + depth + depthOf(place, around);
+			if (Math.max(inside + contentDepth, above + depth + aroundDepth) > this.limits.depth) {
+				showAsLink(span);
+				continue;
+			}
+			move(content, place);
+			move(around, span);
+			this.shown.files.set(span, file);
+			await this.fill(inner, other, inside);
+		}
 	}
 
 	/** Only a box that is on the page once is known to be that task. */
@@ -363,16 +473,24 @@ class PageBuilder {
 		const number = value.slice(key.length + 1);
 		return /^\d{1,15}$/.test(number) ? Number(number) : null;
 	}
+}
 
-	private clean(html: string): Cleaned {
-		this.expected += nodesIn(html, this.limits);
-		if (this.expected > this.limits.nodes) throw new TooMuch('it has too many elements');
-		const cleaned = cleanPart(html, this.address);
-		this.made += cleaned.nodes;
-		// Not reached if `nodesIn` counts right.
-		if (this.made > 2 * this.limits.nodes) throw new TooMuch('it has too many elements');
-		if (cleaned.depth > this.limits.depth) throw new TooMuch('its elements are nested too deeply');
-		return cleaned;
+/**
+ * Adds what is in `from`. Its first element is the last one of `into`, going on, and so are `levels` of them, each in the one
+ * before.
+ */
+function goOn(into: Element, from: Element, levels: number) {
+	const pairs: [Element, Element][] = [[into, from]];
+	for (let level = 0; level < levels; level += 1) {
+		const [last, next] = [into.lastElementChild, from.firstElementChild];
+		// The browser or the filter has made something else of it. Then it is an element of its own.
+		if (!last || !next || last.localName !== next.localName) break;
+		pairs.push([last, next]);
+		[into, from] = [last, next];
+	}
+	for (const [at, [last, next]] of pairs.entries()) {
+		if (at + 1 < pairs.length) pairs[at + 1][1].remove();
+		move(next, last);
 	}
 }
 
@@ -404,15 +522,48 @@ const FORMATTING = new Set([
 	...['a', 'b', 'big', 'code', 'em', 'font', 'i', 'nobr', 's', 'small', 'strike', 'strong', 'tt', 'u']
 ]);
 
+const ASKED = new RegExp(`${PART}="([^"]*)"`, 'g');
+/** These take a browser longer than others, as much as so many. */
+const HEAVY = new Map(
+	Object.entries({ audio: 50, video: 50, details: 10, select: 10, td: 4, th: 4 })
+);
+/** What is in these is not read like the rest, so no piece can start there. */
+const WHOLE = new Set(['audio', 'optgroup', 'option', 'picture', 'select', 'svg', 'textarea', 'video']);
+
+/** A stretch of a text that the browser reads at once. */
+export type Piece = {
+	html: string;
+	/** About how many nodes the browser makes of it. */
+	nodes: number;
+	/** The elements of the piece before that go on here. */
+	open: readonly string[];
+};
+/** What the browser needs some milliseconds for. */
+const PIECE = { nodes: 1000, length: 128 * 1024 };
+
 /**
- * About how many nodes a browser makes of it. The HTML has to be written as `notesmith-ofm` does: each `<`
- * starts a tag, and each element has its end, in the right order. Other text can take a browser minutes, and
- * ways around filters use what it repairs.
+ * Takes the text apart so that the browser can read it piece by piece. An element that goes on in the next piece ends in this
+ * one and starts again there, without its attributes.
+ *
+ * The HTML has to be written as `notesmith-ofm` does: each `<` starts a tag, and each element has its end,
+ * in the right order. Other text can take a browser minutes, and ways around filters use what it repairs.
  */
-export function nodesIn(html: string, limits = LIMITS): number {
+export function piecesOf(html: string, limits = LIMITS): Piece[] {
+	const pieces: Piece[] = [];
 	const open: string[] = [];
-	let formatting = 0;
-	let nodes = 1;
+	let [formatting, whole] = [0, 0];
+	/** Of the pieces before, and of this one. */
+	let [before, nodes] = [0, 1];
+	let goesOn: string[] = [];
+	let start = 0;
+	const end = (at: number) => {
+		const starts = goesOn.map((name) => `<${name}>`).join('');
+		const ends = open.map((name) => `</${name}>`).reverse();
+		pieces.push({ html: starts + html.slice(start, at) + ends.join(''), nodes, open: goesOn });
+		before += nodes;
+		// The browser makes those that go on once more.
+		[start, goesOn, nodes] = [at, [...open], 1 + open.length];
+	};
 	for (let at = html.indexOf('<'); at >= 0; at = html.indexOf('<', at)) {
 		TAG.lastIndex = at;
 		const tag = TAG.exec(html);
@@ -422,6 +573,7 @@ export function nodesIn(html: string, limits = LIMITS): number {
 		if (slash) {
 			if (open.pop() !== name) throw new TooMuch('its HTML is not well formed');
 			if (FORMATTING.has(name)) formatting -= 1;
+			if (WHOLE.has(name)) whole -= 1;
 		} else {
 			for (let count = 0; ; count += 1) {
 				ATTRIBUTE.lastIndex = at;
@@ -433,17 +585,24 @@ export function nodesIn(html: string, limits = LIMITS): number {
 				open.push(name);
 				if (open.length > limits.depth) throw new TooMuch('its elements are nested too deeply');
 				if (FORMATTING.has(name)) formatting += 1;
+				if (WHOLE.has(name)) whole += 1;
 			}
-			nodes += 1;
+			nodes += HEAVY.get(name) ?? 1;
 		}
 		if (html[at] !== '>') throw new TooMuch('its HTML is not well formed');
 		at += 1;
 		if (at < html.length && html[at] !== '<') nodes += 1;
 		nodes += formatting;
-		if (nodes > limits.nodes) throw new TooMuch('it has too many elements');
+		if (before + nodes > limits.nodes) throw new TooMuch('it has too many elements');
+		// At least as much is new as is only there once more.
+		const isLarge = nodes - goesOn.length > Math.max(PIECE.nodes, open.length) || at - start > PIECE.length;
+		// The first line break in a `pre` is not read.
+		const isInPre = html[at] === '\n' && open.at(-1) === 'pre';
+		if (isLarge && whole === 0 && !isInPre && at < html.length) end(at);
 	}
 	if (open.length > 0) throw new TooMuch('its HTML is not well formed');
-	return nodes;
+	end(html.length);
+	return pieces;
 }
 
 /** Where a page loads a file from, or `null`. `isOwn` if that is the daemon. */
@@ -482,13 +641,13 @@ export function mediaAddress(vault: string): MediaAddress {
  * Reads and cleans one part, in a document of its own, in which nothing loads. The marks of parts and tasks are taken off
  * and handed over.
  */
-export function cleanPart(html: string, address: MediaAddress): Cleaned & { nodes: number } {
+export function cleanPart(html: string, address: MediaAddress): Cleaned {
 	const body = purify().sanitize(html, PAGE) as unknown as HTMLElement;
 	// The app has a button of its own, and properties are not to be found on the page.
 	const unwanted = body.querySelectorAll(`.copy-code-button, .frontmatter, svg :not(${SHAPES.join()})`);
 	for (const element of unwanted) element.remove();
 
-	const cleaned = { body, asked: [], marked: [], depth: 0, nodes: 0 } as Cleaned & { nodes: number };
+	const cleaned: Cleaned = { body, asked: [], marked: [], depth: 0, nodes: 0 };
 	const walker = body.ownerDocument.createTreeWalker(body, NodeFilter.SHOW_ALL);
 	let depth = 0;
 	for (;;) {

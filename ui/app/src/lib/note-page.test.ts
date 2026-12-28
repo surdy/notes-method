@@ -7,7 +7,7 @@ import {
 	cleanPart,
 	LIMITS,
 	mediaAddress,
-	nodesIn,
+	piecesOf,
 	readPage,
 	showPage,
 	type PageAnswer,
@@ -38,30 +38,30 @@ const task = (mark: number, more: Partial<PageTask> = {}): PageTask => ({
 	...more
 });
 
-function shown(page: PageAnswer, limits: Partial<typeof LIMITS> = {}) {
+async function shown(page: PageAnswer, limits: Partial<typeof LIMITS> = {}) {
 	const element = document.createElement('div');
 	const replace = vi.spyOn(element, 'replaceChildren');
-	const result = showPage(element, page, { vault: 'v 1', source: 'the source', limits: { ...LIMITS, ...limits } });
+	const result = await showPage(element, page, { vault: 'v 1', source: 'the source', limits: { ...LIMITS, ...limits } });
 	expect(replace).toHaveBeenCalledOnce();
 	expect(element.querySelector('[data-ns-part], [data-ns-mark]')).toBeNull();
 	return { element, ...result };
 }
-const html = (page: PageAnswer) => shown(page).element.innerHTML;
+const html = async (page: PageAnswer) => (await shown(page)).element.innerHTML;
 const alone = (text: string) => html(answer(text));
 /** The rules without the look at the text before. */
 const cleaned = (text: string) => cleanPart(text, mediaAddress('v 1')).body;
-const why = (page: PageAnswer, limits?: Partial<typeof LIMITS>) => {
-	const { element } = shown(page, limits);
+const why = async (page: PageAnswer, limits?: Partial<typeof LIMITS>) => {
+	const { element } = await shown(page, limits);
 	expect(element.querySelector('pre')?.textContent).toBe('the source');
 	expect(element.children).toHaveLength(2);
 	return element.querySelector('strong')?.textContent;
 };
 
 describe('a page in parts', () => {
-	it('has a note inside of the paragraph', () => {
+	it('has a note inside of the paragraph', async () => {
 		// The shape of links/embed-notes/note-in-html-block-with-blank-lines.
 		const page = answer(`<div>\n<p dir="auto">${ask(1)}</p>\n</div>`, '<p dir="auto">b</p>');
-		const { element, files } = shown(page);
+		const { element, files } = await shown(page);
 		const place = element.querySelector(
 			'div > p > span.markdown-embed > div.markdown-embed-content > div.markdown-preview-view'
 		);
@@ -71,127 +71,196 @@ describe('a page in parts', () => {
 		expect(files.get(place!.closest('span')!)).toBe('1.md');
 	});
 
-	it('has parts in parts, each with its file', () => {
-		const { element, files } = shown(answer(`${ask(2)}${ask(1)}`, 'one', `two${ask(3)}`, 'three'));
+	it('has parts in parts, each with its file', async () => {
+		const { element, files } = await shown(answer(`${ask(2)}${ask(1)}`, 'one', `two${ask(3)}`, 'three'));
 		const spans = [...element.querySelectorAll('span')];
 		expect(spans.map((span) => files.get(span))).toEqual(['2.md', '3.md', '1.md']);
 		expect(element.textContent).toBe('ttwotthreetone');
 	});
 
-	it('leaves a placeholder empty that has no part', () => {
+	it('leaves a placeholder empty that has no part', async () => {
 		const empty = `<span class="${EMBED}" src="b" alt="B"></span>`;
 		for (const [value, key] of [
 			...[[2], [0], [-1], ['1 1'], ['+1'], ['1e0'], ['01x'], ['']],
 			...[['1', 'other'], ['1', '']]
 		] as [string, string?][]) {
-			expect(html(answer(ask(value, key), 'b')), `${key} ${value}`).toBe(empty);
+			expect(await html(answer(ask(value, key), 'b')), `${key} ${value}`).toBe(empty);
 		}
 		// Without a key nothing counts.
-		expect(html({ ...answer(ask(1, ''), 'b'), key: '' } as PageAnswer)).toBe(empty);
+		expect(await html({ ...answer(ask(1, ''), 'b'), key: '' } as PageAnswer)).toBe(empty);
 		// No part in itself or in one before it, and none twice.
-		expect(shown(answer(ask(2), 'one', `two${ask(1)}${ask(2)}`)).element.textContent).toBe('ttwo');
-		expect(shown(answer(ask(1) + ask(1), 'b')).element.textContent).toBe('tb');
+		expect((await shown(answer(ask(2), 'one', `two${ask(1)}${ask(2)}`))).element.textContent).toBe('ttwo');
+		expect((await shown(answer(ask(1) + ask(1), 'b'))).element.textContent).toBe('tb');
 		// Where the note goes has to be clear.
 		for (const frame of ['', '<p>t</p>', '<div class="markdown-preview-view">x</div>']) {
-			expect(html(answer(ask(1), [frame, 'b']))).toBe(empty);
+			expect(await html(answer(ask(1), [frame, 'b']))).toBe(empty);
 		}
 		// Only what the library makes is a placeholder.
 		for (const other of ['<p data-ns-part="key 1"></p>', '<span data-ns-part="key 1">x</span>']) {
-			expect(shown(answer(other, 'b')).element.textContent).toMatch(/^x?$/);
+			expect((await shown(answer(other, 'b'))).element.textContent).toMatch(/^x?$/);
 		}
 		// A frame has none.
-		expect(shown(answer(ask(1), [ask(2) + FRAME, 'b'], 'c')).element.textContent).toBe('tb');
+		expect((await shown(answer(ask(1), [ask(2) + FRAME, 'b'], 'c'))).element.textContent).toBe('tb');
 	});
 
-	it('reads only what is asked for', () => {
-		expect(alone('a')).toBe('a');
-		expect(html(answer('a', '<not closed', `${'<b>'.repeat(9999)}`))).toBe('a');
+	it('is the same if it is read in pieces', async () => {
+		const item = (i: number) => `<li>${i}<ul class="task"><li>a <b title="${i}">b</b></li></ul></li>`;
+		const row = (i: number) => `<tr><td>${i}</td><td><i>b</i></td></tr>`;
+		const many = (count: number, one: (i: number) => string) => Array.from({ length: count }, (_, i) => one(i)).join('');
+		const texts = [
+			many(3000, (i) => `<p id="p${i}">a<br>b</p>\n`),
+			`x<div class="callout"><ol start="3">\n${many(3000, item)}</ol></div>y`,
+			`<table><thead><tr><th>h</th></tr></thead><tbody>${many(3000, row)}</tbody></table><p>after</p>`,
+			`<pre><code class="language-js">${many(3000, (i) => `\n<span>${i}</span>`)}</code></pre>`,
+			`<pre>${many(3000, (i) => `\n\n<b>${i}</b>`)}</pre>`,
+			`<select>${many(3000, (i) => `<option>${i}</option>`)}</select>`,
+			`<p><a href="#x"><b>${many(3000, (i) => `<i>${i}</i> `)}</b></a></p>`,
+			`${'<div>'.repeat(300)}${many(3000, (i) => `<p>${i}</p>`)}${'</div>'.repeat(300)}`
+		];
+		for (const text of texts) {
+			expect(piecesOf(text).length > 2, text.slice(0, 20)).toBe(!text.startsWith('<select>'));
+			const whole = cleaned(text);
+			expect((await shown(answer(text))).element.innerHTML === whole.innerHTML, text.slice(0, 20)).toBe(true);
+		}
+		// Also with an embed in each piece.
+		const page = answer(`<ul>${many(1500, (i) => `<li>${ask(i + 1)}</li>`)}</ul>`, ...Array(1500).fill('<p>b</p>'));
+		expect((await shown(page)).element.querySelectorAll('ul:only-child > li > span .markdown-preview-view > p')).toHaveLength(1500);
 	});
 
-	it('takes out copy buttons and properties, with all that is in them', () => {
+	it('stops when another one is shown', async () => {
+		const element = document.createElement('div');
+		element.textContent = 'before';
+		const options = { vault: 'v', source: '' };
+		const stop = new AbortController();
+		const first = showPage(element, answer('<p>first</p>'.repeat(50_000)), { ...options, signal: stop.signal });
+		expect(element.textContent).toBe('before');
+		stop.abort();
+		await expect(first).rejects.toThrow('abort');
+		await showPage(element, answer('second'), options);
+		expect(element.textContent).toBe('second');
+	});
+
+	it('is there from its start before all of it is', async () => {
+		const element = document.createElement('div');
+		element.textContent = 'before';
+		const texts: string[] = [];
+		new MutationObserver(() => texts.push(element.textContent!)).observe(element, { childList: true });
+		const now = vi.spyOn(performance, 'now');
+		let time = 0;
+		now.mockImplementation(() => (time += 20));
+		const box = '<input type="checkbox" data-ns-mark="key 3">';
+		const page = { ...answer(`<p>${box}start</p>${'<p>a</p>'.repeat(5000)}end`), tasks: [task(3)] };
+		const { tasks } = await showPage(element, page as PageAnswer, { vault: 'v', source: '' });
+		now.mockRestore();
+		expect(texts.length).toBeGreaterThan(2);
+		expect(texts.every((text) => text.startsWith('start'))).toBe(true);
+		expect(texts[0]).not.toContain('end');
+		expect(element.textContent).toMatch(/end$/);
+		expect(element.querySelector('input')!.disabled).toBe(false);
+		expect(tasks.has(element.querySelector('input')!)).toBe(true);
+	});
+
+	it('reads only what is asked for', async () => {
+		expect(await alone('a')).toBe('a');
+		expect(await html(answer('a', '<not closed', `${'<b>'.repeat(9999)}`))).toBe('a');
+	});
+
+	it('takes out copy buttons and properties, with all that is in them', async () => {
 		const button = '<button class="copy-code-button"><svg class="svg-icon"><path d="M0 0"></path></svg></button>';
 		const properties = `<pre class="frontmatter language-yaml" style="display: none;"><code>a: 1</code>${button}</pre>`;
-		expect(alone(`${properties}<pre><code class="language-js">x</code>${button}</pre>`)).toBe(
+		expect(await alone(`${properties}<pre><code class="language-js">x</code>${button}</pre>`)).toBe(
 			'<pre><code class="language-js">x</code></pre>'
 		);
-		expect(shown(answer(ask(1), `${properties}b`)).element.textContent).toBe('tb');
+		expect((await shown(answer(ask(1), `${properties}b`))).element.textContent).toBe('tb');
 	});
 });
 
 describe('tasks', () => {
 	const box = (mark: string, type = 'checkbox') => `<input type="${type}" data-ns-mark="${mark}">`;
 
-	it('are known by box, and by nothing that is on the page', () => {
+	it('are known by box, and by nothing that is on the page', async () => {
 		const page = answer(`${box('key 3')}${box('key 9')}${box('other 4')}<input type="checkbox">`);
 		const tasks = [task(3), task(4)];
-		const { element, tasks: known } = shown({ ...page, tasks } as PageAnswer);
+		const { element, tasks: known } = await shown({ ...page, tasks } as PageAnswer);
 		const boxes = [...element.querySelectorAll('input')];
 		expect(boxes.map((it) => known.get(it))).toEqual([tasks[0], undefined, undefined, undefined]);
 		expect(boxes.map((it) => it.disabled)).toEqual([false, true, true, true]);
 	});
 
-	it('do not count if it is not clear which one it is', () => {
-		const known = (html: string, tasks: PageTask[], ...embeds: string[]) => {
-			const { element, tasks: known } = shown({ ...answer(html, ...embeds), tasks } as PageAnswer);
+	it('do not count if it is not clear which one it is', async () => {
+		const known = async (html: string, tasks: PageTask[], ...embeds: string[]) => {
+			const { element, tasks: known } = await shown({ ...answer(html, ...embeds), tasks } as PageAnswer);
 			const boxes = [...element.querySelectorAll('input, b')];
 			for (const it of boxes) expect(it.matches(':enabled') && it.matches('[type=checkbox]')).toBe(known.has(it));
 			return boxes.filter((it) => known.has(it)).length;
 		};
-		expect(known(box('key 3'), [task(3)])).toBe(1);
-		expect(known(box('key 3') + box('key 3'), [task(3)])).toBe(0);
-		expect(known(box('key 3') + box('key 03'), [task(3)])).toBe(0);
-		expect(known(box('key 3'), [task(3), task(3, { hash: 'other' })])).toBe(0);
-		expect(known('<b data-ns-mark="key 3">x</b>', [task(3)])).toBe(0);
-		expect(known(box('key 3', 'text'), [task(3)])).toBe(0);
+		expect(await known(box('key 3'), [task(3)])).toBe(1);
+		expect(await known(box('key 3') + box('key 3'), [task(3)])).toBe(0);
+		expect(await known(box('key 3') + box('key 03'), [task(3)])).toBe(0);
+		expect(await known(box('key 3'), [task(3), task(3, { hash: 'other' })])).toBe(0);
+		expect(await known('<b data-ns-mark="key 3">x</b>', [task(3)])).toBe(0);
+		expect(await known(box('key 3', 'text'), [task(3)])).toBe(0);
 		// An embedded note cannot say that its box is one of this note.
-		expect(known(ask(1), [task(3)], box('key 3'))).toBe(0);
-		expect(known(box('key 3') + ask(1), [task(3)], box('key 3'))).toBe(1);
+		expect(await known(ask(1), [task(3)], box('key 3'))).toBe(0);
+		expect(await known(box('key 3') + ask(1), [task(3)], box('key 3'))).toBe(1);
 	});
 });
 
 describe('limits', () => {
 	const depth = (count: number, inside = '') => '<div>'.repeat(count) + inside + '</div>'.repeat(count);
 
-	it('show a page that is too much as text', () => {
-		expect(why({ refused: 'its <b>HTML</b> is too much' })).toBe(
+	it('show a page that is too much as text', async () => {
+		expect(await why({ refused: 'its <b>HTML</b> is too much' })).toBe(
 			'This note is shown as text, because its <b>HTML</b> is too much.'
 		);
-		expect(why(answer('<p>a</p>'.repeat(50)), { nodes: 99 })).toContain('too many elements');
+		expect(await why(answer('<p>a</p>'.repeat(50)), { nodes: 99 })).toContain('too many elements');
 		// Together, also of parts that are fine alone.
 		const many = '<p>a</p>'.repeat(30);
-		expect(why(answer(ask(1) + ask(2), many, many), { nodes: 99 })).toContain('too many elements');
-		expect(why(answer(depth(501)))).toContain('nested too deeply');
+		expect(await why(answer(ask(1) + ask(2), many, many), { nodes: 99 })).toContain('too many elements');
+		expect(await why(answer(depth(501)))).toContain('nested too deeply');
 		const attributes = Array.from({ length: 101 }, (_, i) => ` a${i}=""`).join('');
-		expect(why(answer(`<p${attributes}></p>`))).toContain('too many attributes');
+		expect(await why(answer(`<p${attributes}></p>`))).toContain('too many attributes');
 	});
 
-	it('refuse text that a browser has to repair', () => {
+	it('show only the start of a very long source', async () => {
+		const element = document.createElement('div');
+		await showPage(element, { refused: 'x' }, { vault: 'v', source: 'a'.repeat(5_000_000) });
+		expect(element.querySelector('pre')!.textContent).toHaveLength(4_000_000);
+		expect(element.textContent).toContain('longer than what is shown');
+	});
+
+	it('count some elements as more', () => {
+		expect(() => piecesOf('<video></video>'.repeat(20_000))).toThrow('too many elements');
+		expect(() => piecesOf('<details></details>'.repeat(60_000))).toThrow('too many elements');
+	});
+
+	it('refuse text that a browser has to repair', async () => {
 		for (const text of [
 			...['<p>', '</p>', '<b><i></b></i>', '<br></br>', '<P></P>', '<p', '<p >x</p>', '<p/>', '<p a=b></p>'],
 			...["<p a='b'></p>", '<p a="<"></p>', '<p a="b"c="d"></p>', '<!-- x -->', '<!doctype html>', '<?a>'],
 			...['a < b', '<p a="b></p>', '<p\na="b"></p>', '<a-b></a-b>']
 		]) {
-			expect(why(answer(text)), text).toMatch(/not well formed/);
-			expect(why(answer(ask(1), text)), text).toMatch(/not well formed/);
+			expect(await why(answer(text)), text).toMatch(/not well formed/);
+			expect(await why(answer(ask(1), text)), text).toMatch(/not well formed/);
 		}
 	});
 
-	it('count what a browser starts again', () => {
+	it('count what a browser starts again', async () => {
 		// Each `div` ends the paragraph, and the browser starts all of the others in it anew.
 		const fonts = Array.from({ length: 300 }, (_, i) => `<font size="${i}">`);
 		const text = `<p>${fonts.join('')}${'<div>x</div>'.repeat(3000)}${'</font>'.repeat(300)}</p>`;
-		expect(() => nodesIn(text)).toThrow('too many elements');
+		expect(() => piecesOf(text)).toThrow('too many elements');
 	});
 
-	it('show a note as a link that would be too deep', () => {
+	it('show a note as a link that would be too deep', async () => {
 		const page = answer(depth(300, ask(1)), depth(150, ask(2)), depth(60, 'deep'));
-		const { element } = shown(page);
+		const { element } = await shown(page);
 		const [first, second] = element.querySelectorAll('span');
 		expect(first.querySelector('.markdown-preview-view > div')).not.toBeNull();
 		expect(second.innerHTML).toBe('<a class="internal-link" data-href="b">B</a>');
 	});
 
-	it('take a linear time', () => {
+	it('take a linear time', async () => {
 		const start = performance.now();
 		for (const text of [
 			'<p a="'.repeat(200_000),
@@ -201,7 +270,7 @@ describe('limits', () => {
 			`<p style="color: ${'a('.repeat(900)}"></p>`.repeat(500),
 			`<p style="${'width:1px;'.repeat(190)}"></p>`.repeat(500)
 		]) {
-			shown(answer(text));
+			await shown(answer(text));
 		}
 		expect(performance.now() - start).toBeLessThan(10_000);
 	});
@@ -256,7 +325,7 @@ describe('readPage', () => {
 });
 
 describe('the rules for a part', () => {
-	it('keep what the library writes', () => {
+	it('keep what the library writes', async () => {
 		for (const text of [
 			'<h1 data-heading="a: b" dir="auto">a: b</h1>',
 			'<p dir="auto"><a class="tag">#x</a> <mark data-highlight="">y</mark></p>',
@@ -267,11 +336,11 @@ describe('the rules for a part', () => {
 			'<div class="math math-block is-loaded">a &amp; b</div>',
 			'<table style="overflow-x: auto"><tbody><tr><td align="left" colspan="2">a</td></tr></tbody></table>'
 		]) {
-			expect(alone(text)).toBe(text);
+			expect(await alone(text)).toBe(text);
 		}
 	});
 
-	it('keep the HTML people write in notes', () => {
+	it('keep the HTML people write in notes', async () => {
 		for (const text of [
 			'<details open=""><summary>More</summary>a<br>b</details>',
 			'<kbd>Ctrl</kbd><sub>1</sub><u>x</u><font color="red">y</font><center>z</center>',
@@ -279,11 +348,11 @@ describe('the rules for a part', () => {
 			'<input type="text" value="a: b" placeholder="c"><progress value="3" max="10"></progress>',
 			'<button type="button">b</button><label>l</label><ol start="3" type="a"><li>x</li></ol>'
 		]) {
-			expect(alone(text)).toBe(text);
+			expect(await alone(text)).toBe(text);
 		}
 	});
 
-	it('take out what is of no use', () => {
+	it('take out what is of no use', async () => {
 		for (const [text, expected] of [
 			['<iframe src="https://video.example/"></iframe>a', 'a'],
 			['<style>p { color: red }</style>a', 'a'],
@@ -300,18 +369,18 @@ describe('the rules for a part', () => {
 			['<svg><svg><path d="M0"></path></svg><circle r="1"></circle></svg>', '<svg width="24" height="24"><circle r="1"></circle></svg>'],
 			['<svg width="9999" height="9999" fill="url(#a)" class="sidebar"></svg>', '<svg width="24" height="24"></svg>']
 		]) {
-			expect(alone(text), text).toBe(expected);
+			expect(await alone(text), text).toBe(expected);
 		}
 	});
 
-	it('keep only classes that they know', () => {
+	it('keep only classes that they know', async () => {
 		const classes = 'cm-editor math sidebar language-x lucide-x lucide-X svelte-1 ns-highlighted-code callout-note';
-		expect(alone(`<p class="${classes}">a</p><p class="wikilink">b</p>`)).toBe(
+		expect(await alone(`<p class="${classes}">a</p><p class="wikilink">b</p>`)).toBe(
 			'<p class="math language-x lucide-x">a</p><p>b</p>'
 		);
 	});
 
-	it('keep styles for text, colour, size and space', () => {
+	it('keep styles for text, colour, size and space', async () => {
 		const style = (text: string, tag = 'p') =>
 			cleaned(`<${tag} style="${text.replaceAll('"', '&quot;')}">`).firstElementChild!.getAttribute('style');
 		for (const text of [
@@ -343,22 +412,22 @@ describe('the rules for a part', () => {
 describe('links', () => {
 	const link = (attributes: string) => alone(`<a ${attributes}>x</a>`);
 
-	it('to notes have a name and no address', () => {
+	it('to notes have a name and no address', async () => {
 		for (const name of ['b', 'a: b#c', 'javascript:run()', '../x', 'a--&gt;b', '&lt;/style']) {
-			expect(link(`data-href="${name}" href="${name}" class="internal-link" target="_blank" rel="noopener nofollow"`)).toBe(
+			expect(await link(`data-href="${name}" href="${name}" class="internal-link" target="_blank" rel="noopener nofollow"`)).toBe(
 				`<a class="internal-link" data-href="${name}">x</a>`
 			);
 		}
 		for (const path of ['b.md', '/app/settings', '?apiBase=https://x.example', '../a.md#b']) {
-			expect(link(`href="${path}"`)).toBe(`<a data-href="${path}">x</a>`);
+			expect(await link(`href="${path}"`)).toBe(`<a data-href="${path}">x</a>`);
 		}
 		// The class says that a click opens a note, and the name is what the reader sees when pointing at it.
-		expect(link('data-href="b" href="https://site.example/"')).not.toContain('data-href');
-		expect(link('class="internal-link" href="https://site.example/"')).not.toContain('internal-link');
-		expect(alone('<p data-href="b" href="c">x</p>')).toBe('<p>x</p>');
+		expect(await link('data-href="b" href="https://site.example/"')).not.toContain('data-href');
+		expect(await link('class="internal-link" href="https://site.example/"')).not.toContain('internal-link');
+		expect(await alone('<p data-href="b" href="c">x</p>')).toBe('<p>x</p>');
 	});
 
-	it('lead out of the app only by a scheme of the list, as in the old page', () => {
+	it('lead out of the app only by a scheme of the list, as in the old page', async () => {
 		for (const href of [
 			...['https://site.example/a', '//site.example/a', '/\\site.example/a', 'https:site.example/a'],
 			...[' http://127.0.0.1:9/', 'mailto:a@b.example', 'tel:1', 'sms:1', 'obsidian://open', 'zotero://x'],
@@ -380,7 +449,7 @@ describe('links', () => {
 describe('images, sound and films', () => {
 	const image = (src: string) => cleaned(`<img src="${src}">`).querySelector('img')!;
 
-	it('come from the daemon only if they are files of the vault', () => {
+	it('come from the daemon only if they are files of the vault', async () => {
 		const own = 'https://notes.example/base/api/v/v%201/file/';
 		for (const src of ['/api/v/v%201/file/a/b%20c.png?1', `${own}a/b%20c.png?1`]) {
 			expect(image(src).outerHTML).toBe(`<img src="${own}a/b%20c.png?1" crossorigin="anonymous">`);
@@ -396,7 +465,7 @@ describe('images, sound and films', () => {
 		}
 	});
 
-	it('come from the web without a question', () => {
+	it('come from the web without a question', async () => {
 		expect(image('https://site.example/a.png').outerHTML).toBe('<img src="https://site.example/a.png">');
 		expect(image('data:image/png;base64,AAAA').outerHTML).toBe('<img src="data:image/png;base64,AAAA">');
 		for (const src of ['data:text/html,x', 'data:,x', 'javascript:run()', 'blob:https://a/1', 'file:///a.png', 'ftp://a/b']) {
@@ -417,7 +486,7 @@ describe('images, sound and films', () => {
 		}
 	});
 
-	it('have the question on the player', () => {
+	it('have the question on the player', async () => {
 		const text = '<video controls=""><source src="/api/v/v%201/file/a.mp4" type="video/mp4"></video>';
 		expect(cleaned(text).innerHTML).toBe(
 			'<video controls="" crossorigin="anonymous"><source type="video/mp4" src="https://notes.example/base/api/v/v%201/file/a.mp4"></video>'
