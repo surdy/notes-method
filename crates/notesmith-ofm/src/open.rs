@@ -308,6 +308,11 @@ impl Elements {
         self.open.len()
     }
 
+    /// The depth of what the last one that started is in. Without the memory for that one there can be none.
+    pub(crate) fn depth_around(&self) -> usize {
+        self.open.len().saturating_sub(1)
+    }
+
     pub(crate) fn is_in_select(&self) -> bool {
         self.selects > 0
     }

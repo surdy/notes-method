@@ -797,7 +797,7 @@ impl<'p> Cleaner<'p> {
                 // It is always the last thing in the tag.
                 let tag = tag.trim_end_matches('>');
                 self.html.push(tag.strip_suffix(DIRECTION).unwrap_or(tag));
-                self.push_direction_by_parent(None, self.open.depth() - 1);
+                self.push_direction_by_parent(None, self.open.depth_around());
                 self.html.push(">");
             } else {
                 self.html.push(tag);
@@ -1146,7 +1146,7 @@ impl<'p> Cleaner<'p> {
         // One that Obsidian writes is there instead of that of the note.
         match element.name {
             "p" | "li" if is_callout => self.html.push(KEPT_DIRECTION),
-            "p" | "li" => self.push_direction_by_parent(own, self.open.depth() - 1),
+            "p" | "li" => self.push_direction_by_parent(own, self.open.depth_around()),
             it if is_callout && !matches!(it, "a" | "img") => self.html.push(DIRECTION),
             it if has_direction(it) => self.html.push(DIRECTION),
             _ if element.is_cell() && self.with_directions => {
