@@ -1103,6 +1103,10 @@ mod tests {
             ("origin", "http://127.0.0.1:27183"),
         ];
         for path in &paths {
+            // This one asks for more than a known page.
+            let file = crate::file_address("vault", "path");
+            let is_file = file.starts_with(&format!("{path}?"));
+            let path = if is_file { &file } else { path };
             let response = send("GET", path, &own).await.unwrap();
             assert_ne!(response.status(), 403, "{path}");
             assert_eq!(response.headers()["x-content-type-options"], "nosniff");
