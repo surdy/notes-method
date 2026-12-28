@@ -445,6 +445,47 @@ match = "arxiv.org"
 category = "paper"
 ```
 
+- `[task_statuses]` — what the character in the box of a task means, on top of the
+  [statuses that are there anyway](#task-statuses).
+
+### Task statuses
+
+A task is `- [ ] text`, and the character in the box is its status. These are always there:
+
+| Box | Name | Label | Group |
+|---|---|---|---|
+| `[ ]` | `todo` | Todo | open |
+| `[/]` | `in_progress` | In Progress | open |
+| `[b]` | `blocked` | Blocked | open |
+| `[w]` | `waiting` | Waiting | open |
+| `[h]` | `on_hold` | On Hold | open |
+| `[x]` | `done` | Done | done |
+| `[-]` | `cancelled` | Cancelled | done |
+
+`[X]` is the same as `[x]`. Any other character counts as open. `[task_statuses]` adds statuses, or changes these:
+
+```toml
+[task_statuses]
+"!" = { label = "Needs Review", group = "open", icon = "alert" }
+"c" = { label = "Closed", group = "done" }
+"-" = { group = "open" }          # Cancelled tasks count as open; label and icon stay
+```
+
+- **The key** is the single character in the box. `[`, `]`, tabs and characters that cannot be seen are not
+  possible. Better do not use an emoji: Obsidian takes most of them for text, and Notesmith will do the same.
+- **`label`** has at most 64 characters. It also gives the status its name for `notesmith task`, the HTTP API
+  and agents: small letters, with `_` between words, so `needs_review` here. If the name is taken, such as
+  `done`, or would be a single letter, the status goes by its character.
+- **`group`** is `"open"` or `"done"`. Lists, counts, `status_group` in [SQL](sql-views.md), and a click on the box go by
+  it: a click makes an open task `[x]` and a done one `[ ]`. So `[ ]` stays open and `[x]` stays done.
+- **`icon`** is optional: a name of at most 32 letters, digits, `-` and `_`. The app does not show it yet.
+- A status of your own needs a label and a group. For one of the table, what you leave out stays as it is.
+
+A change counts at once, also for the tasks that are there, without a restart. Without the file, only the table counts. If
+another program writes to the index at that moment, such as `notesmith vault reindex`, it can take up to five minutes. A note that is open in the reading view shows
+it when it is opened again. An entry with a mistake is left out, with a warning in the log and in the `warnings` of
+[`GET /api/v/{vault}/config`](http-api.md), and the others count. There can be 64.
+
 ---
 ## `sidebar-views.yaml`
 Custom sidebar views with SQL-powered data sources.
