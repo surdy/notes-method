@@ -216,6 +216,44 @@ notesmith vault reindex
 
 Output: `Reindexed 42 notes for work into ~/.cache/notesmith/work/cache.sqlite`
 
+### `vault task-changes`
+
+A later version of Notesmith will read tasks as Obsidian does (see [Tasks](obsidian-differences.md#tasks)). This command counts beforehand which tasks of a vault will come and go, and why. **It only reads**: no note, no index and no setting is changed. It looks at the folder itself, without the daemon, and starts none, so `--url` has no effect.
+
+```bash
+notesmith vault task-changes                  # the detected vault
+notesmith vault task-changes work             # by its name
+notesmith vault task-changes ~/Notes --notes  # a folder, with each note and line
+```
+
+| Argument | Description |
+|----------|-------------|
+| `[VAULT\|FOLDER]` | Name of a vault from the config, or a folder. The folder need not be a vault. The global `--vault` does the same. |
+| `--notes` | Also list the note, the line and the reason of each change. The text of the tasks is not shown. |
+
+```
+work: 1200 notes
+Tasks as Notesmith has counted them so far: 340
+Tasks as in Obsidian: 352
+
+New, because Obsidian has them: 15, 9 of them open
+     11  in a numbered list, `1. [ ]` (6 open, in 4 notes)
+      4  in a callout (3 open, in 2 notes)
+
+Gone, because they are none in Obsidian: 3, 3 of them open
+      3  in a comment (3 open, in 1 note)
+
+In both, but not the same: 0
+
+To see the notes and lines, add --notes.
+Nothing was changed: this command only reads.
+```
+
+- A task that has several reasons is counted once.
+- Which tasks are open follows [`[task_statuses]`](vault-configuration.md) of the vault. A folder without a `vault.toml` has the statuses that Notesmith comes with.
+- "Another line number" counts tasks that stay, but whose `line_number` in [SQL](sql-views.md) becomes another one.
+- `--format json` has the same numbers, and with `--notes` also `changes`, `too_large_notes` and `unreadable_paths`.
+
 ---
 
 ## kit
