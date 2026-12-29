@@ -88,7 +88,7 @@ test('sortTree orders folders before notes alphabetically without mutating the i
 				name: 'alpha',
 				path: 'alpha',
 				children: [],
-				notes: [note('alpha/beta.md', 'Beta'), note('alpha/alpha.md', 'Alpha')]
+				notes: [note('alpha/beta.md', 'Beta'), note('alpha/aleph.md', 'Aleph')]
 			}
 		],
 		notes: [note('z.md', 'Zed'), note('a.md', 'Aye')]
@@ -98,7 +98,7 @@ test('sortTree orders folders before notes alphabetically without mutating the i
 
 	assert.deepEqual(sorted.children.map((child) => child.name), ['alpha', 'zeta']);
 	assert.deepEqual(sorted.notes.map((entry) => entry.path), ['a.md', 'z.md']);
-	assert.deepEqual(sorted.children[0]?.notes.map((entry) => entry.path), ['alpha/alpha.md', 'alpha/beta.md']);
+	assert.deepEqual(sorted.children[0]?.notes.map((entry) => entry.path), ['alpha/aleph.md', 'alpha/beta.md']);
 	assert.deepEqual(sorted.children[1]?.notes.map((entry) => entry.path), ['zeta/one.md', 'zeta/two.md']);
 	assert.deepEqual(original.children.map((child) => child.name), ['zeta', 'alpha']);
 	assert.deepEqual(original.notes.map((entry) => entry.path), ['z.md', 'a.md']);

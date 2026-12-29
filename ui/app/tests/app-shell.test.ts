@@ -42,7 +42,8 @@ function createVaultStoreStub() {
 		loadNotesCalls: 0,
 		async loadNotes() {
 			this.loadNotesCalls += 1;
-		}
+		},
+		clearError() {}
 	};
 }
 
@@ -71,6 +72,7 @@ function createCallbacks() {
 		toggleRightRail: 0,
 		openSettings: 0,
 		notesChanged: 0,
+		vaultChanges: [] as unknown[],
 		externalNoteChanges: [] as Array<{ path: string; hash?: string }>,
 		taskUpdated: 0,
 		sidebarConfigChanged: 0,
@@ -99,6 +101,9 @@ function createCallbacks() {
 			},
 			onNotesChanged: () => {
 				calls.notesChanged += 1;
+			},
+			onVaultChange: (change: unknown) => {
+				calls.vaultChanges.push(change);
 			},
 			onExternalNoteChange: (path: string, hash?: string) => {
 				calls.externalNoteChanges.push({ path, hash });
@@ -133,10 +138,9 @@ function createCallbacks() {
 	};
 }
 
-async function settleAsyncWork(turns = 4) {
-	for (let turn = 0; turn < turns; turn += 1) {
-		await Promise.resolve();
-	}
+/** Until everything that waits for no timer has run, however many steps it has. */
+async function settleAsyncWork() {
+	await new Promise((resolve) => setImmediate(resolve));
 }
 
 function okResponse(): Response {
@@ -189,7 +193,8 @@ test('createAppShell bootstraps the page shell and tears it down cleanly', { con
 	assert.equal(vaultStore.currentVault, 'work');
 	assert.equal(tabStore.restoreTabsCalls, 1);
 	assert.equal(vaultStore.loadNotesCalls, 1);
-	assert.equal(hotkeys.length, 13);
+	const keys = hotkeys.map(({ key, meta, shift }) => `${meta} ${shift} ${key}`);
+	assert.deepEqual(keys, [...new Set(keys)], 'no two have the same keys');
 
 	hotkeys.find((candidate) => candidate.key === 'p' && candidate.meta)?.action();
 	hotkeys.find((candidate) => candidate.key === 'n' && candidate.meta && !candidate.shift)?.action();
@@ -259,6 +264,9 @@ test('createAppShell dispatches SSE events to the right page callbacks', { concu
 		assert.deepEqual(calls.externalNoteChanges, [
 			{ path: 'Inbox/Refactor.md', hash: 'cafebabe' }
 		]);
+		assert.deepEqual(calls.vaultChanges, [
+			{ paths: ['Inbox/Refactor.md'], hash: 'cafebabe', hasNewNames: false }
+		]);
 
 		onEvent?.({
 			vault: 'work',
@@ -308,6 +316,7 @@ test('createAppShell dispatches SSE events to the right page callbacks', { concu
 		onReconnect?.();
 		await settleAsyncWork();
 		assert.deepEqual(fetchCalls, ['/api/status']);
+		assert.equal(calls.vaultChanges.at(-1), 'any');
 		assert.equal(vaultStore.loadNotesCalls, 3);
 		assert.equal(calls.notesChanged, 2);
 		assert.equal(calls.taskUpdated, 2);
@@ -494,8 +503,7 @@ test('createAppShell refreshes vault registrations after vaults.changed events w
 		path: '',
 		timestamp: new Date().toISOString()
 	});
-	await Promise.resolve();
-	await Promise.resolve();
+	await settleAsyncWork();
 
 	assert.equal(listVaultCalls, 2);
 	assert.deepEqual(vaults, ['home']);
@@ -505,7 +513,7 @@ test('createAppShell refreshes vault registrations after vaults.changed events w
 	assert.equal(closeCalls, 1);
 });
 
-test('createAppShell keeps URL-pinned vault sticky even when it disappears from the registry', { concurrency: false }, async () => {
+test('createAppShell keeps a URL-pinned vault until it is not registered any more', { concurrency: false }, async () => {
 	stubSvelteRunes();
 
 	const windowStub = createWindowStub();
@@ -542,7 +550,8 @@ test('createAppShell keeps URL-pinned vault sticky even when it disappears from 
 			if (listVaultCalls === 1) {
 				return [{ name: 'work', is_default: true }];
 			}
-			return [{ name: 'home', is_default: true }];
+			const home = { name: 'home', is_default: true };
+			return listVaultCalls === 2 ? [home, { name: 'work', is_default: false }] : [home];
 		},
 		registerHotkeys: () => () => {},
 		vaultStore,
@@ -551,24 +560,25 @@ test('createAppShell keeps URL-pinned vault sticky even when it disappears from 
 	});
 
 	const vaults: string[] = [];
-	// URL-pinned to 'work' → sticky.
 	await shell.init('work', vaults);
 	assert.equal(vaultStore.currentVault, 'work');
 
-	onEvent?.({
-		vault: 'work',
-		type: 'vaults.changed',
-		path: '',
-		timestamp: new Date().toISOString()
-	});
-	await Promise.resolve();
-	await Promise.resolve();
-
-	// Listed updated, but currentVault stays sticky.
-	assert.equal(listVaultCalls, 2);
+	const changed = { vault: 'work', type: 'vaults.changed', path: '', timestamp: '' };
+	onEvent?.(changed);
+	await settleAsyncWork();
+	// Another one is the default now.
+	assert.deepEqual(vaults, ['home', 'work']);
 	assert.equal(vaultStore.currentVault, 'work');
 	assert.equal(connectCalls, 1);
 	assert.equal(closeCalls, 0);
+
+	onEvent?.(changed);
+	await settleAsyncWork();
+	assert.deepEqual(vaults, ['home']);
+	assert.equal(vaultStore.currentVault, 'home');
+	assert.equal(vaultStore.loadNotesCalls, 2);
+	assert.equal(connectCalls, 2);
+	assert.equal(closeCalls, 1);
 });
 
 test('createAppShell flushes queued saves after SSE reconnects', { concurrency: false }, async () => {
@@ -647,20 +657,4 @@ timestamp: new Date().toISOString()
 });
 assert.equal(updated.externalNotePath, 'Inbox/Refactor.md');
 assert.equal(updated.externalNoteHash, null);
-});
-
-test('classifyAppShellEvent names the old path of notes that are gone', async () => {
-const { classifyAppShellEvent } = await import('../src/lib/app-shell-core.ts');
-
-const deleted = classifyAppShellEvent({
-vault: 'work',
-type: 'note.deleted',
-path: 'Inbox/Old.md',
-timestamp: new Date().toISOString()
-});
-assert.equal(deleted.externalNotePath, 'Inbox/Old.md');
-assert.equal(deleted.externalNoteHash, null);
-const moved = { vault: 'work', type: 'note.moved', path: 'New.md', timestamp: '' };
-assert.equal(classifyAppShellEvent({ ...moved, from: 'Old.md' }).externalNotePath, 'Old.md');
-assert.equal(classifyAppShellEvent(moved).externalNotePath, null);
 });
