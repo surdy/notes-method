@@ -125,12 +125,22 @@ export function foldCallout(callout: Element) {
 
 const isCallout = (box: Element) => box.classList.contains('callout');
 
-/** For a callout that folds, and for `details`. */
+/** What can be folded: a callout that says so, and `details`. */
+export const FOLDS = '.callout.is-collapsible, details';
+
+/** For one of these. */
 export const isFolded = (box: Element) => (isCallout(box) ? box.classList.contains('is-collapsed') : !box.hasAttribute('open'));
 
 export function foldBox(box: Element) {
 	if (isCallout(box)) foldCallout(box);
 	else box.toggleAttribute('open');
+}
+
+/** Opens all that `element` is folded away in. */
+export function unfoldAround(element: Element) {
+	for (let box = element.parentElement?.closest(FOLDS); box; box = box.parentElement?.closest(FOLDS)) {
+		if (isFolded(box)) foldBox(box);
+	}
 }
 
 export function foldName(box: Element): string {

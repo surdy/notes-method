@@ -3,18 +3,23 @@
 	import { createNote } from '$lib/api';
 	import WikilinkResolvePopup from '$lib/components/WikilinkResolvePopup.svelte';
 	import type { UnresolvedWikilink } from '$lib/editor/ofm-decorations';
-	import { resolveWikilink, splitWikilinkTarget } from '$lib/editor/wikilink-resolver';
+	import { anchorOf, resolveWikilink, splitWikilinkTarget } from '$lib/editor/wikilink-resolver';
 	import { tabStore } from '$lib/tab-store.svelte';
 	import { toastStore } from '$lib/toast-store.svelte';
 	import { vaultStore } from '$lib/stores.svelte';
 
-	let popup = $state<UnresolvedWikilink | null>(null);
+	let popup = $state<(UnresolvedWikilink & { at: string | null }) | null>(null);
 
-	/** Opens the note with this name. If there is none, or more than one, it asks at the place of the click. */
-	export function open(target: string, { x, y }: { x: number; y: number }) {
+	/**
+	 * Opens the note with this name, at the heading or block that the target names. If there is none, or more than one, it asks at
+	 * the place of the click. `from` is the note that has the link, for a target such as `#Heading`.
+	 */
+	export function open(target: string, { x, y }: { x: number; y: number }, from: string | null = null) {
 		const { path, name, candidates } = resolveWikilink(target, vaultStore.notes);
-		if (path) tabStore.selectNote(path);
-		else popup = { target: name, candidates, x, y };
+		const at = anchorOf(target);
+		if (path) tabStore.selectNote(path, at);
+		else if (!name && at && from) tabStore.selectNote(from, at);
+		else popup = { target: name, candidates, x, y, at };
 	}
 
 	/** Goes to a path as in an address, or to a place in `note`. */
@@ -32,7 +37,7 @@
 		}
 		const name = target.replace(/^\.?\//, '').replace(/\.md(?=#|$)/i, '');
 		const { path } = resolveWikilink(name, vaultStore.notes);
-		if (path) tabStore.selectNote(path);
+		if (path) tabStore.selectNote(path, anchorOf(name));
 		else toastStore.add(`“${target}” is not a note of this vault.`, 'warning');
 	}
 
@@ -60,8 +65,9 @@
 		x={popup.x}
 		y={popup.y}
 		onNavigate={(path) => {
+			const at = popup?.at;
 			popup = null;
-			tabStore.selectNote(path);
+			tabStore.selectNote(path, at);
 		}}
 		onCreate={() => create(popup?.target ?? '')}
 		onClose={() => (popup = null)}

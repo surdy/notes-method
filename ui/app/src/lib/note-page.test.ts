@@ -51,7 +51,7 @@ async function shown(page: PageAnswer, limits: Partial<typeof LIMITS> = {}) {
 	const isText = element.firstElementChild?.firstElementChild?.localName === 'strong' && element.lastElementChild?.localName === 'pre';
 	expect(replace.mock.calls.length).toBeLessThanOrEqual(isText ? 2 : 1);
 	expect(replace).toHaveBeenCalled();
-	expect(element.querySelector('[data-ns-part], [data-ns-mark]')).toBeNull();
+	expect(element.querySelector('[data-ns-part], [data-ns-mark], [data-ns-at]')).toBeNull();
 	return { element, ...result };
 }
 const html = async (page: PageAnswer) => (await shown(page)).element.innerHTML;
@@ -321,6 +321,20 @@ describe('tasks', () => {
 	});
 });
 
+it('knows where the reader wants to be', async () => {
+	const at = (key: string, name = 'h2') => `<${name} data-ns-at="${key}">${name}</${name}>`;
+	const place = async (html: string, ...embeds: string[]) => (await shown(answer(html, ...embeds))).place;
+	expect((await place(`<p>a</p>${at('key')}`))?.outerHTML).toBe('<h2>h2</h2>');
+	expect((await place(at('other', 'h1') + at('key') + at('key', 'h3')))?.localName).toBe('h2');
+	expect(await place(at('other'))).toBeNull();
+	expect(await place(ask(1), at('key'))).toBeNull();
+	// Read in several pieces.
+	const long = `<ol data-ns-at="key">${'<li>a</li>'.repeat(5000)}</ol>`;
+	const { element, place: list } = await shown(answer(`<p>a</p>${long}`));
+	expect(list).toBe(element.querySelector('ol'));
+	expect(list!.childElementCount).toBe(5000);
+});
+
 it('says the direction of a long text itself', async () => {
 	const long = '<p dir="auto">abc</p>'.repeat(101);
 	const page = async (start: string) => (await shown(answer(`<div dir="auto">${start}${long}</div>`))).element;
@@ -339,6 +353,8 @@ describe('a page that is shown again', () => {
 		expect(samePage(page('one'), page('one', 'x', { hash: 'other' }))).toBe(false);
 		expect(samePage(page('one'), page('one', 'x', { tasks: [task(2)] }))).toBe(false);
 		expect(samePage(page('one'), page('one', 'x', { parts: [] }))).toBe(false);
+		const placed = (key: string) => page(key, `<p data-ns-at="${key}">x</p>`);
+		expect(samePage(placed('one'), page('two', '<p>x</p>'))).toBe(true);
 		expect(samePage({ refused: 'x' }, { refused: 'x' })).toBe(true);
 		expect(samePage({ refused: 'x' }, page('one'))).toBe(false);
 	});

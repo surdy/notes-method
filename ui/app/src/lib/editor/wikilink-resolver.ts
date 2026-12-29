@@ -25,6 +25,12 @@ export function stripAnchor(target: string): string {
 	return target.split('#')[0]?.trim() ?? '';
 }
 
+/** The heading or the `^block` that a target names, or null. */
+export function anchorOf(target: string): string | null {
+	const at = target.indexOf('#');
+	return at < 0 ? null : target.slice(at + 1).trim() || null;
+}
+
 function withoutExt(path: string): string {
 	return path.replace(/\.md$/i, '');
 }

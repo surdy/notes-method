@@ -31,6 +31,9 @@ tabs = $state<Tab[]>([]);
 activeTabIndex = $state(-1);
 selectedPath = $state<string | null>(null);
 
+/** Where in a note the reader wants to be, as the link said it after the first `#`. Until the reading view has it. */
+place = $state<{ path: string; at: string } | null>(null);
+
 private _recentlyClosed: string[] = [];
 
 get activeTab(): Tab | null {
@@ -41,7 +44,8 @@ get activeViewMode(): ViewMode {
 return this.activeTab?.viewMode ?? 'source';
 }
 
-selectNote(path: string) {
+selectNote(path: string, at: string | null = null) {
+this.place = at ? { path, at } : null;
 this._applyTabState(openTab(this._tabState(), path, vaultStore.notes));
 this._persistTabs();
 const note = vaultStore.notes.find((candidate) => candidate.path === path);
@@ -52,6 +56,13 @@ path,
 displayTitleFor({ path, frontmatter: note.frontmatter ?? null })
 );
 }
+}
+
+takePlace(path: string): string | null {
+if (this.place?.path !== path) return null;
+const { at } = this.place;
+this.place = null;
+return at;
 }
 
 closeTab(index: number) {

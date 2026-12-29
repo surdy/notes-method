@@ -135,6 +135,10 @@ A note can come from anywhere: a web clip, a shared vault, another server. So Re
 | Scripts, event handlers such as `onclick`, and links that run script | dropped |
 | Forms, buttons and other controls, `<object>`, `<embed>`, `<base>`, `<meta>` | dropped; their text stays |
 
+### Links to headings and blocks
+
+A link such as `[[Note#Heading]]`, `[[#Heading]]` or `[[Note#^block-id]]` goes to that place of the note, by the same rules as an embed. If the place is in something that is folded, such as a callout, that is opened. If there is no such place, the note is only opened.
+
 ### Interactive task checkboxes
 
 Task checkboxes remain interactive in Reading View. Clicking a checkbox sends an update request to the daemon, then re-renders the note. A checkbox that a note has in HTML, without a task, cannot be clicked.

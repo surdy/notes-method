@@ -664,3 +664,58 @@ test('a line stays a line in a long paragraph, and bullets are next to their tex
 	expect(new Set(items.map(({ gap }) => gap)).size).toBe(1);
 	expect(items[0].gap).not.toBe('0px');
 });
+
+test('a link goes to its heading or block, in another note and in the same one', async ({ page }) => {
+	const link = (to: string) => `<a data-href="${to}" href="${to}" class="internal-link">to ${to}</a>`;
+	const lines = (count: number) => Array.from({ length: count }, (_, at) => `<p>line ${at}</p>`).join('');
+	const places: Record<string, string> = { Far: 'h2', Folded: 'h3', '^id': 'p' };
+	const asked: string[] = [];
+	await open(page, {
+		page: (route) => {
+			const url = new URL(route.request().url());
+			const [at, name] = [url.searchParams.get('at'), decodeURIComponent(url.pathname).split('/').at(-1)!];
+			asked.push(name + url.search);
+			const start = (place: string) => `<${places[place]}${at === place ? ` data-ns-at="${KEY}"` : ''}>`;
+			const callout = `<div class="callout is-collapsible is-collapsed" data-callout="tip" data-callout-fold="-"><div class="callout-title"><div class="callout-title-inner">Tip</div><div class="callout-fold is-collapsed"></div></div><div class="callout-content" style="display: none;">${start('Folded')}Folded</h3></div></div>`;
+			const links = ['Other#Far', 'Other#Nowhere', '#^id', '#Folded'].map(link).join(' ');
+			const html = `<p>${links}</p>${lines(200)}${start('Far')}Far</h2>${lines(200)}${callout}${lines(200)}${start('^id')}a block</p>${EMBED}${lines(200)}`;
+			const parts = [
+				{ file: name, frame: '', html },
+				{ file: 'Other.md', frame: FRAME, html: `<p>${link('#Far')}</p>` }
+			];
+			return route.fulfill({ json: { ...PAGE, parts, hash: name, tasks: [] } });
+		}
+	});
+	const note = page.locator('.note-html');
+	/** How far below the top of the window it is. The page can be replaced in the meantime. */
+	const below = (text: string) =>
+		note.getByText(text, { exact: true }).evaluate((it) => it.getBoundingClientRect().top - (it.closest('.note-viewer')?.getBoundingClientRect().top ?? Infinity));
+	const isAtTop = async (text: string) => expect.poll(async () => Math.abs(await below(text))).toBeLessThan(30);
+
+	// In the note that is shown. It stays the same page.
+	await note.getByText('to #^id').click();
+	await isAtTop('a block');
+	expect(asked).toEqual(['Note.md', 'Note.md?at=%5Eid']);
+	await page.locator('.note-viewer').evaluate((it) => (it.scrollTop = 0));
+	await note.getByText('to #Folded').click();
+	await isAtTop('Folded');
+	await expect(note.getByText('Folded', { exact: true })).toBeVisible();
+
+	// From an embedded note, whose link means that one.
+	await note.getByText('to #Far', { exact: true }).click();
+	await expect.poll(() => asked.at(-1)).toBe('Other.md?at=Far');
+	await isAtTop('Far');
+
+	// Also if the reader was there before.
+	await page.locator('.note-viewer').evaluate((it) => (it.scrollTop = 0));
+	await note.getByText('to Other#Far').click();
+	await isAtTop('Far');
+	expect(asked.filter((it) => it === 'Other.md?at=Far')).toHaveLength(2);
+
+	// What is not there: the start of the note, as for a link without a place.
+	await page.locator('.note-viewer').evaluate((it) => (it.scrollTop = 0));
+	await note.getByText('to Other#Nowhere').click();
+	await expect.poll(() => asked.at(-1)).toBe('Other.md?at=Nowhere');
+	await page.waitForTimeout(500);
+	expect(await page.locator('.note-viewer').evaluate((it) => it.scrollTop)).toBe(0);
+});
