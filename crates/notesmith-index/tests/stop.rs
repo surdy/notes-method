@@ -21,7 +21,7 @@ fn indexing_stops_and_leaves_the_indexes_as_they_were() {
     let mut budget = WaitBudget::default();
     cache.reindex("v", &new).unwrap_err();
     cache
-        .first_reindex("v", &new, &periodic, &mut budget)
+        .first_reindex("v", &new, &periodic, &mut budget, &|| Ok(()))
         .unwrap_err();
     cache.apply("v", &removed, &[], &periodic).unwrap_err();
     cache.apply("v", &[], &new, &periodic).unwrap_err();

@@ -80,12 +80,15 @@ export function classifyError(error: unknown, endpointHint?: string): Classified
 	}
 
 	if (error instanceof ApiError) {
-		if (error.code === 'vault_unavailable') {
+		if (error.code === 'vault_unavailable' || error.code === 'vault_loading') {
 			return {
 				category: 'vault-unavailable',
-				title: 'Vault not available',
+				title: error.code === 'vault_loading' ? 'Vault still loading' : 'Vault not available',
 				message: error.message,
-				hint: 'Notesmith opens the vault by itself when its folder is there.',
+				hint:
+					error.code === 'vault_loading'
+						? SAFETY_HINT
+						: 'Notesmith opens the vault by itself when its folder is there.',
 				action: { label: 'Try again', type: 'retry' },
 				retryable: true,
 				retryCount

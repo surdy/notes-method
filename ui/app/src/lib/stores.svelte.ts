@@ -13,18 +13,22 @@ return buildTree(this.notes);
 }
 
 async loadNotes() {
-if (!this.currentVault) return;
+const vault = this.currentVault;
+if (!vault) return;
 
 this.loading = true;
 this.error = null;
 clearApiError();
 try {
-this.notes = await listNotes(this.currentVault);
+const notes = await listNotes(vault);
+// The answer can take minutes while the daemon loads the vault.
+if (this.currentVault === vault) this.notes = notes;
 } catch (error) {
+if (this.currentVault !== vault) return;
 this.error = error;
 reportApiError(error, 'list-notes');
 } finally {
-this.loading = false;
+if (this.currentVault === vault) this.loading = false;
 }
 }
 

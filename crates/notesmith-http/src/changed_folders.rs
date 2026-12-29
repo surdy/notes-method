@@ -15,7 +15,8 @@ use notesmith_config::VaultConfig;
 use notesmith_core::{Note, NotesmithError, VaultEngine, VaultName, VaultPath};
 use notesmith_index::{SearchIndex, VaultCache};
 use notesmith_vault::{
-    InFolder, NativeVaultEngine, is_gone, note_paths, notes_in_folder, parse_note, real_folder,
+    FileStamp, InFolder, NativeVaultEngine, is_gone, note_paths, notes_in_folder, parse_note,
+    real_folder,
 };
 use tokio::sync::OwnedMutexGuard;
 
@@ -145,11 +146,22 @@ impl Follower {
         self.watcher_state.writing()
     }
 
-    /// The notes that are only on the disk or only in the cache.
+    /// The notes that are only on the disk or only in the cache. After the vault was loaded also
+    /// those that changed since it was read, which can be long ago.
     pub fn missed(&self) -> anyhow::Result<BTreeSet<String>> {
         let InFolder { found, unreadable } = note_paths(&self.root);
         self.check_there()?;
         let unreadable = Changed::everything_at(unreadable);
+        let at_load = self.watcher_state.at_load().unwrap_or_default();
+        let is_changed = |path: &String| {
+            let before = at_load.get(path);
+            before.is_some() && before != FileStamp::of(&self.root.join(path)).as_ref()
+        };
+        let changed: Vec<_> = found
+            .iter()
+            .filter(|path| is_changed(path))
+            .cloned()
+            .collect();
         let mut missed: BTreeSet<_> = found.into_iter().collect();
         let cached = self.cache.hashes_in_folder(&self.vault_name, "")?;
         for path in cached.into_keys() {
@@ -157,6 +169,7 @@ impl Follower {
                 missed.insert(path);
             }
         }
+        missed.extend(changed);
         Ok(missed)
     }
 

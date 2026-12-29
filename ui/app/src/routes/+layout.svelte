@@ -3,6 +3,7 @@
 	import '../app.css';
 	import { onMount } from 'svelte';
 	import AccessBanner from '$lib/components/AccessBanner.svelte';
+	import VaultLoadingBanner from '$lib/components/VaultLoadingBanner.svelte';
 	import KeptTexts from '$lib/components/KeptTexts.svelte';
 	import LinkCaptures from '$lib/components/LinkCaptures.svelte';
 	import { attachPageLeave } from '$lib/page-leave';
@@ -26,3 +27,4 @@
 <KeptTexts />
 <LinkCaptures />
 <AccessBanner />
+<VaultLoadingBanner />

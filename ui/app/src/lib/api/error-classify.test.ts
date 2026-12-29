@@ -82,6 +82,19 @@ describe('classifyError', () => {
 		expect(classified.message).toBe(reason);
 	});
 
+	it('does not blame the folder of a vault that is still being loaded', () => {
+		const error = new ApiError('It opens soon.', 503, 'vault_loading');
+		const classified = classifyError(error, 'list-notes');
+
+		expect(classified).toMatchObject({
+			category: 'vault-unavailable',
+			title: 'Vault still loading',
+			message: 'It opens soon.',
+			hint: SAFETY_HINT,
+			retryable: true
+		});
+	});
+
 	it('falls back to unknown for unrecognized errors', () => {
 		const classified = classifyError(new Error('Unexpected'), 'list-notes');
 

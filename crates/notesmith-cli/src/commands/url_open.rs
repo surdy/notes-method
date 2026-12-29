@@ -32,19 +32,19 @@ impl UrlOpenCommand {
 
         match parsed {
             NotesmithUrl::Open { vault, path } => {
-                crate::daemon_client::ensure_daemon(global_config).await?;
+                ensure_vault(global_config, &vault).await?;
                 let url = build_vault_url(global_config, &vault, &["notes", &path])?;
                 let response = daemon_get(global_config, url).await?;
                 print_response(response, format).await
             }
             NotesmithUrl::Daily { vault } => {
-                crate::daemon_client::ensure_daemon(global_config).await?;
+                ensure_vault(global_config, &vault).await?;
                 let url = build_vault_url(global_config, &vault, &["daily", "today"])?;
                 let response = daemon_post(global_config, url, None).await?;
                 print_response(response, format).await
             }
             NotesmithUrl::Search { vault, query } => {
-                crate::daemon_client::ensure_daemon(global_config).await?;
+                ensure_vault(global_config, &vault).await?;
                 let mut url = build_vault_url(global_config, &vault, &["search"])?;
                 url.query_pairs_mut().append_pair("q", &query);
                 let response = daemon_get(global_config, url).await?;
@@ -55,7 +55,7 @@ impl UrlOpenCommand {
                 template,
                 folder,
             } => {
-                crate::daemon_client::ensure_daemon(global_config).await?;
+                ensure_vault(global_config, &vault).await?;
                 let template_name = template.as_deref().unwrap_or("default");
                 let url = build_vault_url(
                     global_config,
@@ -71,7 +71,7 @@ impl UrlOpenCommand {
                 print_response(response, format).await
             }
             NotesmithUrl::Capture { vault, text } => {
-                crate::daemon_client::ensure_daemon(global_config).await?;
+                ensure_vault(global_config, &vault).await?;
                 let url = build_vault_url(global_config, &vault, &["capture"])?;
                 let body = serde_json::json!({ "text": text });
                 let response = daemon_post(global_config, url, Some(body)).await?;
@@ -83,7 +83,7 @@ impl UrlOpenCommand {
                 line_hash,
                 status,
             } => {
-                crate::daemon_client::ensure_daemon(global_config).await?;
+                ensure_vault(global_config, &vault).await?;
                 let url = build_vault_url(global_config, &vault, &["tasks", "toggle"])?;
                 let body = serde_json::json!({
                     "path": path,
@@ -119,6 +119,11 @@ impl UrlOpenCommand {
     }
 }
 
+async fn ensure_vault(global_config: &GlobalConfig, vault: &str) -> anyhow::Result<()> {
+    let base = crate::daemon_client::ensure_daemon(global_config).await?;
+    crate::daemon_client::wait_for_vault(&base, vault).await
+}
+
 async fn run_user_action(
     global_config: &GlobalConfig,
     explicit_vault: Option<&str>,
@@ -128,7 +133,7 @@ async fn run_user_action(
     format: OutputFormat,
 ) -> anyhow::Result<()> {
     let detected = detect_vault(cwd, explicit_vault, global_config)?;
-    crate::daemon_client::ensure_daemon(global_config).await?;
+    crate::daemon_client::ensure_daemon_and_vault(global_config, explicit_vault, cwd).await?;
     let vault_root = &detected.root;
     let actions_file = url_actions::load_url_actions(vault_root).map_err(|e| match e {
         UrlActionsError::Io { path, .. } => {

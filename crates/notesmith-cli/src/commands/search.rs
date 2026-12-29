@@ -24,7 +24,7 @@ impl SearchCommand {
         cwd: &Path,
         format: OutputFormat,
     ) -> anyhow::Result<()> {
-        crate::daemon_client::ensure_daemon(global_config).await?;
+        crate::daemon_client::ensure_daemon_and_vault(global_config, explicit_vault, cwd).await?;
         let detected = detect_vault(cwd, explicit_vault, global_config)?;
         let mut url = crate::daemon_client::daemon_url(global_config)?;
         url.path_segments_mut()

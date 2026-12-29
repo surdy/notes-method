@@ -10,9 +10,11 @@ use notesmith_core::{
     is_reserved_folder, traits::Result,
 };
 use std::{
+    collections::HashMap,
     fs,
     io::{self, ErrorKind},
     path::{Path, PathBuf},
+    time::SystemTime,
 };
 use walkdir::{DirEntry, WalkDir};
 
@@ -367,16 +369,63 @@ pub fn notes_in_folder(root: &Path, folder: &str) -> InFolder<Note> {
 
 /// The paths of all files that [`VaultEngine::scan`] would read.
 pub fn note_paths(root: &Path) -> InFolder<String> {
-    let files = note_files(root, root);
+    let notes = notes_and_files(root);
     InFolder {
-        found: files
-            .found
-            .iter()
-            .filter_map(|path| relative_vault_path(root, path).ok())
-            .map(|path| path.to_string())
-            .collect(),
+        found: notes.found.into_iter().map(|(path, _)| path).collect(),
+        unreadable: notes.unreadable,
+    }
+}
+
+/// [`note_paths`], each with the file to read. A path is not always enough to find that: a name can have a `\\`, or
+/// bytes that are no UTF-8.
+pub fn notes_and_files(root: &Path) -> InFolder<(String, PathBuf)> {
+    let files = note_files(root, root);
+    let found = files.found.into_iter().filter_map(|file| {
+        let path = relative_vault_path(root, &file).ok()?;
+        Some((path.to_string(), file))
+    });
+    InFolder {
+        found: found.collect(),
         unreadable: files.unreadable,
     }
+}
+
+/// Tells whether a file was changed since, without reading it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FileStamp {
+    size: u64,
+    modified: Option<SystemTime>,
+    /// Also for a file that was put here with the time that it had elsewhere.
+    #[cfg(unix)]
+    changed: (i64, i64),
+}
+
+impl FileStamp {
+    pub fn size(&self) -> u64 {
+        self.size
+    }
+
+    /// `None` if there is no such file, or it cannot be read.
+    pub fn of(path: &Path) -> Option<Self> {
+        let metadata = fs::metadata(path).ok()?;
+        Some(Self {
+            size: metadata.len(),
+            modified: metadata.modified().ok(),
+            #[cfg(unix)]
+            changed: {
+                use std::os::unix::fs::MetadataExt;
+                (metadata.ctime(), metadata.ctime_nsec())
+            },
+        })
+    }
+}
+
+/// The stamps of all files that [`VaultEngine::scan`] would read, by their paths.
+pub fn note_stamps(root: &Path) -> HashMap<String, FileStamp> {
+    let paths = note_paths(root).found.into_iter();
+    paths
+        .filter_map(|path| Some((path.clone(), FileStamp::of(&root.join(path))?)))
+        .collect()
 }
 
 /// The paths of all files of the vault that a note can show or link to, in order. It goes into the

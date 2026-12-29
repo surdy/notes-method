@@ -1,4 +1,4 @@
-//! `notesmith vault` subcommands: list, detect, info
+//! `notesmith vault` subcommands: list, detect, info, reindex, task-changes
 
 use clap::Subcommand;
 use notesmith_config::{DetectionSource, GlobalConfig, VaultConfig, detect_vault};
@@ -7,6 +7,8 @@ use notesmith_http::vault_folder::check_vault_folder_in_time;
 use notesmith_index::{SearchIndex, VaultCache};
 use notesmith_vault::{InFolder, notes_in_folder};
 use std::path::Path;
+
+use super::task_changes::cmd_task_changes;
 
 #[derive(Debug, Subcommand)]
 pub enum VaultCommand {
@@ -18,6 +20,15 @@ pub enum VaultCommand {
     Info,
     /// Rebuild the local SQLite cache for the detected vault
     Reindex,
+    /// Count which tasks come and go when tasks are read as in Obsidian. Only reads, and needs no daemon
+    TaskChanges {
+        /// Name of a vault, or a folder with notes (default: the detected vault)
+        #[arg(value_name = "VAULT|FOLDER")]
+        target: Option<String>,
+        /// Also say which notes and lines
+        #[arg(long)]
+        notes: bool,
+    },
 }
 
 impl VaultCommand {
@@ -33,6 +44,10 @@ impl VaultCommand {
             VaultCommand::Detect => cmd_detect(global_config, explicit_vault, cwd, format),
             VaultCommand::Info => cmd_info(global_config, explicit_vault, cwd, format),
             VaultCommand::Reindex => cmd_reindex(global_config, explicit_vault, cwd),
+            VaultCommand::TaskChanges { target, notes } => {
+                let target = target.as_deref().or(explicit_vault);
+                cmd_task_changes(global_config, target, cwd, *notes, format)
+            }
         }
     }
 }
