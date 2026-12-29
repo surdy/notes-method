@@ -89,6 +89,15 @@ fn meaning(names: &[(&str, &'static str)], name: &str, steps: &mut Steps) -> Opt
     names.get(index).map(|(_, text)| *text)
 }
 
+/// Where an entity ends or could go on that has no `;` and is the last thing in the text, and whether it is one up to there. Without
+/// a mark there, it can become another one with a text that is put behind it.
+pub(crate) fn open_end(text: &str) -> Option<(usize, bool)> {
+    let before = text.trim_end_matches(|it: char| it.is_ascii_alphanumeric() || it == '#');
+    let start = before.strip_suffix('&')?.len();
+    let found = find(text.get(start..)?, Rules::Text, &mut Steps::default());
+    Some(found.map_or((start + 1, false), |(length, _)| (start + length, true)))
+}
+
 /// Some are not those of Unicode but of Windows-1252, as browsers have it.
 fn number(digits: &str, radix: u32) -> char {
     let digits = digits.chars().filter_map(|digit| digit.to_digit(radix));
@@ -265,6 +274,29 @@ mod tests {
         check("&#65a", Text, Some(("&#65", "A")));
         check("&#x41g;", Text, Some(("&#x41", "A")));
         check("&#65a;", Address, None);
+    }
+
+    #[test]
+    fn ends_that_are_open() {
+        for (text, expected) in [
+            ("a&", Some((2, false))),
+            ("&lt;&#", Some((5, false))),
+            ("&#x", Some((1, false))),
+            ("&hellip", Some((1, false))),
+            ("é&lt", Some((5, true))),
+            ("&notit", Some((4, true))),
+            ("&#65", Some((4, true))),
+            ("&#65z", Some((4, true))),
+            ("&#x41", Some((5, true))),
+            ("", None),
+            ("a", None),
+            ("&lt;", None),
+            ("&lt;a", None),
+            ("&lt a", None),
+            ("& ", None),
+        ] {
+            assert_eq!(open_end(text), expected, "{text:?}");
+        }
     }
 
     #[test]
