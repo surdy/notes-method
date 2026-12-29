@@ -96,12 +96,13 @@ impl VaultCache {
     }
 
     /// Opens the cache of another version as it is, without its schema or views being touched. Only for what all versions have:
-    /// the paths and hashes of the notes.
+    /// the paths and hashes of the notes. With a link anywhere in the path it is not opened.
     pub(crate) fn open_other(cache_path: &Path, budget: &mut WaitBudget) -> anyhow::Result<Self> {
         prepare_sqlite();
         let _lock = budget.spend(|timeout| OpenLock::shared(cache_path, timeout))?;
         // Not only for reading: a log that a crash left has to be read in. But no file is made.
-        let conn = Connection::open_with_flags(cache_path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+        let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NOFOLLOW;
+        let conn = Connection::open_with_flags(cache_path, flags)?;
         budget
             .spend(|timeout| {
                 conn.busy_timeout(timeout)?;
@@ -568,7 +569,7 @@ fn integrity_check(conn: &Connection) -> rusqlite::Result<bool> {
 
 /// Whether SQLite itself calls the file corrupt. A lock, a full disk, a missing
 /// permission or a failed read says nothing about the content.
-pub(crate) fn is_corruption(error: &rusqlite::Error) -> bool {
+fn is_corruption(error: &rusqlite::Error) -> bool {
     matches!(
         error.sqlite_error_code(),
         Some(ErrorCode::DatabaseCorrupt | ErrorCode::NotADatabase)
@@ -590,7 +591,7 @@ fn describe(error: rusqlite::Error, cache_path: &Path) -> anyhow::Error {
     }
 }
 
-pub(crate) fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
+fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
     let mut path = path.as_os_str().to_owned();
     path.push(suffix);
     path.into()

@@ -14,15 +14,10 @@ use std::{
     time::Duration,
 };
 
-use anyhow::{Context, ensure};
+use anyhow::ensure;
 use rusqlite::{Connection, OpenFlags};
 
-use crate::{
-    InUse, VaultCache, WaitBudget,
-    cache::{is_corruption, with_suffix},
-    open_lock::OpenLock,
-    schema::SCHEMA_VERSION,
-};
+use crate::{InUse, VaultCache, WaitBudget, open_lock::OpenLock, schema::SCHEMA_VERSION};
 
 /// The name that the file had up to version 6.
 const UNNUMBERED: &str = "cache.sqlite";
@@ -41,10 +36,16 @@ fn version_of(name: &str) -> Option<i64> {
     number.parse().ok()
 }
 
-/// The files of the other versions in the folder of `cache_path`, the newest version first.
+/// The files of the other versions in the folder of `cache_path`, the newest version first. Their paths have no links in them, but for
+/// the files themselves: [`OpenFlags::SQLITE_OPEN_NOFOLLOW`] refuses any, and the home folder can be behind one.
 fn others(cache_path: &Path) -> Vec<(i64, PathBuf)> {
-    let folder = cache_path.parent().unwrap_or(Path::new(""));
-    let entries = fs::read_dir(folder).into_iter().flatten().flatten();
+    let folder = cache_path.parent().and_then(|it| it.canonicalize().ok());
+    let entries = folder
+        .map(fs::read_dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .flatten();
     let mut others: Vec<_> = entries
         .filter_map(|entry| Some((version_of(entry.file_name().to_str()?)?, entry.path())))
         .filter(|(version, _)| *version != SCHEMA_VERSION)
@@ -63,13 +64,13 @@ pub fn before(
         return Ok(None);
     }
     for (_, path) in others(cache.cache_path()) {
-        let other = VaultCache::open_other(&path, budget);
+        let other = ensure_ours(&path).and_then(|()| VaultCache::open_other(&path, budget));
         match other.and_then(|other| Ok(other.has_notes(vault_name)?.then_some(other))) {
             Ok(Some(other)) => return Ok(Some(other)),
             Ok(None) => {}
             // It is tried again later. Without an answer, an empty folder would be taken for an empty vault.
             Err(error) if InUse::caused(&error) => return Err(error),
-            // A damaged one must not keep the vault from being opened.
+            // A damaged one must not keep the vault from being opened. This is told until the new file is filled, and not after that.
             Err(error) => {
                 tracing::warn!(cache = %path.display(), "cannot read the cache of another version: {error:#}");
             }
@@ -78,7 +79,7 @@ pub fn before(
     Ok(None)
 }
 
-/// Deletes the files of older versions, except for one that somebody has open. For a cache that was filled at an earlier start.
+/// Deletes the files of older versions, except for one that somebody has open or that is damaged. For a cache that was filled at an earlier start.
 ///
 /// The empty lock file stays, for the reason that is in [`OpenLock`].
 pub fn remove_older(cache_path: &Path) {
@@ -91,40 +92,57 @@ pub fn remove_older(cache_path: &Path) {
                 tracing::info!(cache = %path.display(), "deleted the cache of an older version")
             }
             Err(error) => {
-                tracing::info!(cache = %path.display(), "the cache of an older version stays: {error:#}");
+                tracing::debug!(cache = %path.display(), "the cache of an older version stays: {error:#}");
             }
         }
     }
 }
 
+/// A damaged one stays, too: SQLite cannot say then whether somebody has it open.
 fn remove(path: &Path) -> anyhow::Result<()> {
+    ensure_ours(path)?;
     // Nobody opens it meanwhile.
     let _lock = OpenLock::exclusive(path, Duration::ZERO)?;
-    let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+    let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NOFOLLOW;
+    let conn = Connection::open_with_flags(path, flags)?;
     conn.busy_timeout(Duration::ZERO)?;
-    // SQLite does this only if no other connection is open, in no process. The log is gone then.
-    let mode = conn.query_row("PRAGMA journal_mode = DELETE", [], |row| {
-        row.get::<_, String>(0)
-    });
-    drop(conn);
-    match mode {
-        Ok(mode) => ensure!(mode == "delete", "its journal is still {mode}"),
-        // Nobody can read it, so nobody needs it. The log goes first, or a new file of that version could take it for its own.
-        Err(error) if is_corruption(&error) => {
-            for suffix in ["-wal", "-shm"] {
-                remove_if_there(&with_suffix(path, suffix))?;
-            }
-        }
-        Err(error) => return Err(error).context("it is in use"),
+    // SQLite goes from the one to the other only if no other connection is open, in no process. The log is gone then. If it does not
+    // start at `wal`, as with some damages, that says nothing.
+    for (pragma, expected) in [
+        ("PRAGMA journal_mode", "wal"),
+        ("PRAGMA journal_mode = DELETE", "delete"),
+    ] {
+        let mode: String = conn.query_row(pragma, [], |row| row.get(0))?;
+        ensure!(mode == expected, "its journal is {mode}");
     }
-    Ok(remove_if_there(path)?)
-}
-
-fn remove_if_there(path: &Path) -> io::Result<()> {
+    drop(conn);
     match fs::remove_file(path) {
-        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error.into()),
         _ => Ok(()),
     }
+}
+
+/// Fails if the cache or a file that belongs to it is a link: what it leads to is not ours, and must not be written to.
+///
+/// Also if the cache is empty: SQLite deletes the log of such a file as soon as it is opened, even if somebody uses it.
+fn ensure_ours(path: &Path) -> anyhow::Result<()> {
+    for suffix in ["", "-wal", "-shm", "-journal", ".lock"] {
+        let mut name = path.as_os_str().to_owned();
+        name.push(suffix);
+        match fs::symlink_metadata(&name) {
+            Ok(it) => {
+                ensure!(
+                    it.is_file(),
+                    "{} is no plain file",
+                    Path::new(&name).display()
+                );
+                ensure!(it.len() > 0 || !suffix.is_empty(), "it is empty");
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound && !suffix.is_empty() => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
