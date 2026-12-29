@@ -955,7 +955,13 @@ pub(crate) async fn config_to_change(
             Err(_) => false,
         };
         let is_late = started.elapsed() >= LONGEST_CONFIG_WAIT;
-        if has_all || is_late {
+        let stamp = stillness.stamp;
+        let age = stamp.and_then(|stamp| stamp.age());
+        // The clock was set back, or the file came with such a time. Only looking at it for a
+        // while tells then whether somebody still writes it.
+        let is_from_future = stamp.is_some() && age.is_none();
+        let must_look = is_from_future && !was_still && followed != Some(stamp);
+        if has_all && !must_look || is_late {
             let config = match config? {
                 Some(config) if has_all || was_still => config,
                 None if has_all => return Ok((GlobalConfig::default(), turn)),
@@ -969,10 +975,7 @@ pub(crate) async fn config_to_change(
                      without vaults."
                 ),
             };
-            let stamp = stillness.stamp;
-            let is_old = stamp
-                .and_then(|stamp| stamp.age())
-                .is_some_and(|age| age > CONFIG_DEBOUNCE_WINDOW);
+            let is_old = age.is_some_and(|age| age > CONFIG_DEBOUNCE_WINDOW);
             if (was_still || is_old) && followed != Some(stamp) {
                 followed = Some(stamp);
                 // It takes the turn, so look again afterwards.
@@ -1983,6 +1986,34 @@ mod tests {
         tokio::time::sleep(CONFIG_DEBOUNCE_WINDOW * 2).await;
         let (status, _) = add_other(state.clone(), root.to_path_buf()).await;
         assert_eq!(status, 201);
+        wait_for_notes(&state, "new", 200).await;
+        assert_eq!(names_in(&config_path), ["a", "b", "new", "other"]);
+    }
+
+    /// The clock may have been set back since it was written.
+    #[tokio::test]
+    async fn a_request_follows_a_configuration_with_a_time_that_is_still_to_come() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let root = temp_dir.path();
+        let (state, watcher) = followed_vaults(root, &["a", "b"]).await;
+        // Some drives tell nobody of changes.
+        drop(watcher);
+        let config_path = state.read().await.global_config_path.clone();
+        let mut config = GlobalConfig::load_from(&config_path).unwrap();
+        let path = root.join("vaults/b");
+        let new = VaultRegistration { path };
+        config.vaults.insert("new".to_string(), new);
+        config.save_to(&config_path).unwrap();
+        let tomorrow = std::time::SystemTime::now() + Duration::from_secs(24 * 60 * 60);
+        let file = fs::File::options().write(true).open(&config_path).unwrap();
+        file.set_modified(tomorrow).unwrap();
+        drop(file);
+        let adding = tokio::spawn(add_other(state.clone(), root.to_path_buf()));
+        // Somebody may still be writing it.
+        tokio::time::sleep(Duration::from_millis(60)).await;
+        assert!(!adding.is_finished());
+        assert_eq!(notes_status(&state, "new").await, 404);
+        assert_eq!(adding.await.unwrap(), (201, String::new()));
         wait_for_notes(&state, "new", 200).await;
         assert_eq!(names_in(&config_path), ["a", "b", "new", "other"]);
     }
