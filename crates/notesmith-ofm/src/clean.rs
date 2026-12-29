@@ -815,8 +815,6 @@ fn with_what_is_inside(page: String, most: usize, all: All) -> Result<String, Re
             break;
         };
         at = start + length + 1;
-        let own_cell = rest.get(..length).and_then(|it| it.strip_suffix(OWN_CELL));
-        let tag = (start, start + own_cell.map_or(length, str::len));
         let is_end = rest.starts_with("</");
         let name = rest
             .get(1 + usize::from(is_end)..length)
@@ -825,6 +823,12 @@ fn with_what_is_inside(page: String, most: usize, all: All) -> Result<String, Re
         let Some(element) = Element::find(name) else {
             continue;
         };
+        // An item or a paragraph can end with a space too, which says something else there.
+        let own_cell = rest
+            .get(..length)
+            .filter(|_| element.is_cell())
+            .and_then(|it| it.strip_suffix(OWN_CELL));
+        let tag = (start, start + own_cell.map_or(length, str::len));
         if is_end {
             let Some(last) = open.pop() else {
                 continue;

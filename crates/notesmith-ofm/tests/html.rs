@@ -5290,3 +5290,31 @@ fn own_directions_of_cells() {
         assert!(!page.contains(" >"), "{page}");
     }
 }
+
+/// The mark for the direction of a cell is a space at the end of its tag. An item can have one there too, for something else. Captured, but not in the corpus yet.
+#[test]
+fn items_have_no_mark_of_a_cell() {
+    const TABLE: &str = "<table><tr><td></td></tr></table>";
+    const CELL: &str = r#"<table><tbody><tr><td dir="auto"></td></tr></tbody></table>"#;
+    for (start, end, expected) in [
+        (
+            r#"<ul><li dir="rtl">"#,
+            "</li></ul>",
+            r#"<ul><li dir="auto">"#,
+        ),
+        (
+            r#"<ul><li dir="auto">"#,
+            "</li></ul>",
+            r#"<ul><li dir="auto">"#,
+        ),
+        (
+            r#"<ul dir="rtl"><li dir="rtl">"#,
+            "</li></ul>",
+            r#"<ul dir="rtl"><li dir="auto">"#,
+        ),
+    ] {
+        let page = page(&format!("{start}{TABLE}{end}"), false);
+        let page = page.replace(r#" style="overflow-x: auto;""#, "");
+        assert_eq!(page, format!("{expected}{CELL}{end}"));
+    }
+}
