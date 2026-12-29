@@ -59,8 +59,9 @@ pub fn write_parts(
 }
 
 /// The same for a reader who wants to be `at` a place of the note: what a link says after its first `#`. The element that starts there
-/// has `data-ns-at="{key}"`. An item of a footnote can be on the page twice. None has it if there is no such place, or if
-/// what is there is not on the page. An embedded note that has such a place too does not count.
+/// has `data-ns-at="{key}"`; before HTML of the note there is an empty `span` with it. None has it if there is no such place, or if what is
+/// there is not on the page, as in a `select`, or is in a table and in no cell. The rest of the page is the same as without it. An embedded note that has such a
+/// place too does not count.
 pub fn write_parts_at(
     note: &Document,
     path: &str,
@@ -155,11 +156,12 @@ impl Parts {
         html.push("\"");
     }
 
-    /// In the tag of the node `at`.
-    pub(super) fn push_place(&self, html: &mut Html) {
-        html.push(" data-ns-at=\"");
-        html.push(self.key.text().trim_start_matches('-'));
-        html.push("\"");
+    /// The attribute that says where the reader wants to be. No note can have it.
+    pub(super) fn place(&self) -> String {
+        format!(
+            " data-ns-at=\"{}\"",
+            self.key.text().trim_start_matches('-')
+        )
     }
 
     /// Ends the open tag on the page, puts that aside, and starts the frame of a new part. Returns its number.

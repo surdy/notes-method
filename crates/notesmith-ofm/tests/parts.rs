@@ -818,7 +818,7 @@ fn at(source: &str, name: &str) -> String {
         let html = part
             .html
             .replace("<span data-ns-at=\"00000000000000ab\"></span>", "");
-        assert_eq!(html.replace(mark, ""), plain.html);
+        assert_eq!(html.replace(mark, ""), plain.html, "{source:?}");
         assert!(number == 0 || !part.html.contains("data-ns-at"));
     }
     assert_eq!(page.parts.len(), plain.len());
@@ -898,6 +898,84 @@ fn the_place_of_a_block_is_marked() {
     // Behind two byte order marks and in a list, where Obsidian says another place than the true one.
     let found = at("\u{feff}\u{feff}- - a ^id\n  - b\n", "^id");
     assert!(found.starts_with("<li dir=\"auto\">a"), "{found}");
+}
+
+/// Whatever HTML is around the place, the rest of the page stays the same, which [`at`] looks at.
+#[test]
+fn a_place_changes_nothing_else() {
+    for note in [
+        "<!-- a -->\n\n^id\n\n|a|\n|-|\n|b|",
+        " <!-- a -->\n\n^id\n\n|a|\n|-|\n|b|",
+        "<table><tr><td>a</td></tr></table>\n\n^id",
+        "<div>\n\n<table><tr><td>a</td></tr></table>\n\n^id",
+    ] {
+        assert!(!at(note, "^id").is_empty(), "{note:?}");
+    }
+    const PIECES: [&str; 46] = [
+        ">",
+        "\"",
+        "\n\n^id\n\n",
+        "\n\n^id\n\n",
+        "\n\n^id\n\n",
+        " ^id\n\n",
+        "\n\n",
+        "\n\n",
+        "\n",
+        " ",
+        "a",
+        "&",
+        "lt;",
+        "\u{5d0}",
+        "- ",
+        "> ",
+        "# ",
+        "|a|\n|-|\n|b|",
+        "```js\na\n```",
+        "%%a%%",
+        "<!-- a -->",
+        "<!--",
+        "-->",
+        "<div>",
+        "<div>",
+        "</div>",
+        "<p>",
+        "</p>",
+        "<b>",
+        "</b>",
+        "<a href=x>",
+        "<table>",
+        "<table><tr><td>",
+        "<tr>",
+        "<td>",
+        "</table>",
+        "<table><tr><td>a</td></tr></table>",
+        "<pre>",
+        "<code class=language-js>",
+        "</code>",
+        "<select>",
+        "</select>",
+        "<textarea>",
+        "<style>",
+        "</style>",
+        "<svg>",
+    ];
+    let mut state = 0x9E37_79B9_7F4A_7C15_u64;
+    let mut next = |below: usize| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        (state % below as u64) as usize
+    };
+    let mut count = 0;
+    for _ in 0..if cfg!(debug_assertions) {
+        20_000
+    } else {
+        400_000
+    } {
+        let note: String = (0..next(12)).map(|_| PIECES[next(PIECES.len())]).collect();
+        count += usize::from(!at(&note, "^id").is_empty());
+    }
+    assert!(count > 4_000, "{count}");
 }
 
 #[test]

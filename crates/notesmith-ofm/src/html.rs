@@ -131,10 +131,13 @@ fn write_with(
     };
     let mut writer = Writer::new(note, &footnotes, context, Html::new(text.len(), most));
     writer.write_all();
+    let at = writer.html.place();
+    let mark = writer.parts.as_ref().map(Parts::place).unwrap_or_default();
     let html = if writer.html.notes.is_empty() {
-        writer.html.finish()?
+        with_place(writer.html.finish()?, at, &mark)
     } else {
-        writer.html.cleaned(path, resolver, place)?
+        let at = at.map(|at| (at, mark.as_str()));
+        writer.html.cleaned(path, resolver, place, at)?
     };
     Ok((html, writer.parts))
 }
@@ -873,11 +876,8 @@ impl Writer<'_> {
                 self.is_after_line = false;
             }
             Kind::Html => {
-                // The elements are those of the note.
-                if self.is_place(id) {
-                    self.open(id, "<span");
-                    self.html.push("></span>");
-                }
+                // The elements are those of the note, so what says it is before them.
+                self.open(id, "");
                 self.code = Code::Html;
             }
             Kind::Frontmatter => self.html.push(concat!(
@@ -1021,10 +1021,9 @@ impl Writer<'_> {
     /// The start of the tag of a block. It says so if the reader wants to be there.
     fn open(&mut self, id: NodeId, tag: &str) {
         self.html.push(tag);
-        if let Some(parts) = &self.parts
-            && self.is_place(id)
-        {
-            parts.push_place(&mut self.html);
+        // An item of a footnote can come twice.
+        if self.html.place.is_none() && self.is_place(id) {
+            self.html.place = Some(offset(self.html.text.len()));
         }
     }
 
@@ -2144,6 +2143,9 @@ pub(crate) struct Html {
     notes: Vec<(u32, u32)>,
     /// Where it has the content of embedded notes that [`clean`] has read.
     embedded: Vec<(u32, u32)>,
+    /// Where it has to say that the reader wants to be there: in a tag behind the name, or before HTML of the note. That is not in `text`, so
+    /// that all else is the same with it and without it.
+    place: Option<u32>,
 }
 
 impl Html {
@@ -2156,6 +2158,7 @@ impl Html {
             refusal: None,
             notes: Vec::new(),
             embedded: Vec::new(),
+            place: None,
         };
         html.reserve((note + note / 8 + 512).min(most));
         html
@@ -2351,12 +2354,20 @@ impl Html {
         self.push(text.get(start..).unwrap_or_default());
     }
 
-    /// The page with the HTML of the note, as far as it is allowed.
+    /// Where `place` is when the page has its directions, each of which makes it a letter shorter.
+    fn place(&self) -> Option<usize> {
+        let place = self.place?;
+        let before = self.directions.iter().filter(|it| *it / 2 < place).count();
+        (place as usize).checked_sub(before)
+    }
+
+    /// The page with the HTML of the note, as far as it is allowed. `mark` is what it says at the place of the reader.
     fn cleaned(
         mut self,
         path: &str,
         resolver: &dyn Resolver,
         place: Place,
+        mark: Option<(usize, &str)>,
     ) -> Result<String, Refusal> {
         let (mut notes, mut embedded) = (
             std::mem::take(&mut self.notes),
@@ -2372,7 +2383,7 @@ impl Html {
         let most = self.most;
         let page = self.finish()?;
         let file = |address: &str| file_by_address(path, resolver, address);
-        clean(&page, &notes, &embedded, most, place, &file)
+        clean(&page, &notes, &embedded, most, place, mark, &file)
     }
 
     /// Takes all from this place on into one of its own.
@@ -2430,6 +2441,16 @@ impl Html {
             ))),
         }
     }
+}
+
+/// A page without the mark is better than none, if there is no memory for it.
+fn with_place(mut page: String, at: Option<usize>, mark: &str) -> String {
+    if let Some(at) = at.filter(|at| page.is_char_boundary(*at))
+        && page.try_reserve(mark.len()).is_ok()
+    {
+        page.insert_str(at, mark);
+    }
+    page
 }
 
 /// Gives back what the page did not need, if it is much. `shrink_to_fit` could abort the program.
