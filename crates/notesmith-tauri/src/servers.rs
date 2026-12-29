@@ -273,7 +273,11 @@ fn read(path: &Path) -> io::Result<ServersFile> {
     if bytes.is_empty() {
         return Ok(ServersFile::default());
     }
-    let file: ServersFile = serde_json::from_slice(&bytes)?;
+    let file: ServersFile = serde_json::from_slice(&bytes).map_err(|error| {
+        // Its own text can have a token, and this one goes to the log.
+        let (line, column) = (error.line(), error.column());
+        io::Error::other(format!("it has an error in line {line}, column {column}"))
+    })?;
     if file.version != SCHEMA_VERSION {
         // Unknown/older version: no migrations yet — start fresh rather
         // than risk acting on an incompatible shape.
@@ -290,7 +294,7 @@ pub fn save(path: &Path, file: &ServersFile) -> io::Result<()> {
     let bytes = serde_json::to_vec_pretty(file)?;
     if let Err(error) = read(path) {
         let copy = free_name(path);
-        fs::copy(path, &copy)?;
+        notesmith_vault::copy_file(path, &copy)?;
         tracing::warn!(%error, "kept the servers.json that could not be read as {copy:?}");
     }
     notesmith_vault::replace_file(path, &bytes)
@@ -677,14 +681,39 @@ mod tests {
         let broken = ["{ \"token\": \"secret\"", r#"{"version":999,"servers":[]}"#];
         for (content, copy) in broken.iter().zip(["json.broken-1", "json.broken-2"]) {
             fs::write(&path, content).unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+            }
             // The second save has nothing to keep.
             save(&path, &file).unwrap();
             save(&path, &file).unwrap();
             assert_eq!(load(&path), file);
             let copy = path.with_extension(copy);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let mode = fs::metadata(&copy).unwrap().permissions().mode();
+                assert_eq!(mode & 0o777, 0o600);
+            }
             assert_eq!(fs::read_to_string(copy).unwrap(), *content);
         }
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 3);
+    }
+
+    #[test]
+    fn an_error_in_the_file_does_not_show_its_text() {
+        let dir = tmp_dir();
+        let path = servers_file_path(&dir);
+        let entry = r#"{"id":"a","name":"A","url":"http://a","token":867530912345678}"#;
+        fs::write(&path, format!(r#"{{"version":1,"servers":[{entry}]}}"#)).unwrap();
+        let error = read(&path).unwrap_err().to_string();
+        assert!(
+            error.starts_with("it has an error in line 1, column "),
+            "{error}"
+        );
+        assert!(!error.contains("8675309"), "{error}");
     }
 
     #[test]
