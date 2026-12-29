@@ -1556,10 +1556,11 @@ fn tables() {
         "<table><tbody><tr><td dir=\"ltr\">a<table><tbody><tr><td dir=\"ltr\">b</td></tr></tbody></table>c</td></tr>\
          </tbody></table>",
     );
+    // Then the table is not alone, so that its cells have no direction, by an asked text.
     check(
         "a | b\n- | -\n<b>1</b>x</td></table> | [[c]]",
-        "<table>\n<thead>\n<tr>\n<th dir=\"ltr\">a</th>\n<th dir=\"ltr\">b</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n\
-         <td dir=\"ltr\"><b>1</b>x</td></tr></tbody></table>\n<a class=\"internal-link\" href=\"c\" data-href=\"c\" \
+        "<table>\n<thead>\n<tr>\n<th>a</th>\n<th>b</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n\
+         <td><b>1</b>x</td></tr></tbody></table>\n<a class=\"internal-link\" href=\"c\" data-href=\"c\" \
          target=\"_blank\" rel=\"noopener nofollow\">c</a>\n\n\n",
     );
 }

@@ -4237,3 +4237,849 @@ fn names_of_drawings_outside_of_them() {
         assert_eq!(page(source, false), expected, "{source:?}");
     }
 }
+
+/// The directions of all cells on a page, `-` for one without.
+fn directions(page: &str) -> String {
+    let cells = page.split("<t").skip(1);
+    let cells = cells.filter(|it| it.starts_with(['d', 'h']) && it[1..].starts_with([' ', '>']));
+    let direction = |cell: &str| {
+        let tag = cell.split('>').next().unwrap();
+        let value = tag.split_once(" dir=\"").map(|(_, rest)| rest);
+        value
+            .map_or("-", |it| it.split('"').next().unwrap())
+            .to_string()
+    };
+    cells.map(direction).collect::<Vec<_>>().join(" ")
+}
+
+/// For Obsidian the table is in the paragraph, and on our page behind it. Captured, but not in the corpus yet.
+#[test]
+fn cells_of_a_table_that_is_all_of_its_paragraph() {
+    for (source, expected) in [
+        (
+            "<p><table><tr><td>a</td><td>b</td></tr></table></p>",
+            "ltr ltr",
+        ),
+        (
+            "<div><p><table><tr><td>a</td><td>b</td></tr></table></p></div>",
+            "ltr ltr",
+        ),
+        (
+            "<p style=\"color:red\" class=\"k\"><table><tr><td>a</td><td>b</td></tr></table></p>",
+            "ltr ltr",
+        ),
+        (
+            "<p dir=\"rtl\"><table><tr><td>a</td><td>b</td></tr></table></p>",
+            "ltr ltr",
+        ),
+        ("<p><table><tr><td>a</td><td>b</td></tr></table>", "ltr ltr"),
+        (
+            "<p><!--c--><table><tr><td>a</td><td>b</td></tr></table></p>",
+            "ltr ltr",
+        ),
+        (
+            "<p><table><tr><td>a</td><td>b</td></tr></table><!--c--></p>",
+            "ltr ltr",
+        ),
+        (
+            "<p><table><tr><td>a</td><td>b</td></tr></table><script>x</script></p>",
+            "ltr ltr",
+        ),
+        (
+            "<p></b><table><tr><td>a</td><td>b</td></tr></table></p>",
+            "ltr ltr",
+        ),
+        (
+            "- <p><table><tr><td>a</td><td>b</td></tr></table></p>",
+            "ltr ltr",
+        ),
+        (
+            "> <p><table><tr><td>a</td><td>b</td></tr></table></p>",
+            "ltr ltr",
+        ),
+        (
+            "a <p><table><tr><td>a</td><td>b</td></tr></table></p>",
+            "ltr ltr",
+        ),
+        (
+            "<p><table><tr><td>a</td><td>b</td></tr></table><div>x</div></p>",
+            "ltr ltr",
+        ),
+        (
+            "<p><table><tr><td>a</td><td>b</td></tr></table><p>x</p>",
+            "ltr ltr",
+        ),
+        (
+            "<p><table><tr><td>a</td><td>b</td></tr></table><hr>",
+            "ltr ltr",
+        ),
+        (
+            "<p><table><tr><td>a</td><td>b</td></tr></table></p>x",
+            "ltr ltr",
+        ),
+        (
+            "<p><p><table><tr><td>a</td><td>b</td></tr></table></p>",
+            "ltr ltr",
+        ),
+        (
+            "<p><b><table><tr><td>a</td><td>b</td></tr></table></b></p>",
+            "ltr ltr",
+        ),
+        (
+            "<p><b><table><tr><td>a</td><td>b</td></tr></table></b>x</p>",
+            "ltr ltr",
+        ),
+        (
+            "<p><b><i><table><tr><td>a</td><td>b</td></tr></table></i></b></p>",
+            "ltr ltr",
+        ),
+        (
+            "<p><b><table><tr><td>a</td><td>b</td></tr></table>",
+            "ltr ltr",
+        ),
+        (
+            "<b><table><tr><td>a</td><td>b</td></tr></table></b>",
+            "ltr ltr",
+        ),
+        (
+            "<span><table><tr><td>a</td><td>b</td></tr></table></span>",
+            "ltr ltr",
+        ),
+        (
+            "<a href=\"x\"><table><tr><td>a</td><td>b</td></tr></table></a>",
+            "ltr ltr",
+        ),
+        (
+            "<p><table><tr><td>a</td><td>b</td></tr></table></p><p><table><tr><td>a</td><td>b</td></tr></table></p>",
+            "ltr ltr ltr ltr",
+        ),
+        (
+            "<div><p><table><tr><td>a</td><td>b</td></tr></table></p><p><table><tr><td>a</td><td>b</td></tr></table></p></div>",
+            "ltr ltr ltr ltr",
+        ),
+        (
+            "x <p><table><tr><td>a</td><td>b</td></tr></table></p> y <p><table><tr><td>a</td><td>b</td></tr></table></p>",
+            "ltr ltr ltr ltr",
+        ),
+        ("<p><table>\n<tr>\n<td>b</td>\n</tr>\n</table></p>", "ltr"),
+        (
+            "<p><table><tr><td dir=\"rtl\">a</td><td dir=\"auto\">b</td><td dir=\"x\">c</td></tr></table></p>",
+            "ltr ltr ltr",
+        ),
+        (
+            "<p><table><tr><td></td><td>b</td></tr></table></p>",
+            "auto ltr",
+        ),
+        (
+            "<p><table><thead><tr><th>1</th><th>b</th></tr></thead><tbody><tr><td>\u{5d0}</td><td>d</td></tr></tbody></table></p>",
+            "auto ltr rtl ltr",
+        ),
+        (
+            "<p><table><tr><td><p><table><tr><td>a</td><td>b</td></tr></table></p></td><td>1</td></tr></table></p>",
+            "ltr ltr ltr auto",
+        ),
+        (
+            "<p><table><tr><td><p>a <table><tr><td>a</td><td>b</td></tr></table></p></td><td>1</td></tr></table></p>",
+            "ltr ltr ltr auto",
+        ),
+        (
+            "q\n\n<table><tr><td><p><table><tr><td>a</td><td>b</td></tr></table></p></td></tr></table>",
+            "- ltr ltr",
+        ),
+        ("<p><table><caption>x</caption></table></p>", ""),
+        ("<p><table><tr><td>a</td></tr></p></table>", "-"),
+        ("<p><b><table><tr><td>a</td></tr></p></table></b>", "-"),
+        ("<p><table><tr><td>a</td></p></tr></table>", "-"),
+        (
+            "<p><table><table><tr><td>a</td></tr></table></table></p>",
+            "-",
+        ),
+        (
+            "<p><table><tr><table><tr><td>a</td></tr></table></tr></table></p>",
+            "-",
+        ),
+        (
+            "<table><tr><td><p><table><tr><td>a</td></tr></table><td>b</td></tr></table>",
+            "ltr ltr ltr",
+        ),
+        (
+            "<table><tr><td>x<p><table><tr><td>a</td></tr></table><td>b</td></tr></table>",
+            "ltr ltr ltr",
+        ),
+        (
+            "x<table><tr><td><p><table><tr><td>a</td></tr></table><td>b</td></tr></table>",
+            "- ltr -",
+        ),
+        (
+            "<table><tr><td>x<p><table><tr><td>a</td></tr></table></p><td>b</td></tr></table>",
+            "ltr ltr ltr",
+        ),
+        (
+            "x<table><caption><p><table><tr><td>a</td></tr></table><tr><td>b</td></tr></table>",
+            "ltr -",
+        ),
+        (
+            "<p><table><tr><td>&#1488;</td></tr><tr><td>1&#1488;</td></tr></table></p>",
+            "rtl rtl",
+        ),
+        (
+            "<p><table><tr><td>&nbsp;1</td><td>&amp;</td><td>&eacute;</td></tr></table></p>",
+            "auto auto ltr",
+        ),
+        (
+            "<table><caption>x</caption><tr><td><!--c--></tr><p><table><tr><td>1</td></tr><tr><td dir=\"rtl\"><table><tr><th>b </td></table></p>",
+            "- - rtl -",
+        ),
+        (
+            "<p>a <table><tr><td>a</td><td>b</td></tr></table></p>",
+            "- -",
+        ),
+        (
+            "<p> <table><tr><td>a</td><td>b</td></tr></table></p>",
+            "- -",
+        ),
+        (
+            "<p><table><tr><td>a</td><td>b</td></tr></table> </p>",
+            "- -",
+        ),
+        (
+            "<p>\n<table><tr><td>a</td><td>b</td></tr></table></p>",
+            "- -",
+        ),
+        (
+            "<p><table><tr><td>a</td><td>b</td></tr></table>\n</p>",
+            "- -",
+        ),
+        (
+            "<p><table><tr><td>a</td><td>b</td></tr></table> b</p>",
+            "- -",
+        ),
+        (
+            "<p><b></b><table><tr><td>a</td><td>b</td></tr></table></p>",
+            "- -",
+        ),
+        (
+            "<p><table><tr><td>a</td><td>b</td></tr></table><i></i></p>",
+            "- -",
+        ),
+        (
+            "<p><table><tr><td>a</td><td>b</td></tr></table><br></p>",
+            "- -",
+        ),
+        (
+            "<p><table><tr><td>a</td><td>b</td></tr></table><wbr></p>",
+            "- -",
+        ),
+        (
+            "<p><table><tr><td>a</td><td>b</td></tr></table><img></p>",
+            "- -",
+        ),
+        (
+            "<p><table><tr><td>a</td><td>b</td></tr></table><table><tr><td>a</td><td>b</td></tr></table></p>",
+            "- - - -",
+        ),
+        (
+            "<p><table><tr><td>a</td><td>b</td></tr></table><!--c--><table><tr><td>a</td><td>b</td></tr></table></p>",
+            "- - - -",
+        ),
+        (
+            "<p><b>x<table><tr><td>a</td><td>b</td></tr></table></b></p>",
+            "- -",
+        ),
+        (
+            "<p><table><tr><td>a</td><td>b</td></tr></table>\n\nb",
+            "- -",
+        ),
+        ("<p><table>a<tr><td>b</table></p>", "-"),
+        (
+            "<p><table><tr><td>a</table><table><tr><td>b</table></p>",
+            "- -",
+        ),
+        (
+            "q\n\n<table><tr><td><p>a <table><tr><td>a</td><td>b</td></tr></table></p></td></tr></table>",
+            "- - -",
+        ),
+    ] {
+        let page = page(source, false);
+        assert_eq!(directions(&page), expected, "{source:?}: {page}");
+        assert!(!page.contains(['\t']) && !page.contains(" >"), "{page}");
+    }
+}
+
+/// If the page is a table of Markdown, all cells of tables in it have a direction, whatever is beside them, and if not, only those of
+/// a table that is alone. An embed counts as the text of a link in its place, and of a formula what is drawn. Captured, but not in the corpus yet.
+#[test]
+fn cells_in_cells_of_markdown() {
+    for (source, expected) in [
+        (
+            "| x | y |\n|---|---|\n| <table><tr><td>a</td><td>b</td></tr></table> | c |",
+            "ltr ltr ltr ltr ltr ltr",
+        ),
+        (
+            "| x | y |\n|---|---|\n| a <table><tr><td>a</td><td>b</td></tr></table> | c |",
+            "ltr ltr ltr ltr ltr ltr",
+        ),
+        (
+            "| x | y |\n|---|---|\n| <table><tr><td>a</td><td>b</td></tr></table> \u{5d0} | c |",
+            "ltr ltr ltr ltr ltr ltr",
+        ),
+        (
+            "| x | y |\n|---|---|\n| <p><table><tr><td>a</td><td>b</td></tr></table></p> | c |",
+            "ltr ltr ltr ltr ltr ltr",
+        ),
+        (
+            "| x | y |\n|---|---|\n| <div><table><tr><td>a</td><td>b</td></tr></table></div><div><table><tr><td>a</td><td>b</td></tr></table></div> | c |",
+            "ltr ltr ltr ltr ltr ltr ltr ltr",
+        ),
+        (
+            "| x | y |\n|---|---|\n| <table><tr><td>a</td><td>b</td></tr></table><table><tr><td>a</td><td>b</td></tr></table> | c |",
+            "ltr ltr ltr ltr ltr ltr ltr ltr",
+        ),
+        (
+            "<!--c-->\n\n| x | y |\n|---|---|\n| a <table><tr><td>a</td><td>b</td></tr></table> | c |",
+            "ltr ltr ltr ltr ltr ltr",
+        ),
+        (
+            "| x | y |\n|---|---|\n| a <table><tr><td>a</td><td>b</td></tr></table> | c |\n\n[a]: b",
+            "ltr ltr ltr ltr ltr ltr",
+        ),
+        (
+            "| x | y |\n|---|---|\n| a <td>b | c |",
+            "ltr ltr ltr ltr ltr",
+        ),
+        (
+            "| x | y |\n|---|---|\n| <table dir=\"rtl\"><caption>x</caption><tr><td>1<td>\u{5d0}</table> | c |",
+            "ltr ltr auto auto rtl ltr",
+        ),
+        (
+            "| x | y |\n|---|---|\n| a <table><tr><td>a</td><td>b</td></tr></table> <td>c | c |",
+            "ltr ltr ltr ltr ltr ltr ltr",
+        ),
+        (
+            "| x | y |\n|---|---|\n| a <td dir=\"rtl\">b | c |",
+            "ltr ltr ltr ltr ltr",
+        ),
+        (
+            "| x | y |\n|---|---|\n| <td><p><table><tr><td>a</td><td>b</td></tr></table></p></td> | c |",
+            "ltr ltr auto ltr ltr ltr ltr",
+        ),
+        ("| x | y |\n|---|---|\n| a <th>b</th> c | c |", "- - - - -"),
+        ("| x | y |\n|---|---|\n| a </table> b | c |", "- - -"),
+        ("| x | y |\n|---|---|\n| <tr> b | c |", "- - - -"),
+        (
+            "a\n\n| x | y |\n|---|---|\n| <table><tr><td>a</td><td>b</td></tr></table> | c |",
+            "- - ltr ltr ltr -",
+        ),
+        (
+            "a\n\n| x | y |\n|---|---|\n| a <table><tr><td>a</td><td>b</td></tr></table> | c |",
+            "- - - - - -",
+        ),
+        (
+            "a\n\n| x | y |\n|---|---|\n| <p><table><tr><td>a</td><td>b</td></tr></table></p> | c |",
+            "- - - ltr ltr -",
+        ),
+        (
+            "a\n\n| x | y |\n|---|---|\n| <div>a <table><tr><td>a</td><td>b</td></tr></table></div> | c |",
+            "- - - - - -",
+        ),
+        (
+            "| x | y |\n|---|---|\n| a <table><tr><td>a</td><td>b</td></tr></table> | c |\n\n<!--c-->",
+            "- - - - - -",
+        ),
+        (
+            "<b></b>\n\n| x | y |\n|---|---|\n| a <table><tr><td>a</td><td>b</td></tr></table> | c |",
+            "- - - - - -",
+        ),
+        (
+            "a\n\n| x | y |\n|---|---|\n| <table><tr><td></td><td>b</td></tr></table> | c |",
+            "- - auto auto ltr -",
+        ),
+        (
+            "| x | y |\n|---|---|\n| <table><tr><td>![[lamp.png]]</td><td>1</td></tr></table> | c |",
+            "ltr ltr ltr ltr auto ltr",
+        ),
+        (
+            "| x | y |\n|---|---|\n| a <table><tr><td>![[lamp.png]]</td><td>1</td></tr></table> | c |",
+            "ltr ltr ltr ltr auto ltr",
+        ),
+        (
+            "| x | y |\n|---|---|\n| <b><table><tr><td>![[lamp.png]]</td><td>1</td></tr></table></b> | c |",
+            "ltr ltr ltr ltr auto ltr",
+        ),
+        (
+            "q\n\n| x | y |\n|---|---|\n| <table><tr><td>![[lamp.png]]</td><td>1</td></tr></table> | c |",
+            "- - ltr ltr auto -",
+        ),
+        (
+            "q\n\n| x | y |\n|---|---|\n| a <table><tr><td>![[lamp.png]]</td><td>1</td></tr></table> | c |",
+            "- - - - - -",
+        ),
+        (
+            "| x | y |\n|---|---|\n| ![[lamp.png]] | <b>d</b> |",
+            "ltr ltr ltr ltr",
+        ),
+        (
+            "a <b><table><tr><td>![[lamp.png]]</td><td>1</td></tr></table></b>",
+            "ltr auto",
+        ),
+        (
+            "| x | y |\n|---|---|\n| <table><tr><td>![[lamp.png|100]]</td><td>1</td></tr></table> | c |",
+            "ltr ltr ltr ltr auto auto",
+        ),
+        (
+            "| x | y |\n|---|---|\n| a <table><tr><td>![[lamp.png|100]]</td><td>1</td></tr></table> | c |",
+            "ltr ltr ltr ltr auto auto",
+        ),
+        (
+            "| x | y |\n|---|---|\n| <b><table><tr><td>![[lamp.png|100]]</td><td>1</td></tr></table></b> | c |",
+            "ltr ltr ltr ltr auto auto",
+        ),
+        (
+            "q\n\n| x | y |\n|---|---|\n| <table><tr><td>![[lamp.png|100]]</td><td>1</td></tr></table> | c |",
+            "- - ltr ltr auto auto",
+        ),
+        (
+            "q\n\n| x | y |\n|---|---|\n| a <table><tr><td>![[lamp.png|100]]</td><td>1</td></tr></table> | c |",
+            "- - - - - -",
+        ),
+        (
+            "| x | y |\n|---|---|\n| ![[lamp.png|100]] | <b>d</b> |",
+            "ltr ltr ltr auto",
+        ),
+        (
+            "a <b><table><tr><td>![[lamp.png|100]]</td><td>1</td></tr></table></b>",
+            "auto auto",
+        ),
+        (
+            "| x | y |\n|---|---|\n| <table><tr><td>![[lamp.png|\u{5d0}]]</td><td>1</td></tr></table> | c |",
+            "ltr ltr ltr ltr rtl auto",
+        ),
+        (
+            "| x | y |\n|---|---|\n| a <table><tr><td>![[lamp.png|\u{5d0}]]</td><td>1</td></tr></table> | c |",
+            "ltr ltr ltr ltr rtl auto",
+        ),
+        (
+            "| x | y |\n|---|---|\n| <b><table><tr><td>![[lamp.png|\u{5d0}]]</td><td>1</td></tr></table></b> | c |",
+            "ltr ltr ltr ltr rtl auto",
+        ),
+        (
+            "q\n\n| x | y |\n|---|---|\n| <table><tr><td>![[lamp.png|\u{5d0}]]</td><td>1</td></tr></table> | c |",
+            "- - ltr ltr rtl auto",
+        ),
+        (
+            "q\n\n| x | y |\n|---|---|\n| a <table><tr><td>![[lamp.png|\u{5d0}]]</td><td>1</td></tr></table> | c |",
+            "- - - - - -",
+        ),
+        (
+            "| x | y |\n|---|---|\n| ![[lamp.png|\u{5d0}]] | <b>d</b> |",
+            "ltr ltr ltr rtl",
+        ),
+        (
+            "a <b><table><tr><td>![[lamp.png|\u{5d0}]]</td><td>1</td></tr></table></b>",
+            "rtl auto",
+        ),
+        (
+            "| x | y |\n|---|---|\n| <table><tr><td>![x](lamp.png)</td><td>1</td></tr></table> | c |",
+            "ltr ltr auto auto auto ltr",
+        ),
+        (
+            "| x | y |\n|---|---|\n| a <table><tr><td>![x](lamp.png)</td><td>1</td></tr></table> | c |",
+            "ltr ltr ltr auto auto ltr",
+        ),
+        (
+            "| x | y |\n|---|---|\n| <b><table><tr><td>![x](lamp.png)</td><td>1</td></tr></table></b> | c |",
+            "ltr ltr auto auto auto ltr",
+        ),
+        (
+            "q\n\n| x | y |\n|---|---|\n| <table><tr><td>![x](lamp.png)</td><td>1</td></tr></table> | c |",
+            "- - auto auto auto -",
+        ),
+        (
+            "q\n\n| x | y |\n|---|---|\n| a <table><tr><td>![x](lamp.png)</td><td>1</td></tr></table> | c |",
+            "- - - - - -",
+        ),
+        (
+            "| x | y |\n|---|---|\n| ![x](lamp.png) | <b>d</b> |",
+            "ltr ltr auto ltr",
+        ),
+        (
+            "a <b><table><tr><td>![x](lamp.png)</td><td>1</td></tr></table></b>",
+            "auto auto",
+        ),
+        (
+            "| x | y |\n|---|---|\n| <table><tr><td>![[1.png]] \u{5d0}</td><td>1</td></tr></table> | c |",
+            "ltr ltr ltr ltr auto ltr",
+        ),
+        (
+            "| x | y |\n|---|---|\n| a <table><tr><td>![[1.png]] \u{5d0}</td><td>1</td></tr></table> | c |",
+            "ltr ltr ltr ltr auto ltr",
+        ),
+        (
+            "| x | y |\n|---|---|\n| <b><table><tr><td>![[1.png]] \u{5d0}</td><td>1</td></tr></table></b> | c |",
+            "ltr ltr ltr ltr auto ltr",
+        ),
+        (
+            "q\n\n| x | y |\n|---|---|\n| <table><tr><td>![[1.png]] \u{5d0}</td><td>1</td></tr></table> | c |",
+            "- - ltr ltr auto -",
+        ),
+        (
+            "q\n\n| x | y |\n|---|---|\n| a <table><tr><td>![[1.png]] \u{5d0}</td><td>1</td></tr></table> | c |",
+            "- - - - - -",
+        ),
+        (
+            "| x | y |\n|---|---|\n| ![[1.png]] \u{5d0} | <b>d</b> |",
+            "ltr ltr ltr ltr",
+        ),
+        (
+            "a <b><table><tr><td>![[1.png]] \u{5d0}</td><td>1</td></tr></table></b>",
+            "ltr auto",
+        ),
+        (
+            "| x | y |\n|---|---|\n| <table><tr><td>![[Harbour|1]]</td><td>1</td></tr></table> | c |",
+            "ltr ltr ltr ltr auto auto",
+        ),
+        (
+            "| x | y |\n|---|---|\n| a <table><tr><td>![[Harbour|1]]</td><td>1</td></tr></table> | c |",
+            "ltr ltr ltr ltr auto auto",
+        ),
+        (
+            "| x | y |\n|---|---|\n| <b><table><tr><td>![[Harbour|1]]</td><td>1</td></tr></table></b> | c |",
+            "ltr ltr ltr ltr auto auto",
+        ),
+        (
+            "q\n\n| x | y |\n|---|---|\n| <table><tr><td>![[Harbour|1]]</td><td>1</td></tr></table> | c |",
+            "- - ltr ltr auto auto",
+        ),
+        (
+            "q\n\n| x | y |\n|---|---|\n| a <table><tr><td>![[Harbour|1]]</td><td>1</td></tr></table> | c |",
+            "- - - - - -",
+        ),
+        (
+            "| x | y |\n|---|---|\n| ![[Harbour|1]] | <b>d</b> |",
+            "ltr ltr ltr auto",
+        ),
+        (
+            "a <b><table><tr><td>![[Harbour|1]]</td><td>1</td></tr></table></b>",
+            "auto auto",
+        ),
+        (
+            "| x | y |\n|---|---|\n| <table><tr><td>![x](https://example.com/a.png) \u{5d0}</td><td>1</td></tr></table> | c |",
+            "ltr ltr rtl rtl auto ltr",
+        ),
+        (
+            "| x | y |\n|---|---|\n| a <table><tr><td>![x](https://example.com/a.png) \u{5d0}</td><td>1</td></tr></table> | c |",
+            "ltr ltr ltr rtl auto ltr",
+        ),
+        (
+            "| x | y |\n|---|---|\n| <b><table><tr><td>![x](https://example.com/a.png) \u{5d0}</td><td>1</td></tr></table></b> | c |",
+            "ltr ltr rtl rtl auto ltr",
+        ),
+        (
+            "q\n\n| x | y |\n|---|---|\n| <table><tr><td>![x](https://example.com/a.png) \u{5d0}</td><td>1</td></tr></table> | c |",
+            "- - rtl rtl auto -",
+        ),
+        (
+            "q\n\n| x | y |\n|---|---|\n| a <table><tr><td>![x](https://example.com/a.png) \u{5d0}</td><td>1</td></tr></table> | c |",
+            "- - - - - -",
+        ),
+        (
+            "| x | y |\n|---|---|\n| ![x](https://example.com/a.png) \u{5d0} | <b>d</b> |",
+            "ltr ltr rtl ltr",
+        ),
+        (
+            "a <b><table><tr><td>![x](https://example.com/a.png) \u{5d0}</td><td>1</td></tr></table></b>",
+            "rtl auto",
+        ),
+        (
+            "| x | y |\n|---|---|\n| <table><tr><td>![x](lamp.png) \u{5d0}</td><td>1</td></tr></table> | c |",
+            "ltr ltr rtl rtl auto ltr",
+        ),
+        (
+            "| x | y |\n|---|---|\n| a <table><tr><td>![x](lamp.png) \u{5d0}</td><td>1</td></tr></table> | c |",
+            "ltr ltr ltr rtl auto ltr",
+        ),
+        (
+            "| x | y |\n|---|---|\n| <b><table><tr><td>![x](lamp.png) \u{5d0}</td><td>1</td></tr></table></b> | c |",
+            "ltr ltr rtl rtl auto ltr",
+        ),
+        (
+            "q\n\n| x | y |\n|---|---|\n| <table><tr><td>![x](lamp.png) \u{5d0}</td><td>1</td></tr></table> | c |",
+            "- - rtl rtl auto -",
+        ),
+        (
+            "q\n\n| x | y |\n|---|---|\n| a <table><tr><td>![x](lamp.png) \u{5d0}</td><td>1</td></tr></table> | c |",
+            "- - - - - -",
+        ),
+        (
+            "| x | y |\n|---|---|\n| ![x](lamp.png) \u{5d0} | <b>d</b> |",
+            "ltr ltr rtl ltr",
+        ),
+        (
+            "a <b><table><tr><td>![x](lamp.png) \u{5d0}</td><td>1</td></tr></table></b>",
+            "rtl auto",
+        ),
+        (
+            "| x | y |\n|---|---|\n| <table><tr><td>$\\frac12$</td><td>1</td></tr></table> | c |",
+            "ltr ltr auto auto auto ltr",
+        ),
+        (
+            "| x | y |\n|---|---|\n| a <table><tr><td>$\\frac12$</td><td>1</td></tr></table> | c |",
+            "ltr ltr ltr auto auto ltr",
+        ),
+        (
+            "| x | y |\n|---|---|\n| <b><table><tr><td>$\\frac12$</td><td>1</td></tr></table></b> | c |",
+            "ltr ltr auto auto auto ltr",
+        ),
+        (
+            "q\n\n| x | y |\n|---|---|\n| <table><tr><td>$\\frac12$</td><td>1</td></tr></table> | c |",
+            "- - auto auto auto -",
+        ),
+        (
+            "q\n\n| x | y |\n|---|---|\n| a <table><tr><td>$\\frac12$</td><td>1</td></tr></table> | c |",
+            "- - - - - -",
+        ),
+        (
+            "| x | y |\n|---|---|\n| $\\frac12$ | <b>d</b> |",
+            "ltr ltr auto ltr",
+        ),
+        (
+            "a <b><table><tr><td>$\\frac12$</td><td>1</td></tr></table></b>",
+            "auto auto",
+        ),
+        (
+            "| x | y |\n|---|---|\n| <table><tr><td>$\\frac12$ \u{5d0}</td><td>1</td></tr></table> | c |",
+            "ltr ltr rtl rtl auto ltr",
+        ),
+        (
+            "| x | y |\n|---|---|\n| a <table><tr><td>$\\frac12$ \u{5d0}</td><td>1</td></tr></table> | c |",
+            "ltr ltr ltr rtl auto ltr",
+        ),
+        (
+            "| x | y |\n|---|---|\n| <b><table><tr><td>$\\frac12$ \u{5d0}</td><td>1</td></tr></table></b> | c |",
+            "ltr ltr rtl rtl auto ltr",
+        ),
+        (
+            "q\n\n| x | y |\n|---|---|\n| <table><tr><td>$\\frac12$ \u{5d0}</td><td>1</td></tr></table> | c |",
+            "- - rtl rtl auto -",
+        ),
+        (
+            "q\n\n| x | y |\n|---|---|\n| a <table><tr><td>$\\frac12$ \u{5d0}</td><td>1</td></tr></table> | c |",
+            "- - - - - -",
+        ),
+        (
+            "| x | y |\n|---|---|\n| $\\frac12$ \u{5d0} | <b>d</b> |",
+            "ltr ltr rtl ltr",
+        ),
+        (
+            "a <b><table><tr><td>$\\frac12$ \u{5d0}</td><td>1</td></tr></table></b>",
+            "rtl auto",
+        ),
+        (
+            "| x | y |\n|---|---|\n| <table><tr><td>$\\alpha$</td><td>1</td></tr></table> | c |",
+            "ltr ltr ltr ltr auto ltr",
+        ),
+        (
+            "| x | y |\n|---|---|\n| a <table><tr><td>$\\alpha$</td><td>1</td></tr></table> | c |",
+            "ltr ltr ltr ltr auto ltr",
+        ),
+        (
+            "| x | y |\n|---|---|\n| <b><table><tr><td>$\\alpha$</td><td>1</td></tr></table></b> | c |",
+            "ltr ltr ltr ltr auto ltr",
+        ),
+        (
+            "q\n\n| x | y |\n|---|---|\n| <table><tr><td>$\\alpha$</td><td>1</td></tr></table> | c |",
+            "- - ltr ltr auto -",
+        ),
+        (
+            "q\n\n| x | y |\n|---|---|\n| a <table><tr><td>$\\alpha$</td><td>1</td></tr></table> | c |",
+            "- - - - - -",
+        ),
+        (
+            "| x | y |\n|---|---|\n| $\\alpha$ | <b>d</b> |",
+            "ltr ltr ltr ltr",
+        ),
+        (
+            "a <b><table><tr><td>$\\alpha$</td><td>1</td></tr></table></b>",
+            "ltr auto",
+        ),
+        (
+            "| x | y |\n|---|---|\n| <table><tr><td>$\\text{\u{5d0}}$</td><td>1</td></tr></table> | c |",
+            "ltr ltr rtl rtl auto ltr",
+        ),
+        (
+            "| x | y |\n|---|---|\n| a <table><tr><td>$\\text{\u{5d0}}$</td><td>1</td></tr></table> | c |",
+            "ltr ltr ltr rtl auto ltr",
+        ),
+        (
+            "| x | y |\n|---|---|\n| <b><table><tr><td>$\\text{\u{5d0}}$</td><td>1</td></tr></table></b> | c |",
+            "ltr ltr rtl rtl auto ltr",
+        ),
+        (
+            "q\n\n| x | y |\n|---|---|\n| <table><tr><td>$\\text{\u{5d0}}$</td><td>1</td></tr></table> | c |",
+            "- - rtl rtl auto -",
+        ),
+        (
+            "q\n\n| x | y |\n|---|---|\n| a <table><tr><td>$\\text{\u{5d0}}$</td><td>1</td></tr></table> | c |",
+            "- - - - - -",
+        ),
+        (
+            "| x | y |\n|---|---|\n| $\\text{\u{5d0}}$ | <b>d</b> |",
+            "ltr ltr rtl ltr",
+        ),
+        (
+            "a <b><table><tr><td>$\\text{\u{5d0}}$</td><td>1</td></tr></table></b>",
+            "rtl auto",
+        ),
+        (
+            "| x | y |\n|---|---|\n| <table><tr><td>$$\\frac12$$</td><td>1</td></tr></table> | c |",
+            "ltr ltr auto auto auto ltr",
+        ),
+        (
+            "| x | y |\n|---|---|\n| a <table><tr><td>$$\\frac12$$</td><td>1</td></tr></table> | c |",
+            "ltr ltr ltr auto auto ltr",
+        ),
+        (
+            "| x | y |\n|---|---|\n| <b><table><tr><td>$$\\frac12$$</td><td>1</td></tr></table></b> | c |",
+            "ltr ltr auto auto auto ltr",
+        ),
+        (
+            "q\n\n| x | y |\n|---|---|\n| <table><tr><td>$$\\frac12$$</td><td>1</td></tr></table> | c |",
+            "- - auto auto auto -",
+        ),
+        (
+            "q\n\n| x | y |\n|---|---|\n| a <table><tr><td>$$\\frac12$$</td><td>1</td></tr></table> | c |",
+            "- - - - - -",
+        ),
+        (
+            "| x | y |\n|---|---|\n| $$\\frac12$$ | <b>d</b> |",
+            "ltr ltr auto ltr",
+        ),
+        (
+            "a <b><table><tr><td>$$\\frac12$$</td><td>1</td></tr></table></b>",
+            "auto auto",
+        ),
+        (
+            "| x | y |\n|---|---|\n| <table><tr><td><img alt=\"a\" src=\"lamp.png\"></td><td>1</td></tr></table> | c |",
+            "ltr ltr auto auto auto ltr",
+        ),
+        (
+            "| x | y |\n|---|---|\n| a <table><tr><td><img alt=\"a\" src=\"lamp.png\"></td><td>1</td></tr></table> | c |",
+            "ltr ltr ltr auto auto ltr",
+        ),
+        (
+            "| x | y |\n|---|---|\n| <b><table><tr><td><img alt=\"a\" src=\"lamp.png\"></td><td>1</td></tr></table></b> | c |",
+            "ltr ltr auto auto auto ltr",
+        ),
+        (
+            "q\n\n| x | y |\n|---|---|\n| <table><tr><td><img alt=\"a\" src=\"lamp.png\"></td><td>1</td></tr></table> | c |",
+            "- - auto auto auto -",
+        ),
+        (
+            "q\n\n| x | y |\n|---|---|\n| a <table><tr><td><img alt=\"a\" src=\"lamp.png\"></td><td>1</td></tr></table> | c |",
+            "- - - - - -",
+        ),
+        (
+            "| x | y |\n|---|---|\n| <img alt=\"a\" src=\"lamp.png\"> | <b>d</b> |",
+            "ltr ltr auto ltr",
+        ),
+        (
+            "a <b><table><tr><td><img alt=\"a\" src=\"lamp.png\"></td><td>1</td></tr></table></b>",
+            "auto auto",
+        ),
+        (
+            "| x | y |\n|---|---|\n| <table><tr><td>&#1488;</td><td>1</td></tr></table> | c |",
+            "ltr ltr rtl rtl auto ltr",
+        ),
+        (
+            "| x | y |\n|---|---|\n| a <table><tr><td>&#1488;</td><td>1</td></tr></table> | c |",
+            "ltr ltr ltr rtl auto ltr",
+        ),
+        (
+            "| x | y |\n|---|---|\n| <b><table><tr><td>&#1488;</td><td>1</td></tr></table></b> | c |",
+            "ltr ltr rtl rtl auto ltr",
+        ),
+        (
+            "q\n\n| x | y |\n|---|---|\n| <table><tr><td>&#1488;</td><td>1</td></tr></table> | c |",
+            "- - rtl rtl auto -",
+        ),
+        (
+            "q\n\n| x | y |\n|---|---|\n| a <table><tr><td>&#1488;</td><td>1</td></tr></table> | c |",
+            "- - - - - -",
+        ),
+        (
+            "| x | y |\n|---|---|\n| &#1488; | <b>d</b> |",
+            "ltr ltr rtl ltr",
+        ),
+        (
+            "a <b><table><tr><td>&#1488;</td><td>1</td></tr></table></b>",
+            "rtl auto",
+        ),
+        (
+            "| x | y |\n|---|---|\n| <table><tr><td>&alef;</td><td>1</td></tr></table> | c |",
+            "ltr ltr ltr ltr auto ltr",
+        ),
+        (
+            "| x | y |\n|---|---|\n| a <table><tr><td>&alef;</td><td>1</td></tr></table> | c |",
+            "ltr ltr ltr ltr auto ltr",
+        ),
+        (
+            "| x | y |\n|---|---|\n| <b><table><tr><td>&alef;</td><td>1</td></tr></table></b> | c |",
+            "ltr ltr ltr ltr auto ltr",
+        ),
+        (
+            "q\n\n| x | y |\n|---|---|\n| <table><tr><td>&alef;</td><td>1</td></tr></table> | c |",
+            "- - ltr ltr auto -",
+        ),
+        (
+            "q\n\n| x | y |\n|---|---|\n| a <table><tr><td>&alef;</td><td>1</td></tr></table> | c |",
+            "- - - - - -",
+        ),
+        (
+            "| x | y |\n|---|---|\n| &alef; | <b>d</b> |",
+            "ltr ltr ltr ltr",
+        ),
+        (
+            "a <b><table><tr><td>&alef;</td><td>1</td></tr></table></b>",
+            "ltr auto",
+        ),
+        (
+            "| x | y |\n|---|---|\n| <table><tr><td>`\u{5d0}`</td><td>1</td></tr></table> | c |",
+            "ltr ltr rtl rtl auto ltr",
+        ),
+        (
+            "| x | y |\n|---|---|\n| a <table><tr><td>`\u{5d0}`</td><td>1</td></tr></table> | c |",
+            "ltr ltr ltr rtl auto ltr",
+        ),
+        (
+            "| x | y |\n|---|---|\n| <b><table><tr><td>`\u{5d0}`</td><td>1</td></tr></table></b> | c |",
+            "ltr ltr rtl rtl auto ltr",
+        ),
+        (
+            "q\n\n| x | y |\n|---|---|\n| <table><tr><td>`\u{5d0}`</td><td>1</td></tr></table> | c |",
+            "- - rtl rtl auto -",
+        ),
+        (
+            "q\n\n| x | y |\n|---|---|\n| a <table><tr><td>`\u{5d0}`</td><td>1</td></tr></table> | c |",
+            "- - - - - -",
+        ),
+        (
+            "| x | y |\n|---|---|\n| `\u{5d0}` | <b>d</b> |",
+            "ltr ltr rtl ltr",
+        ),
+        (
+            "a <b><table><tr><td>`\u{5d0}`</td><td>1</td></tr></table></b>",
+            "rtl auto",
+        ),
+        (
+            "| x | y |\n|---|---|\n| <table><tr><td>&#1488;</td></tr></table> | b |",
+            "ltr ltr rtl rtl ltr",
+        ),
+    ] {
+        let page = page(source, false);
+        assert_eq!(directions(&page), expected, "{source:?}: {page}");
+        assert!(
+            !page.contains(['\t']) && !page.contains("<span  "),
+            "{page}"
+        );
+    }
+}

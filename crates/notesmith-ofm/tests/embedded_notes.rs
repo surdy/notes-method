@@ -1,7 +1,7 @@
 //! Notes, sections and blocks within a page. Names in comments are cases of `links` in the parity corpus. "Trial captures" are
 //! outputs of Obsidian for texts that the corpus does not have.
 
-use notesmith_ofm::html::{Options, write};
+use notesmith_ofm::html::{Options, write, write_parts};
 use notesmith_ofm::{Files, Refusal, Resolver, parse};
 use std::borrow::Cow;
 use std::cell::RefCell;
@@ -498,6 +498,107 @@ fn cells_in_cells_have_directions() {
     // The first letter of a cell counts, also in a note within it. A guess.
     let expected = [&["ltr", "ltr", "ltr"][..], &inner, &["rtl"]].concat();
     assert_eq!(cells, expected, "{page}");
+}
+
+/// In a table of HTML too an embed counts as the text of a link, and not with what is in it. The cells of a note have what they have in
+/// a page of their own, see `cells_in_cells_of_markdown` in `html.rs`. Captured, but not in the corpus yet.
+#[test]
+fn embeds_in_cells_of_html() {
+    let vault = Vault::new(&[
+        ("a.md", ""),
+        ("lamp.png", ""),
+        ("b.md", "\u{5d0}"),
+        ("alone.md", "|a|\n|-|\n|\u{5d0}|"),
+        ("table.md", "|a|\n|-|\n|b|\n\nc"),
+        ("html.md", "<table><tr><td>1</td></tr></table>\n\nc"),
+        (
+            "div.md",
+            "<div><table><tr><td>1</td></tr></table></div>\n\nc",
+        ),
+        ("file.pdf", ""),
+        ("file.zip", ""),
+        ("file.canvas", ""),
+    ]);
+    for (embed, own, inner) in [
+        ("![[lamp.png]]", "ltr", ""),
+        ("![[lamp.png\\|\u{5d0}]]", "rtl", ""),
+        ("![a](lamp.png)", "auto", ""),
+        ("![[b]]", "ltr", ""),
+        ("![[b\\|1]]", "auto", ""),
+        ("![a](b.md)", "auto", ""),
+        ("![a](b.md) \u{5d0}", "rtl", ""),
+        ("![[alone]]", "ltr", " ltr rtl"),
+        ("![[table]]", "ltr", " - -"),
+        ("![[html]]", "ltr", " -"),
+        ("![[div]]", "ltr", " auto"),
+        ("![[missing\\|1]]", "auto", ""),
+        ("<p>![[file.pdf\\|1]]</p>", "auto", ""),
+        ("<p>![[file.zip\\|1]]</p>", "auto", ""),
+        ("<p>![[file.canvas\\|1]]</p>", "auto", ""),
+        ("<p>![[table]]</p>", "ltr", " - -"),
+        ("<p>![a](table.md)</p>", "auto", " - -"),
+        ("<p>![a](table.md) \u{5d0}</p>", "rtl", " - -"),
+    ] {
+        for (before, around) in [("", own), ("a ", "ltr")] {
+            let source =
+                format!("|c|\n|-|\n|{before}<table><tr><td>{embed}</td><td>2</td></tr></table>|");
+            let page = vault.page(&source);
+            let cells = page.split("<t").filter(|it| {
+                it.starts_with(['d', 'h']) && it.get(1..2).is_some_and(|it| it == " " || it == ">")
+            });
+            let cells: Vec<_> = cells
+                .map(|it| it.split_once('>').unwrap().0)
+                .map(|it| it.split_once("dir=\"").map_or("-", |(_, it)| it))
+                .map(|it| it.split('"').next().unwrap())
+                .collect();
+            let expected = format!("ltr {around} {own}{inner} auto");
+            assert_eq!(cells.join(" "), expected, "{source:?}: {page}");
+            // It has been read before, and has what it gets.
+            assert!(!page.contains("auto; overflow"), "{page}");
+            assert!(
+                !page.contains("<span  ") && !page.contains(['\t']),
+                "{page}"
+            );
+        }
+    }
+}
+
+/// For the cleaner the writer marks each embed with white space, which is on no page, also if the HTML of the note is on none.
+#[test]
+fn marks_of_embeds_go() {
+    let html = "<b>x</b>";
+    let vault = Vault::new(&[
+        ("a.md", ""),
+        ("b.md", "b ![[\u{5d0}]] ![[c]] ![](d)"),
+        ("c.md", &format!("{html} ![[\u{5d0}]] ![](d) ![[e]]")),
+        (
+            "e.md",
+            &format!("|![[\u{5d0}]]|\n|-|\n|a|{html}|\n\n![[f.canvas]]"),
+        ),
+        ("f.canvas", ""),
+    ]);
+    for embeds in ["![[b]]", "![[c]]", "![[e]]", "![[\u{5d0}]] ![[d]] ![](d)"] {
+        for source in [
+            embeds.to_string(),
+            format!("{embeds} {html}"),
+            format!("{html} {embeds}"),
+            // A row has no more cells than the first one.
+            format!("|{embeds}|\n|-|\n|a|{html}|"),
+            format!("{embeds}\n\n[^1]: {html}"),
+        ] {
+            let page = vault.page(&source);
+            let note = parse(&source).unwrap();
+            let parts = write_parts(&note, "a.md", &Options::default(), 1, &vault).unwrap();
+            let parts = parts.parts.iter().flat_map(|it| [&it.frame, &it.html]);
+            for html in parts.chain([&page]) {
+                let mut spans = html.split("<span").skip(1);
+                assert!(
+                    spans.all(|it| it.starts_with('>') || it.starts_with(" class=\"")),
+                    "{source:?}: {html}"
+                );
+            }
+        }
+    }
 }
 
 /// Ours: whatever does not fit is a card, and the page is as if it had never been tried.
