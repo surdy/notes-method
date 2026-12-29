@@ -249,17 +249,24 @@ pub struct VaultProblems {
     checks: Arc<Mutex<HashMap<String, RunningCheck>>>,
     /// For the vaults that are served.
     held_deletions: Arc<Mutex<HashMap<String, HeldDeletions>>>,
-    /// The last load that was begun of each name, and its folder.
-    newest_loads: Arc<Mutex<HashMap<String, (u64, PathBuf)>>>,
-    config: Arc<tokio::sync::Mutex<Option<FileStamp>>>,
+    /// The last load that was begun of each name.
+    newest_loads: Arc<Mutex<HashMap<String, BegunLoad>>>,
+    config: Arc<tokio::sync::Mutex<()>>,
     pub(crate) loads: Loads,
     #[cfg(test)]
     pub(crate) answer_time: Option<Duration>,
 }
 
-/// To be kept while the list of vaults in the configuration is changed or followed. It has the
-/// configuration file as it was when that was last done.
-pub(crate) type ConfigTurn = OwnedMutexGuard<Option<FileStamp>>;
+/// To be kept while the list of vaults in the configuration is changed or followed.
+pub(crate) type ConfigTurn = OwnedMutexGuard<()>;
+
+#[derive(Debug, Clone)]
+struct BegunLoad {
+    number: u64,
+    path: PathBuf,
+    /// The configuration file that had the vault.
+    config: Option<FileStamp>,
+}
 
 /// Keeps the loads of vaults apart.
 #[derive(Debug, Clone)]
@@ -361,10 +368,20 @@ impl VaultProblems {
     }
 
     /// Returns the number of the load. Only the newest one of a name says how that ended.
-    pub(crate) fn record_loading(&self, vault_name: &str, path: &Path) -> u64 {
+    pub(crate) fn record_loading(
+        &self,
+        vault_name: &str,
+        path: &Path,
+        config: Option<FileStamp>,
+    ) -> u64 {
         let mut newest = lock(&self.newest_loads);
-        let number = newest.get(vault_name).map_or(0, |(number, _)| number + 1);
-        newest.insert(vault_name.to_string(), (number, path.to_path_buf()));
+        let number = newest.get(vault_name).map_or(0, |load| load.number + 1);
+        let load = BegunLoad {
+            number,
+            path: path.to_path_buf(),
+            config,
+        };
+        newest.insert(vault_name.to_string(), load);
         let problem = VaultProblem {
             message: "The vault is still being loaded. With many or large notes this can take \
                       some minutes. It opens by itself when that is done."
@@ -378,7 +395,9 @@ impl VaultProblems {
 
     pub(crate) fn is_newest_load(&self, vault_name: &str, number: u64) -> bool {
         let newest = lock(&self.newest_loads);
-        newest.get(vault_name).is_some_and(|(n, _)| *n == number)
+        newest
+            .get(vault_name)
+            .is_some_and(|load| load.number == number)
     }
 
     pub(crate) fn is_loading(&self, vault_name: &str) -> bool {
@@ -386,10 +405,22 @@ impl VaultProblems {
         problems.get(vault_name).is_some_and(|p| p.is_loading)
     }
 
-    pub(crate) fn is_loading_from(&self, vault_name: &str, path: &Path) -> bool {
-        let newest = lock(&self.newest_loads);
-        let is_newest = newest.get(vault_name).is_some_and(|(_, of)| of == path);
-        is_newest && self.is_loading(vault_name)
+    /// Whether the vault is being loaded from there, or that has failed with this same
+    /// configuration file, as everybody has heard.
+    pub(crate) fn is_tried(
+        &self,
+        vault_name: &str,
+        path: &Path,
+        config: Option<&FileStamp>,
+    ) -> bool {
+        let Some(load) = lock(&self.newest_loads).get(vault_name).cloned() else {
+            return false;
+        };
+        let problem = lock(&self.problems).get(vault_name).cloned();
+        load.path == path
+            && problem.is_some_and(|it| {
+                it.is_loading || config.is_some() && load.config.as_ref() == config
+            })
     }
 
     /// The vaults that are not served.

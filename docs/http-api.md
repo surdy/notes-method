@@ -2481,6 +2481,8 @@ the CLI — see [`notesmith kit apply`](cli.md#kit-apply).
 - `422 unknown_kit` — `kit` is not a known kit id; the response lists the
   `available` ids and the vault is **not** registered
 - `422 path_not_directory` — path exists but is not a directory
+- `503 config_not_whole` — `config.toml` is missing, empty, or being changed by another
+  program, and nothing was saved; `message` says what to do
 
 ### `PUT /api/app/vaults/{name}`
 
@@ -2501,6 +2503,7 @@ answer comes, requests with the old name get `404`, and the vault is
 **Errors:**
 - `404` — vault not found
 - `409` — new name conflicts with existing vault
+- `503 config_not_whole` — as for `POST /api/app/vaults`
 
 ### `DELETE /api/app/vaults/{name}`
 
@@ -2519,6 +2522,7 @@ vault get `404`.
 - `404` — vault not found
 - `422` — file deletion failed, or the registered path is not a directory when
   `delete_files=true`
+- `503 config_not_whole` — as for `POST /api/app/vaults`
 
 ### `PUT /api/app/default-vault`
 
@@ -2536,6 +2540,7 @@ Sets the default vault.
 
 **Errors:**
 - `404` — vault not found
+- `503 config_not_whole` — as for `POST /api/app/vaults`
 
 ### `POST /api/app/vaults/{name}/reindex`
 

@@ -51,6 +51,11 @@ Fields:
 - `daemon.allowed_origins` — origins of web pages and browser extensions that may use the daemon besides Notesmith's own app: scheme, host and port, compared exactly (default: empty)
 - `vaults.<name>.path` — filesystem path to each vault root
 
+The daemon follows changes of the vaults without a restart. If the file is missing or has
+nothing in it, for example because the disk is full, the vaults stay open, and the app cannot
+add, rename or remove any until the file is back. To have no vaults, remove them in the app, or
+leave the other sections in the file.
+
 ### Who may use the daemon
 
 The daemon has no login. So that not every website you visit can read and change your

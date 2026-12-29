@@ -294,19 +294,27 @@ pub struct VaultRegistration {
 
 impl GlobalConfig {
     pub fn load_from(path: &Path) -> Result<Self, ConfigError> {
-        if !path.exists() {
-            return Ok(Self::default());
+        Ok(Self::load_if_written(path)?.unwrap_or_default())
+    }
+
+    /// `None` if there is no file, or nothing in it. So it is for a moment while a program saves
+    /// it, and for longer when the disk is full.
+    pub fn load_if_written(path: &Path) -> Result<Option<Self>, ConfigError> {
+        let content = match std::fs::read_to_string(path) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            content => content.map_err(|source| ConfigError::ReadError {
+                path: path.to_path_buf(),
+                source,
+            })?,
+        };
+        if content.trim().is_empty() {
+            return Ok(None);
         }
-
-        let content = std::fs::read_to_string(path).map_err(|source| ConfigError::ReadError {
-            path: path.to_path_buf(),
-            source,
-        })?;
-
-        toml::from_str(&content).map_err(|error| ConfigError::ParseError {
+        let config = toml::from_str(&content).map_err(|error| ConfigError::ParseError {
             path: path.to_path_buf(),
             message: error.to_string(),
-        })
+        })?;
+        Ok(Some(config))
     }
 
     pub fn load() -> Result<Self, ConfigError> {
@@ -386,6 +394,21 @@ mod tests {
             },
         );
         config
+    }
+
+    #[test]
+    fn a_file_with_nothing_in_it_is_not_a_configuration_without_vaults() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        assert_eq!(GlobalConfig::load_if_written(&path).unwrap(), None);
+        for content in ["", "\n"] {
+            std::fs::write(&path, content).unwrap();
+            assert_eq!(GlobalConfig::load_if_written(&path).unwrap(), None);
+        }
+        // What is left when the last vault was removed in the app.
+        GlobalConfig::default().save_to(&path).unwrap();
+        let config = GlobalConfig::load_if_written(&path).unwrap();
+        assert_eq!(config, Some(GlobalConfig::default()));
     }
 
     #[test]

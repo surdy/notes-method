@@ -6,6 +6,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use anyhow::Context;
 use notesmith_config::GlobalConfig;
 use notesmith_git::HeldDeletions;
 use notesmith_index::{InUse, VaultCache, WaitBudget};
@@ -339,7 +340,9 @@ pub(crate) async fn load_at_start(
     wait: Duration,
 ) {
     let problems = state.read().await.vault_problems.clone();
-    let loading = start_loads(state, vault_watchers, record_loads(&problems, vaults));
+    let config = FileStamp::of(&state.read().await.global_config_path);
+    let loads = record_loads(&problems, vaults, config.as_ref());
+    let loading = start_loads(state, vault_watchers, loads);
     let all = async {
         for task in loading.into_values() {
             let _ = task.await;
@@ -358,9 +361,10 @@ pub(crate) type StartedLoads = HashMap<String, JoinHandle<anyhow::Result<()>>>;
 fn record_loads(
     problems: &VaultProblems,
     vaults: Vec<(String, PathBuf)>,
+    config: Option<&FileStamp>,
 ) -> Vec<(String, PathBuf, u64)> {
     let vaults = vaults.into_iter().map(|(name, path)| {
-        let number = problems.record_loading(&name, &path);
+        let number = problems.record_loading(&name, &path, config.cloned());
         (name, path, number)
     });
     vaults.collect()
@@ -432,8 +436,7 @@ async fn load_first(
                 // The newer one says how it ended.
                 return error.map_or(Ok(()), Err);
             }
-            let now = GlobalConfig::load_from(&config_path);
-            match (seen, now.map(|config| registered_path(&config, vault_name))) {
+            match (seen, path_in_config_now(&config_path, vault_name)) {
                 (Ok(seen), Ok(now)) if seen == now => break (turn, now),
                 (Ok(_), Ok(_)) => {}
                 // Not to be loaded from where it is not any more, only because nobody can tell
@@ -456,7 +459,8 @@ async fn load_first(
         let error = match error {
             Some(error) if path == vault_path => error,
             _ => {
-                number = problems.record_loading(vault_name, &path);
+                let config = FileStamp::of(&config_path);
+                number = problems.record_loading(vault_name, &path, config);
                 drop(turn);
                 if path == vault_path {
                     // It was changed and changed back.
@@ -522,9 +526,8 @@ fn give_back_memory() {
 
 /// A file that cannot be read says nothing about the vault.
 fn is_registered(config_path: &Path, vault_name: &str, vault_path: &Path) -> bool {
-    GlobalConfig::load_from(config_path).map_or(true, |config| {
-        registered_path(&config, vault_name).as_deref() == Some(vault_path)
-    })
+    path_in_config_now(config_path, vault_name)
+        .map_or(true, |path| path.as_deref() == Some(vault_path))
 }
 
 /// The vault that is being loaded was removed, or has another folder now.
@@ -794,66 +797,145 @@ async fn load_with_folder(
 
 /// Where the configuration file says that a vault is.
 async fn path_in_config(config_path: &Path, vault_name: &str) -> anyhow::Result<Option<PathBuf>> {
-    let path = registered_path(&GlobalConfig::load_from(config_path)?, vault_name);
-    if path.is_some() {
-        return Ok(path);
+    if let Ok(Some(path)) = path_in_config_now(config_path, vault_name) {
+        return Ok(Some(path));
     }
-    // Saving empties the file first, and an empty file has no vaults.
+    // It may be read in the middle of a save.
     tokio::time::sleep(CONFIG_DEBOUNCE_WINDOW).await;
-    let config = GlobalConfig::load_from(config_path)?;
+    path_in_config_now(config_path, vault_name)
+}
+
+fn path_in_config_now(config_path: &Path, vault_name: &str) -> anyhow::Result<Option<PathBuf>> {
+    let config = GlobalConfig::load_if_written(config_path)?;
+    let config = config.context("the configuration file is missing or empty")?;
     Ok(registered_path(&config, vault_name))
+}
+
+/// What a request has just saved.
+pub(crate) struct OwnChange {
+    pub(crate) config: GlobalConfig,
+    /// The vaults that it is about.
+    pub(crate) names: Vec<String>,
+}
+
+/// How long a request waits until the configuration file is whole.
+const LONGEST_CONFIG_WAIT: Duration = Duration::from_secs(3);
+const CONFIG_LOOK_INTERVAL: Duration = Duration::from_millis(50);
+
+/// The configuration, for a request that changes it and writes all of it back.
+///
+/// While another program saves the file, it is empty or ends too early, and what is written back
+/// then would lose the other vaults for good. So a file without a vault that the daemon knows
+/// counts only when the watcher has followed it, or when it stays as it is. An error if there is
+/// nothing in it, as nobody knows then what was.
+pub(crate) async fn config_to_change(
+    state: &SharedAppState,
+) -> anyhow::Result<(GlobalConfig, ConfigTurn)> {
+    let (config_path, problems) = {
+        let state = state.read().await;
+        let path = state.global_config_path.clone();
+        (path, state.vault_problems.clone())
+    };
+    let (mut before, mut since) = (None, Instant::now());
+    let started = Instant::now();
+    loop {
+        // Not kept while this waits, as the watcher needs it.
+        let turn = problems.config_turn().await;
+        let stamp = FileStamp::of(&config_path);
+        let config = GlobalConfig::load_if_written(&config_path);
+        let mut known = problems.names();
+        known.extend(state.read().await.vaults.keys().cloned());
+        if stamp != before {
+            (before, since) = (stamp, Instant::now());
+        }
+        let has_all = match &config {
+            Ok(Some(config)) => known.iter().all(|name| config.vaults.contains_key(name)),
+            Ok(None) => known.is_empty(),
+            Err(_) => false,
+        };
+        let is_late = started.elapsed() >= LONGEST_CONFIG_WAIT;
+        if has_all || is_late {
+            return match config? {
+                Some(config) if has_all || since.elapsed() > CONFIG_DEBOUNCE_WINDOW => {
+                    Ok((config, turn))
+                }
+                None if has_all => Ok((GlobalConfig::default(), turn)),
+                Some(_) => anyhow::bail!(
+                    "config.toml is being changed by another program. Nothing was saved; try again."
+                ),
+                None => anyhow::bail!(
+                    "config.toml is missing or empty, but there are vaults. Nothing was saved. \
+                     Put the file back, or restart the daemon if it is to begin without vaults."
+                ),
+            };
+        }
+        drop(turn);
+        tokio::time::sleep(CONFIG_LOOK_INTERVAL).await;
+    }
 }
 
 /// Bring the vaults that are served in line with the configuration file. When this returns, those
 /// that it does not have any more are not served, and those that are new are being loaded, which
-/// nothing here waits for. `asked` was just put there by a request that waits for its load.
+/// nothing here waits for.
+///
+/// A request comes here with its `own` change, and only that is done. Whatever else is different
+/// is up to the watcher, which gives the file the time to be whole.
 pub(crate) async fn apply_config(
     state: &SharedAppState,
     vault_watchers: &SharedVaultWatchers,
     turn: ConfigTurn,
-    asked: Option<&str>,
+    own: Option<OwnChange>,
 ) -> anyhow::Result<StartedLoads> {
     let (state, watchers) = (state.clone(), vault_watchers.clone());
-    let asked = asked.map(str::to_string);
     // To its end, also when the client that asks for this goes away.
-    let apply = async move { apply_config_now(&state, &watchers, turn, asked.as_deref()).await };
+    let apply = async move {
+        let _turn = turn;
+        apply_config_now(&state, &watchers, own).await
+    };
     tokio::spawn(apply).await?
 }
 
 async fn apply_config_now(
     state: &SharedAppState,
     vault_watchers: &SharedVaultWatchers,
-    mut turn: ConfigTurn,
-    asked: Option<&str>,
+    own: Option<OwnChange>,
 ) -> anyhow::Result<StartedLoads> {
-    let (new_config, current_vaults, problems, stamp) = {
+    let (new_config, own, current_vaults, problems, stamp) = {
         // Nobody can add a vault meanwhile, so none is live that this configuration is too
         // old to have.
         let state = state.read().await;
         let stamp = FileStamp::of(&state.global_config_path);
-        let new_config = GlobalConfig::load_from(&state.global_config_path)?;
-        state.access.reload(&new_config.daemon);
+        let (new_config, own) = match own {
+            Some(OwnChange { config, names }) => (config, Some(names)),
+            None => {
+                let config = GlobalConfig::load_if_written(&state.global_config_path)?;
+                let Some(config) = config else {
+                    tracing::warn!("config.toml is missing or empty; the vaults stay as they are");
+                    return Ok(HashMap::new());
+                };
+                state.access.reload(&config.daemon);
+                (config, None)
+            }
+        };
         let current_vaults = state
             .vaults
             .iter()
             .map(|(name, vault)| (name.clone(), vault.root.clone()))
             .collect::<HashMap<_, _>>();
         let problems = state.vault_problems.clone();
-        (new_config, current_vaults, problems, stamp)
+        (new_config, own, current_vaults, problems, stamp)
     };
-    // After a request changed the file, the watcher of the file comes here too.
-    let is_news = stamp.is_none() || *turn != stamp;
-    *turn = stamp;
+    let is_own = |name: &String| own.as_ref().is_some_and(|names| names.contains(name));
+    let is_meant = |name: &String| own.is_none() || is_own(name);
 
     let mut plan = plan_vault_changes(&current_vaults, &new_config);
     let mut not_served = problems.names();
     plan.to_add.retain(|(name, path)| {
-        let is_tried = problems.is_loading_from(name, path)
-            // It failed, and everybody heard of it. Nothing has changed since.
-            || !is_news && not_served.contains(name) && !problems.is_loading(name);
-        !is_tried || asked == Some(name.as_str())
+        // After a request, the watcher of the file comes here too.
+        is_own(name) || own.is_none() && !problems.is_tried(name, path, stamp.as_ref())
     });
-    not_served.retain(|name| !new_config.vaults.contains_key(name));
+    plan.to_remove.retain(is_meant);
+    not_served.retain(|name| is_meant(name) && !new_config.vaults.contains_key(name));
     if plan.to_add.is_empty() && plan.to_remove.is_empty() && not_served.is_empty() {
         return Ok(HashMap::new());
     }
@@ -870,7 +952,7 @@ async fn apply_config_now(
         // This is told when it is loaded, which may take a while.
         told.remove(vault_name);
     }
-    let loads = record_loads(&problems, plan.to_add);
+    let loads = record_loads(&problems, plan.to_add, stamp.as_ref());
 
     for vault_name in &plan.to_remove {
         tracing::info!("removing vault: {vault_name}");
@@ -1404,7 +1486,7 @@ mod tests {
         let (state, watchers, path) = (state.clone(), vault_watchers.clone(), path.to_path_buf());
         tokio::spawn(async move {
             let problems = state.read().await.vault_problems.clone();
-            let number = problems.record_loading("work", &path);
+            let number = problems.record_loading("work", &path, None);
             let _ = load_first(&state, &watchers, "work", path, number).await;
         })
     }
@@ -1640,6 +1722,197 @@ mod tests {
         }
     }
 
+    /// A daemon that serves these vaults and follows its configuration, with a folder `other` that
+    /// is no vault yet.
+    async fn followed_vaults(root: &Path, names: &[&str]) -> (SharedAppState, GlobalConfigWatcher) {
+        let (mut config, state, _) = unserved_vault(root);
+        config.vaults.clear();
+        for name in names.iter().chain(&["other"]) {
+            let path = root.join("vaults").join(name);
+            fs::create_dir_all(&path).unwrap();
+            fs::write(path.join("Note.md"), "# Note\n").unwrap();
+            if *name != "other" {
+                let registration = VaultRegistration { path };
+                config.vaults.insert(name.to_string(), registration);
+            }
+        }
+        let config_path = state.read().await.global_config_path.clone();
+        config.save_to(&config_path).unwrap();
+        let watchers = state.read().await.vault_watchers.clone();
+        reconcile_vaults(&state, &watchers).await;
+        let watcher = follow_for_real(&state).await;
+        (state, watcher)
+    }
+
+    /// The status of the answer, and its error.
+    async fn add_other(state: SharedAppState, root: PathBuf) -> (u16, String) {
+        use crate::{access::FromThisComputer, routes::vaults};
+
+        let body = serde_json::json!({ "name": "other", "path": root.join("vaults/other") });
+        let body = axum::Json(serde_json::from_value(body).unwrap());
+        match vaults::add_vault(FromThisComputer::assumed(), State(state), body).await {
+            Ok((status, _)) => (status.as_u16(), String::new()),
+            Err((status, body)) => (status.as_u16(), body.0["error"].to_string()),
+        }
+    }
+
+    fn names_in(config_path: &Path) -> Vec<String> {
+        let config = GlobalConfig::load_from(config_path).unwrap();
+        config.vaults.into_keys().collect()
+    }
+
+    /// An editor may empty the file, write it in pieces, or put a new one in its place.
+    #[tokio::test]
+    async fn a_request_while_the_configuration_is_being_saved_loses_no_vault() {
+        for left in [
+            "",
+            "[vaults.a]\npath = \"A\"\n",
+            "[vaults.a]\npath = ",
+            "missing",
+        ] {
+            let temp_dir = tempfile::tempdir().unwrap();
+            let root = temp_dir.path();
+            let (state, _watcher) = followed_vaults(root, &["a", "b"]).await;
+            let config_path = state.read().await.global_config_path.clone();
+            let whole = fs::read_to_string(&config_path).unwrap();
+            let mut events = state.read().await.event_tx.subscribe();
+            if left == "missing" {
+                fs::remove_file(&config_path).unwrap();
+            } else {
+                let a = root.join("vaults/a");
+                fs::write(&config_path, left.replace('A', a.to_str().unwrap())).unwrap();
+            }
+            let adding = tokio::spawn(add_other(state.clone(), root.to_path_buf()));
+            tokio::time::sleep(Duration::from_millis(60)).await;
+            assert!(!adding.is_finished(), "{left:?}");
+            fs::write(&config_path, whole).unwrap();
+            assert_eq!(adding.await.unwrap(), (201, String::new()), "{left:?}");
+            for name in ["a", "b", "other"] {
+                assert_eq!(notes_status(&state, name).await, 200, "{left:?} {name}");
+            }
+            assert_eq!(names_in(&config_path), ["a", "b", "other"], "{left:?}");
+            // The watcher finds nothing to do.
+            let told = all_changed_vaults(&mut events).await;
+            assert_eq!(told, ["a", "b", "other"], "{left:?}");
+            assert_eq!(state.read().await.vaults.len(), 3, "{left:?}");
+        }
+    }
+
+    /// As when the disk is full, or a link leads nowhere.
+    #[tokio::test]
+    async fn a_configuration_that_is_missing_or_empty_takes_no_vault_away() {
+        for left in ["missing", "empty"] {
+            let temp_dir = tempfile::tempdir().unwrap();
+            let root = temp_dir.path();
+            let (state, _watcher) = followed_vaults(root, &["a", "b"]).await;
+            let config_path = state.read().await.global_config_path.clone();
+            let mut events = state.read().await.event_tx.subscribe();
+            match left {
+                "missing" => fs::remove_file(&config_path).unwrap(),
+                _ => fs::write(&config_path, "\n").unwrap(),
+            }
+            assert_eq!(all_changed_vaults(&mut events).await, [""; 0], "{left}");
+            let (status, error) = add_other(state.clone(), root.to_path_buf()).await;
+            assert_eq!((status, &*error), (503, "\"config_not_whole\""), "{left}");
+            assert_eq!(config_path.exists(), left == "empty", "nothing was written");
+            let made = root.join("vaults/other/.notesmith").exists();
+            assert!(!made, "{left}: something was made in the folder");
+            assert_eq!(names_in(&config_path), [""; 0], "{left}");
+            for name in ["a", "b"] {
+                assert_eq!(notes_status(&state, name).await, 200, "{left} {name}");
+            }
+            // One that says that there is none is another matter.
+            GlobalConfig::default().save_to(&config_path).unwrap();
+            for name in ["a", "b"] {
+                wait_for_notes(&state, name, 404).await;
+            }
+            let (status, _) = add_other(state.clone(), root.to_path_buf()).await;
+            assert_eq!(status, 201, "{left}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_vault_that_was_taken_out_by_hand_does_not_come_back_with_a_request() {
+        for is_followed in [true, false] {
+            let temp_dir = tempfile::tempdir().unwrap();
+            let root = temp_dir.path();
+            let (state, watcher) = followed_vaults(root, &["a", "b"]).await;
+            let config_path = state.read().await.global_config_path.clone();
+            // Some drives tell nobody of changes.
+            let _watcher = is_followed.then_some(watcher);
+            let mut config = GlobalConfig::load_from(&config_path).unwrap();
+            config.vaults.remove("b");
+            config.save_to(&config_path).unwrap();
+            let (status, _) = add_other(state.clone(), root.to_path_buf()).await;
+            assert_eq!(status, 201, "{is_followed}");
+            assert_eq!(names_in(&config_path), ["a", "other"], "{is_followed}");
+            assert_eq!(notes_status(&state, "a").await, 200, "{is_followed}");
+            if is_followed {
+                assert_eq!(notes_status(&state, "b").await, 404);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_request_does_only_what_it_asks_for_and_leaves_the_rest_to_the_watcher() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let root = temp_dir.path();
+        let (state, watcher) = followed_vaults(root, &["a", "b", "c"]).await;
+        drop(watcher);
+        let watchers = state.read().await.vault_watchers.clone();
+        let config_path = state.read().await.global_config_path.clone();
+        let mut config = GlobalConfig::load_from(&config_path).unwrap();
+        let mut c = config.vaults.remove("c").unwrap();
+        c.path = root.join("vaults/other");
+        config.vaults.insert("c".to_string(), c.clone());
+        config.vaults.insert("new".to_string(), c);
+        config.vaults.remove("a");
+        config.vaults.remove("b");
+        config.save_to(&config_path).unwrap();
+        let problems = state.read().await.vault_problems.clone();
+        let own = OwnChange {
+            config,
+            names: vec!["a".to_string()],
+        };
+        let turn = problems.config_turn().await;
+        let loads = apply_config(&state, &watchers, turn, Some(own)).await;
+        assert!(loads.unwrap().is_empty());
+        let roots = async || {
+            let state = state.read().await;
+            let vaults = state.vaults.iter();
+            let vaults = vaults.map(|(name, vault)| (name.clone(), vault.root.clone()));
+            vaults.collect::<BTreeMap<_, _>>()
+        };
+        let path = |name: &str| root.join("vaults").join(name);
+        let expected = [("b", path("b")), ("c", path("c"))];
+        let expected = expected.map(|(name, path)| (name.to_string(), path));
+        assert_eq!(roots().await, BTreeMap::from(expected));
+
+        reconcile_vaults(&state, &watchers).await;
+        let expected = [("c", path("other")), ("new", path("other"))];
+        let expected = expected.map(|(name, path)| (name.to_string(), path));
+        assert_eq!(roots().await, BTreeMap::from(expected));
+    }
+
+    /// A request writes the file as well, and the watcher follows that.
+    #[tokio::test]
+    async fn every_change_of_the_configuration_is_another_try_for_a_vault_that_failed() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let root = temp_dir.path();
+        let (state, _watcher) = followed_vaults(root, &["a", "b"]).await;
+        let config_path = state.read().await.global_config_path.clone();
+        let mut config = GlobalConfig::load_from(&config_path).unwrap();
+        let mut events = state.read().await.event_tx.subscribe();
+        config.vaults.get_mut("b").unwrap().path = root.join("nowhere");
+        config.save_to(&config_path).unwrap();
+        assert_eq!(all_changed_vaults(&mut events).await, ["a", "b"]);
+        let (status, _) = add_other(state.clone(), root.to_path_buf()).await;
+        assert_eq!(status, 201);
+        let told = all_changed_vaults(&mut events).await;
+        assert_eq!(told.iter().filter(|name| *name == "b").count(), 1);
+        assert_eq!(told.iter().filter(|name| *name == "other").count(), 2);
+    }
+
     #[cfg(unix)]
     #[tokio::test]
     async fn a_vault_that_takes_long_to_load_does_not_hold_up_later_changes() {
@@ -1696,7 +1969,7 @@ mod tests {
         let config_path = state.read().await.global_config_path.clone();
         GlobalConfig::default().save_to(&config_path).unwrap();
         let problems = state.read().await.vault_problems.clone();
-        problems.record_loading("work", path);
+        problems.record_loading("work", path, None);
         let body = serde_json::json!({ "name": "work", "path": path });
         let body = axum::Json(serde_json::from_value(body).unwrap());
         let added = vaults::add_vault(FromThisComputer::assumed(), State(state.clone()), body);
@@ -1835,7 +2108,7 @@ mod tests {
                     added.unwrap().0
                 }))
             } else {
-                problems.record_loading("work", &old);
+                problems.record_loading("work", &old, None);
                 let body = serde_json::json!({ "name": "new" });
                 let renamed = vaults::update_vault(
                     State(state.clone()),
