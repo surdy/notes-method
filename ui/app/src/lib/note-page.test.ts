@@ -671,6 +671,7 @@ describe('the rules for a part', () => {
 			['<p popover="" tabindex="1" slot="a" accesskey="x" contenteditable="" data-x="y" onclick="z">a</p>', '<p>a</p>'],
 			['<p tabindex="0">a</p><p tabindex="-1">b</p>', '<p tabindex="0">a</p><p tabindex="-1">b</p>'],
 			['<p tabindex="01">a</p><p tabindex="-2">b</p><p tabindex="">c</p>', '<p>a</p><p>b</p><p>c</p>'],
+			['<img id="createElement" name="x"><a name="x">a</a>', '<img id="createElement"><a>a</a>'],
 			['<label for="setting">a</label>', '<label>a</label>'],
 			['<video autoplay="" crossorigin="" poster="/x"></video>', '<video></video>'],
 			['<input type="password"><input type="file"><input type="image">', '<input type="text">'.repeat(3)],
@@ -691,7 +692,7 @@ describe('the rules for a part', () => {
 
 	it('give names a prefix, another one for each page', async () => {
 		const radio = '<input type="radio" name="companion-memory-access">';
-		const page = answer(radio + ask(1), radio + '<input name=""><a name="__TAURI__">x</a><a name="cookie">x</a>');
+		const page = answer(radio + ask(1), radio + '<input name=""><input name="__TAURI__"><details name="cookie">x</details>');
 		const pages = [await shown(page), await shown(page)].map(({ element }) => {
 			const names = [...element.querySelectorAll('[name]')].map((it) => it.getAttribute('name')!);
 			expect(names).toHaveLength(4);
