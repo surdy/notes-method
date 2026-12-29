@@ -4,6 +4,7 @@
 -->
 <script lang="ts">
 	import GitHistoryLive from '$lib/git-island/GitHistoryLive.svelte';
+	import { appId } from '$lib/app-id';
 	import { describeCommit } from '$lib/api';
 	import { gitCheckpoint } from '$lib/git-checkpoint.svelte';
 
@@ -46,14 +47,14 @@
 	class="modal-backdrop"
 	role="dialog"
 	aria-modal="true"
-	aria-labelledby="git-history-title"
+	aria-labelledby={appId('git-history-title')}
 	tabindex="-1"
 	onclick={(event) => event.target === event.currentTarget && onClose()}
 	onkeydown={handleKeydown}
 >
 	<div class="modal-sheet">
 		<header class="modal-head">
-			<h2 id="git-history-title" class="modal-title">History · {vault}</h2>
+			<h2 id={appId('git-history-title')} class="modal-title">History · {vault}</h2>
 			<div class="modal-head-actions">
 				<button
 					type="button"

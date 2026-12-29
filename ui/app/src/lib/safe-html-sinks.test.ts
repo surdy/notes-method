@@ -6,7 +6,7 @@ const SOURCE = join(import.meta.dirname, '..');
 
 function sources(): { file: string; text: string }[] {
 	return readdirSync(SOURCE, { recursive: true, encoding: 'utf8' })
-		.filter((file) => /\.(svelte|ts|js)$/.test(file) && !/\.test\.ts$/.test(file))
+		.filter((file) => /\.(svelte|tsx?|jsx?)$/.test(file) && !/\.test\.ts$/.test(file))
 		.map((file) => ({
 			file: file.replaceAll('\\', '/'),
 			text: readFileSync(join(SOURCE, file), 'utf8')
@@ -42,6 +42,14 @@ describe('HTML in the page', () => {
 	it('is not found by the ids that a note can have', () => {
 		const found = sources().flatMap(({ file, text }) => (/\bgetElementById\(/.test(text) ? [file] : []));
 		expect(found).toEqual([]);
+		// In the markup, and what refers to one. `appId` makes one that no note can have.
+		const ids =
+			/(?<![\w.-])(?:id|for|list|form|popovertarget|aria-(?:activedescendant|controls|describedby|details|errormessage|flowto|labelledby|owns))=(?:"[^"]*"|'[^']*'|\{.*?\}(?=[\s/>])|[^\s"'{>]+)|\{id\}(?=[^<>]*>)|setAttribute\('id'.*/g;
+		const without = sources()
+			.map(({ file, text }) => ({ file, text: text.replace(/<(script|style)\b.*?<\/\1>/gs, '') }))
+			.flatMap(({ file, text }) => [...text.matchAll(ids)].map(([id]) => `${file}: ${id}`));
+		expect(without.filter((it) => /appId\(/.test(it)).length).toBeGreaterThan(10);
+		expect(without.filter((it) => !/appId\(/.test(it))).toEqual([]);
 	});
 
 	it('is filtered as the last step', () => {

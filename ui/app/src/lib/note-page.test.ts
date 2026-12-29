@@ -675,7 +675,11 @@ describe('the rules for a part', () => {
 			['<video autoplay="" crossorigin="" poster="/x"></video>', '<video></video>'],
 			['<input type="password"><input type="file"><input type="image">', '<input type="text">'.repeat(3)],
 			['<button type="submit" formaction="/x">b</button>', '<button type="button">b</button>'],
-			['<b id="__TAURI__">b</b><b id="cookie">c</b>', '<b>b</b><b>c</b>'],
+			['<b id="__TAURI__">b</b><b id="__x">c</b>', '<b>b</b><b>c</b>'],
+			...['title', 'name', 'links', 'images', 'part', 'location', 'body', 'forms', 'cookie'].map((id) => {
+				const heading = `<h2 id="${id}">a</h2><a href="#${id}">up</a>`;
+				return [heading, heading];
+			}),
 			['<b id="notesmithCaptures">b</b><b id="requestIdleCallback">c</b><b id="captures">d</b>', '<b>b</b><b>c</b><b id="captures">d</b>'],
 			['<svg><text>a</text><a href="https://site.example/"><path d="M0"></path></a><use href="#a"></use><style>x</style></svg>', '<svg width="24" height="24">a</svg>'],
 			['<svg><svg><path d="M0"></path></svg><circle r="1"></circle></svg>', '<svg width="24" height="24"><circle r="1"></circle></svg>'],
@@ -687,14 +691,15 @@ describe('the rules for a part', () => {
 
 	it('give names a prefix, another one for each page', async () => {
 		const radio = '<input type="radio" name="companion-memory-access">';
-		const page = answer(radio + ask(1), radio + '<input name=""><a name="__TAURI__">x</a>');
+		const page = answer(radio + ask(1), radio + '<input name=""><a name="__TAURI__">x</a><a name="cookie">x</a>');
 		const pages = [await shown(page), await shown(page)].map(({ element }) => {
 			const names = [...element.querySelectorAll('[name]')].map((it) => it.getAttribute('name')!);
-			expect(names).toHaveLength(3);
+			expect(names).toHaveLength(4);
 			// The same group as before, within the page.
 			expect(names[0]).toMatch(/^note-\d+-companion-memory-access$/);
 			expect(names[1]).toBe(names[0]);
 			expect(names[2]).toMatch(/^note-\d+-__TAURI__$/);
+			expect(names[3]).toMatch(/^note-\d+-cookie$/);
 			return names[0];
 		});
 		expect(pages[0]).not.toBe(pages[1]);

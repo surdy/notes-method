@@ -150,6 +150,8 @@ const PAGE: Config = {
 	ALLOW_ARIA_ATTR: false,
 	// It drops a link to `a-->b`, for those who write the page as text again.
 	SAFE_FOR_XML: false,
+	// It drops ids such as `title`, which links lead to. `prepare` drops those that the app looks for, and gives names a prefix.
+	SANITIZE_DOM: false,
 	FORCE_BODY: true,
 	RETURN_DOM: true
 };
