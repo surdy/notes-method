@@ -5,8 +5,8 @@
 Accepted (2026-12-23) by the maintainer, for issue
 [#315](https://github.com/surdy/notes-method/issues/315) of epic
 [#309](https://github.com/surdy/notes-method/issues/309). Supersedes [ADR
-0001](0001-native-ofm-parser.md). Its first parts are built, and only the comparison uses them yet.
-The current renderer and extraction stay in use until issues #325 to #327 replace them.
+0001](0001-native-ofm-parser.md). Since #325 the reading view and tasks
+use it. The renderer and extraction from before stay in use for the rest until #326 and #327 replace them.
 
 How the parser is laid out, and in which pull requests it comes, is in
 [`plans/ofm-parser-design.md`](../../plans/ofm-parser-design.md).
@@ -185,7 +185,7 @@ tree comes from, so they would be kept.
 ## Consequences
 
 - One tree serves the viewer, the index, link rewriting and copy-as-HTML once #325 to #327 are done.
-  Until then the old and the new exist side by side, and only `notesmith-parity` uses the new one.
+  Until then the old and the new exist side by side: since #325 the reading view and the tasks use the new one.
 - remark-parse 8 can be asked about any text, without Obsidian. That makes it useful for finding
   candidates for new cases. Its answer is never the expected result of a test in CI.
 - The rule that the parser and its judge never change together applies from the adapter on (ADR

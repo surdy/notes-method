@@ -250,7 +250,7 @@ notesmith/
 │   ├── notesmith-tasks/       # task parsing, config-backed status resolution
 │   ├── notesmith-hooks/       # subprocess hook runner + payload contracts
 │   ├── notesmith-git/         # opt-in git timers and sync helpers
-│   ├── notesmith-ofm/         # first parts of our own Obsidian parser, which only notesmith-parity uses yet (ADR 0027)
+│   ├── notesmith-ofm/         # our own Obsidian parser, for the reading view and the tasks (ADR 0027)
 │   ├── notesmith-html/        # comrak-based HTML rendering and clipboard helpers (its parsing moves to notesmith-ofm)
 │   ├── notesmith-clip/        # server-side web clipping (SSRF-guarded fetch, readability, HTML→Markdown)
 │   ├── notesmith-config/      # global/per-vault config loading and validation
@@ -712,7 +712,7 @@ Only `.notesmith/` is required. Everything else is user-defined.
 
 ### 6.1 Cache philosophy
 
-The SQLite file is a **rebuildable cache**, not a database of record. Deleting `~/.cache/notesmith/{vault-name}/cache.sqlite` must be annoying but never destructive.
+The SQLite file is a **rebuildable cache**, not a database of record. Deleting `~/.cache/notesmith/{vault-name}/cache-v{number}.sqlite` must be annoying but never destructive.
 
 ### 6.2 Cache location
 
@@ -720,7 +720,7 @@ Each vault gets its own cache directory:
 
 ```text
 ~/.cache/notesmith/{vault-name}/
-├── cache.sqlite
+├── cache-v{number}.sqlite
 ├── tantivy/
 └── state.json
 ```

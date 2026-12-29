@@ -12,7 +12,8 @@ pub struct Task {
     pub status_group: StatusGroup,
     /// The task text content (without the checkbox)
     pub content: String,
-    /// Source position in the note
+    /// Its line. In a `Note` it counts from the start of the file, unlike the positions of links and the like,
+    /// which count from the end of the properties.
     pub position: SourcePosition,
     /// Inline fields on the task line (e.g., [due:: 2026-06-01])
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
@@ -20,6 +21,14 @@ pub struct Task {
     /// Content hash for anchoring (blake3 of the task line)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub content_hash: Option<String>,
+    /// Where the character in its box is, in bytes of the file. No two tasks of a note have the same.
+    /// Only for the index, so it is not in JSON.
+    #[serde(skip)]
+    pub mark: usize,
+    /// Its line as it is in the file, with its marker and all before it. Of several tasks on one line, each has
+    /// its part of it. Only for the index, too.
+    #[serde(skip)]
+    pub source: String,
 }
 
 /// The two status groups. Users can add any character and map it to a group.

@@ -7,8 +7,9 @@ license.workspace = true
 
 [dependencies]
 notesmith-core = { workspace = true }
+notesmith-ofm = { workspace = true }
+notesmith-vault = { workspace = true }
 blake3 = { workspace = true }
-regex = { workspace = true }
 anyhow = { workspace = true }
 thiserror = { workspace = true }
 chrono = { workspace = true }

@@ -1365,6 +1365,117 @@ mod tests {
         cache.query_row(sql, [], |row| row.get(0)).unwrap()
     }
 
+    /// Makes the index that of version 6, with the notes and hashes as they are, and a task that this version would not find.
+    /// Returns its path.
+    fn as_older_version(root: &Path) -> PathBuf {
+        let path = StorageDirs::under(root)
+            .cache_path_for_vault("work")
+            .unwrap();
+        let older = path.with_file_name("cache.sqlite");
+        fs::rename(&path, &older).unwrap();
+        let connection = rusqlite::Connection::open(&older).unwrap();
+        connection
+            .execute_batch(
+                "UPDATE _meta SET value = '6' WHERE key = 'schema_version';
+                 DELETE FROM _meta WHERE key LIKE 'filled %';
+                 INSERT INTO tasks (vault_name, id, note_path, line_number, text, raw_markdown)
+                 VALUES ('work', 7, 'Note.md', 1, 'old', '- [ ] old');",
+            )
+            .unwrap();
+        older
+    }
+
+    async fn get(state: &SharedAppState, path: &str) -> (u16, String) {
+        let request = Request::get(path).header("host", "127.0.0.1:27183");
+        let access = state.read().await.access.clone();
+        let routes = crate::server::routes(state.clone(), PathBuf::new());
+        let router = GuardedRouter::new(routes, access);
+        let response = router.oneshot(request.body(Body::empty()).unwrap());
+        let response = response.await.unwrap();
+        let status = response.status().as_u16();
+        let body = axum::body::to_bytes(response.into_body(), 1 << 20).await;
+        let body = String::from_utf8(body.unwrap().to_vec()).unwrap();
+        (status, body)
+    }
+
+    #[tokio::test]
+    async fn the_first_start_of_a_new_version_can_tell_that_the_drive_is_missing() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let root = temp_dir.path();
+        let (config, state, vault_watchers) = unserved_vault(root);
+        let folder = config.vaults["work"].path.clone();
+        let dirs = StorageDirs::under(root);
+        drop(build_app_state(&config, &dirs).unwrap());
+        let older = as_older_version(root);
+        let on_drive = root.join("on-drive");
+        fs::rename(&folder, &on_drive).unwrap();
+        // The place where the drive is connected.
+        fs::create_dir(&folder).unwrap();
+
+        // Also at the second start, when the file of this version is there, but empty.
+        for _ in 0..2 {
+            let config_path = root.join("config/config.toml");
+            let mut started = build_app_state(&config, &dirs).unwrap();
+            started.global_config_path = config_path;
+            *state.write().await = started;
+            let (status, body) = get(&state, "/api/v/work/tasks").await;
+            assert_eq!(status, 503, "{body}");
+            assert!(body.contains("had notes and has none now"), "{body}");
+            assert!(older.exists());
+        }
+        assert_eq!(indexed(&state).await, 0);
+
+        // The drive is connected.
+        fs::remove_dir(&folder).unwrap();
+        fs::rename(&on_drive, &folder).unwrap();
+        look(&state, &vault_watchers).await;
+        assert_eq!(indexed(&state).await, 1);
+        let (status, body) = get(&state, "/api/v/work/tasks").await;
+        assert_eq!((status, body.contains("old")), (200, false), "{body}");
+        // The older version still finds what it had.
+        assert!(older.exists());
+        vault_watchers.lock().await.clear();
+        drop(state);
+
+        // From now on this version knows the notes itself.
+        drop(build_app_state(&config, &dirs).unwrap());
+        assert!(!older.exists());
+        fs::rename(&folder, &on_drive).unwrap();
+        fs::create_dir(&folder).unwrap();
+        assert!(build_app_state(&config, &dirs).unwrap().vaults.is_empty());
+    }
+
+    #[tokio::test]
+    async fn what_an_older_program_indexes_is_not_seen() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let root = temp_dir.path();
+        let (config, _, _) = unserved_vault(root);
+        let dirs = StorageDirs::under(root);
+        drop(build_app_state(&config, &dirs).unwrap());
+        let older = as_older_version(root);
+        let state = Arc::new(RwLock::new(build_app_state(&config, &dirs).unwrap()));
+        let ours = dirs.cache_path_for_vault("work").unwrap();
+        // As `vault reindex` of the older version does, while the daemon runs.
+        let connection = rusqlite::Connection::open(&older).unwrap();
+        connection
+            .execute_batch("UPDATE tasks SET text = 'old again'")
+            .unwrap();
+        let (status, body) = get(&state, "/api/v/work/tasks").await;
+        assert_eq!((status, body.contains("old")), (200, false), "{body}");
+
+        // It stays as long as that program has it open.
+        drop(state);
+        drop(build_app_state(&config, &dirs).unwrap());
+        let old_task: String = connection
+            .query_row("SELECT text FROM tasks", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(old_task, "old again");
+        assert!(older.exists() && ours.exists());
+        drop(connection);
+        drop(build_app_state(&config, &dirs).unwrap());
+        assert!(!older.exists() && ours.exists());
+    }
+
     /// Keep the cache of a vault locked, as a process does that is indexing it.
     fn lock_cache(root: &Path, vault_name: &str) -> rusqlite::Connection {
         let path = StorageDirs::under(root)
