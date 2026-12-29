@@ -1,0 +1,666 @@
+import { expect, test, type Page, type Route } from '@playwright/test';
+import { TASK_BOX_CASES } from '../src/lib/task-box-cases';
+
+const KEY = '0123456789abcdef';
+const FRAME =
+	'<div class="embed-title markdown-embed-title">Other</div><div class="markdown-embed-content"><div class="markdown-preview-view markdown-rendered"></div></div>';
+const box = (mark: number, checked = '') =>
+	`<li class="task-list-item" data-task="${checked && 'x'}"><input type="checkbox" class="task-list-item-checkbox"${checked} data-ns-mark="${KEY} ${mark}"> Task ${mark}</li>`;
+const EMBED = `<p dir="auto">see <span class="internal-embed markdown-embed" src="Other" alt="Other" data-ns-part="${KEY} 1"></span></p>`;
+const task = (mark: number, group: 'open' | 'done' = 'open') => ({
+	...{ mark, hash: `line ${mark}`, alike: 1, status_char: group === 'open' ? ' ' : 'x', group }
+});
+const PAGE = {
+	parts: [
+		{ file: 'Note.md', frame: '', html: `<ul>${box(6)}${box(20, ' checked=""')}</ul>${EMBED}` },
+		{
+			file: 'Other.md',
+			frame: FRAME,
+			html: `<p dir="auto">the <a data-href="Third" href="Third" class="internal-link">other</a></p>`
+		}
+	],
+	key: KEY,
+	hash: 'file 1',
+	tasks: [task(6), task(20, 'done')]
+};
+
+type Answers = { html?: string; page?: (route: Route, count: number) => Promise<void>; toggle?: (route: Route) => Promise<void> };
+
+/** The app with an answer for each question, as the daemon gives it (`plans/viewer-switch.md`). */
+async function open(page: Page, { notePage = 1, isNew = true, isShown = true, ...answers }: Answers & { notePage?: number; isNew?: boolean; isShown?: boolean } = {}) {
+	// The dev server compiles the whole app for the first page that needs it.
+	test.setTimeout(90_000);
+	const asked: string[] = [];
+	await page.route(/^https?:\/\/[^/]+\/api\//, (route) => {
+		const path = new URL(route.request().url()).pathname;
+		asked.push(path);
+		if (path.endsWith('/api/app/vaults')) {
+			return route.fulfill({ json: [{ name: 'made-up', path: '/x', is_default: true }] });
+		}
+		if (path.endsWith('/api/capabilities')) {
+			return route.fulfill({ json: notePage ? { note_page: notePage } : {} });
+		}
+		if (path.includes('/page/')) {
+			const count = asked.filter((it) => it === path).length;
+			return answers.page?.(route, count) ?? route.fulfill({ json: PAGE });
+		}
+		if (path.includes('/html/')) {
+			const body = answers.html ?? `<ul><li><input data-toggle-task="key one done" type="checkbox" disabled=""> Old</li></ul>`;
+			return route.fulfill({ contentType: 'text/html', headers: { 'X-Notesmith-Task-Key': 'key' }, body });
+		}
+		if (path.endsWith('/tasks/toggle')) {
+			return answers.toggle?.(route) ?? route.fulfill({ json: { path: 'Note.md', hash: 'file 2' } });
+		}
+		if (/\/notes\/.+/.test(path)) {
+			const json = { path: 'Note.md', body: 'the source', frontmatter: null, tasks: [], hash: 'h' };
+			return route.fulfill({ json });
+		}
+		if (path.endsWith('/sidebar-config')) return route.fulfill({ json: { views: [] } });
+		const notes = ['Note', 'Other', 'Third'].map((title) => ({ path: `${title}.md`, title, tags: [] }));
+		return route.fulfill({ json: path.endsWith('/notes') ? notes : [] });
+	});
+	await page.addInitScript((isNew) => {
+		const tabs = ['Note', 'Other'].map((title) => ({ path: `${title}.md`, title, viewMode: 'reading' }));
+		localStorage.setItem('notesmith:tabs:made-up', JSON.stringify({ tabs, activeIndex: 0 }));
+		if (isNew) localStorage.setItem('notesmith.newPage', '1');
+	}, isNew);
+	await page.goto('/app/?vault=made-up');
+	if (isShown) await expect(page.locator('.note-html')).not.toBeEmpty({ timeout: 60_000 });
+	return asked;
+}
+
+test('a note is shown with what is embedded in it', async ({ page }) => {
+	const asked = await open(page);
+	const place = page.locator('.note-html > p > span > .markdown-embed-content > .markdown-preview-view');
+	await expect(place).toHaveText('the other');
+	await expect(page.locator('.note-html input:enabled')).toHaveCount(2);
+	await place.getByText('other').click();
+	await expect.poll(() => asked.some((path) => path.endsWith('/notes/Third.md'))).toBe(true);
+});
+
+test('what is on the page can be folded, copied and opened, also with the keyboard', async ({ page }) => {
+	const html = `<h1 data-heading="Note">Note</h1>
+<div class="callout is-collapsible is-collapsed" data-callout="tip" data-callout-fold="-"><div class="callout-title"><div class="callout-title-inner">Closed</div><div class="callout-fold is-collapsed"></div></div><div class="callout-content" style="display: none;"><p>hidden text</p></div></div>
+<pre><code class="language-js">let a = 1;</code></pre>
+<p><span class="internal-embed is-loaded file-embed mod-empty" src="Not there">“Not there” is not created yet. Click to create.</span></p>${EMBED}`;
+	await page.addInitScript(() => {
+		const copied: string[] = [];
+		Object.assign(window, { copied });
+		const clipboard = { writeText: async (text: string) => void copied.push(text) };
+		Object.defineProperty(navigator, 'clipboard', { value: clipboard });
+	});
+	const parts = [{ file: 'Note.md', frame: '', html }, PAGE.parts[1]];
+	const asked = await open(page, { page: (route) => route.fulfill({ json: { ...PAGE, parts, tasks: [] } }) });
+	const note = page.locator('.note-html');
+	await expect(note.locator('h1')).toHaveCount(0);
+
+	const inside = note.getByText('hidden text');
+	await expect(inside).toBeHidden();
+	await note.getByText('Closed').click();
+	await expect(inside).toBeVisible();
+	const fold = note.getByRole('button', { name: 'Closed' });
+	await expect(fold).toHaveAttribute('aria-expanded', 'true');
+	await fold.press('Enter');
+	await expect(inside).toBeHidden();
+	await fold.press('Space');
+	await expect(inside).toBeVisible();
+
+	await note.locator('pre').hover();
+	await note.getByRole('button', { name: 'Copy code' }).click();
+	expect(await page.evaluate(() => (window as unknown as { copied: string[] }).copied)).toEqual(['let a = 1;']);
+
+	await note.getByRole('button', { name: 'Not there' }).press('Enter');
+	await expect(page.getByRole('button', { name: /create/i }).last()).toBeVisible();
+	expect(asked.filter((path) => path.endsWith('/capture'))).toEqual([]);
+	await page.keyboard.press('Escape');
+	await note.getByRole('link', { name: 'Other', exact: true }).press('Enter');
+	await expect.poll(() => asked.some((path) => path.endsWith('/notes/Other.md'))).toBe(true);
+});
+
+test('without the hidden setting nobody asks for the new page', async ({ page }) => {
+	const asked = await open(page, { isNew: false });
+	await expect(page.locator('.note-html')).toHaveText('Old');
+	await expect(page.locator('.note-html input')).toBeEnabled();
+	expect(asked.filter((path) => path.includes('/page/'))).toEqual([]);
+});
+
+test('the old page colours a long block of code', async ({ page }) => {
+	const code = 'let abc = 1234;\n'.repeat(2600);
+	await open(page, { isNew: false, html: `<pre><code class="language-js">${code}</code></pre>` });
+	// The new one leaves it as it is from 40,000 letters on.
+	await expect.poll(() => page.locator('.note-html').evaluate((it) => it.querySelectorAll('.tok-keyword').length)).toBe(2600);
+	expect(code.length).toBe(41_600);
+});
+
+test('a daemon without the new page gets the old one, read only', async ({ page }) => {
+	const asked = await open(page, { notePage: 0 });
+	await expect(page.locator('.note-html')).toHaveText('Old');
+	await expect(page.locator('.note-html input')).toBeDisabled();
+	await expect(page.getByText('Update the Notesmith daemon')).toBeVisible();
+	expect(asked.filter((path) => path.includes('/page/'))).toEqual([]);
+});
+
+test('a click changes the task that the page names, and loads the page again', async ({ page }) => {
+	const sent: unknown[] = [];
+	const long = `<p>line</p>`.repeat(300);
+	const html = `${long}<ul>${box(6)}${box(20)}</ul>${long}`;
+	let release = () => {};
+	const isReleased = new Promise<void>((done) => (release = done));
+	await open(page, {
+		async page(route, count) {
+			if (count > 1) await isReleased;
+			const done = count > 1;
+			const parts = [{ file: 'Note.md', frame: '', html: done ? html.replace('data-ns', 'checked="" data-ns') : html }];
+			const tasks = [task(6, done ? 'done' : 'open'), task(20)];
+			await route.fulfill({ json: { parts, key: KEY, hash: `file ${count}`, tasks } });
+		},
+		async toggle(route) {
+			sent.push(route.request().postDataJSON());
+			await route.fulfill({ json: { path: 'Note.md', hash: 'file 2' } });
+		}
+	});
+	const first = page.locator('.note-html input').first();
+	await first.scrollIntoViewIfNeeded();
+	const top = () => page.locator('.note-viewer').evaluate((it) => it.scrollTop);
+	const before = await top();
+	expect(before).toBeGreaterThan(500);
+	await first.click();
+	await expect(page.locator('.note-html input:enabled')).toHaveCount(0);
+	expect(sent).toEqual([
+		{ note_path: 'Note.md', task: { mark: 6, hash: 'line 6', alike: 1, note_hash: 'file 1' }, status: 'done' }
+	]);
+	release();
+	await expect(first).toBeChecked();
+	await expect(page.locator('.note-html input:enabled')).toHaveCount(2);
+	expect(await top()).toBe(before);
+	await first.click();
+	await expect.poll(() => sent.length).toBe(2);
+	expect(sent[1]).toMatchObject({ task: { note_hash: 'file 2' }, status: 'todo' });
+});
+
+test('each status has its box, and a click asks for the right change', async ({ page }) => {
+	const sent: { status: string }[] = [];
+	const html = TASK_BOX_CASES.map(({ character }, at) => {
+		const checked = character === ' ' ? '' : ' checked=""';
+		return `<li class="task-list-item" data-task="${character.trim()}"><input type="checkbox" class="task-list-item-checkbox"${checked} data-ns-mark="${KEY} ${at}"> a</li>`;
+	});
+	const tasks = TASK_BOX_CASES.map(({ character, group }, at) => ({ ...task(at, group), status_char: character }));
+	const parts = [{ file: 'Note.md', frame: '', html: `<ul>${html.join('')}</ul>` }];
+	await open(page, {
+		page: (route) => route.fulfill({ json: { ...PAGE, parts, tasks } }),
+		async toggle(route) {
+			sent.push(route.request().postDataJSON());
+			await route.fulfill({ json: { path: 'Note.md', hash: 'file 2' } });
+		}
+	});
+	const boxes = page.locator('.note-html input');
+	for (const [at, { character, box, next }] of TASK_BOX_CASES.entries()) {
+		await expect(boxes.nth(at)).toBeEnabled();
+		const shown = await boxes.nth(at).evaluate((it: HTMLInputElement) => (it.indeterminate ? 'dash' : it.checked ? 'tick' : 'empty'));
+		expect(shown, character).toBe(box);
+		await boxes.nth(at).click();
+		await expect.poll(() => sent.length).toBe(at + 1);
+		expect(sent[at].status, character).toBe(next);
+	}
+});
+
+for (const [name, code, status, message, shown] of [
+	['has changed', 'note_changed', 409, 'x', 'The note has changed, try again.'],
+	['is read-only', 'note_read_only', 403, 'nothing was saved: Note.md is read-only', 'nothing was saved: Note.md is read-only']
+] as const) {
+	test(`a click on a task of a note that ${name} says so`, async ({ page }) => {
+		const asked = await open(page, { toggle: (route) => route.fulfill({ status, json: { error: code, message } }) });
+		const first = page.locator('.note-html input').first();
+		await first.click();
+		await expect(page.getByText(shown)).toBeVisible();
+		await expect(first).toBeEnabled();
+		await expect(first).not.toBeChecked();
+		expect(asked.filter((path) => path.includes('/page/'))).toHaveLength(2);
+	});
+}
+
+test('a busy daemon is asked again, and a refused page is shown as text', async ({ page }) => {
+	const asked = await open(page, {
+		async page(route, count) {
+			const busy = { error: 'too_many_pages', message: 'busy' };
+			if (count < 3) await route.fulfill({ status: 503, headers: { 'Retry-After': '1' }, json: busy });
+			else await route.fulfill({ json: { refused: 'the page of the note would be too long' } });
+		}
+	});
+	await expect(page.locator('.note-html')).toContainText('because the page of the note would be too long.');
+	await expect(page.locator('.note-html pre')).toHaveText('the source');
+	expect(asked.filter((path) => path.includes('/page/'))).toHaveLength(3);
+});
+
+for (const [name, isLate] of [['answer comes late', true], ['page is long', false]] as const) {
+	test(`another note is chosen while the ${name}, and nothing of the first one is left`, async ({ page }) => {
+		let release = () => {};
+		const isReleased = new Promise<void>((done) => (release = done));
+		const sent: unknown[] = [];
+		const asked = await open(page, {
+			isShown: !isLate,
+			async page(route) {
+				const isFirst = route.request().url().endsWith('/Note.md');
+				if (isFirst && isLate) await isReleased;
+				const html = `<ul>${box(6)}</ul>${`<p>${isFirst ? 'first' : 'second'}</p>`.repeat(isFirst && !isLate ? 100_000 : 1)}`;
+				const parts = [{ file: isFirst ? 'Note.md' : 'Other.md', frame: '', html }];
+				// The app does not wait for this one any more.
+				await route.fulfill({ json: { ...PAGE, parts, tasks: [task(6)] } }).catch(() => {});
+			},
+			async toggle(route) {
+				sent.push(route.request().postDataJSON());
+				await route.fulfill({ json: { path: 'Other.md', hash: 'file 2' } });
+			}
+		});
+		await expect.poll(() => asked.some((path) => path.endsWith('/page/Note.md')), { timeout: 60_000 }).toBe(true);
+		await page.locator('.tab').filter({ hasText: 'Other' }).click();
+		const note = page.locator('.note-html');
+		await expect(note).toContainText('second');
+		release();
+		await page.waitForTimeout(500);
+		await expect(note).toHaveText('Task 6second');
+		await note.locator('input').click();
+		await expect.poll(() => sent).toHaveLength(1);
+		expect(sent[0]).toMatchObject({ note_path: 'Other.md' });
+	});
+}
+
+/** The events of the daemon, as the test sends them. */
+async function openWithEvents(page: Page, answers: Answers) {
+	await page.addInitScript(() => {
+		class Source extends EventTarget {
+			onopen?: () => void;
+			onerror?: () => void;
+			onmessage = null;
+			constructor() {
+				super();
+				Object.assign(window, { source: this });
+				setTimeout(() => this.onopen?.());
+			}
+			close() {}
+		}
+		Object.assign(window, { EventSource: Source });
+	});
+	return open(page, answers);
+}
+
+const tell = (page: Page, type: string, path: string, more: Record<string, unknown> = {}) =>
+	page.evaluate(
+		(event) => {
+			const { source } = window as unknown as { source: EventTarget };
+			source.dispatchEvent(new MessageEvent(event.type, { data: JSON.stringify(event) }));
+		},
+		{ vault: 'made-up', timestamp: '', type, path, ...more }
+	);
+const loadsOf = (asked: string[]) => asked.filter((path) => path.includes('/page/')).length;
+const topOf = (page: Page, text: string) =>
+	page.locator('.note-html').getByText(text, { exact: true }).evaluate((it) => it.getBoundingClientRect().top);
+
+test('a change on the disk is shown, and the reader stays where they are', async ({ page }) => {
+	let more = '';
+	const lines = Array.from({ length: 200 }, (_, at) => `<p>line ${at}</p>`).join('');
+	const callout = `<div class="callout is-collapsible" data-callout="tip" data-callout-fold="+"><div class="callout-title"><div class="callout-title-inner">Tip</div><div class="callout-fold"></div></div><div class="callout-content"><p>hidden text</p></div></div>`;
+	const asked = await openWithEvents(page, {
+		page: (route, count) =>
+			route.fulfill({
+				json: {
+					// Another one each time, as from the daemon.
+					...JSON.parse(JSON.stringify(PAGE).replaceAll(KEY, `key${count}`)),
+					parts: [
+						{ file: 'Note.md', frame: '', html: `${callout}${EMBED.replace(KEY, `key${count}`)}${lines}` },
+						{ file: 'in/Other.md', frame: FRAME, html: `<p>other</p>${more}` }
+					],
+					tasks: []
+				}
+			})
+	});
+	const note = page.locator('.note-html');
+	await note.getByText('Tip').click();
+	await expect(note.getByText('hidden text')).toBeHidden();
+	await note.getByText('line 150', { exact: true }).evaluate((it) => it.scrollIntoView());
+	await page.evaluate(() => Object.assign(document.querySelector('.note-html > p')!, { isOld: true }));
+	const isOld = () => page.evaluate(() => 'isOld' in document.querySelector('.note-html > p')!);
+	const before = await topOf(page, 'line 150');
+	const loads = loadsOf(asked);
+
+	// Neither of them is on the page, and the note is as the page has it.
+	await tell(page, 'note.updated', 'Third.md', { hash: 'x' });
+	await tell(page, 'note.created', 'Other.md', { hash: 'x' });
+	await tell(page, 'note.updated', 'Note.md', { hash: 'file 1' });
+	await page.waitForTimeout(700);
+	expect(loadsOf(asked)).toBe(loads);
+
+	// Loaded, but nothing is new.
+	await tell(page, 'note.updated', 'in/Other.md', { hash: 'x' });
+	await expect.poll(() => loadsOf(asked)).toBe(loads + 1);
+	await page.waitForTimeout(300);
+	expect(await isOld()).toBe(true);
+
+	more = '<p>something new</p>'.repeat(20);
+	for (let i = 0; i < 20; i += 1) await tell(page, 'note.updated', 'in/Other.md', { hash: `${i}` });
+	await expect(note.getByText('something new')).toHaveCount(20);
+	expect(loadsOf(asked)).toBe(loads + 2);
+	expect(await isOld()).toBe(false);
+	await expect(note.getByText('hidden text')).toBeHidden();
+	expect(Math.abs((await topOf(page, 'line 150')) - before)).toBeLessThan(2);
+});
+
+test('a note that changes all the time is shown now and then', async ({ page }) => {
+	const asked = await openWithEvents(page, {
+		page: (route, count) => route.fulfill({ json: { ...PAGE, hash: `file ${count}`, parts: [{ file: 'Note.md', frame: '', html: `<p>${count}</p>` }] } })
+	});
+	const seen = await page.evaluate(async () => {
+		const { source } = window as unknown as { source: EventTarget };
+		const element = document.querySelector('.note-html')!;
+		const texts = new Set<string>();
+		new MutationObserver(() => texts.add(element.textContent!)).observe(element, { childList: true, subtree: true });
+		for (let i = 0; i < 60; i += 1) {
+			const event = { vault: 'made-up', type: 'note.updated', path: 'Note.md', hash: `${i}` };
+			source.dispatchEvent(new MessageEvent(event.type, { data: JSON.stringify(event) }));
+			await new Promise((done) => setTimeout(done, 100));
+		}
+		return [...texts];
+	});
+	expect(seen.length).toBeGreaterThanOrEqual(2);
+	expect(loadsOf(asked)).toBeLessThanOrEqual(6);
+	// The page is never empty.
+	expect(seen).not.toContain('');
+});
+
+test('sound goes on after a change, and after a new start of the daemon', async ({ page }) => {
+	const [rate, seconds] = [8000, 60];
+	const wave = Buffer.alloc(44 + rate * seconds, 128);
+	wave.write('RIFF', 0);
+	wave.writeUInt32LE(wave.length - 8, 4);
+	wave.write('WAVEfmt ', 8);
+	wave.writeUInt32LE(16, 16);
+	for (const [at, value] of [[20, 1], [22, 1], [32, 1], [34, 8]]) wave.writeUInt16LE(value, at);
+	for (const at of [24, 28]) wave.writeUInt32LE(rate, at);
+	wave.write('data', 36);
+	wave.writeUInt32LE(rate * seconds, 40);
+	let [proof, text] = ['one', 'first'];
+	const asked = await openWithEvents(page, {
+		page: (route, count) => {
+			const html = `<p>${text}</p><audio controls="" src="/api/v/made-up/file/a.wav?k=${proof}"></audio>`;
+			return route.fulfill({ json: { ...PAGE, hash: `file ${count}`, parts: [{ file: 'Note.md', frame: '', html }] } });
+		}
+	});
+	const files: (string | null)[] = [];
+	await page.route('**/file/a.wav*', async (route) => {
+		const k = new URL(route.request().url()).searchParams.get('k');
+		files.push(k);
+		if (k !== proof) return route.fulfill({ status: 403 });
+		const [, from, to] = /bytes=(\d+)-(\d*)/.exec((await route.request().headerValue('range')) ?? '') ?? [];
+		const headers = { 'Content-Type': 'audio/wav', 'Accept-Ranges': 'bytes', 'Access-Control-Allow-Origin': '*' };
+		if (from === undefined) return route.fulfill({ headers, body: wave });
+		const end = Math.min(to ? Number(to) + 1 : wave.length, wave.length);
+		const range = { 'Content-Range': `bytes ${from}-${end - 1}/${wave.length}` };
+		return route.fulfill({ status: 206, headers: { ...headers, ...range }, body: wave.subarray(Number(from), end) });
+	});
+	const note = page.locator('.note-html');
+	const player = note.locator('audio');
+	await player.evaluate(async (it: HTMLAudioElement) => {
+		Object.assign(it, { isOld: true, muted: true, pauses: 0 });
+		it.addEventListener('pause', () => ((it as unknown as { pauses: number }).pauses += 1));
+		it.load();
+		await it.play();
+		it.currentTime = 20;
+	});
+	const state = () =>
+		player.evaluate((it: HTMLAudioElement) => {
+			const { isOld, pauses } = it as unknown as { isOld: boolean; pauses: number };
+			return { isOld, pauses, isPaused: it.paused, isThere: it.currentTime >= 20 };
+		});
+	const goesOn = { isOld: true, isPaused: false, isThere: true };
+	await expect.poll(state).toMatchObject(goesOn);
+	text = 'second';
+	await tell(page, 'note.updated', 'Note.md', { hash: 'x' });
+	await expect(note).toContainText('second');
+	expect(await state()).toMatchObject({ ...goesOn, pauses: 0 });
+
+	proof = 'two';
+	const loads = loadsOf(asked);
+	await page.evaluate(() => {
+		const { source } = window as unknown as { source: { onerror: () => void } };
+		source.onerror();
+	});
+	await expect.poll(() => loadsOf(asked), { timeout: 15_000 }).toBe(loads + 1);
+	await expect(player).toHaveAttribute('src', /k=two$/);
+	await expect.poll(state).toMatchObject(goesOn);
+	expect(files.at(-1)).toBe('two');
+	const at = await player.evaluate((it: HTMLAudioElement) => it.currentTime);
+	await expect.poll(() => player.evaluate((it: HTMLAudioElement) => it.currentTime)).toBeGreaterThan(at);
+});
+
+test('the page stays if the daemon cannot give the new one', async ({ page }) => {
+	let isDown = false;
+	const asked = await openWithEvents(page, {
+		page: (route) => (isDown ? route.fulfill({ status: 500, json: { error: 'broken', message: 'x' } }) : route.fulfill({ json: PAGE }))
+	});
+	isDown = true;
+	const loads = loadsOf(asked);
+	await tell(page, 'note.updated', 'Note.md', { hash: 'x' });
+	await expect.poll(() => loadsOf(asked)).toBe(loads + 1);
+	await page.waitForTimeout(300);
+	await expect(page.locator('.note-html')).toContainText('the other');
+	await expect(page.locator('.note-html input:enabled')).toHaveCount(2);
+});
+
+/** A page of tasks, whose place is their number in the list and whose hash is their text. */
+function openTasks(page: Page, now: { tasks: string[] }, sent: unknown[]) {
+	const alike = (text: string) => now.tasks.filter((it) => it === text).length;
+	const item = (text: string, at: number) =>
+		`<li class="task-list-item" data-task=""><input type="checkbox" class="task-list-item-checkbox" data-ns-mark="${KEY} ${at}"> ${text}</li>`;
+	return openWithEvents(page, {
+		page: (route, count) => {
+			const html = `<ul>${now.tasks.map(item).join('')}</ul>`;
+			const tasks = now.tasks.map((text, at) => ({ ...task(at), hash: text, alike: alike(text) }));
+			return route.fulfill({ json: { ...PAGE, hash: `file ${count}`, parts: [{ file: 'Note.md', frame: '', html }], tasks } });
+		},
+		async toggle(route) {
+			sent.push(route.request().postDataJSON());
+			await route.fulfill({ json: { path: 'Note.md', hash: 'file 9' } });
+		}
+	});
+}
+
+test('the focus stays on a task only if nothing above it has changed', async ({ page }) => {
+	const [now, sent] = [{ tasks: ['One', 'Review', 'Review'] }, [] as unknown[]];
+	await openTasks(page, now, sent);
+	const boxes = page.locator('.note-html input');
+	const change = async (tasks: string[]) => {
+		now.tasks = tasks;
+		await tell(page, 'note.updated', 'Note.md', { hash: tasks.join() });
+		await expect(boxes).toHaveCount(tasks.length);
+	};
+	await boxes.nth(1).focus();
+	await change(['One', 'Review', 'Review', 'New']);
+	await expect(boxes.nth(1)).toBeFocused();
+	// It can be the other one now. A key that comes then changes none.
+	await change(['Two', 'Review', 'Review', 'One', 'New']);
+	await expect(page.locator('.note-html')).toBeFocused();
+	await page.keyboard.press('Space');
+	await page.waitForTimeout(300);
+	expect(sent).toEqual([]);
+	await boxes.nth(3).focus();
+	await page.keyboard.press('Space');
+	await expect.poll(() => sent).toHaveLength(1);
+	expect(sent[0]).toMatchObject({ task: { mark: 3, hash: 'One', note_hash: 'file 3' } });
+	// After a click with the keyboard it is where it was.
+	await expect(boxes.nth(3)).toBeEnabled();
+	await expect(boxes.nth(3)).toBeFocused();
+});
+
+test('the focus is where the reader went while the page was loaded', async ({ page }) => {
+	let release = () => {};
+	const isReleased = new Promise<void>((done) => (release = done));
+	const asked = await openWithEvents(page, {
+		async page(route, count) {
+			if (count > 1) await isReleased;
+			const html = `<ul>${box(6)}${box(20)}</ul><p>version ${count}</p>`;
+			const parts = [{ file: 'Note.md', frame: '', html }];
+			await route.fulfill({ json: { ...PAGE, hash: `file ${count}`, parts, tasks: [task(6), task(20)] } });
+		}
+	});
+	const [note, loads] = [page.locator('.note-html'), loadsOf(asked)];
+	await note.locator('input').first().focus();
+	await tell(page, 'note.updated', 'Note.md', { hash: 'x' });
+	await expect.poll(() => loadsOf(asked)).toBe(loads + 1);
+	await note.locator('input').last().focus();
+	release();
+	await expect(note).toContainText('version 2');
+	await expect(note.locator('input').last()).toBeFocused();
+});
+
+test('a key or a button that was pressed on the page before does not count for the new one', async ({ page }) => {
+	const [now, sent] = [{ tasks: ['One', 'Two'] }, [] as unknown[]];
+	await openTasks(page, now, sent);
+	const boxes = page.locator('.note-html input');
+	const change = async (more: string) => {
+		now.tasks = [...now.tasks, more];
+		await tell(page, 'note.updated', 'Note.md', { hash: more });
+		await expect(boxes).toHaveCount(now.tasks.length);
+	};
+	await boxes.first().focus();
+	await page.keyboard.down('Space');
+	await change('Three');
+	await expect(boxes.first()).toBeFocused();
+	await page.keyboard.up('Space');
+	await boxes.first().hover();
+	await page.mouse.down();
+	await change('Four');
+	await page.mouse.up();
+	await page.waitForTimeout(500);
+	expect(sent).toEqual([]);
+	await page.keyboard.press('Space');
+	await expect.poll(() => sent).toHaveLength(1);
+});
+
+test('a change of an embedded note counts also while the page is loaded after a click', async ({ page }) => {
+	let [other, release] = ['version one', () => {}];
+	const isReleased = new Promise<void>((done) => (release = done));
+	const asked = await openWithEvents(page, {
+		async page(route, count) {
+			const parts = [PAGE.parts[0], { ...PAGE.parts[1], html: `<p>${other}</p>` }];
+			if (count === 2) await isReleased;
+			await route.fulfill({ json: { ...PAGE, hash: `file ${count}`, parts } });
+		}
+	});
+	const loads = loadsOf(asked);
+	await page.locator('.note-html input').first().click();
+	await expect.poll(() => loadsOf(asked)).toBe(loads + 1);
+	other = 'version two';
+	await tell(page, 'note.updated', 'Other.md', { hash: 'x' });
+	release();
+	await expect(page.locator('.note-html')).toContainText('version two');
+	await expect(page.locator('.note-html input:enabled')).toHaveCount(2);
+});
+
+test('a large page never blocks the window for long when it is loaded again', async ({ page, browser, browserName }) => {
+	const callout = `<div class="callout is-collapsible"><div class="callout-title"><div class="callout-title-inner">Title</div><div class="callout-fold"></div></div><div class="callout-content"><p>Body</p></div></div>`;
+	const kinds = {
+		callouts: `<div>${callout.repeat(50_000)}</div>`,
+		tasks: `<ul>${Array.from({ length: 9000 }, (_, at) => box(at + 1)).join('')}</ul>`,
+		links: `<div>${'<p>to <a class="internal-link" data-href="b">b</a></p>'.repeat(50_000)}</div>`,
+		code: `<div>${'<pre><code class="language-js">let a = 1;</code></pre>'.repeat(9000)}</div>`
+	};
+	let [html, text] = [kinds.tasks, 'before'];
+	await openWithEvents(page, {
+		page: (route, count) =>
+			route.fulfill({ json: { ...PAGE, hash: `file ${count}`, parts: [{ file: 'Note.md', frame: '', html: `${html}<p id="last">${text}</p>` }], tasks: [] } })
+	});
+	test.setTimeout(600_000);
+	// By the clock, a computer that is busy with something else would look like a page that is slow. Chromium also says how long
+	// the processor worked on each task. For WebKit, how much comes to the page at once has to do.
+	const longestTask = async () => {
+		const trace = JSON.parse((await browser.stopTracing()).toString()) as { traceEvents: { name: string; tdur?: number }[] };
+		const tasks = trace.traceEvents.filter(({ name, tdur }) => name.endsWith('RunTask') && tdur !== undefined);
+		expect(tasks.length).toBeGreaterThan(100);
+		return Math.max(...tasks.map(({ tdur }) => tdur!)) / 1000;
+	};
+	await page.evaluate(() => {
+		const state = Object.assign(window, { added: { most: 0 } }).added;
+		new MutationObserver((changes) => {
+			let count = 0;
+			for (const { addedNodes } of changes) {
+				for (const node of addedNodes) count += 1 + (node instanceof Element ? node.querySelectorAll('*').length : 0);
+			}
+			state.most = Math.max(state.most, count);
+		}).observe(document.querySelector('.note-html')!, { childList: true, subtree: true });
+	});
+	for (const [name, value] of Object.entries(kinds)) {
+		for (const step of ['first', 'again']) {
+			[html, text] = [value, `${name} ${step}`];
+			const viewer = page.locator('.note-viewer');
+			await viewer.evaluate((it) => (it.scrollTop = it.scrollHeight / 2));
+			await page.evaluate(() => Object.assign((window as unknown as { added: object }).added, { most: 0 }));
+			if (browserName === 'chromium') await browser.startTracing(page, { categories: ['toplevel'] });
+			await tell(page, 'note.updated', 'Note.md', { hash: text });
+			// `expect` looks at the whole page for each try, which would be what is measured.
+			const isThere = (text: string) => document.querySelector('.note-html #last')?.textContent === text;
+			await page.waitForFunction(isThere, text, { timeout: 90_000, polling: 200 });
+			await page.waitForTimeout(300);
+			if (browserName === 'chromium') {
+				const longest = await longestTask();
+				if (process.env.LOUD) console.log(text, Math.round(longest));
+				// Without stretches it is up to half a minute.
+				expect.soft(longest, text).toBeLessThan(2000);
+			}
+			const { most } = await page.evaluate(() => (window as unknown as { added: { most: number } }).added);
+			if (process.env.LOUD) console.log(text, most);
+			expect.soft(most, text).toBeGreaterThan(0);
+			expect.soft(most, text).toBeLessThan(45_000);
+		}
+	}
+});
+
+test('a paragraph that is shown in blocks is copied as it is', async ({ page }) => {
+	const [arabic, russian] = ['\u0628\u0639\u0636 \u0627\u0644\u0643\u0644\u0645\u0627\u062a ', '\u0441\u043b\u043e\u0432\u043e '].map((some) => some.repeat(12_000).trim());
+	const lines = Array.from({ length: 5000 }, (_, at) => `line ${at}`);
+	const html = `<p>first</p><p>${arabic} <b>${russian}</b> end</p><p id="log">${lines.join('<br>')}</p><p>last</p>`;
+	await open(page, { page: (route) => route.fulfill({ json: { ...PAGE, parts: [{ file: 'Note.md', frame: '', html }], tasks: [] } }) });
+	const note = page.locator('.note-html');
+	await expect(note.getByText('last')).toBeVisible();
+	const copy = (from: string, to: string) =>
+		note.evaluate((element, [from, to]) => {
+			const [first, last] = [from, to].map((name) => element.querySelector(name)!);
+			getSelection()!.setBaseAndExtent(first, 0, last, last.childNodes.length);
+			const before = [getSelection()!.anchorNode, getSelection()!.focusNode];
+			const clipboardData = new DataTransfer();
+			first.dispatchEvent(new ClipboardEvent('copy', { clipboardData, bubbles: true, cancelable: true }));
+			const isKept = getSelection()!.anchorNode === before[0] && getSelection()!.focusNode === before[1];
+			return { isKept, text: clipboardData.getData('text/plain') };
+		}, [from, to]);
+	expect(await note.locator('p > div').count()).toBeGreaterThan(5);
+	expect(await note.locator('p > b > div').count()).toBeGreaterThan(1);
+	const all = await copy('p:first-child', 'p:last-child');
+	expect(all.isKept).toBe(true);
+	expect(all.text.replace(/\n+/g, '\n').trim() === ['first', `${arabic} ${russian} end`, ...lines, 'last'].join('\n')).toBe(true);
+	const some = await copy('p:nth-child(2)', 'p:nth-child(2)');
+	expect(some.text.trim() === `${arabic} ${russian} end`).toBe(true);
+});
+
+test('a line stays a line in a long paragraph, and bullets are next to their text', async ({ page }) => {
+	const lines = (count: number) => `<p dir="auto">${Array.from({ length: count }, (_, at) => `line ${at}`).join('<br>')}</p>`;
+	const task = (text: string, before = '') => `<ul><li class="task-list-item" dir="auto">${before}<input type="checkbox" class="task-list-item-checkbox"> ${text}</li></ul>`;
+	const html = lines(1000) + lines(6000) + task('one') + task('\u05d0\u05d1') + task('<b>x</b> '.repeat(5000));
+	await open(page, { page: (route) => route.fulfill({ json: { ...PAGE, parts: [{ file: 'Note.md', frame: '', html }], tasks: [] } }) });
+	const note = page.locator('.note-html');
+	await expect(note.locator('li')).toHaveCount(3);
+	const [few, many] = await note.locator(':scope > p').evaluateAll((all) => all.map((it) => it.getBoundingClientRect().height));
+	expect(await note.locator('p > div').count()).toBeGreaterThan(2);
+	expect(Math.abs(many / few - 6)).toBeLessThan(0.02);
+	const items = await note.locator('li').evaluateAll((all) =>
+		all.map((item) => {
+			const [list, own] = [item.parentElement!.getBoundingClientRect(), item.getBoundingClientRect()];
+			const isRight = getComputedStyle(item).direction === 'rtl';
+			const box = item.querySelector('input')!;
+			return { isRight, room: isRight ? list.right - own.right : own.left - list.left, gap: getComputedStyle(box).marginInlineEnd, isParted: box.parentElement !== item };
+		})
+	);
+	expect(items.map(({ isRight }) => isRight)).toEqual([false, true, false]);
+	expect(items.map(({ isParted }) => isParted)).toEqual([false, false, true]);
+	for (const { room } of items) expect(room).toBeGreaterThan(15);
+	expect(new Set(items.map(({ gap }) => gap)).size).toBe(1);
+	expect(items[0].gap).not.toBe('0px');
+});

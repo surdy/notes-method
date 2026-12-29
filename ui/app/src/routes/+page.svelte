@@ -12,7 +12,7 @@
 	import MiddlePane from '$lib/components/MiddlePane.svelte';
 	import NoteEditor from '$lib/components/NoteEditor.svelte';
 	import NoteToolbar from '$lib/components/NoteToolbar.svelte';
-	import NoteViewer from '$lib/components/NoteViewer.svelte';
+	import ReadingView from '$lib/components/ReadingView.svelte';
 	import RightDock from '$lib/components/RightDock.svelte';
 	import SidebarViews from '$lib/components/SidebarViews.svelte';
 	import StatusBar from '$lib/components/StatusBar.svelte';
@@ -118,6 +118,7 @@
 	// This window's own server name, for the remote title suffix (ADR 0017 C.2).
 	let titleSuffix = $state<string | null>(null);
 	let sidebarViewsRef = $state<{ refresh: () => void; reloadConfig: () => void } | null>(null);
+	let readingViewRef = $state<ReadingView>();
 	let noteEditorRef = $state<
 		| {
 				handleExternalChange: (path: string, hash?: string) => void;
@@ -212,6 +213,7 @@
 		onExternalNoteChange: (path, hash) => {
 			noteEditorRef?.handleExternalChange(path, hash);
 		},
+		onVaultChange: (change) => readingViewRef?.handleVaultChange(change),
 		onTaskUpdated: refreshContextPanels,
 		onSidebarConfigChanged: () => {
 			sidebarViewsRef?.reloadConfig();
@@ -221,6 +223,8 @@
 			if (vaultStore.currentVault) {
 				void settingsStore.handleExternalConfigChange(vaultStore.currentVault);
 			}
+			// Such as the group of a status.
+			readingViewRef?.handleVaultChange('any');
 		},
 		onConfigError: (error) => {
 			showConfigToast(error, 'error');
@@ -405,7 +409,7 @@ onClose={() => (activeMiddlePaneItem = null)}
 <main class="content-area editor-surface">
 <NoteToolbar />
 {#if tabStore.activeViewMode === 'reading'}
-<NoteViewer path={tabStore.selectedPath} />
+<ReadingView bind:this={readingViewRef} path={tabStore.selectedPath} />
 {:else}
 <NoteEditor bind:this={noteEditorRef} onOpenQuickSwitcher={() => openPalette('files')} />
 {/if}
