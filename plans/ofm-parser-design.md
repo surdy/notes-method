@@ -905,14 +905,14 @@ What no capture says, with texts that would. `Harbour` has the headings `# Boats
 
 ### The adapter
 
-`notesmith_vault::syntax` finds tasks and inline fields in the tree. The parser knows nothing of either: which character means what is a setting, and `[key:: value]` is only text for Obsidian. **Nothing uses it yet**, #325 and #326 do.
-Until then `parse_note` finds them with regular expressions, in this way:
+`notesmith_vault::syntax` finds tasks and inline fields in the tree. The parser knows nothing of either: which character means what is a setting, and `[key:: value]` is only text for Obsidian. **`parse_note` has its tasks from it** since the switch of #325, and with that the index, the lists and toggling.
+Fields that are not of a task it finds with regular expressions until #326. How tasks were found before, `task_changes/before.rs` keeps for comparing:
 
-| | Today | With the tree |
+| | Before | With the tree |
 |---|---|---|
 | A task | a line with white space, `- [`, one character, `] ` | what is one in Obsidian: any marker, also in quotes and footnotes, and several on a line |
 | Not one | a line that touches code, also if only its text has `code` in it | what is in code, HTML, a comment or maths, or goes on with the text above, or has other white space than spaces and tabs before its marker, such as a no-break space. An emoji is no status |
-| Its status | the default map. An unknown character is open, a capital letter as the small one. **`[task_statuses]` in `vault.toml` is not read** | the same from any map, which the caller gives |
+| Its status | the default map. An unknown character is open, a capital letter as the small one. `[task_statuses]` in `vault.toml` comes on top, from the caller | the same from any map, which the caller gives |
 | Its text | the rest of the line without its fields, with one space for all white space. Dates, priorities and tags stay in it | the same, up to the next task on that line |
 | Fields | `[key:: value]` in a line, not in code. In a task the last with a key counts | the same, but not if the `[` is that of a link, a definition, a footnote or an escape, nor in maths or in a tag of HTML inside a text |
 | Nesting | none | the innermost task around it |
@@ -930,11 +930,11 @@ For #325:
 - `[task_statuses]` of `vault.toml` has to be read and given to the adapter. `CONTEXT.md` promises it.
 - Toggling has to go by `mark_of`. The page and the request have to carry **all three from the same `extract`**: where the box starts (`mark.start`), the hash of the line, and `alike`. If it refuses, nothing is written, and the page is loaded again. **After each toggle the page needs new ones too**: the hash of that line is another one, and `alike` of all tasks that were like it. The one of today knows only `- [ ] ` and refuses the other tasks that the page shows.
 
-For the release note of #326:
+For the release note of the switch in #325:
 
 - More tasks are in lists and counts: numbered ones, those with `*` or `+`, in quotes and callouts, and those with code in their text. Fewer are there from comments, HTML and maths, and those with an emoji as their status, or with a no-break space before the marker.
-- `line_number` counts from the start of the file, if `v_tasks` takes it from here. In notes with properties it was too small. The number of a row, `id`, changes with it, as it is made of the path, the line and the hash.
-- `[[a:: b]]` and `\[a:: b]` are no fields any more, and the text of a task keeps them.
+- `line_number` counts from the start of the file. In notes with properties it was too small. The number of a row, `id`, is another one, as it is made of the path, the place of the box and the hash.
+- `[[a:: b]]` and `\[a:: b]` are no fields of a task any more, and its text keeps them. For the whole note that comes with #326.
 
 ### Tags
 
@@ -1277,7 +1277,7 @@ so maths comes before highlights: one rule hid the blocks of comments and of mat
 | 1 | Tasks, see above | `starts_code_after_box`, which is gone |
 | 2 | Callouts, see above | that they were quotes with their mark as text, which is gone |
 
-Notesmith's adapter, with its statuses and inline fields, is there and not in use yet, see "The adapter".
+Notesmith's adapter, with its statuses and inline fields, is in use for tasks, see "The adapter".
 
 ### #318, in parts
 

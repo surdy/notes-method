@@ -2084,7 +2084,7 @@ impl Ops for LocalOps {
                      WHERE ef.vault_name = t.vault_name AND ef.task_id = t.id AND ef.key = 'due') AS due \
              FROM tasks t \
              JOIN notes n ON n.vault_name = t.vault_name AND n.path = t.note_path \
-             WHERE {} ORDER BY due IS NULL, due ASC, t.line_number ASC",
+             WHERE {} ORDER BY due IS NULL, due ASC, t.line_number ASC, t.rowid ASC",
             conditions.join(" AND ")
         );
 
@@ -2446,7 +2446,7 @@ impl Ops for LocalOps {
         let note_path = VaultPath::new(note_path.to_string());
         self.change_content(&note_path, |current_content| {
             let line_hash = current_content
-                .split_inclusive('\n')
+                .split(['\n', '\r'])
                 .map(notesmith_tasks::task_content_hash)
                 .find(|line_hash| listed_task_hash(line_hash) == task_hash);
             let line_hash = line_hash.as_deref().unwrap_or(task_hash);

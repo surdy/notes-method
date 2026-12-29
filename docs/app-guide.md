@@ -321,7 +321,7 @@ For the full walkthrough — choosing an agent and model, the read-only vs read-
 
 ## 11. Reading View
 
-Reading View shows the note as fully rendered HTML from the server-side markdown renderer.
+Reading View shows the note as fully rendered HTML as the daemon writes it. It is meant to look as in Obsidian; [Differences from Obsidian](obsidian-differences.md) has the exceptions. For now, [the previous view can be had back](view-modes.md#reading-view).
 
 This is the best mode for:
 

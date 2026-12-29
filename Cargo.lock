@@ -3769,7 +3769,8 @@ dependencies = [
  "blake3",
  "chrono",
  "notesmith-core",
- "regex",
+ "notesmith-ofm",
+ "notesmith-vault",
  "serde",
  "thiserror 2.0.18",
 ]
