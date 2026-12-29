@@ -19,7 +19,7 @@ use tokio::sync::Semaphore;
 use crate::events::{self, EventType, VaultEvent};
 use crate::note_page::{NotChangeable, may_be_changed};
 use crate::off_thread::{Waiting, Workers};
-use crate::server::{SharedAppState, VaultState};
+use crate::server::SharedAppState;
 
 use super::helpers::{
     WriteNoteResponse, change_note, change_note_if, internal_error, note_error, vault,
@@ -97,7 +97,7 @@ pub async fn list_tasks(
         "SELECT t.id, t.content_hash, t.note_path, t.line_number, t.status_char, t.status_group, t.text, n.title \
          FROM tasks t \
          JOIN notes n ON n.vault_name = t.vault_name AND n.path = t.note_path \
-         WHERE {} ORDER BY t.line_number ASC LIMIT {}",
+         WHERE {} ORDER BY t.line_number ASC, t.rowid ASC LIMIT {}",
         conditions.join(" AND "),
         filters.limit
     );
@@ -273,6 +273,15 @@ pub async fn toggle_task_status(
     Path(vault_name): Path<String>,
     Json(request): Json<ToggleTaskRequest>,
 ) -> Result<Json<WriteNoteResponse>, Response> {
+    toggle_by(&CHANGES, state, vault_name, request).await
+}
+
+async fn toggle_by(
+    workers: &'static Workers,
+    state: SharedAppState,
+    vault_name: String,
+    request: ToggleTaskRequest,
+) -> Result<Json<WriteNoteResponse>, Response> {
     let state = state.read().await;
     let vault = vault(&state, &vault_name).map_err(IntoResponse::into_response)?;
     let statuses = vault.cache.statuses();
@@ -281,58 +290,75 @@ pub async fn toggle_task_status(
         .map_err(|err| unprocessable(&err).into_response())?;
 
     let note_path = VaultPath::new(request.note_path);
-    let response = match (request.task_hash, request.task) {
-        (Some(hash), None) => toggle_by_hash(vault, &note_path, &hash, new_status)
-            .map_err(IntoResponse::into_response)?,
-        (None, Some(task)) => {
-            let root = vault.root.clone();
-            let (sender, buffer) = (state.event_tx.clone(), state.event_buffer.clone());
-            // A change of the vaults would wait for it, and every other request for that.
-            drop(state);
-            // Whoever asked may be gone when it is done, and others have to hear of it all the same.
-            let turns_of = vault_name.clone();
-            let change = move |waiting: &Waiting| {
-                let changed = toggle_by_place(&root, &note_path, &task, new_status, waiting)?;
-                let event =
-                    VaultEvent::new(&vault_name, EventType::TaskUpdated, note_path.as_str());
-                events::emit(&sender, &buffer, event);
-                Ok(changed)
-            };
-            let changed: Result<_, (StatusCode, Json<Value>)> =
-                CHANGES.run(&turns_of, change).await?;
-            return Ok(Json(changed.map_err(IntoResponse::into_response)?));
-        }
+    let root = vault.root.clone();
+    let change: Change = match (request.task_hash, request.task) {
+        (Some(hash), None) => Box::new(move |note_path, waiting| {
+            toggle_by_hash(&root, note_path, &hash, new_status, waiting)
+        }),
+        (None, Some(task)) => Box::new(move |note_path, waiting| {
+            toggle_by_place(&root, note_path, &task, new_status, waiting)
+        }),
         _ => {
             let error = "either `task_hash` or `task` has to say which task";
             return Err(unprocessable(error).into_response());
         }
     };
-
-    events::emit(
-        &state.event_tx,
-        &state.event_buffer,
-        VaultEvent::new(&vault_name, EventType::TaskUpdated, note_path.as_str()),
-    );
-
-    Ok(Json(response))
+    let (sender, buffer) = (state.event_tx.clone(), state.event_buffer.clone());
+    // A change of the vaults would wait for it, and every other request for that.
+    drop(state);
+    // Whoever asked may be gone when it is done, and others have to hear of it all the same.
+    let turns_of = vault_name.clone();
+    let work = move |waiting: &Waiting| {
+        let changed = change(&note_path, waiting)?;
+        let event = VaultEvent::new(&vault_name, EventType::TaskUpdated, note_path.as_str());
+        events::emit(&sender, &buffer, event);
+        Ok(changed)
+    };
+    let changed: Changed = workers.run(&turns_of, work).await?;
+    Ok(Json(changed.map_err(IntoResponse::into_response)?))
 }
 
+type Changed = Result<WriteNoteResponse, (StatusCode, Json<Value>)>;
+type Change = Box<dyn FnOnce(&VaultPath, &Waiting) -> Changed + Send>;
+
 fn toggle_by_hash(
-    vault: &VaultState,
+    root: &std::path::Path,
     note_path: &VaultPath,
     task_hash: &str,
     new_status: char,
-) -> Result<WriteNoteResponse, (StatusCode, Json<Value>)> {
-    change_note(&vault.engine, &vault.root, note_path, |current_content| {
+    waiting: &Waiting,
+) -> Changed {
+    let change = |current_content: &str| {
         let updated = toggle_task(current_content, task_hash, new_status).map_err(|err| {
-            let (status, msg) = match &err {
-                ToggleError::TaskNotFound { .. } => (StatusCode::NOT_FOUND, err.to_string()),
-                ToggleError::HashCollision { .. } => (StatusCode::CONFLICT, err.to_string()),
+            let status = match &err {
+                ToggleError::TaskNotFound { .. } => StatusCode::NOT_FOUND,
+                ToggleError::HashCollision { .. } => StatusCode::CONFLICT,
+                ToggleError::NotInBox(_) | ToggleError::NotParsed(_) => {
+                    StatusCode::UNPROCESSABLE_ENTITY
+                }
             };
-            (status, Json(json!({ "error": msg })))
+            (status, Json(json!({ "error": err.to_string() })))
         })?;
         Ok(apply_save_pipeline(&updated))
-    })
+    };
+    let may_save = || begin_to_save(waiting, note_path);
+    change_note_if(root, note_path, change, may_save)
+}
+
+/// Asked last before a change, because the request waits for whatever comes after it.
+fn begin_to_save(
+    waiting: &Waiting,
+    note_path: &VaultPath,
+) -> Result<(), (StatusCode, Json<Value>)> {
+    if waiting.may_change() {
+        return Ok(());
+    }
+    let body = json!({
+        "error": "too_many_pages",
+        "message": "the change took too long and was given up",
+        "path": note_path.as_str(),
+    });
+    Err((StatusCode::SERVICE_UNAVAILABLE, Json(body)))
 }
 
 /// The task has to be where the page had it, in the text that is replaced. So this is asked again if somebody
@@ -383,16 +409,7 @@ fn toggle_by_place_with(
     };
     let may_save = || {
         is_allowed()?;
-        // Last, because the request waits for whatever comes after it.
-        if waiting.may_change() {
-            return Ok(());
-        }
-        let reason = "the change took too long and was given up";
-        Err(error(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "too_many_pages",
-            &reason,
-        ))
+        begin_to_save(waiting, note_path)
     };
     change_note_if(root, note_path, change, may_save)
 }
@@ -422,15 +439,15 @@ fn escape_sql_char(ch: char) -> String {
 
 #[cfg(all(test, unix))]
 mod tests {
-    use std::{fs, os::unix::fs::symlink, path::Path};
+    use std::{fs, os::unix::fs::symlink, path::Path, sync::Arc};
+
+    use notesmith_config::GlobalConfig;
+    use tokio::sync::RwLock;
 
     use super::*;
+    use crate::{StorageDirs, build_app_state, create_vault_state};
 
     const NOTE: &str = "- [ ] a\n";
-
-    fn click(root: &Path, waiting: &Waiting) -> Result<WriteNoteResponse, (u16, String)> {
-        click_with(root, waiting, || ())
-    }
 
     /// A click on the only task of `sub/n.md`. `between` runs when its text is read, but the new one is not saved.
     fn click_with(
@@ -495,23 +512,47 @@ mod tests {
             longest_wait: Duration::from_secs(20),
             longest_work: Duration::from_millis(200),
         };
-        let dir = folders();
-        let root = dir.path().join("vault");
-        let note = root.join("sub/n.md");
-        let run = async || {
-            let root = root.clone();
-            let work = move |waiting: &Waiting| click(&root, waiting).map(drop);
-            WORKERS.run("vault", work).await.map_err(|it| it.status())
-        };
-        let folder = fs::File::open(root.join("sub")).unwrap();
-        folder.lock().unwrap();
-        assert_eq!(run().await, Err(StatusCode::SERVICE_UNAVAILABLE));
-        drop(folder);
-        // The turn is given back when the work has ended.
-        drop(WORKERS.most.acquire().await.unwrap());
-        assert_eq!(fs::read_to_string(&note).unwrap(), NOTE);
-        assert_eq!(fs::read_dir(root.join("sub")).unwrap().count(), 1);
-        assert_eq!(run().await, Ok(Ok(())));
-        assert!(fs::read_to_string(&note).unwrap().contains("- [x] a"));
+        for by_hash in [false, true] {
+            let dir = folders();
+            let root = dir.path().join("vault");
+            let note = root.join("sub/n.md");
+            let dirs = StorageDirs::under(&dir.path().join("storage"));
+            let mut state = build_app_state(&GlobalConfig::default(), &dirs).unwrap();
+            let vault = create_vault_state("vault", &root, &dirs).unwrap();
+            state.vaults.insert("vault".to_string(), vault);
+            let mut events = state.event_tx.subscribe();
+            let state = Arc::new(RwLock::new(state));
+            let hash = notesmith_tasks::task_content_hash(NOTE);
+            let note_hash = blake3::hash(NOTE.as_bytes()).to_hex().to_string();
+            let place = json!({ "mark": 3, "hash": hash, "alike": 1, "note_hash": note_hash });
+            let request = || -> ToggleTaskRequest {
+                let mut request = json!({ "note_path": "sub/n.md", "status": "done" });
+                if by_hash {
+                    request["task_hash"] = json!(hash);
+                } else {
+                    request["task"] = place.clone();
+                }
+                serde_json::from_value(request).unwrap()
+            };
+            let files = fs::read_dir(root.join("sub")).unwrap().count();
+
+            let folder = fs::File::open(root.join("sub")).unwrap();
+            folder.lock().unwrap();
+            let late = toggle_by(&WORKERS, state.clone(), "vault".to_string(), request()).await;
+            assert_eq!(late.unwrap_err().status(), StatusCode::SERVICE_UNAVAILABLE);
+            drop(folder);
+            // The turn is given back when the work has ended.
+            drop(WORKERS.most.acquire().await.unwrap());
+            assert_eq!(fs::read_to_string(&note).unwrap(), NOTE);
+            assert_eq!(fs::read_dir(root.join("sub")).unwrap().count(), files);
+            assert!(events.try_recv().is_err(), "nothing was changed");
+
+            // The same request is right if nothing holds it up.
+            let path = axum::extract::Path("vault".to_string());
+            let done = toggle_task_status(State(state), path, Json(request())).await;
+            assert!(done.is_ok());
+            assert!(fs::read_to_string(&note).unwrap().contains("- [x] a"));
+            assert!(events.try_recv().is_ok());
+        }
     }
 }

@@ -1,10 +1,11 @@
-//! What `syntax::extract` finds, and how that differs from `parse_note`, which is used until #325 and #326. Every difference on
+//! What `syntax::extract` finds, and how that differs from the regular expressions that `parse_note` had for tasks before #325, and
+//! has for fields until #326. Every difference on
 //! the notes of the repository and on random ones must have one of the reasons in this file.
 
 use notesmith_core::{InlineField, Note, StatusGroup, TaskStatusMap, VaultName, VaultPath};
 use notesmith_ofm::{Document, Kind, NodeId, parse};
 use notesmith_vault::syntax::{Extracted, PlacedTask, extract, mark_of};
-use notesmith_vault::task_changes;
+use notesmith_vault::task_changes::{self, tasks_before};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::Range;
 use std::path::Path;
@@ -319,8 +320,14 @@ struct Both<'t> {
 impl<'t> Both<'t> {
     fn new(text: &'t str) -> Self {
         let tree = parse(text).unwrap();
-        let old = notesmith_vault::parse_note(&VaultName::new("v"), &VaultPath::new("a.md"), text);
+        let mut old =
+            notesmith_vault::parse_note(&VaultName::new("v"), &VaultPath::new("a.md"), text);
         let new = extract(&tree, &TaskStatusMap::default());
+        // It does not even look for the tree of most notes, and must not miss one.
+        let marks: Vec<_> = old.tasks.iter().map(|it| it.mark).collect();
+        let expected: Vec<_> = new.tasks.iter().map(|it| it.mark.start).collect();
+        assert_eq!(marks, expected, "{text:?}");
+        old.tasks = tasks_before(&old.body, &TaskStatusMap::default());
         let body = text.len() - old.body.len();
         Self {
             text,

@@ -660,6 +660,16 @@ async fn a_note_in_a_folder_that_is_a_link_is_like_the_real_one() {
         files(&server.page("alias/link.md").await),
         ["in/source/link.md"]
     );
+
+    // No request may name the real folder of this one, so it keeps the name that was asked for.
+    server.put(".git/n.md", "a");
+    symlink(".git", server.root.join("git")).unwrap();
+    let page = server.page("git/n.md").await;
+    assert_eq!(files(&page), ["git/n.md"]);
+    assert_eq!(
+        server.ask(".git/n.md").await.status(),
+        StatusCode::BAD_REQUEST
+    );
 }
 
 /// The limit is one of bytes, and the cut can be in the middle of a character.

@@ -9,6 +9,7 @@ pub mod schema;
 pub mod search;
 mod stop;
 pub mod user_views;
+pub mod versions;
 mod wait;
 
 pub use cache::VaultCache;

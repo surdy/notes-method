@@ -160,7 +160,7 @@ moves the function to `notesmith-vault`, or gives `notesmith-tasks` that crate (
 
 `getNote` gives tasks with their line **in the body**, without the properties, and the editor looks for the text of that line (`ui/…/editor/task-hashes.ts:12-15`). `extract` counts from the start
 of the file. If the route handed that on, the editor would tie the hash of one task to the text of another line, and a click could change the wrong one. A desktop app can also be older than its
-daemon. So **`getNote` goes on counting from the body**: the route subtracts, and a test with properties holds it. Only the index gets lines of the file.
+daemon. So **`getNote` goes on counting from the body**: the route subtracts (`syntax::count_from_body`), and a test with properties holds it. Only the index gets lines of the file.
 
 ### Statuses
 
@@ -192,10 +192,16 @@ In #325 only the fields **of tasks** come from the tree. Fields, links and tags 
 - `tasks.line_number` counts from the start of the file. In notes with properties it was too small.
 - `tasks.id` is made of path, line and hash today (`index/src/indexer.rs:708`), so two tasks on one line would get the same, and `INSERT OR REPLACE` would lose one. The place of the box replaces the line in it. So every id changes once, and
   from then on an id changes when something above the task does, as it did with the line.
-- `raw_markdown` starts with `- ` whatever the note has (`indexer.rs:730`). It gets the real marker and quote marks: the text of the line. Docs to change: `sql-views.md:89-98`, `app-guide.md:72`, `guide-custom-workflows.md:289`, `vault-configuration.md:462`.
-- **An old database**: `SCHEMA_VERSION` 6 becomes 7 (`index/src/schema.rs:3`). All tables are dropped and filled again from the notes. That is the way of today, and the daemon indexes all notes at each start anyway (`cache.rs:218`, `indexer.rs:37`).
-  The drop takes `route_log` too, but nothing in the code writes to that table or reads it.
-- **Two versions at once**, for example an old command line beside a new daemon, would each throw away the other's tables, as any change of the schema does. The release note says to update both.
+- `raw_markdown` starts with `- ` whatever the note has (`indexer.rs:730`). It gets the real marker and quote marks: the text of the line, and of several tasks on one line its part of it. Docs to change: `sql-views.md:89-98`, `app-guide.md:72`, `guide-custom-workflows.md:289`, `vault-configuration.md:462`.
+- **An old database**: `SCHEMA_VERSION` 6 becomes 7 (`index/src/schema.rs`). Each version has a file of its own, `cache-v7.sqlite` beside `cache.sqlite` (`index/src/versions.rs`). The first start fills the new file from the notes, in one transaction that also writes
+  down that it was filled. Every start indexes all notes anyway, so this takes no longer than any other.
+- **The evidence of a missing drive**: an empty folder is an empty vault, or the place of a drive that is not connected. Only the index knows, as it has the notes of last time. As long as the new file was never filled, the old one is asked,
+  also after a first start that was interrupted. If another process has it locked, the vault waits.
+- **Two versions at once**, for example an old command line beside a new daemon: each has its own file, so neither sees what the other writes. An old `vault reindex` has no effect on the new daemon then.
+- **The way back**: the old version finds its old file, or builds it again if it is gone.
+- **When the old file goes**: when the vault is opened with a new file that was filled before, so the first time after the switch both are there. A file that a program has open stays until a later start. Files of newer versions are never deleted, so that going back and forth is safe.
+  The lock file and copies of corrupt files stay.
+- The full-text index (`tantivy`) has no tasks and has not changed, so both versions go on sharing it.
 - A note that the parser refuses has no tasks, and gets a warning in the status, like one with broken properties.
 - Two parsers read each note until #326. What that costs at the start of a large vault has to be measured in that step **(open)**.
 
@@ -332,7 +338,7 @@ All styles of a note are in `NoteViewer.svelte:233-508`; themes only set tokens 
 
 ## 6. Steps
 
-Each can be merged alone. Up to step 7 nobody sees anything new: the new page is shown only with **a hidden setting in the browser** (`localStorage`, `notesmith.newPage`). That is simpler than a setting in `vault.toml`, which
+Each can be merged alone. Up to step 7 nobody sees anything new: the new page is shown only with **a hidden setting in the browser** (`localStorage`, `notesmith.newPage` = `1`). From step 7 on it is shown without it, and `0` brings the old one back, with the switch "Previous reading view" in the settings of the editor. That is simpler than a setting in `vault.toml`, which
 would need docs and a way out, and it lets both pages run in the same tests. It goes in step 8.
 
 1. **Judge: can compare a page in parts** (section 1, a). No verdict changes.
@@ -348,14 +354,32 @@ would need docs and a way out, and it lets both pages run in the same tests. It 
 6. **The app: `note-page.ts`, `note.css`, all of section 3**, behind the hidden setting. Three changes: (a) the page, cleaning and limits, with the old viewer for a daemon without the route; (b) behaviour and look; (c) loading again after a change on disk, also of an embedded note, for which
    the event has to reach the viewer. **The boxes of the editor** are a fourth, (d): it needs nothing of the new parser, so it can be reviewed alone, but it hides behind the same setting, so that both views change on one day.
    *Tests:* unit tests with jsdom for putting together, keys, numbers that are wrong; all hostile notes and `read-only-note.spec.ts` on both pages; new hostile ones: classes with `position: fixed`, forged marks and parts, a deep page, a wide one, 100,000 empty parts, an endless answer; a daemon without the route; **a table with every status, built in, own and unknown, for which reading view and editor show the same box and ask for the same change**; folding, missing notes, double title, images. The pictures.
-7. **The switch.** One change: `parse_note` takes its tasks from the tree, with them index, lists, `getNote` and toggling by hash; `SCHEMA_VERSION` 7 and new ids; the hidden setting is on for all. Docs and a release note.
+7. **The switch.** One change: `parse_note` takes its tasks from the tree, with them index, lists, `getNote` and toggling by hash; `SCHEMA_VERSION` 7 and new ids; the new page and the new boxes of the editor are there for all, and the setting `0` turns them off. Docs and a release note.
    *Tests:* one note with every kind of box, for which page, index, lists and the editor must agree; the line in `getNote` with properties; an old database; the vaults of the corpus. By hand: desktop app on Linux and macOS, both kinds of window, a remote vault.
    *Way back:* undo this one change. Databases are filled again, and no note on disk was changed by the switch.
-8. **Cleaning up**, after a release or some days of use: the hidden setting and the old way in the editor. **The old viewer stays**, read only, with `duplicate-h1.ts` and its rules in `safe-html.ts`, until the conditions in "An app that is newer than its daemon" are met.
+8. **Cleaning up**, after a release or some days of use: the setting, its switch in the settings, and the old way in the editor. **The old viewer stays**, read only, with `duplicate-h1.ts` and its rules in `safe-html.ts`, until the conditions in "An app that is newer than its daemon" are met.
    The old route and renderer stay for that, for older apps and for copying (#327).
 9. **Going to headings and blocks.** Library first, then app.
 
 1 and 2 come first and in this order. 3 and 4 depend on nothing and can run beside them. 5 needs 2, 3 and 4; 6 needs 5; 7 needs all.
+
+### The release note of step 7
+
+At the top, not in a list of small things:
+
+> **Tasks are now the same everywhere, and the same as in Obsidian.** Every box that you can click in the reading view is a task in lists, dashboards, counts and SQL, and nothing else is. So some numbers will change.
+>
+> - **New:** tasks in numbered lists, with `*` or `+`, in quotes, callouts and footnotes, with `` `code` `` in their line, and several on one line.
+> - **Gone:** what only looked like a task: in comments, in HTML, in formulas, in text that is indented as code, and with an emoji in the box.
+> - **If you have SQL of your own:** each task has a new `id`, once. `line_number` counts from the start of the file; before, the properties did not count.
+> - Your notes are not changed. The index is made anew at the first start, in a file with another name: `cache-v7.sqlite`, no longer `cache.sqlite`. An older command line beside the new daemon keeps its own index, so its `vault reindex` has no effect until you update it, too.
+> - The reading view is a new one, and the boxes of the editor look like its boxes.
+> - **If something is wrong with the new view**, turn on **Settings → Editor → Previous reading view**, and please tell us. In the desktop app, open the settings with ⌘K → **Settings** in the window of the vault: the menu always opens those of the default server,
+>   and vaults of this computer and those of other servers keep this setting apart. An editor that is open in another window meanwhile keeps its boxes until it is opened again. In the old view, only tasks of the old kind can be clicked. A later version takes this setting out.
+>
+> The whole list is in [Differences from Obsidian](../docs/obsidian-differences.md#tasks).
+
+What changes in a vault can be counted before, without changing anything: `notesmith vault task-changes`. It prints numbers and reasons, nothing of the notes.
 
 ## 7. Risks
 
