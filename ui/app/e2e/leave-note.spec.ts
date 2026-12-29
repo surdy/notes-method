@@ -165,7 +165,7 @@ const ways: Record<string, (page: Page) => Promise<unknown>> = {
 		await expect(editor(page)).toHaveText('second');
 	},
 	'the file tree': async (page) => {
-		await page.locator('#left-sidebar').getByText('Second', { exact: true }).first().click();
+		await page.locator('aside.sidebar').getByText('Second', { exact: true }).first().click();
 		await expect(editor(page)).toHaveText('second');
 	},
 	'closing the tab': async (page) => {
@@ -940,7 +940,7 @@ test.describe('a change of the open note that the page hears of', () => {
 		const { daemon, tell } = await openWithEvents(page);
 		daemon.notes[id].title = 'Before';
 		await tell('note.updated', 'First.md');
-		await expect(page.locator('#left-sidebar').getByText('Before').first()).toBeVisible();
+		await expect(page.locator('aside.sidebar').getByText('Before').first()).toBeVisible();
 		daemon.isMoving = true;
 		daemon.movedTitle = 'After';
 		daemon.heldLists = [];
