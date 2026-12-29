@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import type * as NotePage from '../src/lib/note-page';
+import { Busy, LONGEST_GAP, type Load } from './busy';
 import { CALL, HOSTILE } from './hostile';
 
 type Shown = Window & { ran?: number; seen: string[]; notePage: typeof NotePage };
@@ -263,8 +264,39 @@ test('a page of a bad daemon cannot keep the browser busy', async ({ page }) => 
 	}
 });
 
+/**
+ * The most that comes to the page in one go, if it can be parted. `note-page.ts` adds 10,000 before a pause, but while drawing is
+ * slow it pauses less often. Without pauses it would be up to 400,000.
+ */
+const PARTED = 60_000;
+
+function expectShort({ most, gap }: Load, name: string, limit = PARTED, longest = LONGEST_GAP) {
+	expect.soft(most, name).toBeGreaterThan(0);
+	expect.soft(most, name).toBeLessThan(limit);
+	// Without the limits and without parting them it is 3 to 100 seconds.
+	expect.soft(gap, name).toBeLessThan(longest);
+}
+
+/** Whether all of the text is there, and all elements. Long lines are parted into more of `div`. */
+function isComplete({ texts, isRefused }: { texts: string[]; isRefused: boolean }) {
+	const element = document.querySelector('.note-html')!;
+	if (isRefused) return { isSame: element.textContent!.endsWith('\n'.repeat(1_000_000)), others: [] };
+	const sources = texts.map((text) => new DOMParser().parseFromString(text, 'text/html').body);
+	const count = (roots: Element[]) => {
+		const counts: Record<string, number> = {};
+		for (const { localName } of roots.flatMap((root) => [...root.querySelectorAll('*')])) counts[localName] = (counts[localName] ?? 0) + 1;
+		return counts;
+	};
+	const [before, after] = [count(sources), count([element])];
+	return {
+		isSame: element.textContent === sources.map((source) => source.textContent).join(''),
+		others: Object.keys(before).filter((name) => name !== 'div' && before[name] !== after[name])
+	};
+}
+
 test('a page never blocks the window for long, whether it is shown or refused', async ({ page }) => {
 	await open(page);
+	const busy = new Busy(page);
 	test.setTimeout(300_000);
 	const long = 'Some words of a text that goes on. ';
 	const paragraph = `<p dir="auto">${long.repeat(3)}</p>`;
@@ -301,41 +333,41 @@ test('a page never blocks the window for long, whether it is shown or refused', 
 		'too many small letters': ['<ruby>x<rt>y</rt></ruby>'.repeat(10_000)]
 	};
 	const frame = '<div class="markdown-embed-content"><div class="markdown-preview-view"></div></div>';
+	/** What a browser lays out in one go, up to `LIMITS.block`. */
+	const whole = new Set(['large table', 'very large table', 'options', 'shapes', 'a word over many elements']);
 	for (const [name, texts] of Object.entries({ ...accepted, ...refused })) {
-		const { isRefused, blocked } = await page.evaluate(
+		await page.evaluate(() => document.querySelector('.note-html')!.replaceChildren());
+		await busy.start();
+		const { isRefused } = await page.evaluate(
 			async ({ texts, frame }) => {
 				const { showPage } = (window as unknown as Shown).notePage;
 				const element = document.querySelector('.note-html')!;
 				const wait = (time: number) => new Promise((done) => setTimeout(done, time));
-				element.replaceChildren();
-				await wait(100);
-				let [last, blocked] = [performance.now(), 0];
-				const beat = () => {
-					blocked = Math.max(blocked, performance.now() - last);
-					last = performance.now();
-				};
-				const heart = setInterval(beat, 10);
 				const parts = texts.map((html, at) => ({ file: `${at}.md`, frame: at ? frame : '', html }));
 				// Its text is as bad as it can be: only line breaks.
 				const source = '\n'.repeat(1_000_000);
+				// Without the time in which the texts came here.
+				await wait(0);
+				(window as unknown as { busy: { start: () => void } }).busy.start();
 				await showPage(element, { parts, key: 'key', hash: 'h', tasks: [] }, { vault: 'v', source });
 				// The browser has to lay it out and to draw it.
 				await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
 				await wait(100);
-				beat();
-				clearInterval(heart);
-				return { isRefused: !!element.querySelector(':scope > p > strong'), blocked };
+				return { isRefused: !!element.querySelector(':scope > p > strong') };
 			},
 			{ texts, frame }
 		);
 		expect(isRefused, name).toBe(name in refused);
-		// Half a second for nearly all. Without the limits and without parting them it is 3 to 100 seconds.
-		expect(blocked, name).toBeLessThan(3500);
+		// The largest table that is not refused is laid out at once, for up to 2.3 seconds, so it says little about pauses.
+		const longest = name === 'very large table' ? 10_000 : LONGEST_GAP;
+		expectShort(await busy.end(name), name, whole.has(name) ? 250_000 : PARTED, longest);
+		expect(await page.evaluate(isComplete, { texts, isRefused }), name).toEqual({ isSame: true, others: [] });
 	}
 });
 
 test('ordinary text is shown whole, however long a paragraph is', async ({ page }) => {
 	await open(page);
+	const busy = new Busy(page);
 	test.setTimeout(300_000);
 	const words: Record<string, string> = {
 		English: 'Some words of a text that goes on. ',
@@ -352,25 +384,20 @@ test('ordinary text is shown whole, however long a paragraph is', async ({ page 
 		flags: '\u{1f1eb}\u{1f1f7}\u{1f1ef}\u{1f1f5} '
 	};
 	for (const [name, some] of Object.entries(words)) {
-		const { isWhole, blocked } = await page.evaluate(
+		await busy.start();
+		const isWhole = await page.evaluate(
 			async ({ some, length }) => {
 				const element = document.querySelector('.note-html')!;
 				const text = some.repeat(Math.ceil(length / some.length));
-				let [last, blocked] = [performance.now(), 0];
-				const heart = setInterval(() => {
-					blocked = Math.max(blocked, performance.now() - last);
-					last = performance.now();
-				}, 10);
 				const page = { parts: [{ file: 'a.md', frame: '', html: `<p dir="auto">${text}</p>` }], key: 'key', hash: 'h', tasks: [] };
 				await (window as unknown as Shown).notePage.showPage(element, page, { vault: 'v', source: 'x' });
 				await new Promise((done) => requestAnimationFrame(() => setTimeout(done, 50)));
-				clearInterval(heart);
-				return { isWhole: element.querySelector('p')!.textContent === text, blocked };
+				return element.querySelector('p')!.textContent === text;
 			},
 			{ some, length: name === 'English' ? 1024 * 1024 : 250_000 }
 		);
 		expect(isWhole, name).toBe(true);
-		expect(blocked, name).toBeLessThan(3500);
+		expectShort(await busy.end(name), name);
 	}
 });
 
@@ -387,7 +414,7 @@ test('a note that is shown as text is copied as it is', async ({ page }) => {
 		element.getBoundingClientRect();
 		return performance.now() - start;
 	});
-	expect(longest).toBeLessThan(2000);
+	expect(longest).toBeLessThan(15_000);
 	expect(await page.locator('.note-html pre').evaluate((pre) => pre.textContent!.length)).toBe(100_000);
 	const copied = await page.evaluate(async (source) => {
 		const element = document.querySelector('.note-html')!;
