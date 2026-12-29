@@ -16,6 +16,7 @@ use crate::compare::{self, Difference};
 use crate::html::{Data, Node, Tree, parse, subtree_ends};
 use crate::pdf::{Tag, next_tag};
 use std::borrow::Cow;
+use std::cell::LazyCell;
 use std::collections::BTreeSet;
 use std::ops::Range;
 
@@ -37,7 +38,7 @@ pub struct Written {
 
 /// The texts that a page can be made of.
 pub struct Notes<'a> {
-    pub note: &'a str,
+    pub note: Cow<'a, str>,
     /// Path and text of all others of the vault, for those that are embedded.
     pub others: Vec<(&'a str, Cow<'a, str>)>,
 }
@@ -46,7 +47,7 @@ impl Notes<'_> {
     /// Whether something is or may be so in the note that this place of Obsidian's page is of, or in one that this is
     /// embedded in. Of several files with the name of an embedded one, any is enough.
     fn any_at(&self, obsidian: &Tree, at: usize, wanted: impl Fn(&str) -> bool) -> bool {
-        if wanted(self.note) {
+        if wanted(&self.note) {
             return true;
         }
         let mut place = Some(at);
@@ -66,6 +67,76 @@ impl Notes<'_> {
             place = before.find(|&at| obsidian[at].depth < obsidian[embed].depth);
         }
         false
+    }
+
+    /// All tags of this note and of those that the page has embedded.
+    fn tags(&self, page: &Tree) -> Vec<Node> {
+        let embeds = page.iter().filter(|node| node.has_class("internal-embed"));
+        let names: BTreeSet<String> = embeds
+            .filter_map(|embed| Some(name_of_note(embed.attr("src")?.split('#').next()?)))
+            .collect();
+        let others = self.others.iter();
+        let embedded = others.filter(|(path, _)| names.contains(&name_of_note(path)));
+        let mut tags = tags_of(&self.note);
+        tags.extend(embedded.flat_map(|(_, text)| tags_of(text)));
+        tags
+    }
+}
+
+/// An element, without what is in it, for each place where a browser could read one if it began right there. Which of
+/// these are in code or in a comment, nothing here tells: a parser that reads all of the note sees nothing behind a
+/// `<title>` in code. A tag in a quote can go on over lines with its signs, so the note is read without them, too.
+fn tags_of(note: &str) -> Vec<Node> {
+    let lines = note.split('\n');
+    let without_signs: Vec<&str> = lines
+        .map(|line| line.trim_start_matches([' ', '\t', '>']))
+        .collect();
+    let without_signs = without_signs.join("\n");
+    let mut tags = Vec::new();
+    for note in [note, &without_signs] {
+        for (at, _) in note.match_indices('<') {
+            let rest = &note[at + 1..];
+            if !rest.starts_with(|char: char| char.is_ascii_alphabetic()) {
+                continue;
+            }
+            let is_end = |char: char| char.is_ascii_whitespace() || matches!(char, '/' | '>');
+            let (name, rest) = rest.split_at(rest.find(is_end).unwrap_or(rest.len()));
+            // A cell, for example, would be nothing without its table.
+            let element =
+                end_of_start(rest).and_then(|end| parse(&format!("<b{}", &rest[..end])).ok());
+            let Some(mut element) = element.and_then(|tree| tree.into_iter().next()) else {
+                continue;
+            };
+            if let Data::Element { name: own, .. } = &mut element.data {
+                *own = match name.to_ascii_lowercase().as_str() {
+                    "image" => "img".to_string(),
+                    "svg" => "svg:svg".to_string(),
+                    name => name.to_string(),
+                };
+            }
+            tags.push(element);
+        }
+    }
+    tags
+}
+
+/// Behind the `>` of a start tag, of which this is all behind its name.
+fn end_of_start(tag: &str) -> Option<usize> {
+    let mut at = 0;
+    loop {
+        at += tag[at..].find(['>', '='])? + 1;
+        if tag[..at].ends_with('>') {
+            return Some(at);
+        }
+        let value = tag[at..].trim_ascii_start();
+        if let Some(quote) = value
+            .chars()
+            .next()
+            .filter(|char| matches!(char, '"' | '\''))
+        {
+            let start = tag.len() - value.len() + 1;
+            at = start + tag[start..].find(quote)? + 1;
+        }
     }
 }
 
@@ -87,84 +158,130 @@ pub fn reconcile(
     mut candidate: Tree,
 ) -> Reconciled {
     let mut approved = written.approved.clone();
+    let tags = notes.tags(&obsidian);
     // Every rule takes something away, so this ends. It only must not take long.
     for _ in 0..MOST_CHANGES {
         let Some(at) = first_difference(&obsidian, &candidate) else {
             break;
         };
-        let Some(why) = at_place(notes, &mut obsidian, &mut candidate, at) else {
+        let Some(why) = at_place(notes, &tags, &mut obsidian, &mut candidate, at) else {
             break;
         };
         approved.insert(why);
     }
     Reconciled {
         approved,
-        difference: compare::html(&obsidian, &candidate).or_else(|| kept(&candidate)),
+        difference: compare::html(&obsidian, &candidate).or_else(|| kept(notes, &candidate)),
     }
 }
 
 /// The first thing on the candidate's page of which it is decided that it goes. It is wrong also if Obsidian has it.
-pub fn kept(candidate: &Tree) -> Option<Difference> {
+pub fn kept(notes: &Notes, candidate: &Tree) -> Option<Difference> {
+    let tags = LazyCell::new(|| notes.tags(candidate));
     (0..candidate.len()).find_map(|at| {
-        let what = format!("{} is still there", kept_of(candidate, at)?);
+        let what = format!("{} is still there", kept_of(notes, &tags, candidate, at)?);
         Some(compare::wrong_node(candidate, at, &what))
     })
 }
 
-/// What of this node ought to be gone. Nothing of an element that the app may have made.
-fn kept_of(candidate: &Tree, at: usize) -> Option<String> {
+/// What of this node ought to be gone. Some of it can be right, as the library itself writes it. That is so if the
+/// element is like one of the library, and none of the note is like it.
+fn kept_of(
+    notes: &Notes,
+    tags: &LazyCell<Vec<Node>, impl FnOnce() -> Vec<Node>>,
+    candidate: &Tree,
+    at: usize,
+) -> Option<String> {
     let node = &candidate[at];
     let Data::Element { name, attrs } = &node.data else {
         return None;
     };
-    let mut names = attrs.iter();
-    let acting = names.find(|(name, value)| match name.as_str() {
-        // One of several is enough, as a browser takes the first that it knows.
-        "role" => value
-            .split_ascii_whitespace()
-            .any(|role| is_acting(name, role)),
-        _ => is_acting(name, value),
-    });
-    if let Some((name, _)) = acting {
-        return Some(format!("attribute {name}"));
-    }
-    if is_made_by_the_app(node) {
-        return None;
-    }
+    let is_right = |is_like_it: bool| is_like_it && !tags.iter().any(|tag| is_of_tag(node, tag));
     let is_gone = match name.as_str() {
-        "iframe" | "webview" | "template" | "form" | "dialog" | "mathml:math" => true,
-        // Not an icon or a diagram of the app.
-        "svg:svg" => {
-            !node.has_class("svg-icon")
-                && around(candidate, at, |node| node.has_class("mermaid")).is_none()
-        }
-        _ => false,
+        "iframe" | "webview" | "template" | "form" | "dialog" | "mathml:math" | "noscript"
+        | "xmp" | "plaintext" => true,
+        // An icon or a diagram of the app.
+        "svg:svg" => !is_right(
+            node.has_class("svg-icon")
+                || around(candidate, at, |node| node.has_class("mermaid")).is_some(),
+        ),
+        "select" | "option" | "optgroup" | "hr" => false,
+        _ => around(candidate, at, |node| node.name() == "select").is_some(),
     };
     if is_gone {
         return Some("the element".to_string());
     }
+    let is_made = is_made_by_the_app(node);
+    // A footnote has these, and one in another has no class that could tell.
+    let is_footnote = matches!(name.as_str(), "sup" | "li");
     let mut attributes = attrs.iter();
     let (wrong, _) = attributes.find(|(attribute, value)| match attribute.as_str() {
-        "class" => value.split_ascii_whitespace().any(is_name_of_the_app),
+        // One of several is enough, as a browser takes the first that it knows.
+        "role" => value
+            .split_ascii_whitespace()
+            .any(|role| is_acting("role", role)),
+        acting if is_acting(acting, value) => true,
+        "class" => value.split_ascii_whitespace().any(is_name_of_the_app) && !is_right(is_made),
         "style" => {
-            // The candidate, too, lets what is around a table scroll.
-            let is_ours =
-                |(style, value): &(String, String)| style == "overflow-x" && value == "auto";
-            let mut styles = declarations(value).into_iter().filter(|it| !is_ours(it));
-            styles.any(|(style, _)| !is_known_style(name, &style))
+            let mut styles = declarations(value)
+                .into_iter()
+                .filter(|(style, value)| !is_kept(name, style, value))
+                .peekable();
+            // The library, too, lets what is around a table scroll.
+            styles.peek().is_some()
+                && !is_right(
+                    is_made
+                        || styles.all(|(style, value)| style == "overflow-x" && value == "auto"),
+                )
         }
-        // A footnote has these, and one in another has no class that could tell.
-        "id" | "data-footnote-id" if matches!(name.as_str(), "sup" | "li") => false,
-        "data-callout-fold" if attrs.contains_key("data-callout") => false,
-        "id" | "name" if ID_STARTS.iter().any(|start| value.starts_with(start)) => true,
-        "name" => name == "img",
         "rel" => name == "a" && *value != "noopener nofollow",
-        "src" => name == "img" && value.to_ascii_lowercase().starts_with("file:"),
-        data => data
-            .strip_prefix("data-")
-            .is_some_and(|data| DATA.contains(&data)),
+        "name" if name == "img" => true,
+        "id" | "name" if ID_STARTS.iter().any(|start| value.starts_with(start)) => true,
+        "id" | "name" if FOOTNOTES.iter().any(|start| value.starts_with(start)) => {
+            !is_right(is_made || is_footnote)
+        }
+        "src" if name == "img" => {
+            let is_image = |tag: &Node| tag.name() == "img" && tag.attr("src") == Some(value);
+            let mut texts = notes.others.iter().map(|(_, text)| &**text);
+            is_from_file(&notes.note, value)
+                || texts.any(|note| is_from_file(note, value))
+                || is_other_data(node) && !tags.iter().any(is_image)
+        }
+        data => {
+            let is_like_it = is_made
+                || is_footnote && data == "data-footnote-id"
+                || data == "data-callout-fold" && attrs.contains_key("data-callout");
+            is_data_of_the_app(data) && !is_right(is_like_it)
+        }
     })?;
     Some(format!("attribute {wrong}"))
+}
+
+/// Whether the library could have made this element of HTML in the note, with all that it has.
+fn is_of_tag(node: &Node, tag: &Node) -> bool {
+    let Data::Element { attrs, .. } = &node.data else {
+        return false;
+    };
+    node.name() == tag.name()
+        && attrs.iter().all(|(name, value)| {
+            let is_added = matches!(name.as_str(), "rel" | "target" | "dir" | "referrerpolicy");
+            let has_it = |written: &str| match name.as_str() {
+                "class" => are_words_of(value, written),
+                "style" => {
+                    let written = declarations(written);
+                    declarations(value).iter().all(|it| written.contains(it))
+                }
+                // It can go on over lines.
+                _ => value.split_whitespace().eq(written.split_whitespace()),
+            };
+            // In SVG, some names have capitals.
+            is_added || tag.attr(&name.to_ascii_lowercase()).is_some_and(has_it)
+        })
+}
+
+fn are_words_of(words: &str, others: &str) -> bool {
+    let mut words = words.split_ascii_whitespace();
+    words.all(|word| others.split_ascii_whitespace().any(|other| other == word))
 }
 
 const MOST_CHANGES: usize = 1000;
@@ -190,6 +307,29 @@ pub fn is_too_deep(obsidian: &Tree) -> bool {
         }
         node.depth >= ELEMENTS && matches!(node.data, Data::Element { .. })
     })
+}
+
+/// What is wrong with a page of which something is too deep. It is shown as text there, with the signs of Markdown,
+/// so it can look different, but every letter and digit is still to be there, in this order.
+pub fn lost_below_limit(obsidian: &Tree, candidate: &Tree) -> Option<Difference> {
+    let letters = |tree: &Tree| {
+        let texts = tree.iter().filter_map(|node| match &node.data {
+            Data::Text(text) => Some(text.as_str()),
+            _ => None,
+        });
+        let letters = texts.flat_map(str::chars).flat_map(char::to_lowercase);
+        letters
+            .filter(|char| char.is_alphanumeric())
+            .collect::<Vec<_>>()
+    };
+    let ours = letters(candidate);
+    let mut ours = ours.iter();
+    let is_there = letters(obsidian)
+        .iter()
+        .all(|char| ours.any(|ours| ours == char));
+    (!is_there)
+        .then(|| compare::html(obsidian, candidate))
+        .flatten()
 }
 
 pub const TOO_DEEP: &str = "approved: limit of nesting";
@@ -412,29 +552,10 @@ fn is_around_table(theirs: &Node, ours: &Node, is_from_note: impl Fn() -> bool) 
     is_marked && (is_same(&["auto"]) || is_same(&["auto", "ltr", "rtl"]) && !is_from_note())
 }
 
-/// Whether the note may have a `<p>` with a `dir`. The text decides, as a parser does not see a tag behind a `<title>` in
-/// code. Such a tag can go on over lines with the signs of a quote, so it is taken to end only before the next `<`.
 fn may_have_direction(note: &str) -> bool {
-    let note = note.to_ascii_lowercase();
-    note.match_indices("<p").any(|(at, tag)| {
-        let rest = &note[at + tag.len()..];
-        let is_tag = rest.starts_with(|char: char| char.is_ascii_whitespace() || char == '/');
-        let (mut quote, mut before, mut is_over) = (None, ' ', false);
-        let end = rest.find(|char: char| {
-            match quote {
-                Some(open) if open == char => quote = None,
-                Some(_) => {}
-                None if before == '=' && matches!(char, '"' | '\'') => quote = Some(char),
-                None if char == '<' && is_over => return true,
-                None => is_over |= char == '>',
-            }
-            if !char.is_ascii_whitespace() {
-                before = char;
-            }
-            false
-        });
-        is_tag && rest[..end.unwrap_or(rest.len())].contains("dir")
-    })
+    let tags = tags_of(note);
+    tags.iter()
+        .any(|tag| tag.name() == "p" && tag.attr("dir").is_some())
 }
 
 const BASE_BLOCK: &str = "block-language-base";
@@ -482,8 +603,14 @@ fn first_difference(obsidian: &Tree, candidate: &Tree) -> Option<usize> {
 }
 
 /// Changes the pages where they part, if a rule is about that.
-fn at_place(notes: &Notes, obsidian: &mut Tree, candidate: &mut Tree, at: usize) -> Option<String> {
-    let note = notes.note;
+fn at_place(
+    notes: &Notes,
+    tags: &[Node],
+    obsidian: &mut Tree,
+    candidate: &mut Tree,
+    at: usize,
+) -> Option<String> {
+    let note = &*notes.note;
     if let Some(select) = around(obsidian, at, |node| node.name() == "select") {
         if keep_choices(obsidian, select) {
             return why("select with more than choices");
@@ -496,7 +623,7 @@ fn at_place(notes: &Notes, obsidian: &mut Tree, candidate: &mut Tree, at: usize)
             obsidian[at] = ours.clone();
             return why("table in a paragraph");
         }
-        if let Some(found) = attributes(note, theirs, ours) {
+        if let Some(found) = attributes(tags, theirs, ours) {
             let (name, new) = found;
             obsidian[at] = new;
             return why(name);
@@ -505,7 +632,8 @@ fn at_place(notes: &Notes, obsidian: &mut Tree, candidate: &mut Tree, at: usize)
             obsidian[at] = new;
             return why("id or name of the browser");
         }
-        if theirs.name() == "img" && is_from_file(note, theirs) && *ours == without(theirs, "src") {
+        let src = theirs.attr("src").unwrap_or_default();
+        if theirs.name() == "img" && is_from_file(note, src) && *ours == without(theirs, "src") {
             obsidian[at] = ours.clone();
             return why("image with a file: address");
         }
@@ -660,25 +788,33 @@ fn is_markdown_data(note: &str, page: &[Node]) -> bool {
         && !page.iter().any(|node| node.has_class("internal-embed"))
 }
 
-/// Obsidian writes such an address as one of its own, but none in the vault. It leaves one that names no file.
-fn is_from_file(note: &str, image: &Node) -> bool {
-    let src = image.attr("src").unwrap_or_default();
-    if src.to_ascii_lowercase().starts_with("file:") {
+/// Whether an image has the address of a file, which the note says it has. Obsidian writes it as one of its own, but
+/// none in the vault. It leaves one that names no file.
+fn is_from_file(note: &str, src: &str) -> bool {
+    if src.trim_start().to_ascii_lowercase().starts_with("file:") {
         return true;
     }
-    let is_outside = src
+    let Some(path) = src
         .strip_prefix("app://vault-id/")
-        .is_some_and(|path| !path.starts_with("vault/"));
-    let name = src.split(['?', '#']).next().unwrap_or_default();
-    let name = decoded(name.rsplit('/').next().unwrap_or_default());
-    // Another image of the note can be of a file.
-    let note = note.to_ascii_lowercase();
-    let mut files = note.split("file:").skip(1);
-    is_outside
-        && files.any(|file| {
-            let end = file.find([')', '>', '"', '\'', '\n']);
-            decoded(&file[..end.unwrap_or(file.len())]).contains(&name)
-        })
+        .filter(|path| !path.starts_with("vault/"))
+    else {
+        return false;
+    };
+    let small = note.to_ascii_lowercase();
+    small.match_indices("file:").any(|(at, scheme)| {
+        let address = &note[at + scheme.len()..];
+        let mut open = 0;
+        let end = match note[..at].chars().next_back() {
+            Some('<') => address.find('>'),
+            Some(quote @ ('"' | '\'')) => address.find(quote),
+            _ => address.find(|char: char| {
+                open += i32::from(char == '(') - i32::from(char == ')');
+                open < 0 || char.is_ascii_whitespace() || matches!(char, '>' | '"' | '\'')
+            }),
+        };
+        let address = address[..end.unwrap_or(address.len())].trim_start_matches('/');
+        decoded(address) == decoded(path)
+    })
 }
 
 /// In small letters, and with what the codes in an address stand for.
@@ -709,7 +845,9 @@ fn is_link_to(link: &[Node], frame: &Node) -> bool {
             scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https")
         })
     };
-    let Some(src) = frame.attr("src").filter(is_web) else {
+    // As a browser reads it.
+    let read = |address: &str| address.trim_ascii().replace(['\n', '\r', '\t'], "");
+    let Some(src) = frame.attr("src").map(read) else {
         return false;
     };
     // Obsidian's page has a `/` behind a bare host.
@@ -731,13 +869,17 @@ fn is_link_to(link: &[Node], frame: &Node) -> bool {
         return false;
     };
     let is_right = |(name, value): (&String, &String)| match name.as_str() {
-        "href" => value == src || Some(value.as_str()) == host || in_ascii(value) == *src,
+        "href" => {
+            let address = read(value);
+            text.trim_ascii() == value.trim_ascii()
+                && (address == src || Some(address.as_str()) == host || in_ascii(&address) == src)
+        }
         "class" => value == "external-link",
         "rel" => value == "noopener nofollow",
         "target" => value == "_blank",
         _ => false,
     };
-    name == "a" && attrs.len() == 4 && attrs.iter().all(is_right) && attrs.get("href") == Some(text)
+    is_web(&src.as_str()) && name == "a" && attrs.len() == 4 && attrs.iter().all(is_right)
 }
 
 /// Whether a frame shows no other page: it has no address, which Obsidian also takes away if it is not allowed, or
@@ -823,7 +965,7 @@ const COPY_ICON: &str = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" 
 // --- Attributes ---------------------------------------------------------------------------------
 
 /// Obsidian's element with one of the approved changes, if the candidate has this change.
-fn attributes(note: &str, theirs: &Node, ours: &Node) -> Option<(&'static str, Node)> {
+fn attributes(tags: &[Node], theirs: &Node, ours: &Node) -> Option<(&'static str, Node)> {
     let (
         Data::Element { name, attrs },
         Data::Element {
@@ -856,7 +998,12 @@ fn attributes(note: &str, theirs: &Node, ours: &Node) -> Option<(&'static str, N
                 of_the_app
             }
             "id" | "name"
-                if is_free && is_gone && ID_STARTS.iter().any(|start| value.starts_with(start)) =>
+                if is_free
+                    && is_gone
+                    && ID_STARTS
+                        .iter()
+                        .chain(&FOOTNOTES)
+                        .any(|start| value.starts_with(start)) =>
             {
                 "id or name of the app"
             }
@@ -864,27 +1011,30 @@ fn attributes(note: &str, theirs: &Node, ours: &Node) -> Option<(&'static str, N
             acting if is_free && is_gone && is_acting(acting, value) => {
                 "attribute that acts by itself"
             }
-            data if is_free
-                && is_gone
-                && data
-                    .strip_prefix("data-")
-                    .is_some_and(|data| DATA.contains(&data)) =>
-            {
-                of_the_app
-            }
+            data if is_free && is_gone && is_data_of_the_app(data) => of_the_app,
             _ => continue,
         };
-        let left = |class: &&str| {
-            ours.is_some_and(|ours| ours.split_ascii_whitespace().any(|left| left == *class))
-        };
-        let is_from_note = match attribute.as_str() {
-            "class" => value
-                .split_ascii_whitespace()
-                .filter(|class| !left(class))
-                .all(|class| is_in(note, class)),
-            "id" => is_in(note, value),
-            name => is_in(note, name),
-        };
+        // One of these tags is the cause. What Obsidian adds to a class is no name of the app.
+        let is_from_note = tags.iter().any(|tag| {
+            let written = tag.attr(attribute).filter(|_| tag.name() == name);
+            written.is_some_and(|written| match attribute.as_str() {
+                "class" => {
+                    let classes = value.split_ascii_whitespace();
+                    let mut gone = classes.filter(|class| is_name_of_the_app(class));
+                    gone.all(|class| are_words_of(class, written))
+                }
+                "style" => {
+                    // A browser writes all of it anew if Obsidian lets the element scroll, such as `flex: 1` as
+                    // `flex: 1 1 0%`, but it leaves the names.
+                    let ours = declarations(ours.map_or("", String::as_str));
+                    let theirs = declarations(value);
+                    let mut gone = theirs.iter().filter(|it| !ours.contains(it));
+                    let written = declarations(written);
+                    gone.all(|(gone, _)| written.iter().any(|(name, _)| name == gone))
+                }
+                _ => written == value,
+            })
+        });
         if !is_from_note {
             continue;
         }
@@ -1173,8 +1323,16 @@ const DATA: &[&str] = &[
     "theme",
     "theme-switching",
     "tone",
+    "toggle-task",
 ];
-const ID_STARTS: [&str; 3] = ["fn-", "fnref-", "__"];
+const ID_STARTS: [&str; 3] = ["__", "notesmithCaptures", "requestIdleCallback"];
+/// Those of footnotes.
+const FOOTNOTES: [&str; 2] = ["fn-", "fnref-"];
+
+fn is_data_of_the_app(attribute: &str) -> bool {
+    let data = attribute.strip_prefix("data-");
+    data.is_some_and(|data| data.starts_with("ns-") || DATA.contains(&data))
+}
 
 fn is_name_of_the_app(class: &str) -> bool {
     class.starts_with("svelte-") || CLASSES.contains(&class)
@@ -1338,13 +1496,9 @@ const STYLES: &[&str] = &[
     "max-height",
 ];
 
-/// Whether the library surely keeps this. Nothing here can tell what it does close to its limit for sizes.
+/// Whether this stays. If not, it goes. What is approved is in docs/obsidian-differences.md: only text, colour, size and
+/// space count, and sizes only up to about 1,000 pixels. The properties and numbers are how the library does that.
 fn is_kept(element: &str, name: &str, value: &str) -> bool {
-    let words = value.to_ascii_lowercase();
-    let is_important = words
-        .strip_suffix("important")
-        .and_then(|before| before.trim_end().strip_suffix('!'));
-    let value = is_important.map_or(value, |before| &value[..before.len()]);
     is_known_style(element, name) && is_plain(value)
 }
 
@@ -1358,10 +1512,23 @@ const COLOURS: &[&str] = &[
     "rgb", "rgba", "hsl", "hsla", "hwb", "lab", "lch", "oklab", "oklch",
 ];
 
-/// Pixels, and so 100 %.
-const LARGEST: f64 = 900.0;
+/// The largest number with each unit.
+const SIZES: &[(&str, f64)] = &[
+    ("", 1000.0),
+    ("px", 1000.0),
+    ("%", 1000.0),
+    ("pt", 750.0),
+    ("mm", 260.0),
+    ("ch", 120.0),
+    ("ex", 120.0),
+    ("pc", 62.0),
+    ("em", 60.0),
+    ("rem", 60.0),
+    ("cm", 26.0),
+    ("in", 10.0),
+];
 
-/// Whether a value has only words, colours, texts and numbers, none of them negative or larger than a page.
+/// Whether a value has only words, colours, texts and numbers, none of them negative or too large.
 fn is_plain(value: &str) -> bool {
     let mut rest = value.trim();
     if rest.is_empty() {
@@ -1369,46 +1536,42 @@ fn is_plain(value: &str) -> bool {
     }
     while let Some(first) = rest.chars().next() {
         let length = match first {
-            ' ' | ',' | '/' => 1,
+            // One of `!important`.
+            ' ' | ',' | '/' | '!' => 1,
             '\'' | '"' => match rest[1..].find(first) {
                 Some(end) if !rest[1..=end].contains(['\\', '(', '<', ';']) => end + 2,
                 _ => return false,
             },
-            '#' => {
-                let digits = rest[1..].bytes().take_while(u8::is_ascii_hexdigit).count();
-                if digits == 0 {
-                    return false;
-                }
-                1 + digits
+            _ => {
+                let start = first.len_utf8();
+                let end = rest[start..].find([' ', ',', '/', '!', '\'', '"', '(', '#']);
+                end.map_or(rest.len(), |end| end + start)
             }
-            _ => rest
-                .find([' ', ',', '/', '\'', '"', '(', '#'])
-                .unwrap_or(rest.len()),
         };
         let word = &rest[..length];
         rest = &rest[length..];
-        if first.is_ascii_digit() || first == '.' {
-            if !is_small_number(word) {
-                return false;
+        let is_all = |is_right: fn(char) -> bool| word[1..].chars().all(is_right);
+        let is_right = match first {
+            ' ' | ',' | '/' | '!' | '\'' | '"' => true,
+            '#' => is_all(|char| char.is_ascii_hexdigit()),
+            '0'..='9' | '.' => is_small_number(word),
+            'a'..='z' | 'A'..='Z' if rest.starts_with('(') => {
+                let is_colour = COLOURS.contains(&word.to_ascii_lowercase().as_str());
+                let Some(end) = rest.find(')') else {
+                    return false;
+                };
+                let is_simple = |char: char| {
+                    char.is_ascii_alphanumeric() || matches!(char, ' ' | '.' | ',' | '%' | '/')
+                };
+                let inside = &rest[1..end];
+                rest = &rest[end + 1..];
+                is_colour && inside.chars().all(is_simple)
             }
-        } else if rest.starts_with('(') {
-            let is_colour = COLOURS.contains(&word.to_ascii_lowercase().as_str());
-            let Some(end) = rest.find(')').filter(|_| is_colour) else {
-                return false;
-            };
-            let is_simple = |char: char| {
-                char.is_ascii_alphanumeric() || matches!(char, ' ' | '.' | ',' | '%' | '/')
-            };
-            if !rest[1..end].chars().all(is_simple) {
-                return false;
-            }
-            rest = &rest[end + 1..];
-        } else {
-            let is_word = |char: char| char.is_ascii_alphanumeric() || char == '-';
-            let is_other = matches!(first, ' ' | ',' | '/' | '\'' | '"' | '#');
-            if !is_other && !(first.is_ascii_alphabetic() && word.chars().all(is_word)) {
-                return false;
-            }
+            'a'..='z' | 'A'..='Z' => is_all(|char| char.is_ascii_alphanumeric() || char == '-'),
+            _ => false,
+        };
+        if !is_right {
+            return false;
         }
     }
     true
@@ -1417,18 +1580,10 @@ fn is_plain(value: &str) -> bool {
 fn is_small_number(word: &str) -> bool {
     let end = word.find(|char: char| !char.is_ascii_digit() && char != '.');
     let (number, unit) = word.split_at(end.unwrap_or(word.len()));
-    let pixels = match unit.to_ascii_lowercase().as_str() {
-        "" | "px" => 1.0,
-        "em" | "rem" | "pc" => 16.0,
-        "ex" | "ch" => 8.0,
-        "pt" => 1.34,
-        "cm" => 38.0,
-        "mm" => 3.8,
-        "in" => 96.0,
-        "%" => 9.0,
-        _ => return false,
-    };
+    let unit = unit.to_ascii_lowercase();
+    let most = SIZES.iter().find(|(name, _)| *name == unit);
+    let number = number.parse::<f64>().ok();
     number
-        .parse::<f64>()
-        .is_ok_and(|number| number * pixels <= LARGEST)
+        .zip(most)
+        .is_some_and(|(number, (_, most))| number <= *most)
 }

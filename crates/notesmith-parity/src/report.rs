@@ -264,19 +264,11 @@ impl<'a> Single<'a> {
         };
         let theirs = obsidian_page(&live, &mut Counts::default()).ok()?;
         if approved_page::is_too_deep(&theirs) {
-            return Some((None, vec![approved_page::TOO_DEEP.into()]));
+            let left = approved_page::lost_below_limit(&theirs, &ours);
+            return Some((left, vec![approved_page::TOO_DEEP.into()]));
         }
-        let note = String::from_utf8_lossy(document.file.as_ref().ok()?);
-        let files = self.vault.documents.iter().filter_map(|other| {
-            let text = String::from_utf8_lossy(other.file.as_ref().ok()?);
-            Some((&*other.path, text))
-        });
-        let made = self.vault.made.iter();
-        let made = made.map(|(path, text)| (path.as_str(), Cow::from(text)));
-        let notes = Notes {
-            note: &note,
-            others: files.chain(made).collect(),
-        };
+        document.file.as_ref().ok()?;
+        let notes = notes(self.vault, document, &theirs);
         let mut left = approved_page::reconcile(&notes, &written, theirs, ours);
         if left.difference.is_none()
             && let Some(both) = in_the_app(&answer, &live.html, recorded(&live))
@@ -328,6 +320,21 @@ impl<'a> Single<'a> {
     }
 }
 
+/// The texts that this page of a note can be made of.
+fn notes<'a>(vault: &'a Vault, document: &'a Document, page: &Tree) -> Notes<'a> {
+    // To read all of a vault for each of its notes would take long.
+    let has_embed = page.iter().any(|node| node.has_class("internal-embed"));
+    let text = |document: &'a Document| Some(String::from_utf8_lossy(document.file.as_ref().ok()?));
+    let files = vault.documents.iter().filter(|_| has_embed);
+    let files = files.filter_map(|other| Some((&*other.path, text(other)?)));
+    let made = vault.made.iter();
+    let made = made.map(|(path, text)| (path.as_str(), Cow::from(text)));
+    Notes {
+        note: text(document).unwrap_or_default(),
+        others: files.chain(made).collect(),
+    }
+}
+
 fn scored(vault: &Vault) -> impl Iterator<Item = &Document> {
     let documents = vault.documents.iter();
     documents.filter(|document| vault.is_case(document))
@@ -355,7 +362,7 @@ impl Results {
         used: &BTreeSet<String>,
     ) {
         for (index, (kind, _)) in PAGES.iter().enumerate() {
-            let (outcome, answer) = compare_page(renderer, document, index, self);
+            let (outcome, answer) = compare_page(renderer, vault, document, index, self);
             self.push(vault, document, kind, outcome, answer);
         }
         match obsidian {
@@ -499,6 +506,7 @@ fn candidate_page(answer: &parts::Answer, counts: &mut Counts) -> Result<Tree, S
 /// The answer is there also if the capture cannot be used, as what is decided does not need it.
 fn compare_page(
     renderer: &Opened,
+    vault: &Vault,
     document: &Document,
     index: usize,
     results: &mut Results,
@@ -525,7 +533,7 @@ fn compare_page(
             let difference = compare::html(obsidian, ours);
             let difference = difference
                 .or_else(|| misplaced(answer, &page.html, recorded(page)))
-                .or_else(|| approved_page::kept(ours));
+                .or_else(|| approved_page::kept(&notes(vault, document, ours), ours));
             Outcome::new(obsidian.is_empty(), difference)
         }
         (Ok((obsidian, _)), Err(difference)) => {
@@ -948,9 +956,10 @@ pub fn diff(
                     format!("{MISPLACED}:\n{}", compare::html_diff(&expected, &ours))
                 }
                 Some(Err(error)) => format!("{error}\n"),
-                _ => approved_page::kept(&ours).map_or(String::new(), |found| {
-                    format!("{}: {}\n", found.path, found.group)
-                }),
+                _ => approved_page::kept(&notes(vault, document, &ours), &ours)
+                    .map_or(String::new(), |found| {
+                        format!("{}: {}\n", found.path, found.group)
+                    }),
             }
         };
         if is_waived {

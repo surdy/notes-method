@@ -1,7 +1,9 @@
 //! What `failures` takes away of a page because it is approved, on pages as Obsidian 1.16.2 makes them.
 
-use notesmith_parity::approved_page::{Notes, is_too_deep, reconcile, without_live_parts};
-use notesmith_parity::html::{Tree, parse};
+use notesmith_parity::approved_page::{
+    Notes, is_too_deep, lost_below_limit, reconcile, without_live_parts,
+};
+use notesmith_parity::html::{Data, Tree, parse};
 use notesmith_parity::rules::{Counts, Recorded, normalize_html};
 
 fn page(html: &str) -> Tree {
@@ -27,7 +29,7 @@ fn compared_with(
     let written = without_live_parts(obsidian);
     let others = others.iter().map(|(path, text)| (*path, (*text).into()));
     let notes = Notes {
-        note,
+        note: note.into(),
         others: others.collect(),
     };
     let left = reconcile(&notes, &written, page(&written.html), page(candidate));
@@ -419,7 +421,17 @@ fn attributes_that_go() {
     // It is not from this note.
     let link = "<b class=\"x internal-link\">";
     assert_eq!(compared("[[a]]", link, "<b class=\"x\">").0, [""; 0]);
-    assert_eq!(compared("`internal-link`", link, "<b class=\"x\">").1, None);
+    for (note, is_approved) in [
+        ("`internal-link`", false),
+        ("<i class=\"x internal-link\">", false),
+        ("<b title=\"internal-link\">", false),
+        ("<b class=\"x internal-links\">", false),
+        ("<b title=\">\"\nCLASS = 'internal&#45;link x'>", true),
+        ("> <b\n> class=internal-link>", true),
+    ] {
+        let found = compared(note, link, "<b class=\"x\">");
+        assert_eq!(found.1.is_none(), is_approved, "{note}");
+    }
 }
 
 #[test]
@@ -1476,4 +1488,588 @@ fn what_was_to_go_and_stays_counts() {
         let found = compared(role, &with(fine), &without(fine));
         assert_eq!(found, (vec!["attribute that acts by itself".into()], None));
     }
+}
+
+/// Obsidian lets what is around a table scroll, and with that a browser writes the style anew.
+#[test]
+fn a_style_that_is_written_anew() {
+    let table = "<table><tbody><tr><td>b</td></tr></tbody></table>";
+    let page = |style: &str| format!("<center style=\"{style}overflow-x: auto;\">{table}</center>");
+    let (theirs, ours) = (page("flex: 1 1 0%; margin: 1px; "), page("margin: 1px; "));
+    for note in [
+        "<center style=\"flex: 1; margin: 1px\">",
+        "<center style='FLEX:1'>",
+    ] {
+        assert_approved(note, &theirs, &ours, "style with other properties");
+        assert_counts(note, &theirs, &page(""));
+    }
+    for note in [
+        "<center style=\"margin: 1px\">",
+        "<b style=\"flex: 1\">",
+        "<center title=\"flex: 1\">",
+    ] {
+        assert_counts(note, &theirs, &ours);
+    }
+}
+
+/// Whatever Obsidian has. What the library writes itself is right, but not if a tag of the note looks the same.
+#[test]
+fn what_stays_is_only_right_if_the_library_wrote_it() {
+    let group = |note: &str, inside: &str| {
+        let page = format!("<div>{inside}</div>");
+        let (approved, left) = compared(note, &page, &page);
+        assert_eq!(approved, [""; 0]);
+        left
+    };
+    for (stays, name) in [
+        ("<b id=\"notesmithCaptures\">A</b>", "b: attribute id"),
+        ("<b name=\"requestIdleCallback\">A</b>", "b: attribute name"),
+        (
+            "<b data-toggle-task=\"1\">A</b>",
+            "b: attribute data-toggle-task",
+        ),
+        ("<b data-ns-part=\"1\">A</b>", "b: attribute data-ns-part"),
+        ("<sup id=\"__a\">A</sup>", "sup: attribute id"),
+        (
+            "<a class=\"tag\" href=\"#a\" rel=\"next\">A</a>",
+            "a: attribute rel",
+        ),
+        ("<b style=\"width: 1001px\">A</b>", "b: attribute style"),
+        ("<b style=\"color: var(--x)\">A</b>", "b: attribute style"),
+        ("<noscript>A</noscript>", "noscript: the element"),
+        ("<xmp>A</xmp>", "xmp: the element"),
+        (
+            "<select><option><i>A</i></option></select>",
+            "i: the element",
+        ),
+    ] {
+        assert_eq!(group("A", stays), Some(format!("{name} is still there")));
+        assert!(group(stays, stays).is_some());
+    }
+    for (like_the_library, name) in [
+        (
+            "<div data-callout=\"note\" data-callout-fold=\"-\">A</div>",
+            "div: attribute data-callout-fold",
+        ),
+        (
+            "<svg class=\"svg-icon\"><text>A</text></svg>",
+            "svg:svg: the element",
+        ),
+        (
+            "<svg class=\"svg-icon\" viewBox=\"0 0 1 1\"><text>A</text></svg>",
+            "svg:svg: the element",
+        ),
+        ("<sup id=\"fn-1\">A</sup>", "sup: attribute id"),
+        (
+            "<li data-footnote-id=\"a\">A</li>",
+            "li: attribute data-footnote-id",
+        ),
+        ("<p style=\"overflow-x: auto\">A</p>", "p: attribute style"),
+        (
+            "<p style=\"color: red; overflow-x: auto\">A</p>",
+            "p: attribute style",
+        ),
+        (
+            "<a class=\"internal-link\" data-href=\"a\" href=\"a\">A</a>",
+            "a: attribute class",
+        ),
+        (
+            "<span class=\"math math-inline\">A</span>",
+            "span: attribute class",
+        ),
+        (
+            "<h1 data-heading=\"a\">A</h1>",
+            "h1: attribute data-heading",
+        ),
+        (
+            "<div class=\"callout-content\" style=\"display: none;\">A</div>",
+            "div: attribute style",
+        ),
+    ] {
+        let (start, _) = like_the_library.split_once(">").unwrap();
+        let more = if name.contains("svg") {
+            ""
+        } else {
+            " rel=\"noopener nofollow\" dir=\"auto\""
+        };
+        let ours = like_the_library.replacen(start, &format!("{start}{more}"), 1);
+        let is_there = |note: &str| {
+            let left = group(note, &ours);
+            assert!(
+                left.is_none() || left == Some(format!("{name} is still there")),
+                "{left:?}"
+            );
+            left.is_some()
+        };
+        assert!(is_there(like_the_library), "{like_the_library}");
+        // Also if more is written there, or in other ways.
+        assert!(is_there(&format!("`<title>` <b\n{start}\n title='>'>")));
+        assert!(is_there(
+            &(start
+                .replace(' ', "\n> ")
+                .replace("class=\"", "CLASS=\"d ")
+                .replacen('<', "> <", 1)
+                + ">")
+        ));
+        for note in [
+            "A".to_string(),
+            start.to_string(),
+            format!("<i{}>", start.split_once(' ').unwrap().1),
+            format!("{}>", start.split_once(' ').unwrap().0),
+        ] {
+            assert!(!is_there(&note), "{note}");
+        }
+        // In the same way for a note that is embedded.
+        let page =
+            format!("<span class=\"internal-embed is-loaded\" src=\"x/child#a\">{ours}</span>");
+        let left = |others: &[(&str, &str)]| compared_with(others, "![[child]]", &page, &page).1;
+        assert_eq!(left(&[("d.md", like_the_library), ("Child.md", "A")]), None);
+        assert!(left(&[("d.md", "A"), ("Child.md", like_the_library)]).is_some());
+    }
+}
+
+#[test]
+fn an_image_with_the_address_of_a_file_that_stays() {
+    let left = |note: &str, src: &str| {
+        let page = format!("<p><img src=\"{src}\"></p>");
+        compared(note, &page, &page).1
+    };
+    let is_left = Some("img: attribute src is still there".to_string());
+    for (note, src) in [
+        ("<img src=\" FILE:a\">", " FILE:a"),
+        ("![](file:///x/a.png \"t\")", "app://1a/x/a.png"),
+        ("![](<file:///x/a (1).png>)", "app://1a/x/a%20(1).png"),
+        ("![](file:///x/a_(1).png)", "app://1a/x/a_(1).png"),
+        ("![](file:///x\\B.png)", "app://1a/x%5CB.png"),
+        ("<img src='file:///a b).png'>", "app://1a/a%20b).png"),
+        ("<img src=file:///a.png>", "app://1a/a.png"),
+        ("![](file:///a.png?b#c)", "app://1a/a.png?b#c"),
+        ("[a]: File:///a.png\n![a]", "app://1a/a.png"),
+        ("![a](data:text/html,a)", "data:text/html,a"),
+        ("![a](data:,b) <img src=\"data:,a\">", "data:,b"),
+    ] {
+        assert_eq!(left(note, src), is_left, "{note}");
+    }
+    for (note, src) in [
+        ("![](file:///ab.png)", "app://1a/b.png"),
+        ("![](file:///b.png)", "app://1a/ab.png"),
+        ("![](file:///x/b.png)", "app://1a/b.png"),
+        ("![](file:///b.png)", "app://1a/vault/b.png"),
+        ("<img src=\"data:text/html,a\">", "data:text/html,a"),
+        ("<image src=data:,a>", "data:,a"),
+        ("![](data:image/png,a)", "data:image/png,a"),
+    ] {
+        assert_eq!(left(note, src), None, "{note}");
+    }
+    let page = "<span class=\"internal-embed\" src=\"b\"><img src=\"app://1a/a.png\"></span>";
+    let found = compared_with(&[("b.md", "![](file:///a.png)")], "![[b]]", page, page);
+    assert_eq!(found.1, is_left);
+}
+
+/// The largest sizes that stay, as the library reads "up to about 1,000 pixels".
+#[test]
+fn sizes_of_a_style() {
+    for (unit, most) in [
+        ("", 1000),
+        ("px", 1000),
+        ("%", 1000),
+        ("pt", 750),
+        ("mm", 260),
+        ("ch", 120),
+        ("ex", 120),
+        ("pc", 62),
+        ("em", 60),
+        ("rem", 60),
+        ("cm", 26),
+        ("in", 10),
+        ("vw", 0),
+        ("q", 0),
+    ] {
+        for (size, stays) in [(most, most > 0), (most + 1, false)] {
+            let style = format!("margin: 0 {size}{}", unit.to_uppercase());
+            let note = format!("<b style=\"{style}\">");
+            let (with, without) = (format!("{note}a</b>"), "<b>a</b>");
+            assert_eq!(compared(&note, &with, &with).1.is_none(), stays, "{style}");
+            assert_eq!(
+                compared(&note, &with, without).1.is_some(),
+                stays,
+                "{style}"
+            );
+        }
+    }
+    let pair = |style: &str| {
+        let note = format!("<b style=\"{style}\">");
+        let with = format!("{note}a</b>");
+        (
+            compared(&note, &with, &with).1.is_none(),
+            compared(&note, &with, "<b>a</b>").1.is_some(),
+        )
+    };
+    for style in [
+        "color: #fff ! important",
+        "line-height: 150%",
+        "line-height: 1.5em",
+        "font-family: 'a:b'",
+        "font: 900 12px/1.5 'é', serif",
+        "color:rgb(1 2 3/50%)",
+        "color:#",
+        "Width:.5px",
+    ] {
+        assert_eq!(pair(style), (true, true), "{style}");
+    }
+    for style in [
+        "color: é",
+        "color: #fg",
+        "margin: -1px",
+        "width: calc(1px)",
+        "color:",
+        "width: 1.2.3px",
+        "width: +1px",
+        "color: rgb(var(--a))",
+        "color: rgb(1",
+        "color: a_b",
+    ] {
+        assert_eq!(pair(style), (false, false), "{style}");
+    }
+}
+
+#[test]
+fn a_frame_with_spaces_around_its_address() {
+    let link = |href: &str, text: &str| {
+        format!(
+            "<a href=\"{href}\" rel=\"noopener nofollow\" class=\"external-link\" target=\"_blank\">{text}</a>"
+        )
+    };
+    let address = "https://example.com/a";
+    for (written, src) in [
+        ("https://example.com/a ", address),
+        (" https://example.com/a b\t", "https://example.com/a%20b"),
+        ("https://example.com/\na", address),
+    ] {
+        let note = format!("<iframe src=\"{written}\">");
+        for frame in [
+            format!("<iframe src=\"{written}\"></iframe>"),
+            format!("<div class=\"webview-frame\"><webview src=\"{src}\"></webview></div>"),
+        ] {
+            assert_approved(&note, &frame, &link(written, written), "iframe");
+            assert_approved(&note, &frame, &link(written, written.trim()), "iframe");
+            for wrong in [
+                link(written, "a"),
+                link(written, ""),
+                link(written, &format!("{written}b")),
+                link("https://example.com/b ", "https://example.com/b"),
+                link("https://example.com/b ", written),
+            ] {
+                assert_counts(&note, &frame, &wrong);
+            }
+        }
+    }
+}
+
+#[test]
+fn below_the_limit_no_text_is_lost() {
+    let theirs = page(&format!(
+        "{}<b>A</b> 1, é{}",
+        "<ul>".repeat(201),
+        "</ul>".repeat(201)
+    ));
+    let is_right = |ours: &str| lost_below_limit(&theirs, &page(ours)).is_none();
+    for right in ["a 1 é", "<ul><li>- - A x*1*</li></ul>É", "a <i>1</i>, é b"] {
+        assert!(is_right(right), "{right}");
+    }
+    for wrong in [
+        "",
+        "a é",
+        "a 1",
+        "1 a é",
+        "<b title=\"a 1 é\"></b>",
+        "é 1 a",
+    ] {
+        assert!(!is_right(wrong), "{wrong}");
+    }
+}
+
+/// Each approved rule with a note, Obsidian's page and the approved one. What else could be on the page is
+/// made of these by code, and counts.
+#[test]
+fn nothing_near_an_approved_page_is_approved() {
+    let table = "<table><tbody><tr><td>b</td></tr></tbody></table>";
+    let link = "<a class=\"external-link\" href=\"https://example.com/d\" rel=\"noopener nofollow\" \
+                target=\"_blank\">https://example.com/d</a>";
+    let icon = |name: &str, inside: &str| {
+        format!(
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" \
+             fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" \
+             stroke-linejoin=\"round\" class=\"svg-icon lucide-{name}\">{inside}</svg>"
+        )
+    };
+    let copy = icon(
+        "copy",
+        "<rect x=\"8\" y=\"8\" width=\"14\" height=\"14\" rx=\"2\" ry=\"2\"></rect>\
+         <path d=\"M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2\"></path>",
+    );
+    let file = icon(
+        "file",
+        "<path d=\"M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 \
+         3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z\"></path><path d=\"M14 2v5a1 1 0 0 0 1 1h5\"></path>",
+    );
+    let pairs = [
+        (
+            "svg",
+            "a<svg><g/></svg>b",
+            "<p>a<svg><g></g></svg>b</p>",
+            "<p>ab</p>",
+        ),
+        (
+            "math",
+            "<math>x</math>b",
+            "<p><math>x</math>b</p>",
+            "<p>b</p>",
+        ),
+        (
+            "template",
+            "a<template>x</template>b",
+            "<p>a<template>x</template>b</p>",
+            "<p>ab</p>",
+        ),
+        (
+            "form",
+            "<form>",
+            "<form action=\"d\"><i lang=\"e\">a</i>b</form>",
+            "<i lang=\"e\">a</i>b",
+        ),
+        (
+            "dialog",
+            "<dialog>",
+            "<dialog open=\"\"><i>a</i>b</dialog>",
+            "<i>a</i>b",
+        ),
+        (
+            "image with a file: address",
+            "![a|9](file:///x/b.png)",
+            "<p><img src=\"app://1a/x/b.png\" alt=\"a\" width=\"9\">c</p>",
+            "<p><img alt=\"a\" width=\"9\">c</p>",
+        ),
+        (
+            "Markdown image with a data: address that is no image",
+            "![a|9](data:,b)",
+            "<p><img src=\"data:,b\" alt=\"a\" width=\"9\">c</p>",
+            "<p><img alt=\"a\" width=\"9\">c</p>",
+        ),
+        (
+            "iframe",
+            "<iframe src=\"https://example.com/d\">",
+            "<p>a<iframe src=\"https://example.com/d\" title=\"e\"></iframe>b</p>",
+            &format!("<p>a{link}b</p>"),
+        ),
+        (
+            "iframe without an address",
+            "<iframe src=\"about:blank\">",
+            "<p>a<iframe src=\"about:blank\"></iframe>b</p>",
+            "<p>ab</p>",
+        ),
+        (
+            "block with a base",
+            "```base\na\n```",
+            "<div class=\"block-language-base bases-embed\"><div>8 results</div></div>",
+            &format!(
+                "<pre class=\"language-base\"><code class=\"language-base is-loaded\">a\n</code>\
+                 <button class=\"copy-code-button\">{copy}</button></pre>"
+            ),
+        ),
+        (
+            "embedded base",
+            "![[d.base]]",
+            "<p><span class=\"internal-embed bases-embed is-loaded\" src=\"d.base\"><div>8</div></span></p>",
+            &format!(
+                "<p><span class=\"internal-embed file-embed mod-generic is-loaded\" src=\"d.base\">\
+                 <div class=\"file-embed-title\"><span class=\"file-embed-icon\">{file}</span> d.base</div></span></p>"
+            ),
+        ),
+        (
+            "table in a paragraph",
+            "<p class=\"d\">a<table>",
+            &format!("<p class=\"d\">a{table}<i lang=\"e\">c</i></p>"),
+            &format!("<p class=\"d\">a</p>{table}<i lang=\"e\">c</i><p></p>"),
+        ),
+        (
+            "select with more than choices",
+            "<select name=\"d\"><option><b>a",
+            "<select name=\"d\"><hr><option value=\"e\"><b>a</b></option></select>",
+            "<select name=\"d\"><hr><option value=\"e\">a</option></select>",
+        ),
+        (
+            "style with other properties",
+            "<b style=\"color: red; position: fixed; width: 60em; margin: 1001px\">",
+            "<b title=\"d\" style=\"color: red; position: fixed; width: 60em; margin: 1001px\">a</b>",
+            "<b title=\"d\" style=\"color: red; width: 60em\">a</b>",
+        ),
+        (
+            "style with other properties",
+            "<b style=\"top: 1px\">",
+            "<b title=\"d\" style=\"top: 1px\">a</b>",
+            "<b title=\"d\">a</b>",
+        ),
+        (
+            "rel",
+            "<a href=\"d\" rel=\"next\">",
+            "<a href=\"d\" rel=\"next\">a</a>",
+            "<a href=\"d\" rel=\"noopener nofollow\">a</a>",
+        ),
+        (
+            "names of the app",
+            "<b class=\"d tag e\">",
+            "<b title=\"d\" class=\"d tag e\">a</b>",
+            "<b title=\"d\" class=\"d e\">a</b>",
+        ),
+        (
+            "names of the app",
+            "<b data-toggle-task=\"d\">",
+            "<b title=\"d\" data-toggle-task=\"d\">a</b>",
+            "<b title=\"d\">a</b>",
+        ),
+        (
+            "id or name of the app",
+            "<b id=\"notesmithCaptures\">",
+            "<b title=\"d\" id=\"notesmithCaptures\">a</b>",
+            "<b title=\"d\">a</b>",
+        ),
+        (
+            "name of an image",
+            "<img name=\"d\">",
+            "<p><img alt=\"a\" name=\"d\">c</p>",
+            "<p><img alt=\"a\">c</p>",
+        ),
+        (
+            "attribute that acts by itself",
+            "<b autoplay>",
+            "<b title=\"d\" autoplay=\"\">a</b>",
+            "<b title=\"d\">a</b>",
+        ),
+        (
+            "id or name of the browser",
+            "<b lang=\"d\" id=\"title\">",
+            "<b lang=\"d\">a</b>",
+            "<b lang=\"d\" id=\"title\">a</b>",
+        ),
+    ];
+    for (why, note, obsidian, candidate) in pairs {
+        assert_approved(note, obsidian, candidate, why);
+        // In other places there is the same without a cause.
+        let more = "<p title=\"d\">a<u class=\"e\">b</u></p>";
+        let around = |page: &str| parse(&format!("{more}{page}{more}")).unwrap();
+        let (theirs, right) = (around(obsidian), around(candidate));
+        let mut near = Vec::new();
+        let mut add = |what: &str, tree: Tree| near.push((what.to_string(), tree));
+        add("nothing done", theirs.clone());
+        add("in front", {
+            let mut moved = around(&format!("{candidate}{more}"));
+            moved.drain(..parse(more).unwrap().len());
+            moved
+        });
+        for at in 0..right.len() {
+            let with = |change: &dyn Fn(&mut Data)| {
+                let mut tree = right.clone();
+                change(&mut tree[at].data);
+                tree
+            };
+            let end = (at + 1..right.len()).find(|&end| right[end].depth <= right[at].depth);
+            let mut lost = right.clone();
+            lost.drain(at..end.unwrap_or(right.len()));
+            add("lost", lost);
+            let Data::Element { name, attrs } = &right[at].data else {
+                add(
+                    "other text",
+                    with(&|data| *data = Data::Text("near".into())),
+                );
+                continue;
+            };
+            let mut only_text = right.clone();
+            for node in &mut only_text[at..end.unwrap_or(right.len())] {
+                node.depth = node.depth.saturating_sub(1);
+            }
+            only_text.remove(at);
+            add("element lost", only_text);
+            let set = |key: &str, value: Option<&str>| {
+                with(&|data| {
+                    if let Data::Element { attrs, .. } = data {
+                        match value {
+                            Some(value) => attrs.insert(key.into(), value.into()),
+                            None => attrs.remove(key),
+                        };
+                    }
+                })
+            };
+            add("another attribute", set("title", Some("near")));
+            for (key, value) in attrs {
+                add("attribute lost", set(key, None));
+                add("other value", set(key, Some(&format!("{value}x"))));
+                add("other value", set(key, Some("")));
+            }
+            // What Obsidian has there or on another element of this kind, one at a time.
+            for node in &theirs {
+                if let Data::Element {
+                    name: other,
+                    attrs: all,
+                } = &node.data
+                    && other == name
+                {
+                    for (key, value) in all {
+                        add("stays", set(key, Some(value)));
+                    }
+                }
+            }
+        }
+        let right = page(&html(&right));
+        let mut count = 0;
+        for (what, tree) in near {
+            let near = html(&tree);
+            let near_page = page(&near);
+            // Of the names of a browser, Obsidian is the one that takes something away.
+            let is_theirs = why == "id or name of the browser" && near_page == page(&html(&theirs));
+            if near_page == right || is_theirs {
+                continue;
+            }
+            count += 1;
+            let left = compared(note, &html(&theirs), &near).1;
+            assert!(left.is_some(), "{why}: {what}: {near}");
+        }
+        assert!(count > 20, "{why}: {count}");
+    }
+}
+
+/// A tree as text again.
+fn html(tree: &Tree) -> String {
+    let mut html = String::new();
+    let mut open: Vec<(usize, &str)> = Vec::new();
+    let escaped = |text: &str| {
+        text.replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('"', "&quot;")
+    };
+    for node in tree {
+        while let Some((_, name)) = open.last().filter(|(depth, _)| *depth >= node.depth) {
+            html += &format!("</{name}>");
+            open.pop();
+        }
+        match &node.data {
+            Data::Element { name, attrs } => {
+                let name = name.rsplit(':').next().unwrap();
+                html += &format!("<{name}");
+                for (key, value) in attrs {
+                    html += &format!(" {key}=\"{}\"", escaped(value));
+                }
+                html += ">";
+                if !matches!(name, "img" | "hr") {
+                    open.push((node.depth, name));
+                }
+            }
+            Data::Text(text) => html += &escaped(text),
+            Data::Comment(_) => {}
+        }
+    }
+    for (_, name) in open.into_iter().rev() {
+        html += &format!("</{name}>");
+    }
+    html
 }
