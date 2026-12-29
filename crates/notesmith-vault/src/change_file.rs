@@ -2,7 +2,7 @@
 
 use std::{
     fs,
-    io::{self, ErrorKind},
+    io::{self, ErrorKind, Seek, Write},
     path::{Path, PathBuf},
 };
 
@@ -67,10 +67,11 @@ fn change_file_with(
 ///
 /// This is for files that people keep where they like: if `path` is a link, it stays one, and the
 /// file that it leads to is replaced. A file that can be written but not replaced is written over.
+/// If that fails, it gets its old content back, but a stop in the middle leaves a part of it.
 pub fn replace_file(path: &Path, content: &[u8]) -> io::Result<()> {
     replace_file_by(path, content, |temp, file| {
         // The new name can reach the disk before the content. After a power failure the file
-        // would be empty.
+        // would be empty. No test sees this.
         fs::OpenOptions::new()
             .write(true)
             .open(temp.path())?
@@ -105,10 +106,41 @@ fn replace_file_by(
                         | ErrorKind::ResourceBusy
                 ) =>
         {
-            fs::write(&file, content)
+            write_over(&file, content, |mut file, content| file.write_all(content))
         }
         result => result,
     }
+}
+
+/// Keep a copy of the file at `path` as `copy`, for the same users, unless there is a file already.
+pub fn copy_file(path: &Path, copy: &Path) -> io::Result<()> {
+    let temp = TempFile::write_like(path, copy, &fs::read(path)?)?;
+    rename_unless_taken(temp.path(), copy)
+}
+
+fn write_over(
+    path: &Path,
+    content: &[u8],
+    mut write: impl FnMut(&fs::File, &[u8]) -> io::Result<()>,
+) -> io::Result<()> {
+    let old = fs::read(path)?;
+    let mut file = fs::OpenOptions::new().write(true).open(path)?;
+    // Not emptied first: others could take that space, and the old content would not fit again.
+    let mut put = |content: &[u8]| {
+        file.rewind()?;
+        write(&file, content)?;
+        file.set_len(content.len() as u64)?;
+        file.sync_all()
+    };
+    put(content).map_err(|error| match put(&old) {
+        Ok(()) => error,
+        Err(second) => io::Error::new(
+            error.kind(),
+            format!(
+                "{error}. The file is damaged, as its old content could not be put back: {second}"
+            ),
+        ),
+    })
 }
 
 /// The file that `path` leads to, which need not exist.
@@ -259,6 +291,35 @@ mod tests {
             replace_file_by(&file, b"new", refuse).unwrap();
             assert_eq!(fs::read(&file).unwrap(), b"new");
             assert_eq!(names(dir.path()), ["config.toml"]);
+        }
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_written_over_gets_its_old_content_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        for old in ["short", "an old content that is longer"] {
+            fs::write(&path, old).unwrap();
+            let mut writes = 0;
+            let error = write_over(&path, b"the new content", |mut file, content| {
+                writes += 1;
+                if writes > 1 {
+                    return file.write_all(content);
+                }
+                file.write_all(&content[..8])?;
+                Err(ErrorKind::StorageFull.into())
+            })
+            .unwrap_err();
+            assert_eq!(error.kind(), ErrorKind::StorageFull);
+            assert!(!error.to_string().contains("damaged"), "{error}");
+            assert_eq!(fs::read_to_string(&path).unwrap(), old);
+
+            let full = |_: &fs::File, _: &[u8]| Err(ErrorKind::StorageFull.into());
+            let error = write_over(&path, b"new", full).unwrap_err();
+            assert!(error.to_string().contains("damaged"), "{error}");
+
+            write_over(&path, b"new", |mut file, content| file.write_all(content)).unwrap();
+            assert_eq!(fs::read_to_string(&path).unwrap(), "new");
         }
     }
 

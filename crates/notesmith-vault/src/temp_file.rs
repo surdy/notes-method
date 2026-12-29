@@ -228,18 +228,18 @@ impl TempFile {
     /// Like [`TempFile::write`], for a file that takes the place of the note `like`.
     pub(crate) fn write_like(like: &Path, destination: &Path, content: &[u8]) -> io::Result<Self> {
         let names = iter::repeat_with(|| temp_path(destination));
-        Self::write_to_one_of(names, content, mode_of(like))
+        Self::write_to_one_of(names, content, Rights::of(like))
     }
 
     fn write_to_one_of(
         names: impl IntoIterator<Item = PathBuf>,
         content: &[u8],
-        mode: Option<u32>,
+        rights: Option<Rights>,
     ) -> io::Result<Self> {
         for path in names.into_iter().take(MAX_NAMES) {
             // Opened first: after the file is written, another folder may be at this path.
             let folder = OpenFolder::of(&path);
-            match write_new_with(&path, content, mode) {
+            match write_new_with(&path, content, rights.as_ref()) {
                 // Left behind, or of a process on another computer that shares this folder.
                 Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
                 result => return result.map(|()| Self { path, folder }),
@@ -307,61 +307,129 @@ pub(crate) fn write_new(path: &Path, content: &[u8]) -> io::Result<()> {
 }
 
 /// Like [`write_new`], with the permissions of another file.
-fn write_new_with(path: &Path, content: &[u8], mode: Option<u32>) -> io::Result<()> {
+fn write_new_with(path: &Path, content: &[u8], rights: Option<&Rights>) -> io::Result<()> {
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
-    // From the start, as nobody else may read the text of a private note for a moment.
+    // Nobody else until it has the right ones: whoever opens it now can read it later. This also
+    // shuts out those who would get rights from the folder.
     #[cfg(unix)]
-    if let Some(mode) = mode {
-        std::os::unix::fs::OpenOptionsExt::mode(&mut options, mode);
+    if let Some(rights) = rights {
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, rights.mode & 0o700);
     }
     let mut file = options.open(path)?;
-    set_mode(&file, path, mode);
+    if let Some(rights) = rights {
+        rights.give_to(&file, path);
+    }
     file.write_all(content).inspect_err(|_| {
         let _ = fs::remove_file(path);
     })
 }
 
-/// Who may read and write a file, if there is one.
-#[cfg(unix)]
-fn mode_of(path: &Path) -> Option<u32> {
-    use std::os::unix::fs::PermissionsExt;
-
-    let file = fs::metadata(path).ok().filter(fs::Metadata::is_file)?;
-    Some(file.permissions().mode() & 0o777)
+/// Who may read and write a file.
+///
+/// Access control lists are known on Linux only, and not those of NFS version 4. Elsewhere the
+/// new file has the list that its folder gives it.
+struct Rights {
+    #[cfg(unix)]
+    mode: u32,
+    /// `None` if it has no such list, and an error if nobody can tell.
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    list: io::Result<Option<Vec<u8>>>,
 }
 
-#[cfg(not(unix))]
-fn mode_of(_: &Path) -> Option<u32> {
-    None
-}
-
-/// Give a new file what the umask took away. Not every file system can do this. The file then
-/// has fewer permissions than the old one, which is no reason to lose its text.
 #[cfg(unix)]
-fn set_mode(file: &fs::File, path: &Path, mode: Option<u32>) {
-    use std::os::unix::fs::PermissionsExt;
+impl Rights {
+    /// `None` if there is no such file.
+    fn of(path: &Path) -> Option<Self> {
+        use std::os::unix::fs::PermissionsExt;
 
-    let Some(mode) = mode else { return };
-    let current = file
-        .metadata()
-        .map(|file| file.permissions().mode() & 0o777);
-    // Too late to notice afterwards: others can open the file from the moment it is made.
-    #[cfg(test)]
-    assert_eq!(
-        *current.as_ref().unwrap() & !mode,
-        0,
-        "made with more rights"
-    );
-    if !current.is_ok_and(|current| current == mode)
-        && let Err(error) = file.set_permissions(fs::Permissions::from_mode(mode))
-    {
-        tracing::warn!("{} does not get the mode {mode:o}: {error}", path.display());
+        let file = fs::metadata(path).ok().filter(fs::Metadata::is_file)?;
+        Some(Self {
+            mode: file.permissions().mode() & 0o777,
+            #[cfg(any(target_os = "linux", target_os = "android"))]
+            list: access_list::of(path),
+        })
+    }
+
+    /// Not every file system can do this. The file then has fewer permissions than the old one,
+    /// which is no reason to lose its text.
+    fn give_to(&self, file: &fs::File, path: &Path) {
+        use std::os::unix::fs::PermissionsExt;
+
+        // Too late to notice afterwards: others can open the file from the moment it is made.
+        #[cfg(test)]
+        assert_eq!(
+            file.metadata().unwrap().permissions().mode() & 0o777 & !(self.mode & 0o700),
+            0,
+            "made with more rights"
+        );
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        if let Err(error) = access_list::give(&self.list, file) {
+            // With a wider mode, those in the list of the folder could read it.
+            tracing::warn!("only the owner can use {}: {error}", path.display());
+            return;
+        }
+        let mode = self.mode;
+        let current = file
+            .metadata()
+            .map(|file| file.permissions().mode() & 0o777);
+        if !current.is_ok_and(|current| current == mode)
+            && let Err(error) = file.set_permissions(fs::Permissions::from_mode(mode))
+        {
+            tracing::warn!("{} does not get the mode {mode:o}: {error}", path.display());
+        }
     }
 }
 
 #[cfg(not(unix))]
-fn set_mode(_: &fs::File, _: &Path, _: Option<u32>) {}
+impl Rights {
+    fn of(_: &Path) -> Option<Self> {
+        None
+    }
+
+    fn give_to(&self, _: &fs::File, _: &Path) {}
+}
+
+/// The rights of single users and groups, which the mode does not show.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+mod access_list {
+    use std::{fs::File, io, path::Path};
+
+    use rustix::{
+        fs::{XattrFlags, fremovexattr, fsetxattr, getxattr},
+        io::Errno,
+    };
+
+    const NAME: &str = "system.posix_acl_access";
+    /// The longest value of an attribute on Linux.
+    const LONGEST: usize = 64 * 1024;
+
+    pub(super) fn of(path: &Path) -> io::Result<Option<Vec<u8>>> {
+        let mut list = vec![0; LONGEST];
+        match getxattr(path, NAME, &mut list[..]) {
+            Ok(length) => {
+                list.truncate(length);
+                Ok(Some(list))
+            }
+            // There is none, or the file system has no such thing.
+            Err(Errno::NODATA | Errno::NOTSUP) => Ok(None),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    /// A new file can have one from its folder, which goes if the old file has none.
+    pub(super) fn give(list: &io::Result<Option<Vec<u8>>>, file: &File) -> io::Result<()> {
+        let given = match list {
+            Ok(Some(list)) => fsetxattr(file, NAME, list, XattrFlags::empty()),
+            Ok(None) => match fremovexattr(file, NAME) {
+                Err(Errno::NODATA | Errno::NOTSUP) => Ok(()),
+                removed => removed,
+            },
+            Err(error) => return Err(io::Error::new(error.kind(), error.to_string())),
+        };
+        Ok(given?)
+    }
+}
 
 /// A hidden name next to `destination` that no other call uses.
 pub(crate) fn temp_path(destination: &Path) -> PathBuf {
@@ -425,7 +493,7 @@ mod tests {
         }
     }
 
-    /// `set_mode` looks at the rights that the file has when it is made.
+    /// `Rights::give_to` looks at the rights that the file has when it is made.
     #[cfg(unix)]
     #[test]
     fn a_temporary_file_never_has_more_rights_than_the_note() {
@@ -672,5 +740,74 @@ mod tests {
                 });
             }
         });
+    }
+
+    /// A folder can give rights to everything new in it, and a file can have its own list.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_new_file_has_the_access_list_of_the_old_one_and_not_of_the_folder() {
+        use std::os::unix::fs::PermissionsExt;
+
+        use rustix::fs::{XattrFlags, getxattr, setxattr};
+
+        /// Read and write for the owner, reading for the group and for one more user.
+        fn list(user: u32) -> Vec<u8> {
+            const NOBODY: u32 = u32::MAX;
+            let mut list = 2u32.to_le_bytes().to_vec();
+            for (tag, rights, id) in [
+                (0x01u16, 6u16, NOBODY),
+                (0x02, 4, user),
+                (0x04, 4, NOBODY),
+                (0x10, 4, NOBODY),
+                (0x20, 0, NOBODY),
+            ] {
+                list.extend(tag.to_le_bytes());
+                list.extend(rights.to_le_bytes());
+                list.extend(id.to_le_bytes());
+            }
+            list
+        }
+        const LIST: &str = "system.posix_acl_access";
+
+        let dir = tempfile::tempdir().unwrap();
+        let of_folder = list(65534);
+        let default = "system.posix_acl_default";
+        if let Err(error) = setxattr(dir.path(), default, &of_folder, XattrFlags::empty()) {
+            assert_eq!(error, rustix::io::Errno::NOTSUP);
+            eprintln!("skipped: no access lists on this file system");
+            return;
+        }
+        let list_of = |path: &Path| {
+            let mut found = [0; 256];
+            let length = getxattr(path, LIST, &mut found[..]).ok()?;
+            Some(found[..length].to_vec())
+        };
+        for own in [Some(list(65533)), None] {
+            let file = dir.path().join("config.toml");
+            fs::write(&file, "old").unwrap();
+            fs::set_permissions(&file, fs::Permissions::from_mode(0o640)).unwrap();
+            assert_eq!(list_of(&file).as_ref(), Some(&of_folder));
+            match &own {
+                Some(own) => setxattr(&file, LIST, own, XattrFlags::empty()).unwrap(),
+                None => rustix::fs::removexattr(&file, LIST).unwrap(),
+            }
+            let temp = TempFile::write(&file, b"new").unwrap();
+            assert_eq!(list_of(temp.path()), own);
+            let mode = fs::metadata(temp.path()).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o640);
+            drop(temp);
+
+            // Nobody can tell which one it had.
+            let unknown = Rights {
+                mode: 0o640,
+                list: Err(io::Error::other("unknown")),
+            };
+            let new = dir.path().join("new");
+            write_new_with(&new, b"new", Some(&unknown)).unwrap();
+            let mode = fs::metadata(&new).unwrap().permissions().mode();
+            assert_eq!(mode & 0o077, 0);
+            fs::remove_file(new).unwrap();
+            fs::remove_file(file).unwrap();
+        }
     }
 }

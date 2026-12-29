@@ -16,7 +16,7 @@ mod temp_file;
 mod toggle;
 pub mod wikilink_rewrite;
 
-pub use change_file::{change_file, replace_file};
+pub use change_file::{change_file, copy_file, replace_file};
 pub use change_note::{change_note, change_note_if};
 pub use engine::{
     FileStamp, InFolder, NativeVaultEngine, delete_unchanged, file_paths, is_gone, note_paths,
