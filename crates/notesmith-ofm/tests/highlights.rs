@@ -392,3 +392,52 @@ fn metadata_of_highlights_with_a_colour() {
     assert_eq!(metadata.links[0].position.start.column, 11);
     assert_eq!(metadata.headings[0].heading, "==🔴#a== [[b]]");
 }
+
+/// What is right behind the sign is as at the start of a highlight, and links, their texts and names of blocks do not see the sign.
+#[test]
+fn what_is_behind_a_colour() {
+    for (source, expected) in [
+        (
+            "[==🔴a==](b)",
+            "<a href=\"b\" data-href=\"b\" class=\"internal-link\" target=\"_blank\" rel=\"noopener nofollow\"><mark data-highlight=\"red\">a}</a>",
+        ),
+        (
+            "[a ==🔴== b](c)",
+            "<a href=\"c\" data-href=\"c\" class=\"internal-link\" target=\"_blank\" rel=\"noopener nofollow\">a <mark data-highlight=\"red\">} b</a>",
+        ),
+        ("a ==🔴^x== b", "a <mark data-highlight=\"red\">} b"),
+        ("a ==🔴^x==", "a <mark data-highlight=\"red\">}"),
+        ("a ==🔴 ^x==", "a <mark data-highlight=\"red\"> }"),
+        ("==🔴a ^x", "==🔴a "),
+        ("==🔴_a_==", "<mark data-highlight=\"red\"><em>a</em>}"),
+        (
+            "==🔴**a**==",
+            "<mark data-highlight=\"red\"><strong>a</strong>}",
+        ),
+        ("==🔴_a==_", "<mark data-highlight=\"red\">_a}_"),
+        ("🔴_a_", "🔴<em>a</em>"),
+        ("==🔴a_b_==", "<mark data-highlight=\"red\">a<em>b</em>}"),
+        ("==🔴_ a_==", "<mark data-highlight=\"red\"><em> a</em>}"),
+        ("==🔴%%a%%b==", "<mark data-highlight=\"red\">b}"),
+        ("==🔴`a`==", "<mark data-highlight=\"red\"><code>a</code>}"),
+        ("==🔴\\*a==", "<mark data-highlight=\"red\">*a}"),
+    ] {
+        check(source, expected);
+    }
+    for (source, expected) in [
+        ("[==🔴a==](b)", "a"),
+        ("[a ==🔴== b](c)", "a  b"),
+        ("[==🔴==](b)", ""),
+        ("[a ==🔴b== c](b)", "a b c"),
+        ("[==🔴b==](b)", "b"),
+        ("[[b|==🔴a==]]", "==🔴a=="),
+        ("[a 🔴 b](c)", "a 🔴 b"),
+    ] {
+        let metadata = extract(&parse(source).unwrap(), "a.md", &NoFiles).unwrap();
+        assert_eq!(metadata.links[0].shown, expected, "{source:?}");
+    }
+    for source in ["a ==🔴^x== b", "a ==🔴^x==", "a ==🔴 ^x==", "==🔴a== ^x"] {
+        let metadata = extract(&parse(source).unwrap(), "a.md", &NoFiles).unwrap();
+        assert_eq!(metadata.block_ids.len(), 1, "{source:?}");
+    }
+}

@@ -1082,6 +1082,74 @@ fn blank_lines_in_texts_in_names_of_keys() {
         ("{? a\n\n b : c}", "{ \"a\\nb\": c }"),
         ("[a: b\n\n c]", "[\n  {\n      a: b\n\n        c\n    }\n]"),
         (
+            "{abcdefghijkl: b\n\n word word word word word word word word word word word word word word}",
+            "{\n  abcdefghijkl: b\n\n    word word word word word word word word word word word word word word\n}",
+        ),
+        (
+            "[abcdefghijkl: b\n\n word word word word word word word word word word word word word word]",
+            "[\n  {\n      abcdefghijkl: b\n\n        word word word word word word word word word word word word word word\n    }\n]",
+        ),
+        (
+            "{abcdefghijkl: b\n\n word word word word word word word word word word word word word word word}",
+            "{\n  abcdefghijkl: b\n\n    word word word word word word word word word word word word word word word\n}",
+        ),
+        (
+            "[abcdefghijkl: b\n\n word word word word word word word word word word word word word word word]",
+            "[\n  {\n      abcdefghijkl: b\n\n        word word word word word word word word word word word word word word\n        word\n    }\n]",
+        ),
+        (
+            "{abcdefghijkl: b\n\n word word word word word word word word word word word word word word word word}",
+            "{\n  abcdefghijkl: b\n\n    word word word word word word word word word word word word word word word\n    word\n}",
+        ),
+        (
+            "[abcdefghijkl: b\n\n word word word word word word word word word word word word word word word word]",
+            "[\n  {\n      abcdefghijkl: b\n\n        word word word word word word word word word word word word word word\n        word word\n    }\n]",
+        ),
+        (
+            "{abcdefghijkl: b\n\n word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word}",
+            "{\n  abcdefghijkl: b\n\n    word word word word word word word word word word word word word word word\n    word word word word word word word word word word word word word word word\n}",
+        ),
+        (
+            "[abcdefghijkl: b\n\n word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word]",
+            "[\n  {\n      abcdefghijkl: b\n\n        word word word word word word word word word word word word word word\n        word word word word word word word word word word word word word word\n        word word\n    }\n]",
+        ),
+        (
+            "[&abcdefghij a\n\n word word word word word word word word word word word word word word word word word]",
+            "[\n  &abcdefghij a\n\n    word word word word word word word word word word word word word word word\n    word word\n]",
+        ),
+        (
+            "[&abcdefghij a\n\n word word word word word word word word word word word word word word word word word xx]",
+            "[\n  &abcdefghij a\n\n    word word word word word word word word word word word word word word word\n    word word xx\n]",
+        ),
+        (
+            "[a\n\n word word word word word word word word word word word word word word word word word]",
+            "[\n  a\n\n    word word word word word word word word word word word word word word word\n    word word\n]",
+        ),
+        (
+            "[a\n\n word word word word word word word word word word word word word word word word word xx]",
+            "[\n  a\n\n    word word word word word word word word word word word word word word word\n    word word xx\n]",
+        ),
+        (
+            "[!!str a\n\n word word word word word word word word word word word word word word word word word]",
+            "[\n  !!str a\n\n    word word word word word word word word word word word word word word word\n    word word\n]",
+        ),
+        (
+            "[!!str a\n\n word word word word word word word word word word word word word word word word word xx]",
+            "[\n  !!str a\n\n    word word word word word word word word word word word word word word word\n    word word xx\n]",
+        ),
+        (
+            "{b: {a\n\n word word word word word word word word word word word word word word word word word}}",
+            "{\n  b:\n    {\n      a\n\n        word word word word word word word word word word word word word word\n        word word word\n    }\n}",
+        ),
+        (
+            "[[[a\n\n word word word word word word word word word word word word word word word word word]]]",
+            "[\n  [\n      [\n          a\n\n            word word word word word word word word word word word word word\n            word word word word\n        ]\n    ]\n]",
+        ),
+        (
+            "{abcdefghijkl\n\n word word word word word word word word word word word word word word word word word}",
+            "{\n  abcdefghijkl\n\n    word word word word word word word word word word word word word word word\n    word word\n}",
+        ),
+        (
             "{a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a \n\n b}",
             "{\n  a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a\n    a a a a a a a a a a a a\n\n    b\n}",
         ),

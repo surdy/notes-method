@@ -292,23 +292,23 @@ fn line_endings_behind_maths_in_a_text() {
     check("$$x$$\n%%c%%", "<p><span class=\"$$\">x</span></p>", "");
 }
 
-/// In its first line, all of it is too far at the front.
+/// All of it has its true place. Obsidian has what is in its first line too far at the front, which is difference 14 of docs/obsidian-differences.md.
 #[test]
 fn what_is_found_in_a_comment_that_is_a_block() {
-    check("%%[[a]]", "", "%%[[a=a@0-5");
-    check("%% [[a]]", "", "% [[a=a@1-6");
-    check("%%x [[a]]", "", "x [[a=a@2-7");
-    check("   %%[[a]]", "", "   %%=a@0-5");
-    check("%%![[a]]", "", "%%![[a=a@0-6");
-    check("%%#a", "", "#a@0-2");
-    check("%%[^1]", "", "(^1)@0-4");
+    check("%%[[a]]", "", "[[a]]=a@2-7");
+    check("%% [[a]]", "", "[[a]]=a@3-8");
+    check("%%x [[a]]", "", "[[a]]=a@4-9");
+    check("   %%[[a]]", "", "[[a]]=a@5-10");
+    check("%%![[a]]", "", "![[a]]=a@2-8");
+    check("%%#a", "", "#a@2-4");
+    check("%%[^1]", "", "(^1)@2-6");
     check(
         "%%^[x]",
         "\n\n|<li data-footnote-id=\"fn-1\" id=\"fn-1\">x<a class=\"footnote-backref footnote-link\" href=\"#fnref-1\">↩︎</a></li>",
-        "[inline0:@2-3",
+        "[inline0:@4-5",
     );
-    check("%%[[a]]\n[[b]]", "", "%%[[a=a@0-5, [[b]]=b@8-13");
-    check("%%[[a]]\n\n%%", "", "%%[[a=a@0-5");
+    check("%%[[a]]\n[[b]]", "", "[[a]]=a@2-7, [[b]]=b@8-13");
+    check("%%[[a]]\n\n%%", "", "[[a]]=a@2-7");
     check(
         "x %%[[a]]",
         "<p>x %%<a class=\"internal-link\" href=\"a\" data-href=\"a\">a</a></p>",
@@ -323,9 +323,9 @@ fn what_is_found_in_a_comment_that_is_a_block() {
     check(
         "- %%[[a]]",
         "<ul>\n<li></li>\n</ul>",
-        "%%[[a=a@2-7, item@0-9",
+        "[[a]]=a@4-9, item@0-9",
     );
-    check("> %%[[a]]", "<blockquote>\n</blockquote>", "%%[[a=a@2-7");
+    check("> %%[[a]]", "<blockquote>\n</blockquote>", "[[a]]=a@4-9");
     check(
         "- x %%[[a]]\n\n[[b]]",
         "<ul>\n<li>x %%<a class=\"internal-link\" href=\"a\" data-href=\"a\">a</a></li>\n</ul>\n<p><a class=\"internal-link\" href=\"b\" data-href=\"b\">b</a></p>",
@@ -547,7 +547,7 @@ fn white_space_before_the_list_of_footnotes() {
     check(
         "%%^[a]",
         "\n\n|<li data-footnote-id=\"fn-1\" id=\"fn-1\">a<a class=\"footnote-backref footnote-link\" href=\"#fnref-1\">↩︎</a></li>",
-        "[inline0:@2-3",
+        "[inline0:@4-5",
     );
     check(
         "%%\n^[a]\n%%",
@@ -572,7 +572,7 @@ fn white_space_before_the_list_of_footnotes() {
     check(
         "---\na: 1\n---\n%%^[a]\n",
         "<pre class=\"frontmatter language-yaml\" style=\"display: none;\"><code class=\"language-yaml is-loaded\">a: 1</code></pre>\n\n\n|<li data-footnote-id=\"fn-1\" id=\"fn-1\">a<a class=\"footnote-backref footnote-link\" href=\"#fnref-1\">↩︎</a></li>",
-        "[inline0:@15-16",
+        "[inline0:@17-18",
     );
 }
 
@@ -868,11 +868,11 @@ fn texts_of_links_that_end_with_a_line_ending() {
 }
 
 #[test]
-fn places_in_the_middle_of_a_character() {
-    check("%%🙂 #a", "", "#a@3-5");
-    check("%%🙂[[a]]", "", "🙂[[a=a@2-7");
-    check("  %%🙂[[a]]", "", "%%🙂[=a@2-7");
-    check(" %%🙂[[a]]", "", "%🙂[[=a@2-7");
+fn places_behind_a_character_of_two_units() {
+    check("%%🙂 #a", "", "#a@5-7");
+    check("%%🙂[[a]]", "", "[[a]]=a@4-9");
+    check("  %%🙂[[a]]", "", "[[a]]=a@6-11");
+    check(" %%🙂[[a]]", "", "[[a]]=a@5-10");
 }
 
 /// A text loses its white space also as the first of what is in the next node, but no further in.
@@ -1164,7 +1164,7 @@ fn directions_of_cells_with_embeds() {
     );
 }
 
-/// Obsidian's places there are wrong, and whoever changes the note needs the right ones.
+/// And so has the metadata. Obsidian's places there are wrong, and whoever changes the note needs the right ones.
 #[test]
 fn the_tree_has_the_true_places_in_a_comment() {
     let note_of = |source: &str, kind: Kind| {
@@ -1177,13 +1177,9 @@ fn the_tree_has_the_true_places_in_a_comment() {
         let metadata = extract(&note, "a.md", &NoFiles).unwrap();
         metadata.links.first().unwrap().original.to_string()
     };
-    for (source, wrong) in [
-        ("%%[[a]]", "%%[[a"),
-        ("  %% x [[a]] b", "% x ["),
-        ("> %%x\n> [[a]]", "[[a]]"),
-    ] {
+    for source in ["%%[[a]]", "  %% x [[a]] b", "> %%x\n> [[a]]"] {
         assert_eq!(note_of(source, Kind::Wikilink), "[[a]]", "{source:?}");
-        assert_eq!(original(source), wrong, "{source:?}");
+        assert_eq!(original(source), "[[a]]", "{source:?}");
     }
     assert_eq!(note_of("%%#a", Kind::Tag), "#a");
 }
@@ -2087,93 +2083,94 @@ fn comments_that_could_be_headings_below_a_footnote() {
     }
 }
 
-/// Of two byte order marks the second counts, but all in the first line of a list, a quote or a footnote is found one too early.
+/// Of two byte order marks the second counts. Obsidian finds all in the first line of a list, a quote or a footnote one too early, which is
+/// difference 14.
 #[test]
 fn places_behind_two_byte_order_marks() {
     for (source, expected) in [
-        ("\u{feff}\u{feff}- [^a]", "footnoteRefs@2-6 listItems@1-7"),
+        ("\u{feff}\u{feff}- [^a]", "footnoteRefs@3-7 listItems@1-7"),
         ("\u{feff}- [^a]", "footnoteRefs@2-6 listItems@0-6"),
-        ("\u{feff}\u{feff}- a [^a]", "footnoteRefs@4-8 listItems@1-9"),
+        ("\u{feff}\u{feff}- a [^a]", "footnoteRefs@5-9 listItems@1-9"),
         ("\u{feff}\u{feff}[^a]", "footnoteRefs@1-5"),
-        ("\u{feff}\u{feff}- [[a]]", "links@2-7 listItems@1-8"),
-        ("\u{feff}\u{feff}- #a", "tags@2-4 listItems@1-5"),
-        ("\u{feff}\u{feff}- ^[a]", "footnotes@4-5 listItems@1-7"),
-        ("\u{feff}\u{feff}- [^a] b", "footnoteRefs@2-6 listItems@1-9"),
+        ("\u{feff}\u{feff}- [[a]]", "links@3-8 listItems@1-8"),
+        ("\u{feff}\u{feff}- #a", "tags@3-5 listItems@1-5"),
+        ("\u{feff}\u{feff}- ^[a]", "footnotes@5-6 listItems@1-7"),
+        ("\u{feff}\u{feff}- [^a] b", "footnoteRefs@3-7 listItems@1-9"),
         (
             "\u{feff}\u{feff}- b\n- [^a]",
             "footnoteRefs@7-11 listItems@1-4 listItems@5-11",
         ),
-        ("\u{feff}\u{feff}> [^a]", "footnoteRefs@2-6"),
+        ("\u{feff}\u{feff}> [^a]", "footnoteRefs@3-7"),
         ("\u{feff}\u{feff}# [^a]", "footnoteRefs@3-7"),
         ("\u{feff}\u{feff}\u{feff}- [^a]", "footnoteRefs@4-8"),
-        ("\u{feff}\u{feff}1. [^a]", "footnoteRefs@3-7 listItems@1-8"),
-        ("\u{feff}\u{feff}- ![[a]]", "embeds@2-8 listItems@1-9"),
+        ("\u{feff}\u{feff}1. [^a]", "footnoteRefs@4-8 listItems@1-8"),
+        ("\u{feff}\u{feff}- ![[a]]", "embeds@3-9 listItems@1-9"),
         ("\u{feff}\u{feff}- a ^b", "listItems@1-7"),
         (
             "\u{feff}\u{feff}- [ ] [^a]",
-            "footnoteRefs@6-10 listItems@1-11",
+            "footnoteRefs@7-11 listItems@1-11",
         ),
         (
             "\u{feff}\u{feff}- - [^a]",
-            "footnoteRefs@4-8 listItems@1-9 listItems@2-8",
+            "footnoteRefs@5-9 listItems@1-9 listItems@3-9",
         ),
         (
             "\u{feff}\u{feff}- [^a]\n  [^b]",
-            "footnoteRefs@2-6 footnoteRefs@10-14 listItems@1-14",
+            "footnoteRefs@3-7 footnoteRefs@10-14 listItems@1-14",
         ),
-        ("\u{feff}\u{feff}- a [[b]] c", "links@4-9 listItems@1-12"),
-        ("\u{feff}\u{feff}> - a", "listItems@2-5"),
+        ("\u{feff}\u{feff}- a [[b]] c", "links@5-10 listItems@1-12"),
+        ("\u{feff}\u{feff}> - a", "listItems@3-6"),
         (
             "\u{feff}\u{feff}- - - a",
-            "listItems@1-8 listItems@2-7 listItems@4-7",
+            "listItems@1-8 listItems@3-8 listItems@5-8",
         ),
-        ("\u{feff}\u{feff}> > [[a]]", "links@4-9"),
-        ("\u{feff}\u{feff}- > [^a]", "footnoteRefs@4-8 listItems@1-9"),
-        ("\u{feff}\u{feff}[^1]: [[a]]", "links@6-11 footnotes@1-12"),
-        ("\u{feff}\u{feff}> [!a] [[b]]", "links@7-12"),
-        ("\u{feff}\u{feff}- %%[[a]]", "links@2-7 listItems@1-10"),
-        ("\u{feff}\u{feff}- %%[[a]]\n%%", "links@2-7 listItems@1-10"),
-        ("\u{feff}\u{feff}%%[[a]]", "links@1-6"),
+        ("\u{feff}\u{feff}> > [[a]]", "links@5-10"),
+        ("\u{feff}\u{feff}- > [^a]", "footnoteRefs@5-9 listItems@1-9"),
+        ("\u{feff}\u{feff}[^1]: [[a]]", "links@7-12 footnotes@1-12"),
+        ("\u{feff}\u{feff}> [!a] [[b]]", "links@8-13"),
+        ("\u{feff}\u{feff}- %%[[a]]", "links@5-10 listItems@1-10"),
+        ("\u{feff}\u{feff}- %%[[a]]\n%%", "links@5-10 listItems@1-10"),
+        ("\u{feff}\u{feff}%%[[a]]", "links@3-8"),
         (
             "\u{feff}\u{feff}- [a]: b",
-            "referenceLinks@2-8 listItems@1-9",
+            "referenceLinks@3-9 listItems@1-9",
         ),
-        ("\u{feff}\u{feff}- # [[a]]", "links@4-9 listItems@1-10"),
-        ("\u{feff}\u{feff}- é[[a]]", "links@3-8 listItems@1-9"),
+        ("\u{feff}\u{feff}- # [[a]]", "links@5-10 listItems@1-10"),
+        ("\u{feff}\u{feff}- é[[a]]", "links@4-9 listItems@1-9"),
         (
             "\u{feff}\u{feff}- - a\n  - b",
-            "listItems@1-12 listItems@2-5 listItems@9-12",
+            "listItems@1-12 listItems@3-6 listItems@9-12",
         ),
         ("\u{feff}\u{feff}> a\n> [[b]]", "links@7-12"),
-        ("\u{feff}\u{feff}  - [[a]]", "links@4-9 listItems@1-10"),
+        ("\u{feff}\u{feff}  - [[a]]", "links@5-10 listItems@1-10"),
         ("\u{feff}\u{feff}-\n  [[a]]", "links@5-10 listItems@1-10"),
-        ("\u{feff}\u{feff}- %%[[a]]%%", "links@4-9 listItems@1-12"),
-        ("\u{feff}\u{feff}[^1]: - a", "footnotes@1-10 listItems@6-9"),
+        ("\u{feff}\u{feff}- %%[[a]]%%", "links@5-10 listItems@1-12"),
+        ("\u{feff}\u{feff}[^1]: - a", "footnotes@1-10 listItems@7-10"),
         (
             "\u{feff}\u{feff}- a\n\n  [[b]]",
             "links@8-13 listItems@1-13",
         ),
         ("\u{feff}\u{feff}> a ^b", ""),
-        ("\u{feff}\u{feff}- - a ^b", "listItems@1-9 listItems@2-8"),
+        ("\u{feff}\u{feff}- - a ^b", "listItems@1-9 listItems@3-9"),
         (
             "\u{feff}\u{feff}[^1]: [a]: b",
-            "footnotes@1-13 referenceLinks@6-12",
+            "footnotes@1-13 referenceLinks@7-13",
         ),
-        ("\u{feff}\u{feff}> [a]: b", "referenceLinks@2-8"),
-        ("\u{feff}\u{feff}* - [ ] a", "listItems@1-10 listItems@2-9"),
+        ("\u{feff}\u{feff}> [a]: b", "referenceLinks@3-9"),
+        ("\u{feff}\u{feff}* - [ ] a", "listItems@1-10 listItems@3-10"),
     ] {
         assert_eq!(places(source), expected, "{source:?}");
     }
 }
 
-/// An id there still finds its item, which starts one too early as well.
+/// An id there finds its item. Both have their true places.
 #[test]
 fn ids_of_items_behind_two_byte_order_marks() {
     let note = parse("\u{feff}\u{feff}- - a ^b").unwrap();
     let metadata = extract(&note, "a.md", &NoFiles).unwrap();
     let id = metadata.block_ids[0];
     assert_eq!((id.id, id.block), ("b", Named::Item(1)));
-    assert_eq!((id.position.start.offset, id.position.end.offset), (2, 8));
+    assert_eq!((id.position.start.offset, id.position.end.offset), (3, 9));
 }
 
 /// What starts with `[^` is never the text of a link that has a label behind it, also if it is no footnote.
@@ -2410,7 +2407,7 @@ fn labels_with_white_space_in_the_ids_of_the_second_list() {
 }
 
 /// What is in the first line of a list, a quote or a footnote has its true place if the line starts with the end of a comment. Obsidian has
-/// it two too early there, which is difference 14 of docs/obsidian-differences.md. In a comment in there its other mistake stays.
+/// it two too early there, which is difference 14 of docs/obsidian-differences.md.
 #[test]
 fn places_behind_the_end_of_a_comment() {
     for (source, expected) in [
@@ -2438,7 +2435,7 @@ fn places_behind_the_end_of_a_comment() {
         ),
         ("%%\n%%- > - a", "listItems@5-12 listItems@9-12"),
         ("%%\n%%- a ^b", "listItems@5-11"),
-        ("%%\n%%- %%[[a]]", "links@7-12 listItems@5-14"),
+        ("%%\n%%- %%[[a]]", "links@9-14 listItems@5-14"),
         ("%%\n%%- a %%b%% [[c]]", "links@15-20 listItems@5-20"),
         ("%%\n%%- a\n\n  b\n  - c", "listItems@5-13 listItems@16-19"),
         (
@@ -2473,7 +2470,7 @@ fn places_behind_the_end_of_a_comment() {
         // Behind another comment in the item.
         (
             "%%\n%%- %%[[a]]\n  %%- - b",
-            "links@7-12 listItems@5-19 listItems@19-24 listItems@21-24",
+            "links@9-14 listItems@5-19 listItems@19-24 listItems@21-24",
         ),
         (
             "%%\n%%- a\n  %%\n  %%- - [[b]]",
@@ -3182,4 +3179,60 @@ fn addresses(source: &str) -> String {
         .iter()
         .map(|it| format!("embeds={}", it.link));
     links.chain(embeds).collect::<Vec<_>>().join(" ")
+}
+
+/// Whatever a note starts with, what is found says where it is: at its place there is its own text. That is difference 14.
+#[test]
+fn all_places_are_true() {
+    let mut state = 14_u32;
+    let mut random = |below: usize| {
+        state ^= state << 13;
+        state ^= state >> 17;
+        state ^= state << 5;
+        state as usize % below
+    };
+    let parts = [
+        "%%", "%%", "\u{feff}", "- ", "> ", "> [!a] ", "[^1]: ", "1. ", "# ", " ", "\n", "\n",
+        "\n\n", "é", "🙂", "a ", "[[l]]", "[[l]] ", "![[l]]", "#t ", "[^r]", "^[i]", "[u](l)",
+        "- [ ] ", "|", "`c`", "\r\n", "  ",
+    ];
+    let mut found = 0;
+    for _ in 0..40_000 {
+        let mut source = ["", "\u{feff}", "\u{feff}\u{feff}", "%%\n%%"][random(4)].to_string();
+        for _ in 0..=random(9) {
+            source += parts[random(parts.len())];
+        }
+        let note = parse(&source).unwrap();
+        let metadata = extract(&note, "a.md", &NoFiles).unwrap();
+        // The first byte order mark does not count.
+        let counted = source.strip_prefix('\u{feff}').unwrap_or(&source);
+        let units: Vec<u16> = counted.encode_utf16().collect();
+        let check = |position: notesmith_ofm::metadata::Position,
+                     is_right: &dyn Fn(&str) -> bool| {
+            let (start, end) = (position.start, position.end);
+            let bytes = &source[start.byte as usize..end.byte as usize];
+            let text = String::from_utf16(&units[start.offset as usize..end.offset as usize]);
+            assert_eq!(text.unwrap(), bytes, "{source:?}");
+            assert!(is_right(bytes), "{bytes:?} of {source:?}");
+        };
+        for link in metadata.links.iter().chain(&metadata.embeds) {
+            check(link.position, &|it| it == &*link.original);
+            found += 1;
+        }
+        for tag in &metadata.tags {
+            check(tag.position, &|it| it == &*tag.tag);
+            found += 1;
+        }
+        for reference in &metadata.footnote_references {
+            check(reference.position, &|it| {
+                it.starts_with("[^") && it.ends_with(']')
+            });
+            found += 1;
+        }
+        for item in &metadata.list_items {
+            check(item.position, &|it| it.trim_start().starts_with(['-', '1']));
+            found += 1;
+        }
+    }
+    assert!(found > 20_000, "{found}");
 }
