@@ -48,6 +48,8 @@ export type PageAnswer =
 			/** Of the whole file. */
 			hash: string;
 			tasks: PageTask[];
+			/** How many lines the file has below the one where the place starts that was asked for, if it is there. */
+			linesBelow?: number;
 	  }
 	| { refused: string };
 
@@ -265,7 +267,7 @@ class AnswerCount {
 function pageAnswer(value: unknown, limits: typeof LIMITS): PageAnswer {
 	const answer = Object(value) as Record<string, unknown>;
 	if (typeof answer.refused === 'string') return { refused: answer.refused.slice(0, 200) };
-	const { parts, key, hash, tasks } = answer;
+	const { parts, key, hash, tasks, lines_below: below } = answer;
 	const isPart = (it: unknown) => {
 		const { file, frame, html } = Object(it) as Record<string, unknown>;
 		return [file, frame, html].every((text) => typeof text === 'string');
@@ -289,7 +291,7 @@ function pageAnswer(value: unknown, limits: typeof LIMITS): PageAnswer {
 	if (!isAnswer) throw new Error('The daemon sent no page.');
 	if (parts.length > limits.parts) throw new TooMuch('it has too many embedded notes');
 	if (tasks.length > limits.tasks) throw new TooMuch('it has too many tasks');
-	return { parts, key, hash, tasks };
+	return { parts, key, hash, tasks, ...(Number.isSafeInteger(below) && { linesBelow: below as number }) };
 }
 
 /** Whether both show the same, wherever the reader wants to be. The key is another one in each answer. */
@@ -411,8 +413,8 @@ export interface ShowOptions {
 	source: string;
 	limits?: typeof LIMITS;
 	signal?: AbortSignal;
-	/** Gets each piece of the page before it is shown, with the files of the embeds in it. */
-	dress?: (nodes: DocumentFragment, files: ShownPage['files'], pause: () => Promise<void>) => Promise<void> | void;
+	/** Gets each piece of the page before it is shown, with what is known of it by then. */
+	dress?: (nodes: DocumentFragment, shown: ShownPage, pause: () => Promise<void>) => Promise<void> | void;
 	/** The element has a page already. It stays until the new one is complete. */
 	again?: null | {
 		/** Does the last things to the page, which is not shown yet. */
@@ -519,7 +521,7 @@ class PageBuilder {
 		// The holder can have too many for one call.
 		const nodes = document.createDocumentFragment();
 		while (holder.firstChild && holder.firstChild !== end) nodes.append(holder.firstChild);
-		await this.dress?.(nodes, this.shown.files, this.pause);
+		await this.dress?.(nodes, this.shown, this.pause);
 		await partLongLines(nodes, this.pause, this.line);
 		for (const [node, work] of await this.cost.count(nodes, this.pause)) this.works.set(node, work);
 		// Backwards, as those that are in others are skipped there.

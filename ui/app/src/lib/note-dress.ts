@@ -2,11 +2,12 @@
  * What the app adds to the page of a note: names for what can be clicked, buttons, cards, boxes that scroll. It works on
  * the elements that `note-page.ts` has cleaned, before they are shown, and never writes text of a note as HTML.
  */
+import type { ShownPage } from './note-page';
 import { taskBox, type TaskGroup } from './task-box';
 
 export interface Dress {
-	/** The file of the note that is in an embed. */
-	files: WeakMap<Element, string>;
+	/** The files of the notes in the embeds, and the place of the reader. If that is an element that another one replaces, it is that one then. */
+	shown: Pick<ShownPage, 'files' | 'place'>;
 	/** What the vault says about statuses, by their character. */
 	groups: Map<string, TaskGroup>;
 }
@@ -22,7 +23,7 @@ const ICONS = {
 };
 
 /** `pause` lets the browser do other things, as there can be many of all of these. */
-export async function dressNote(nodes: ParentNode, { files, groups }: Dress, pause: () => Promise<void>) {
+export async function dressNote(nodes: ParentNode, { shown, groups }: Dress, pause: () => Promise<void>) {
 	for (const box of all<HTMLInputElement>(nodes, 'input.task-list-item-checkbox')) {
 		await pause();
 		const item = box.closest('li');
@@ -61,6 +62,7 @@ export async function dressNote(nodes: ParentNode, { files, groups }: Dress, pau
 		code.textContent = diagram.textContent;
 		block.append(code);
 		diagram.replaceWith(block);
+		if (shown.place === diagram) shown.place = block;
 	}
 	// The button is beside the code, or it would scroll with it.
 	for (const code of all(nodes, 'pre > code')) {
@@ -73,7 +75,7 @@ export async function dressNote(nodes: ParentNode, { files, groups }: Dress, pau
 	}
 	for (const embed of all(nodes, '.internal-embed')) {
 		await pause();
-		dressEmbed(embed, files.get(embed));
+		dressEmbed(embed, shown.files.get(embed));
 	}
 	for (const box of all(nodes, 'details')) startedFolded(box);
 }

@@ -141,11 +141,11 @@
 			};
 			const shown = await showPage(element, answer, {
 				...{ vault, source: note.body, signal, again },
-				async dress(nodes, filesOfPage, pause) {
-					files = filesOfPage;
+				async dress(nodes, shown, pause) {
+					files = shown.files;
 					if (isStart && hidesTitle) startsWithTitle(nodes, title)?.remove();
 					if (nodes.firstElementChild) isStart = false;
-					await dressNote(nodes, { files, groups }, pause);
+					await dressNote(nodes, { shown, groups }, pause);
 				}
 			});
 			page = { ...shown, path: notePath, hash: 'hash' in answer ? answer.hash : note.hash, answer, isUsed: false };
