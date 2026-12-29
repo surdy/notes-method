@@ -99,7 +99,7 @@ const MARK = 'data-ns-mark';
 const PLACE = 'markdown-preview-view';
 
 /** All that the library writes, but for `slot` and `title`, which do nothing here. */
-const ELEMENTS = [
+export const ELEMENTS = [
 	...['a', 'abbr', 'acronym', 'address', 'article', 'aside', 'audio', 'b', 'bdi', 'bdo', 'big'],
 	...['blockquote', 'br', 'button', 'caption', 'center', 'cite', 'code', 'col', 'colgroup', 'data'],
 	...['dd', 'del', 'details', 'dfn', 'dir', 'div', 'dl', 'dt', 'em', 'fieldset', 'figcaption'],
@@ -110,6 +110,10 @@ const ELEMENTS = [
 	...['strong', 'sub', 'summary', 'sup', 'table', 'tbody', 'td', 'textarea', 'tfoot', 'th', 'thead'],
 	...['time', 'tr', 'tt', 'u', 'ul', 'var', 'video', 'wbr']
 ];
+/** An `id` becomes a property of `window`, where the app looks for these. */
+const LOOKED_FOR = /^(?:__|(?:notesmithCaptures|requestIdleCallback)$)/;
+/** Where a `name` does something: it groups radio buttons and `details`. The browser puts images and frames with one on `document`. */
+const NAMED = new Set(['button', 'details', 'fieldset', 'input', 'output', 'select', 'textarea']);
 /** The icons of the library have only these. */
 const SHAPES = ['circle', 'ellipse', 'line', 'path', 'polygon', 'polyline', 'rect'];
 const SHAPE_ATTRIBUTES = [
@@ -150,6 +154,8 @@ const PAGE: Config = {
 	ALLOW_ARIA_ATTR: false,
 	// It drops a link to `a-->b`, for those who write the page as text again.
 	SAFE_FOR_XML: false,
+	// It drops ids such as `title`, which links lead to. `prepare` drops those that the app looks for, and all names but those of fields and places.
+	SANITIZE_DOM: false,
 	FORCE_BODY: true,
 	RETURN_DOM: true
 };
@@ -1062,11 +1068,12 @@ function prepare(element: Element, address: MediaAddress, prefix: string) {
 		if (known.length > 0) element.setAttribute('class', known.join(' '));
 		else element.removeAttribute('class');
 	}
-	// It becomes a property of `window`, where the app looks for these.
-	if (/^(?:__|(?:notesmithCaptures|requestIdleCallback)$)/.test(element.id)) element.removeAttribute('id');
+	if (LOOKED_FOR.test(element.id)) element.removeAttribute('id');
 	// Of the radio buttons with the same name only one can be chosen, also if the others are in the settings of the app.
 	const name = take(element, 'name');
-	if (name) element.setAttribute('name', prefix + name);
+	if (name && NAMED.has(element.localName)) element.setAttribute('name', prefix + name);
+	// The old way to write a place that links lead to.
+	else if (name && element.localName === 'a' && !LOOKED_FOR.test(name)) element.setAttribute('name', name);
 	// Any other number would come before all of the app.
 	if (!/^(?:0|-1)$/.test(element.getAttribute('tabindex') ?? '')) element.removeAttribute('tabindex');
 	const style = take(element, 'style');
