@@ -648,6 +648,7 @@ impl Change {
                 " dir=\"rtl\"",
                 " dir=\"ltr\" ",
                 " dir=\"rtl\" ",
+                OWN_AUTO,
             ];
             all.into_iter().find_map(written)
         };
@@ -1106,6 +1107,8 @@ fn with_directions_by_parents(page: String) -> Result<String, Refusal> {
             let edit = if tag.ends_with(DIRECTION.as_bytes()) {
                 has_one = !is_in_one;
                 is_in_one.then_some((end - DIRECTION.len(), ""))
+            } else if tag.ends_with(OWN_AUTO.as_bytes()) {
+                Some((end - 1, ""))
             } else if !tag.ends_with(b" ") {
                 None
             } else if is_in_one || tag.ends_with(KEPT_DIRECTION.as_bytes()) {
@@ -1972,7 +1975,7 @@ impl<'p> Cleaner<'p> {
 
     /// Of a `p` or an `li` at this depth, as the last thing in its tag. What it is to be is said at the end, by
     /// [`with_directions_by_parents`]: one with a space behind it is that of the note, which only counts in an element with a
-    /// `dir`, or [`KEPT_DIRECTION`].
+    /// `dir`, or [`KEPT_DIRECTION`], or [`OWN_AUTO`].
     fn push_direction_by_parent(&mut self, own: Option<&'static str>, depth: usize) {
         if self.open.is_in_left_out(depth) {
             self.html.push(KEPT_DIRECTION);
@@ -1984,7 +1987,7 @@ impl<'p> Cleaner<'p> {
                 self.html.push(" ");
             }
             // With `auto` of the note it stays too.
-            None if own.is_some() => self.html.push(KEPT_DIRECTION),
+            None if own.is_some() => self.html.push(OWN_AUTO),
             None => self.html.push(DIRECTION),
         }
     }
@@ -2189,6 +2192,8 @@ impl<'p> Cleaner<'p> {
 const DIRECTION: &str = r#" dir="auto""#;
 /// Of a `p` or an `li` that has it whatever is around it, until [`with_directions_by_parents`] takes the space off.
 const KEPT_DIRECTION: &str = r#" dir="auto" "#;
+/// The `auto` that the note gives to a `p` or an `li`: it stays, but around a lone table that says the direction, as elsewhere.
+const OWN_AUTO: &str = " dir=\"auto\"\t";
 /// How long ` dir="ltr" ` is.
 const OWN_LENGTH: usize = DIRECTION.len();
 const NEW_WINDOW: &str = r#" target="_blank" rel="noopener nofollow""#;

@@ -2121,7 +2121,8 @@ fn random_directions_are_safe() {
             .map(|_| DIRECTIONS[next(DIRECTIONS.len())])
             .collect();
         let page = page(&source);
-        assert!(!page.contains(" >"), "{source:?}\n{page}");
+        let has_mark = page.contains(" >") || page.contains("\t>");
+        assert!(!has_mark, "{source:?}\n{page}");
         let checked = std::panic::catch_unwind(|| check_safe(&page));
         assert!(checked.is_ok(), "{source:?}");
     }

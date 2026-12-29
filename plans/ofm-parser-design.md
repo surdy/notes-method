@@ -653,7 +653,8 @@ a browser does and writes a new one:
   It says so with one character at the end of the tag, which the last pass takes off.
 - **If the page is a table of Markdown and nothing else, the cells of tables in its cells have directions too** (#323, asked), whatever is beside those. `clean` says those of all cells then, also of the writer's, as HTML in one can end it or go. If HTML in a
   cell puts something beside the table, such as `</table> b`, no cell of it has one. What the note says of a cell stays there, as in
-  each table that is not alone: the cleaner puts a space at the end of such a tag, by which the last pass tells it from one of the writer, and takes it off.
+  each table that is not alone: the cleaner puts a space at the end of such a tag, by which the last pass tells it from one of the writer, and takes it off. An element around a lone table has the direction of it instead of its own, also an item with its own `auto` (which has a tab at the end
+  until then), unless what is around the item has no `dir`: then that is `auto`. Asked: 102 texts, #323.
 - **In a cell of HTML an embed counts as in one of Markdown** (#323, asked): the text of a link in its place, none if it has an address, and never what is in it. So the writer puts that behind the `<span ` of the embed, as one character of white space, if the page
   will be cleaned, and the last pass takes it off. Of a formula the letters count that are drawn. The cells of an embedded note are left as they are, as that was read before.
 - **Of a `code` with a language only the text stays** (#323, captures), also in a line and without a `pre`: `<code class="language-js"><b>a</b><br>c</code>` shows `ac`. Obsidian colours the text and puts that there

@@ -5291,30 +5291,348 @@ fn own_directions_of_cells() {
     }
 }
 
-/// The mark for the direction of a cell is a space at the end of its tag. An item can have one there too, for something else. Captured, but not in the corpus yet.
+/// An element around a lone table has its direction, whatever the note says of it. In the end the rule for items by what is around
+/// them still counts. Captured, but not in the corpus yet.
 #[test]
-fn items_have_no_mark_of_a_cell() {
-    const TABLE: &str = "<table><tr><td></td></tr></table>";
-    const CELL: &str = r#"<table><tbody><tr><td dir="auto"></td></tr></tbody></table>"#;
-    for (start, end, expected) in [
+fn items_around_a_lone_table_have_its_direction() {
+    let direction = |tag: &str| {
+        let own = tag.split_once(" dir=\"").map(|(_, it)| it);
+        own.and_then(|it| it.split('"').next())
+            .unwrap_or("-")
+            .to_owned()
+    };
+    for (source, expected) in [
         (
-            r#"<ul><li dir="rtl">"#,
-            "</li></ul>",
-            r#"<ul><li dir="auto">"#,
+            "<ul dir=\"rtl\"><li dir=\"auto\"><table><tr><td>a</td></tr></table></li></ul>",
+            "ltr ltr",
         ),
         (
-            r#"<ul><li dir="auto">"#,
-            "</li></ul>",
-            r#"<ul><li dir="auto">"#,
+            "<ul dir=\"ltr\"><li dir=\"auto\"><table><tr><td>a</td></tr></table></li></ul>",
+            "ltr ltr",
         ),
         (
-            r#"<ul dir="rtl"><li dir="rtl">"#,
-            "</li></ul>",
-            r#"<ul dir="rtl"><li dir="auto">"#,
+            "<ul dir=\"auto\"><li dir=\"auto\"><table><tr><td>a</td></tr></table></li></ul>",
+            "ltr ltr",
+        ),
+        (
+            "<ul><li dir=\"auto\"><table><tr><td>a</td></tr></table></li></ul>",
+            "auto ltr",
+        ),
+        (
+            "<div dir=\"rtl\"><div dir=\"auto\"><table><tr><td>a</td></tr></table></div></div>",
+            "rtl ltr ltr",
+        ),
+        (
+            "<div><div dir=\"auto\"><table><tr><td>a</td></tr></table></div></div>",
+            "- ltr ltr",
+        ),
+        (
+            "<ul dir=\"rtl\"><li dir=\"rtl\"><table><tr><td>a</td></tr></table></li></ul>",
+            "ltr ltr",
+        ),
+        (
+            "<ul dir=\"ltr\"><li dir=\"rtl\"><table><tr><td>a</td></tr></table></li></ul>",
+            "ltr ltr",
+        ),
+        (
+            "<ul dir=\"auto\"><li dir=\"rtl\"><table><tr><td>a</td></tr></table></li></ul>",
+            "ltr ltr",
+        ),
+        (
+            "<ul><li dir=\"rtl\"><table><tr><td>a</td></tr></table></li></ul>",
+            "auto ltr",
+        ),
+        (
+            "<div dir=\"rtl\"><div dir=\"rtl\"><table><tr><td>a</td></tr></table></div></div>",
+            "rtl ltr ltr",
+        ),
+        (
+            "<div><div dir=\"rtl\"><table><tr><td>a</td></tr></table></div></div>",
+            "- ltr ltr",
+        ),
+        (
+            "<ul dir=\"rtl\"><li dir=\"ltr\"><table><tr><td>a</td></tr></table></li></ul>",
+            "ltr ltr",
+        ),
+        (
+            "<ul dir=\"ltr\"><li dir=\"ltr\"><table><tr><td>a</td></tr></table></li></ul>",
+            "ltr ltr",
+        ),
+        (
+            "<ul dir=\"auto\"><li dir=\"ltr\"><table><tr><td>a</td></tr></table></li></ul>",
+            "ltr ltr",
+        ),
+        (
+            "<ul><li dir=\"ltr\"><table><tr><td>a</td></tr></table></li></ul>",
+            "auto ltr",
+        ),
+        (
+            "<div dir=\"rtl\"><div dir=\"ltr\"><table><tr><td>a</td></tr></table></div></div>",
+            "rtl ltr ltr",
+        ),
+        (
+            "<div><div dir=\"ltr\"><table><tr><td>a</td></tr></table></div></div>",
+            "- ltr ltr",
+        ),
+        (
+            "<ul dir=\"rtl\"><li dir=\"auto\"><table><tr><td>א</td><td>a</td></tr></table></li></ul>",
+            "rtl rtl ltr",
+        ),
+        (
+            "<ul dir=\"ltr\"><li dir=\"auto\"><table><tr><td>א</td><td>a</td></tr></table></li></ul>",
+            "rtl rtl ltr",
+        ),
+        (
+            "<ul dir=\"auto\"><li dir=\"auto\"><table><tr><td>א</td><td>a</td></tr></table></li></ul>",
+            "rtl rtl ltr",
+        ),
+        (
+            "<ul><li dir=\"auto\"><table><tr><td>א</td><td>a</td></tr></table></li></ul>",
+            "auto rtl ltr",
+        ),
+        (
+            "<div dir=\"rtl\"><div dir=\"auto\"><table><tr><td>א</td><td>a</td></tr></table></div></div>",
+            "rtl rtl rtl ltr",
+        ),
+        (
+            "<div><div dir=\"auto\"><table><tr><td>א</td><td>a</td></tr></table></div></div>",
+            "- rtl rtl ltr",
+        ),
+        (
+            "<ul dir=\"rtl\"><li dir=\"rtl\"><table><tr><td>א</td><td>a</td></tr></table></li></ul>",
+            "rtl rtl ltr",
+        ),
+        (
+            "<ul dir=\"ltr\"><li dir=\"rtl\"><table><tr><td>א</td><td>a</td></tr></table></li></ul>",
+            "rtl rtl ltr",
+        ),
+        (
+            "<ul dir=\"auto\"><li dir=\"rtl\"><table><tr><td>א</td><td>a</td></tr></table></li></ul>",
+            "rtl rtl ltr",
+        ),
+        (
+            "<ul><li dir=\"rtl\"><table><tr><td>א</td><td>a</td></tr></table></li></ul>",
+            "auto rtl ltr",
+        ),
+        (
+            "<div dir=\"rtl\"><div dir=\"rtl\"><table><tr><td>א</td><td>a</td></tr></table></div></div>",
+            "rtl rtl rtl ltr",
+        ),
+        (
+            "<div><div dir=\"rtl\"><table><tr><td>א</td><td>a</td></tr></table></div></div>",
+            "- rtl rtl ltr",
+        ),
+        (
+            "<ul dir=\"rtl\"><li dir=\"ltr\"><table><tr><td>א</td><td>a</td></tr></table></li></ul>",
+            "rtl rtl ltr",
+        ),
+        (
+            "<ul dir=\"ltr\"><li dir=\"ltr\"><table><tr><td>א</td><td>a</td></tr></table></li></ul>",
+            "rtl rtl ltr",
+        ),
+        (
+            "<ul dir=\"auto\"><li dir=\"ltr\"><table><tr><td>א</td><td>a</td></tr></table></li></ul>",
+            "rtl rtl ltr",
+        ),
+        (
+            "<ul><li dir=\"ltr\"><table><tr><td>א</td><td>a</td></tr></table></li></ul>",
+            "auto rtl ltr",
+        ),
+        (
+            "<div dir=\"rtl\"><div dir=\"ltr\"><table><tr><td>א</td><td>a</td></tr></table></div></div>",
+            "rtl rtl rtl ltr",
+        ),
+        (
+            "<div><div dir=\"ltr\"><table><tr><td>א</td><td>a</td></tr></table></div></div>",
+            "- rtl rtl ltr",
+        ),
+        (
+            "<ul dir=\"rtl\"><li dir=\"auto\"><table><tr><td></td></tr></table></li></ul>",
+            "auto auto",
+        ),
+        (
+            "<ul dir=\"ltr\"><li dir=\"auto\"><table><tr><td></td></tr></table></li></ul>",
+            "auto auto",
+        ),
+        (
+            "<ul dir=\"auto\"><li dir=\"auto\"><table><tr><td></td></tr></table></li></ul>",
+            "auto auto",
+        ),
+        (
+            "<ul><li dir=\"auto\"><table><tr><td></td></tr></table></li></ul>",
+            "auto auto",
+        ),
+        (
+            "<div dir=\"rtl\"><div dir=\"auto\"><table><tr><td></td></tr></table></div></div>",
+            "rtl auto auto",
+        ),
+        (
+            "<div><div dir=\"auto\"><table><tr><td></td></tr></table></div></div>",
+            "- auto auto",
+        ),
+        (
+            "<ul dir=\"rtl\"><li dir=\"rtl\"><table><tr><td></td></tr></table></li></ul>",
+            "auto auto",
+        ),
+        (
+            "<ul dir=\"ltr\"><li dir=\"rtl\"><table><tr><td></td></tr></table></li></ul>",
+            "auto auto",
+        ),
+        (
+            "<ul dir=\"auto\"><li dir=\"rtl\"><table><tr><td></td></tr></table></li></ul>",
+            "auto auto",
+        ),
+        (
+            "<ul><li dir=\"rtl\"><table><tr><td></td></tr></table></li></ul>",
+            "auto auto",
+        ),
+        (
+            "<div dir=\"rtl\"><div dir=\"rtl\"><table><tr><td></td></tr></table></div></div>",
+            "rtl auto auto",
+        ),
+        (
+            "<div><div dir=\"rtl\"><table><tr><td></td></tr></table></div></div>",
+            "- auto auto",
+        ),
+        (
+            "<ul dir=\"rtl\"><li dir=\"ltr\"><table><tr><td></td></tr></table></li></ul>",
+            "auto auto",
+        ),
+        (
+            "<ul dir=\"ltr\"><li dir=\"ltr\"><table><tr><td></td></tr></table></li></ul>",
+            "auto auto",
+        ),
+        (
+            "<ul dir=\"auto\"><li dir=\"ltr\"><table><tr><td></td></tr></table></li></ul>",
+            "auto auto",
+        ),
+        (
+            "<ul><li dir=\"ltr\"><table><tr><td></td></tr></table></li></ul>",
+            "auto auto",
+        ),
+        (
+            "<div dir=\"rtl\"><div dir=\"ltr\"><table><tr><td></td></tr></table></div></div>",
+            "rtl auto auto",
+        ),
+        (
+            "<div><div dir=\"ltr\"><table><tr><td></td></tr></table></div></div>",
+            "- auto auto",
+        ),
+        (
+            "<ul dir=\"rtl\"><li dir=\"auto\" class=\"callout\"><table><tr><td>a</td></tr></table></li></ul>",
+            "auto ltr",
+        ),
+        (
+            "<ul dir=\"rtl\"><li class=\"callout\"><table><tr><td>a</td></tr></table></li></ul>",
+            "auto ltr",
+        ),
+        (
+            "<ul dir=\"rtl\"><x-y><li dir=\"auto\"><table><tr><td>a</td></tr></table></li></x-y></ul>",
+            "ltr ltr",
+        ),
+        (
+            "<ul dir=\"rtl\"><x-y><li><table><tr><td>a</td></tr></table></li></x-y></ul>",
+            "ltr ltr",
+        ),
+        (
+            "<ul dir=\"rtl\"><x-y><li dir=\"rtl\"><table><tr><td>a</td></tr></table></li></x-y></ul>",
+            "ltr ltr",
+        ),
+        (
+            "<ul dir=\"rtl\"><form><li dir=\"auto\"><table><tr><td>a</td></tr></table></li></form></ul>",
+            "auto ltr",
+        ),
+        (
+            "<ul dir=\"rtl\"><li dir=\"auto\">x <table><tr><td>a</td></tr></table></li></ul>",
+            "auto -",
+        ),
+        (
+            "<ul dir=\"rtl\"><li dir=\"auto\" style=\"color:red\"><table><tr><td>a</td></tr></table></li></ul>",
+            "ltr ltr",
+        ),
+        (
+            "<ul dir=\"rtl\"><li dir=\"auto\"><div dir=\"auto\"><table><tr><td>a</td></tr></table></div></li></ul>",
+            "auto ltr ltr",
+        ),
+        (
+            "- <ul dir=\"rtl\"><li dir=\"auto\"><table><tr><td>a</td></tr></table></li></ul>",
+            "auto ltr ltr",
+        ),
+        (
+            "| x |\n|---|\n| <ul dir=\"rtl\"><li dir=\"auto\"><table><tr><td>a</td></tr></table></li></ul> |",
+            "ltr ltr ltr ltr",
+        ),
+        (
+            "<ul dir=\"rtl\"><li dir=\"auto\" class=\"callout\"><table><tr><td>א</td><td>a</td></tr></table></li></ul>",
+            "auto rtl ltr",
+        ),
+        (
+            "<ul dir=\"rtl\"><li class=\"callout\"><table><tr><td>א</td><td>a</td></tr></table></li></ul>",
+            "auto rtl ltr",
+        ),
+        (
+            "<ul dir=\"rtl\"><x-y><li dir=\"auto\"><table><tr><td>א</td><td>a</td></tr></table></li></x-y></ul>",
+            "rtl rtl ltr",
+        ),
+        (
+            "<ul dir=\"rtl\"><x-y><li><table><tr><td>א</td><td>a</td></tr></table></li></x-y></ul>",
+            "rtl rtl ltr",
+        ),
+        (
+            "<ul dir=\"rtl\"><x-y><li dir=\"rtl\"><table><tr><td>א</td><td>a</td></tr></table></li></x-y></ul>",
+            "rtl rtl ltr",
+        ),
+        (
+            "<ul dir=\"rtl\"><form><li dir=\"auto\"><table><tr><td>א</td><td>a</td></tr></table></li></form></ul>",
+            "auto rtl ltr",
+        ),
+        (
+            "<ul dir=\"rtl\"><li dir=\"auto\">x <table><tr><td>א</td><td>a</td></tr></table></li></ul>",
+            "auto - -",
+        ),
+        (
+            "<ul dir=\"rtl\"><li dir=\"auto\" style=\"color:red\"><table><tr><td>א</td><td>a</td></tr></table></li></ul>",
+            "rtl rtl ltr",
+        ),
+        (
+            "<ul dir=\"rtl\"><li dir=\"auto\"><div dir=\"auto\"><table><tr><td>א</td><td>a</td></tr></table></div></li></ul>",
+            "auto rtl rtl ltr",
+        ),
+        (
+            "- <ul dir=\"rtl\"><li dir=\"auto\"><table><tr><td>א</td><td>a</td></tr></table></li></ul>",
+            "auto rtl rtl ltr",
+        ),
+        (
+            "| x |\n|---|\n| <ul dir=\"rtl\"><li dir=\"auto\"><table><tr><td>א</td><td>a</td></tr></table></li></ul> |",
+            "ltr rtl rtl rtl ltr",
+        ),
+        (
+            "<ul><li><table><tr><td>a</td></tr></table></li></ul>",
+            "auto ltr",
+        ),
+        (
+            "<ul dir=\"rtl\"><li><table><tr><td>a</td></tr></table></li></ul>",
+            "ltr ltr",
+        ),
+        (
+            "<ul><li><table><tr><td></td></tr></table></li></ul>",
+            "auto auto",
+        ),
+        (
+            "<ul dir=\"rtl\"><li><table><tr><td></td></tr></table></li></ul>",
+            "auto auto",
         ),
     ] {
-        let page = page(&format!("{start}{TABLE}{end}"), false);
-        let page = page.replace(r#" style="overflow-x: auto;""#, "");
-        assert_eq!(page, format!("{expected}{CELL}{end}"));
+        let page = page(source, false);
+        let tags = page
+            .split('<')
+            .filter_map(|it| it.split_once('>').map(|(it, _)| it));
+        let is_asked = |it: &&str| matches!(it.split(' ').next(), Some("li" | "div" | "td" | "th"));
+        let directions: Vec<String> = tags.filter(is_asked).map(direction).collect();
+        assert_eq!(directions.join(" "), expected, "{source:?}: {page}");
+        assert!(
+            !page.contains(" >") && !page.contains("\t>") && !page.contains(" d "),
+            "{page}"
+        );
     }
 }
