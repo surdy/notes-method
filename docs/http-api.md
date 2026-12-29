@@ -446,7 +446,7 @@ HTML in the note is passed through as it is, script included. A client that puts
 
 ### `GET /api/v/{vault}/page/{path...}`
 
-Get a note as HTML in parts, as Obsidian would show it: the note itself, and each note that is embedded in it. The app does not use this route yet.
+Get a note as HTML in parts, as Obsidian would show it: the note itself, and each note that is embedded in it. The reading view of the app uses it.
 
 **Response:** `200 OK`
 ```json
@@ -488,7 +488,7 @@ That is so for notes of more than 16 MiB or 100,000 tasks, and for pages of more
 
 ### `GET /api/v/{vault}/file/{path...}?k={proof}`
 
-Get a picture, sound or film of the vault, as a page needs it that shows a note. Nothing else is sent, no notes, settings or HTML, and the app does not use this route yet.
+Get a picture, sound or film of the vault, as a page needs it that shows a note. Nothing else is sent, no notes, settings or HTML, and the reading view of the app has its files from here.
 
 | | Endings, in any case |
 |---|---|

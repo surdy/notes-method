@@ -122,7 +122,9 @@ For now, **Settings → Editor → Previous reading view** brings the reading vi
 
 ### HTML in notes
 
-A note can come from anywhere: a web clip, a shared vault, another server. So Reading View filters the HTML in it before showing it, and **Copy as HTML** does the same.
+A note can come from anywhere: a web clip, a shared vault, another server. So Reading View only shows HTML that cannot run a script or change the app around it. What stays, and what is different from Obsidian, is in [Differences from Obsidian](obsidian-differences.md#html-written-in-a-note).
+
+**Copy as HTML** and the previous reading view have other rules for now:
 
 | In a note | Result |
 |-----------|--------|

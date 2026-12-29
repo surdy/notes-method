@@ -1,8 +1,8 @@
 # Differences from Obsidian
 
-Notesmith is getting a new parser, `notesmith-ofm`, which is to show and index notes as Obsidian 1.16.2 does ([epic #309](https://github.com/surdy/notes-method/issues/309)). It is compared with the real Obsidian on thousands of notes. This page lists where the two differ **on purpose**. Any other difference is a mistake to be fixed.
+Notesmith has a new parser, `notesmith-ofm`, which is to show and index notes as Obsidian 1.16.2 does ([epic #309](https://github.com/surdy/notes-method/issues/309)). It is compared with the real Obsidian on thousands of notes. This page lists where the two differ **on purpose**. Any other difference is a mistake to be fixed.
 
-[Tasks](#tasks) go by the new parser. The rest of the app does not use it yet ([#325](https://github.com/surdy/notes-method/issues/325) to [#327](https://github.com/surdy/notes-method/issues/327)), so for that this describes what is to come. None of it changes a note on disk.
+The reading view and [tasks](#tasks) go by it. Not yet the links, tags, headings and properties of the index and of the editor ([#326](https://github.com/surdy/notes-method/issues/326)), and **Copy as HTML** ([#327](https://github.com/surdy/notes-method/issues/327)): for those this describes what is to come. None of it changes a note on disk.
 
 The maintainer decided all of these from 2026-12-26 to 2026-12-28. A new one needs such a decision too. The numbers stay as they are, so new ones are at the end of a table.
 
@@ -44,7 +44,7 @@ These are the cases of 10 that are known:
 - an unknown tag, or an `<object>`, that ends while formatting inside it is still open, such as `<x><b>a</x>b`: what looks the same can be in one element here and in two there.
 - a comment, a `<style>` or a `<title>` that starts in the title of a callout that can be folded, and is not closed: the callout has nothing below its title in both, but here it still counts as folded.
 - a value in quotes that is never closed, in a block of HTML, such as `<div title="a`, a blank line and more text: Obsidian shows nothing of what is behind it, Notesmith shows it.
-- an embedded note that has HTML, or that is within HTML of the note around it, such as a `<b>` that is never closed: some tags at the border between the two go or change, such as those of list items without a list. This is to end in the app when it puts embedded notes into the page as parts of their own, and stay only for copying as HTML.
+- an embedded note that has HTML, or that is within HTML of the note around it, such as a `<b>` that is never closed: some tags at the border between the two go or change, such as those of list items without a list. The reading view does not have this, as embedded notes are parts of their own there. It is to stay only for copying as HTML.
 
 ### Other notes
 
@@ -109,17 +109,17 @@ Notes come from many places: shared vaults, clipped web pages, agents. Notesmith
 
 ## Not there yet
 
-When the app changes over, some things of Obsidian will still be missing. They were left for later, each as work of its own, because they need large libraries or looser rules in the app:
+Some things of Obsidian are still missing. They were left for later, each as work of its own, because they need large libraries or looser rules in the app:
 
-- **Formulas and Mermaid diagrams** are not drawn, as today. What was written is shown instead.
+- **Formulas and Mermaid diagrams** are not drawn. What was written is shown instead.
 - **PDF files** in a note are a card with the name, without a viewer.
 
 ## Limits
 
 These keep one note from using up memory or time, for the same reason as 13. Normal notes do not reach them. The ones that somebody could notice:
 
-- **The page of a note** is at most 128 MiB, which is about that much text. If it would be larger, or if a note is made so that reading it takes far too long, Notesmith says so instead of showing it.
-- **Embedded notes** of a page together have half of that, and limits on memory and work. One that does not fit is a card with its name. If the room for the page or the work is used up, those after it are cards too.
+- **The page of a note** is at most 16 MiB in the reading view, and so is the note, with at most 100,000 tasks. If it would be larger, or if a note is made so that reading it takes far too long, Notesmith says so instead of showing it.
+- **Embedded notes**: a page shows at most 5,000 of them, reads at most 64 MiB for them, and has limits on memory and work. One that does not fit is a card with its name. If the room for the page or the work is used up, those after it are cards too.
 - **Properties** that are nested some hundred deep, or that repeat themselves by references without end, are not read. The rest of the note is.
 - **Links**: one of more than 64 KiB finds no file. With more than 30 accents on one letter, a different way to write the same letters may not be recognized.
 - **HTML in a note**: 400 elements in one another, 64 attributes for an element, and a limit on how often a browser would have to start an element again that was not closed.
