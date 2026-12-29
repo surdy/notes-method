@@ -224,8 +224,6 @@ impl Element {
 struct Open {
     element: &'static Element,
     is_of_note: bool,
-    /// For a cell, where its direction is.
-    direction: u32,
     /// For what starts again, which of [`Elements::formats`] it is.
     number: u32,
     /// Where its tag is on the page.
@@ -294,8 +292,6 @@ pub(crate) struct Elements {
     beyond: usize,
     /// How many have started again.
     again: usize,
-    /// The directions of the cells that have ended.
-    pub(crate) cells: Vec<u32>,
     /// What comes before the tag that was asked about, or instead of it.
     pub(crate) tags: Vec<Tag>,
     pub(crate) insertions: Vec<Insertion>,
@@ -336,12 +332,6 @@ impl Elements {
         std::mem::take(&mut self.has_table_in_paragraph)
     }
 
-    /// Whether these are the last two, the inner one first.
-    pub(crate) fn ends_with(&self, inner: &str, outer: &str) -> bool {
-        let mut last = self.open.iter().rev().map(|it| it.element.name);
-        last.next() == Some(inner) && last.next() == Some(outer)
-    }
-
     /// The innermost with this name, if nothing around which `stops` is in between.
     fn find(&self, name: &str, stops: impl Fn(&Element) -> bool) -> Option<usize> {
         self.find_any(|it| it.name == name, stops)
@@ -371,7 +361,7 @@ impl Elements {
         self.find("button", |it| it.is(SCOPE)).is_some()
     }
 
-    fn last_is(&self, name: &str) -> bool {
+    pub(crate) fn last_is(&self, name: &str) -> bool {
         self.open.last().is_some_and(|it| it.element.name == name)
     }
 
@@ -420,9 +410,6 @@ impl Elements {
         self.links -= usize::from(open.element.name == "a");
         self.left_out = self.left_out.filter(|(_, at)| *at <= self.open.len());
         self.places -= usize::from(open.element.has_place());
-        if open.direction != 0 {
-            self.push_cell(open.direction);
-        }
         if open.element.is(FORMAT) {
             let mut formats = self.formats.iter_mut().rev();
             if let Some(format) = formats.find(|it| it.number == open.number) {
@@ -440,14 +427,6 @@ impl Elements {
         self.formats.truncate(start.unwrap_or_default());
     }
 
-    fn push_cell(&mut self, direction: u32) {
-        if self.cells.try_reserve(1).is_err() {
-            self.refusal = Some(Refusal::OutOfMemory);
-            return;
-        }
-        self.cells.push(direction);
-    }
-
     fn push(&mut self, element: &'static Element, is_of_note: bool, number: u32, tag: (u32, u32)) {
         if self.open.try_reserve(1).is_err() {
             self.refusal = Some(Refusal::OutOfMemory);
@@ -460,7 +439,6 @@ impl Elements {
         self.open.push(Open {
             element,
             is_of_note,
-            direction: 0,
             number,
             tag,
         });
@@ -479,13 +457,6 @@ impl Elements {
             });
         }
         self.count
-    }
-
-    /// For the last one that started, which is a cell.
-    pub(crate) fn set_direction(&mut self, at: u32) {
-        if let Some(last) = self.open.last_mut() {
-            last.direction = at;
-        }
     }
 
     /// For the last one that started: where its tag is in what is written.

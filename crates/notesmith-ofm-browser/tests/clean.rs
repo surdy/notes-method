@@ -37,12 +37,16 @@ const ELEMENTS: &str = " a abbr acronym address article aside audio b bdi bdo bi
     sup table tbody td textarea tfoot th thead time title tr tt u ul var video wbr svg:svg svg:path svg:rect svg:circle \
     svg:line svg:polyline svg:polygon svg:ellipse ";
 
-const ATTRIBUTES: &str = " abbr align alt aria-label bgcolor border cellpadding cellspacing checked class clear color \
-    cols colspan controls datetime dir disabled download draggable face for frame headers height hidden high href id \
-    label lang loop low max maxlength min multiple muted name noshade nowrap open optimum placeholder popover preload readonly \
-    referrerpolicy rel required reversed rows rowspan rules scope selected size sizes slot span src srcset start step \
-    style tabindex target title type valign value width xmlns viewBox fill stroke stroke-width stroke-linecap \
-    stroke-linejoin x y rx ry d cx cy r x1 x2 y1 y2 points ";
+const ATTRIBUTES: &str = " accept align alt autocapitalize autocomplete bgcolor border capture cellpadding cellspacing checked cite \
+    class clear color cols colspan controls controlslist coords crossorigin datetime decoding default dir \
+    direction disabled disablepictureinpicture disableremoteplayback download draggable enterkeyhint exportparts \
+    face for frame frameborder headers height hidden high href hreflang id inert inputmode integrity kind label \
+    lang list loop low max maxlength media min minlength multiple muted name noshade nowrap open optimum part \
+    placeholder playsinline popover poster preload readonly referrerpolicy rel required rev reversed role rows \
+    rowspan scope selected shape size sizes slot span spellcheck src srclang srcset start step style summary \
+    tabindex target title translate type valign value version width wrap xmlns aria-activedescendant aria-atomic \
+    aria-controls aria-describedby aria-details aria-hidden aria-label aria-labelledby aria-relevant viewBox \
+    fill stroke stroke-width stroke-linecap stroke-linejoin x y rx ry d cx cy r x1 x2 y1 y2 points ";
 
 /// What a browser makes of an address: the scheme in lower case, or nothing.
 fn scheme(address: &str) -> String {
@@ -73,6 +77,12 @@ fn check_safe(page: &str) {
                 is_known || attribute.starts_with("data-"),
                 "{node:?}\n{page}"
             );
+            let is_window = |it: &str| {
+                let roles = "alert alertdialog application dialog log marquee status timer";
+                roles.split(' ').any(|role| role == it)
+            };
+            let has_window = value.to_ascii_lowercase().split_whitespace().any(is_window);
+            assert!(attribute != "role" || !has_window, "{node:?}\n{page}");
             assert!(!attribute.starts_with("on"));
             let scheme = scheme(value);
             match attribute.as_str() {
@@ -545,7 +555,7 @@ fn nothing_runs_or_loads_by_itself() {
         (
             "<b accesskey=\"a\" contenteditable autofocus nonce=\"a\" part=\"a\" itemprop=\"b\" role=\"button\" \
           aria-label=\"d\">c</b>",
-            "<b>c</b>".into(),
+            "<b part=\"a\" role=\"button\" aria-label=\"d\">c</b>".into(),
         ),
         ("a<script>b</script>c", "ac".into()),
         ("a<style>b</style>c", "ac".into()),
@@ -596,7 +606,7 @@ fn nothing_runs_or_loads_by_itself() {
         ("a<input type=\"password\">", "a<input>".into()),
         (
             "a<video autoplay poster=\"b\" src=\"c\"></video>",
-            "a<video src=\"c\"></video>".into(),
+            "a<video poster=\"b\" src=\"c\"></video>".into(),
         ),
         ("a<b is=\"d-e\">f</b>g", "ag".into()),
         ("a<b is=\"d-e\">f<b>g</b>h</b>i", "ai".into()),
@@ -662,14 +672,6 @@ fn addresses_that_are_programs() {
         "vbscript:a()",
         "data:text/html,<script>a()</script>",
         "DATA:text/html;base64,PHNjcmlwdD4=",
-        "blob:https://example.com/a",
-        "filesystem:https://example.com/a",
-        "about:blank",
-        "view-source:https://example.com",
-        "ms-msdt:a",
-        "app://a",
-        "tauri://a",
-        "a.b+c-d:e",
     ] {
         check_paragraph(
             &format!("<a href=\"{address}\">b</a>"),
@@ -686,6 +688,25 @@ fn addresses_that_are_programs() {
                 check_paragraph(&format!("a<img srcset=\"b 1x, {address} 2x\">"), image);
             }
         }
+    }
+    // No programs, but nothing that an image loads.
+    for address in [
+        "blob:https://example.com/a",
+        "filesystem:https://example.com/a",
+        "about:blank",
+        "view-source:https://example.com",
+        "ms-msdt:a",
+        "app://a",
+        "tauri://a",
+        "a.b+c-d:e",
+    ] {
+        check_paragraph(
+            &format!("<a href=\"{address}\">b</a>"),
+            &format!("<a href=\"{address}\" {LINK}>b</a>"),
+        );
+        let image = "a<img referrerpolicy=\"no-referrer\">";
+        check_paragraph(&format!("a<img src=\"{address}\">"), image);
+        check_paragraph(&format!("a<img srcset=\"b 1x, {address} 2x\">"), image);
     }
     for address in [
         "https://example.com/a?b&amp;c#d",
@@ -1598,8 +1619,13 @@ fn directions_of_cells() {
         ("<td>1<table><td>2</table>3", "auto auto"),
         ("<td>1<table><b>2</b><td>3</table>a", "ltr auto"),
         ("<td>a<table><td>ב</table>3", "ltr rtl"),
+        // With nothing beside the table it is that of the first cell in there.
         (
             "<td><table><td>1<td>2<td>ב<td>a</table><td>3<td>c",
+            "auto auto auto rtl ltr auto ltr",
+        ),
+        (
+            "<td><table><td>1<td>2<td>ב<td>a</table><br><td>3<td>c",
             "rtl auto auto rtl ltr auto ltr",
         ),
         (
