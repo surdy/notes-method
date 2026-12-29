@@ -235,3 +235,35 @@ test('a stream of events is read the same wherever it is cut', async () => {
 		assert.deepEqual(await read(parts), expected, `cut at ${cut}`);
 	}
 });
+
+test('a message is there as soon as its last line ends', async () => {
+	const bytes = new TextEncoder().encode('data: a\r\rdata: b\r\r');
+	const expected = ['a', 'b'].map((data) => ({ type: 'message', data, lastEventId: '' }));
+	assert.deepEqual(await read([bytes]), expected);
+	assert.deepEqual(await read([...bytes].map((byte) => new Uint8Array([byte]))), expected);
+});
+
+test('a long line in many pieces does not take longer and longer', async () => {
+	const piece = new TextEncoder().encode('x'.repeat(64));
+	const pieces = Array.from({ length: 2 ** 15 }, () => piece);
+	const [start, end] = ['data:', '\n\n'].map((text) => new TextEncoder().encode(text));
+	const started = performance.now();
+	const [message] = await read([start, ...pieces, end]);
+	assert.equal(message.data.length, 2 ** 21);
+	// It takes a small part of a second, and took half a minute.
+	assert.ok(performance.now() - started < 8000);
+});
+
+test('an answer that is no stream of events is not read on', () =>
+	withStreams(async (streams) => {
+		const connection = connectSSE('work', () => {});
+		let isCancelled = false;
+		const body = new ReadableStream({
+			cancel: () => {
+				isCancelled = true;
+			}
+		});
+		await streams[0].open(new Response(body, { status: 503 }));
+		assert.equal(isCancelled, true);
+		connection.close();
+	}));
