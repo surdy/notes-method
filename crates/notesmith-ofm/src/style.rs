@@ -2,7 +2,7 @@
 //! maintainer decided on 2026-12-26 (`plans/ofm-parser-design.md`, "HTML in notes").
 //!
 //! Nothing can lay an element over others, move it out of the note or load something. So all is refused that is not
-//! known, and no value has a character that means more than it says: no `\`, comment, bracket or `;` in quotes.
+//! known, and no value has a character that means more than it says: no `\` or comment, and no `;` in quotes.
 
 /// Besides these, `line-height`, `margin` and `padding` with their sides, and `height` for some elements.
 const NAMES: [&str; 46] = [
@@ -122,6 +122,9 @@ fn is_value(name: &str, value: &str) -> bool {
     let mut depth = 0;
     // No unit is needed for the first to be something.
     let mut has_any = false;
+    let is_font = is_it("font") || is_it("font-family");
+    // In `font`, what is behind the `/` is the height of a line.
+    let mut is_line = is_it("line-height");
     loop {
         rest = rest.trim_start_matches(is_space);
         let Some(first) = rest.chars().next() else {
@@ -131,7 +134,10 @@ fn is_value(name: &str, value: &str) -> bool {
         let is_word = |it: char| it.is_ascii_alphanumeric() || it == '-';
         let (length, is_known) = match first {
             ',' => (1, true),
-            '/' => (1, depth > 0),
+            '/' => {
+                is_line |= depth == 0 && is_it("font");
+                (1, true)
+            }
             '!' => (1, true),
             ')' if depth > 0 => {
                 depth -= 1;
@@ -147,15 +153,21 @@ fn is_value(name: &str, value: &str) -> bool {
             }
             '"' | '\'' => {
                 let text = rest.get(1..).unwrap_or_default();
-                let is_part = |it: char| is_word(it) || it == ' ';
+                // A browser ends the text at a line ending, and reads on behind it.
+                let is_part = |it: char| it != first && it != '\\' && !it.is_control();
                 let length = text.len() - text.trim_start_matches(is_part).len();
                 let is_ended = text.get(length..).is_some_and(|it| it.starts_with(first));
-                (
-                    length + 2,
-                    is_ended && (is_it("font") || is_it("font-family")),
-                )
+                (length + 2, is_ended && is_font)
             }
+            // The name of a font without quotes.
+            _ if is_font && depth == 0 && is_letter(first) && !first.is_ascii_alphabetic() => {
+                let is_part = |it: char| is_word(it) || is_letter(it);
+                (rest.len() - rest.trim_start_matches(is_part).len(), true)
+            }
+            // Such as in `lab(50% -20 30)`.
+            '-' | '+' if depth > 0 => (1, true),
             _ if first.is_ascii_alphabetic() => {
+                let is_word = |it: char| is_word(it) || is_font && is_letter(it);
                 let length = rest.len() - rest.trim_start_matches(is_word).len();
                 let (word, after) = rest.split_at_checked(length).unwrap_or_default();
                 if after.starts_with('(') {
@@ -177,7 +189,7 @@ fn is_value(name: &str, value: &str) -> bool {
                 let unit = after.get(..unit).unwrap_or_default();
                 let is_known = digits
                     .parse()
-                    .is_ok_and(|it| depth > 0 || is_size(name, it, unit));
+                    .is_ok_and(|it| depth > 0 || is_size(name, it, unit, is_line));
                 (length + unit.len(), is_known)
             }
         };
@@ -189,19 +201,30 @@ fn is_value(name: &str, value: &str) -> bool {
     has_any && depth == 0
 }
 
+/// What a word can have besides letters of ASCII, digits and `-`.
+fn is_letter(character: char) -> bool {
+    character == '_' || character.is_alphabetic()
+}
+
 /// In lines that are lower than their text, and with text that is moved up or down, it is over other lines.
-fn is_size(name: &str, number: f64, unit: &str) -> bool {
+fn is_size(name: &str, number: f64, unit: &str, is_line: bool) -> bool {
     let is_it = |it: &str| it.eq_ignore_ascii_case(name);
     let is_unit = |it: &str| it.eq_ignore_ascii_case(unit);
-    if is_it("line-height") {
-        // With a unit, what is inside has the same height, however large its text is.
-        return is_unit("") && (1.0..=10.0).contains(&number);
+    let most = UNITS.iter().find(|(it, _)| is_unit(it));
+    if is_line {
+        // By the size of the text, and else no lower than small text is.
+        return if is_unit("") || is_unit("em") {
+            (1.0..=10.0).contains(&number)
+        } else if is_unit("%") {
+            (100.0..=1000.0).contains(&number)
+        } else {
+            most.is_some_and(|(_, most)| (most / 100.0..=*most).contains(&number))
+        };
     }
     // The line of an underline can be as thick as this says, and is over what is around it.
     if is_it("vertical-align") || is_it("text-decoration") {
         return false;
     }
-    let most = UNITS.iter().find(|(it, _)| is_unit(it));
     most.is_some_and(|(_, most)| number <= *most)
 }
 
@@ -232,6 +255,13 @@ mod tests {
             "line-height: 1.5; line-height: normal",
             "width: 50%; max-width: 1000px",
             "vertical-align: middle",
+            "line-height: 150%; line-height: 1.5em; line-height: 24px; line-height: 18PT; line-height: 1rem",
+            "font: 12px/1.5 serif; font: 12px / 150% serif; font: 1em/normal a; font: 12px/1000px a",
+            "border-radius: 5px / 10px",
+            "font-family: 'Café', \"a: b\", 'a\"b', \"a's\", '\u{65b0}\u{5b8b}\u{4f53}'",
+            "font-family: 'url(a) /* {} </p> <!--'",
+            "font-family: Café, \u{65b0}\u{5b8b}, Fira_Code, _a",
+            "color: lab(50% -20 30 / .5); color: hsl(-20deg 50% 50%)",
         ] {
             check(style, style);
         }
@@ -292,10 +322,32 @@ mod tests {
             "text-indent: -999px",
             "line-height: 0",
             "line-height: .9",
-            "line-height: 150%",
-            "line-height: 2em",
+            "line-height: 90%",
+            "line-height: 1001%",
+            "line-height: .9em",
+            "line-height: 11em",
             "line-height: 1px",
+            "line-height: 1001px",
+            "line-height: 61rem",
+            "line-height: 11",
+            "line-height: 2vh",
+            "line-height: -2em",
             "font: 12px/0 serif",
+            "font: 12px/1px serif",
+            "font: 12px/1001px serif",
+            "font: 12px/11 serif",
+            "font: 12px/-1 serif",
+            "font: 1001px/1 serif",
+            "font: 12px/**/ serif",
+            "font: 12px//* a */1 serif",
+            "font-family: url(a)",
+            "font-family: é(a)",
+            "font-family: aé(a)",
+            "font-family: 'a\nb'",
+            "font-family: 'a\0'",
+            "color: é",
+            "color: a_b",
+            "margin: 1px / -1px",
             "font-size: 1001px",
             "vertical-align: 9px",
             "text-decoration: underline 9px",

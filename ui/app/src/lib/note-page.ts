@@ -1177,9 +1177,17 @@ const STYLES = new RegExp(
 		'text-(?:align|decoration|indent|transform)|vertical-align|white-space|word-(?:break|spacing)|letter-spacing'
 	].join('|')})$`
 );
-/** Words, numbers without a minus, colours, and names of fonts in quotes. No bracket or quote stays open. */
+/** Words, numbers without a minus, colours, and names of fonts, also in quotes. No bracket or quote stays open. */
 const STYLE_VALUE =
-	/^(?:[\s,!]|#[0-9a-f]+(?![\w-])|[a-z][a-z0-9-]*(?![\w(-])|(?:\d+(?:\.\d+)?|\.\d+)(?:[a-z]+|%)?(?![\w.%-])|(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch)\([\w\s,.%/-]*\)|"[\w -]*"|'[\w -]*')+$/i;
+	/^(?:[\s,!/]|#[0-9a-f]+(?![\w-])|[a-z][a-z0-9-]*(?![\p{Alphabetic}\w(-])|(?:\d+(?:\.\d+)?|\.\d+)(?:[a-z]+|%)?(?![\p{Alphabetic}\w.%-])|(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch)\([\w\s,.%/+-]*\))+$/iu;
+/** The same for `font` and `font-family`. In quotes is all but what could end them, for which `\` and a line ending count. */
+const FONT_VALUE = new RegExp(
+	STYLE_VALUE.source
+		// Not beside it: with two ways to read a word, a long value that is refused would take for ever.
+		.replace('[a-z][a-z0-9-]*', String.raw`[\p{Alphabetic}_][\p{Alphabetic}\w-]*`)
+		.replace('^(?:', String.raw`^(?:"[^"\\\p{Cc}]*"|'[^'\\\p{Cc}]*'|`),
+	'iu'
+);
 const LONGEST_STYLE = 2000;
 /** About a thousand pixels. */
 const MOST = new Map(
@@ -1197,18 +1205,23 @@ function allowedStyle(style: string, hasHeight: boolean): string {
 		// The library itself writes these two, for a callout that is closed and for wide tables.
 		if (/^\s*(?:display:\s*none|overflow-x:\s*auto)\s*$/.test(declaration)) return true;
 		if (!STYLES.test(property) && !(hasHeight && /^(?:max-)?height$/.test(property))) return false;
-		if (!value.trim() || !STYLE_VALUE.test(value)) return false;
+		if (!value.trim() || !(/^font(?:-family)?$/.test(property) ? FONT_VALUE : STYLE_VALUE).test(value)) return false;
 		// Larger ones would move the rest of the page out of sight, and lower lines be over others.
-		const plain = value.replace(/[a-z]+\([^)]*\)|[a-z#][\w-]*|"[^"]*"|'[^']*'/gi, (it, at) =>
+		const plain = value.replace(/[a-z]+\([^)]*\)|[\p{Alphabetic}_#][\p{Alphabetic}\w-]*|"[^"]*"|'[^']*'/giu, (it, at) =>
 			// A unit is part of its number.
 			/[\d.]/.test(value[at - 1] ?? '') ? it : ' '
 		);
 		const numbers = [...plain.matchAll(/([\d.]+)([a-z%]*)/gi)];
-		return numbers.every(([, number, unit]) => {
+		return numbers.every(({ 1: number, 2: unit, index }) => {
 			if (property === 'vertical-align' || property === 'text-decoration') return false;
 			const size = Number(number);
-			if (property === 'line-height') return !unit && size >= 1 && size <= 10;
-			return size <= (MOST.get(unit.toLowerCase()) ?? -1);
+			const most = MOST.get(unit.toLowerCase()) ?? -1;
+			// In `font` it is behind the `/`. By the size of the text, and else no lower than small text is.
+			if (property === 'line-height' || (property === 'font' && plain.slice(0, index).includes('/'))) {
+				if (/^(?:em)?$/i.test(unit)) return size >= 1 && size <= 10;
+				return size >= (unit === '%' ? 100 : most / 100) && size <= most;
+			}
+			return size <= most;
 		});
 	};
 	return style

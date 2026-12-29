@@ -741,6 +741,14 @@ describe('the rules for a part', () => {
 		);
 	});
 
+	it('are not slow to refuse a style', () => {
+		const start = performance.now();
+		for (const part of ['a ', 'é ', '"a" ', '1px ', 'a/', "'a'"]) {
+			expect(cleaned(`<p style="font: ${part.replaceAll('"', '&quot;').repeat(300)}(">`).firstElementChild!.hasAttribute('style')).toBe(false);
+		}
+		expect(performance.now() - start).toBeLessThan(1000);
+	});
+
 	it('keep styles for text, colour, size and space', async () => {
 		const style = (text: string, tag = 'p') =>
 			cleaned(`<${tag} style="${text.replaceAll('"', '&quot;')}">`).firstElementChild!.getAttribute('style');
@@ -749,7 +757,11 @@ describe('the rules for a part', () => {
 			"font-family: 'Fira Code', \"a b\", serif; font: bold 12px serif",
 			'margin: 0 auto 1.5em; padding-left: 20px; WIDTH: 1px !important',
 			'border: 1px solid #ccc; line-height: 1.5; max-width: 1000px; opacity: .5',
-			'text-decoration: underline wavy #f00; vertical-align: middle; background: hsla(120deg, 50%, 50%, .5)'
+			'text-decoration: underline wavy #f00; vertical-align: middle; background: hsla(120deg, 50%, 50%, .5)',
+			'line-height: 150%; line-height: 1.5em; line-height: 24px; line-height: 18PT; line-height: 1rem',
+			'font: 12px/1.5 serif; font: 12px / 150% serif; font: 1em/normal a; font: 12px/1000px a; border-radius: 5px / 10px',
+			"font-family: 'Café', \"a: b\", 'a\"b', \"a's\", '新宋体', Café, 新宋, Fira_Code, _a",
+			"font-family: 'url(a) /* {} </p> <!--'; color: lab(50% -20 30 / .5); color: hsl(-20deg 50% 50%)"
 		]) {
 			expect(style(text)).toBe(text);
 			expect(style(`${text};position:fixed`)).toBe(text);
@@ -761,7 +773,13 @@ describe('the rules for a part', () => {
 			...['background: url(https://site.example/)', "background: url('a')", 'background: u\\72l(a)'],
 			...["background: image-set('a' 1x)", 'background-image: none', 'margin: -1px', 'margin: 0 -1px'],
 			...['margin: 1e9px', 'margin: 1001px', 'margin: 61em', 'margin: 1vw', 'margin: 1px2', 'line-height: 0'],
-			...['line-height: 2em', 'vertical-align: 9px', 'text-decoration: underline 9px', 'height: 0'],
+			...['line-height: 90%', 'line-height: 1001%', 'line-height: .9em', 'line-height: 11em', 'line-height: 1px'],
+			...['line-height: 1001px', 'line-height: 61rem', 'line-height: 11', 'line-height: 2vh', 'line-height: -2em'],
+			...['font: 12px/1px serif', 'font: 12px/1001px serif', 'font: 12px/11 serif', 'font: 12px/-1 serif'],
+			...['font: 1001px/1 serif', 'font: 12px/**/ serif', 'font: 12px//* a */1 serif', 'margin: 1px / -1px'],
+			...['font-family: url(a)', 'font-family: é(a)', 'font-family: aé(a)', "font-family: 'a\\'", 'color: "red"'],
+			...["font-family: 'a\nb'", "font-family: 'a; b'", 'color: é', 'color: a_b'],
+			...['vertical-align: 9px', 'text-decoration: underline 9px', 'height: 0'],
 			...["font-family: 'a", 'color: red}', 'color: rgb(1', 'color: a:b', 'color: re/**/d', 'color:', 'color'],
 			...['font: 12px/0 serif', 'color: rgb(1))', 'margin: 1.2.3px', 'margin: 1000.5px', 'font: 9999px b']
 		]) {

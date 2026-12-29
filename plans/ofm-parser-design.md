@@ -648,7 +648,7 @@ a browser does and writes a new one:
 - **An element with a table and nothing else scrolls** (#323, captures): it gets `overflow-x: auto;` behind its own styles and, instead of its own `dir`, that of the first letter of the first cell, `auto` if there is
   none. All cells in it have one too. A line ending, a `<br>` or an empty `<b>` beside the table is enough that nothing of this happens. A pass over the clean page does it (`with_what_is_inside`), since only there it is known what is in an element.
   `form` and `dialog` are not on our page, so what they hold counts as what is in the element around them.
-  A table in a paragraph is not in it on our page, see below, so nothing scrolls there. **But its cells have their directions** (#323, some 3,500 texts asked, not in the corpus), if it is all
+  A table in a paragraph is not in it on our page, see below, so nothing scrolls there. **But its cells have their directions** (#323, some 3,600 texts asked, not in the corpus), if it is all
   that is in the `p`, or in the `b`, `span` or link in the `p` that is right around it. The cleaner knows that, as it sees what comes behind the table: a `</p>`, a block or the end is nothing, and a space, a `<br>`, an empty `<i>` or a second table is something.
   It says so with one character at the end of the tag, which the last pass takes off.
 - **If the page is a table of Markdown and nothing else, the cells of tables in its cells have directions too** (#323, asked), whatever is beside those. `clean` says those of all cells then, also of the writer's, as HTML in one can end it or go. If HTML in a
@@ -716,6 +716,10 @@ is a difference from a capture, and so a class of waivers (#322).
 2. **`style`: only properties for text, colour, size and space**, from a list of what is allowed. Nothing that can
    lay an element over others or move it out of the note, and nothing that can load something: no `position`,
    `transform`, `z-index`, `inset`, `content` or `animation`, no negative margins, no `url()`, no `var()`.
+   A `line-height` can have a unit or a `%`, also behind the `/` in `font` (#323, asked). Up it has the limits of a size, and 10 times the text for `em`, `%` and a plain number. Down it
+   ends at the size of the text, and for other units at 10 pixels or as much, so that no line is flat. Larger text in a line of 10 pixels hangs over its neighbours, as the `padding` of
+   something in a line does too. The viewer has `contain: paint`, so neither gets out of the note. The name of a font can have every letter, and in quotes every sign but `\`, a control character and `;`.
+   The app reads styles again by the same rules (`note-page.ts`).
 3. **Names that Notesmith acts on**: `internal-link`, `data-href`, those of the checkbox of a task, and
    whatever else the writer itself writes and the viewer reads. A note's own HTML cannot have them. They are in `CLASSES` and `DATA` in `clean.rs`,
    each with the file of the app that has it, and `names_in_the_sources_of_the_viewer` reads these files. All other
