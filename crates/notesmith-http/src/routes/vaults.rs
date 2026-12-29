@@ -13,9 +13,10 @@ use serde_json::{Value, json};
 
 use crate::access::FromThisComputer;
 use crate::changed_folders::{Follower, in_place};
-use crate::config_watcher::{load_added, start_loading};
+use crate::config_watcher::{SharedVaultWatchers, apply_config};
 use crate::events::{self, EventType, VaultEvent};
 use crate::server::{AppState, SharedAppState, vault_loading, vault_unavailable};
+use crate::vault_folder::ConfigTurn;
 
 use super::helpers::internal_error;
 
@@ -59,6 +60,31 @@ pub struct ReindexVaultQuery {
     pub search_only: bool,
 }
 
+/// What is needed to change the list of vaults. Until the turn is dropped, nobody else changes
+/// it or starts to follow it.
+async fn config_turn(
+    state: &SharedAppState,
+) -> (std::path::PathBuf, SharedVaultWatchers, ConfigTurn) {
+    let (config_path, watchers, problems) = {
+        let state = state.read().await;
+        (
+            state.global_config_path.clone(),
+            state.vault_watchers.clone(),
+            state.vault_problems.clone(),
+        )
+    };
+    (config_path, watchers, problems.config_turn().await)
+}
+
+fn check_name_is_free(config: &GlobalConfig, name: &str) -> Result<(), (StatusCode, Json<Value>)> {
+    if !config.vaults.contains_key(name) {
+        return Ok(());
+    }
+    let message = format!("Vault '{name}' already registered");
+    let error = json!({ "error": "vault_exists", "message": message });
+    Err((StatusCode::CONFLICT, Json(error)))
+}
+
 pub async fn list_vaults(
     State(state): State<SharedAppState>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
@@ -97,16 +123,8 @@ pub async fn add_vault(
         let state = state.read().await;
         state.global_config_path.clone()
     };
-    let mut config = GlobalConfig::load_from(&config_path).map_err(internal_error)?;
-
-    if config.vaults.contains_key(&body.name) {
-        return Err((
-            StatusCode::CONFLICT,
-            Json(
-                json!({ "error": "vault_exists", "message": format!("Vault '{}' already registered", body.name) }),
-            ),
-        ));
-    }
+    let config = GlobalConfig::load_from(&config_path).map_err(internal_error)?;
+    check_name_is_free(&config, &body.name)?;
 
     let vault_path = std::path::PathBuf::from(&body.path);
     if !vault_path.exists() {
@@ -174,11 +192,13 @@ pub async fn add_vault(
         None => None,
     };
 
+    // Only now, because the folder can be on a slow drive. Another request may have been faster.
+    let (config_path, vault_watchers, turn) = config_turn(&state).await;
+    let mut config = GlobalConfig::load_from(&config_path).map_err(internal_error)?;
+    check_name_is_free(&config, &body.name)?;
     config.vaults.insert(
         body.name.clone(),
-        notesmith_config::VaultRegistration {
-            path: vault_path.clone(),
-        },
+        notesmith_config::VaultRegistration { path: vault_path },
     );
     config.save_to(&config_path).map_err(internal_error)?;
 
@@ -186,12 +206,12 @@ pub async fn add_vault(
     // immediately, so `/api/v/{name}` routes work right away instead of 404ing
     // until the config watcher's debounce fires. The config watcher will still
     // fire from the on-disk change, but find the vault already live (a no-op).
-    let vault_watchers = {
-        let state = state.read().await;
-        state.vault_watchers.clone()
-    };
-    let loaded = load_added(&state, &vault_watchers, &body.name, vault_path).await;
-    loaded.map_err(|error| internal_error(format!("{error:#}")))?;
+    let loads = apply_config(&state, &vault_watchers, turn, Some(&body.name)).await;
+    let load = loads.map_err(internal_error)?.remove(&body.name);
+    if let Some(load) = load {
+        let loaded = load.await.map_err(internal_error)?;
+        loaded.map_err(|error| internal_error(format!("{error:#}")))?;
+    }
 
     let mut response = json!({ "name": body.name, "status": "registered" });
     if let Some(kit) = kit_report {
@@ -205,10 +225,7 @@ pub async fn update_vault(
     Path(vault_name): Path<String>,
     Json(body): Json<UpdateVaultRequest>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    let config_path = {
-        let state = state.read().await;
-        state.global_config_path.clone()
-    };
+    let (config_path, watchers, turn) = config_turn(&state).await;
     let mut config = GlobalConfig::load_from(&config_path).map_err(internal_error)?;
 
     let registration = config.vaults.remove(&vault_name).ok_or_else(|| {
@@ -236,20 +253,16 @@ pub async fn update_vault(
         config.default_vault = Some(new_name.clone());
     }
 
-    let vault_path = registration.path.clone();
     config.vaults.insert(new_name.clone(), registration);
     config.save_to(&config_path).map_err(internal_error)?;
-    if new_name != vault_name {
-        let (problems, watchers) = {
-            let state = state.read().await;
-            (state.vault_problems.clone(), state.vault_watchers.clone())
-        };
-        problems.clear(&vault_name);
-        // The old name goes when the configuration is looked at again.
-        start_loading(&state, &watchers, &new_name, vault_path).await;
+    if new_name == vault_name {
+        emit_vaults_changed(&state, &new_name).await;
+    } else {
+        // The old name is not served any more when the answer goes out, and the new one is being
+        // loaded. Everybody hears of both there.
+        let applied = apply_config(&state, &watchers, turn, Some(&new_name)).await;
+        applied.map_err(internal_error)?;
     }
-
-    emit_vaults_changed(&state, &new_name).await;
 
     Ok(Json(json!({ "name": new_name, "status": "updated" })))
 }
@@ -265,10 +278,7 @@ pub async fn remove_vault(
     if query.delete_files && local.is_err() {
         return Err(FromThisComputer::refusal(FromThisComputer::DELETE_REFUSAL));
     }
-    let config_path = {
-        let state = state.read().await;
-        state.global_config_path.clone()
-    };
+    let (config_path, watchers, turn) = config_turn(&state).await;
     let mut config = GlobalConfig::load_from(&config_path).map_err(internal_error)?;
 
     let registration = config.vaults.remove(&vault_name).ok_or_else(|| {
@@ -302,7 +312,9 @@ pub async fn remove_vault(
     }
 
     config.save_to(&config_path).map_err(internal_error)?;
-    state.read().await.vault_problems.clear(&vault_name);
+    // It is not served any more when the answer goes out, and everybody hears of that there.
+    let applied = apply_config(&state, &watchers, turn, None).await;
+    applied.map_err(internal_error)?;
 
     if query.delete_files && vault_path.exists() {
         fs::remove_dir_all(&vault_path).map_err(|error| {
@@ -316,8 +328,6 @@ pub async fn remove_vault(
         })?;
     }
 
-    emit_vaults_changed(&state, &vault_name).await;
-
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -325,10 +335,7 @@ pub async fn set_default_vault(
     State(state): State<SharedAppState>,
     Json(body): Json<SetDefaultRequest>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    let config_path = {
-        let state = state.read().await;
-        state.global_config_path.clone()
-    };
+    let (config_path, _, _turn) = config_turn(&state).await;
     let mut config = GlobalConfig::load_from(&config_path).map_err(internal_error)?;
 
     if !config.vaults.contains_key(&body.name) {

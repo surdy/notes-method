@@ -9,6 +9,7 @@ use std::{
 use notesmith_config::GlobalConfig;
 use notesmith_git::HeldDeletions;
 use notesmith_index::{InUse, VaultCache, WaitBudget};
+use notesmith_vault::FileStamp;
 use notify::{
     EventKind, RecommendedWatcher, RecursiveMode, Watcher,
     event::{AccessKind, AccessMode},
@@ -23,7 +24,7 @@ use crate::{
     server::{
         AppState, ReadVault, SharedAppState, VaultState, index_vault, look_at_vault, read_vault,
     },
-    vault_folder::{FolderProblem, Load},
+    vault_folder::{ConfigTurn, FolderProblem, Load, VaultProblems},
     watcher::{VaultWatcher, WatcherState, watch_vault},
 };
 
@@ -62,7 +63,6 @@ pub struct GlobalConfigWatcher {
 struct VaultChangePlan {
     to_add: Vec<(String, PathBuf)>,
     to_remove: Vec<String>,
-    event_targets: Vec<String>,
 }
 
 pub async fn watch_global_config(
@@ -103,7 +103,9 @@ pub async fn watch_global_config(
             tokio::time::sleep(CONFIG_DEBOUNCE_WINDOW).await;
             while receiver.try_recv().is_ok() {}
 
-            if let Err(error) = reconcile_vaults(&state, &vault_watchers, &config_path).await {
+            let problems = state.read().await.vault_problems.clone();
+            let turn = problems.config_turn().await;
+            if let Err(error) = apply_config(&state, &vault_watchers, turn, None).await {
                 tracing::error!("failed to reconcile vault config: {error:#}");
             }
         }
@@ -144,19 +146,7 @@ fn plan_vault_changes(
         .collect::<Vec<_>>();
     to_remove.sort();
 
-    let event_targets = current_vaults
-        .keys()
-        .cloned()
-        .chain(to_add.iter().map(|(name, _)| name.clone()))
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect();
-
-    VaultChangePlan {
-        to_add,
-        to_remove,
-        event_targets,
-    }
+    VaultChangePlan { to_add, to_remove }
 }
 
 /// What became of a vault that was loaded to be served.
@@ -178,16 +168,6 @@ pub(crate) enum Loaded {
 /// in `vault_watchers`, unless the configuration no longer has it under this name
 /// and path. On failure (engine could not be built, or the watcher
 /// could not start) the vault is not left in the live map.
-pub(crate) async fn add_vault_live(
-    state: &SharedAppState,
-    vault_watchers: &SharedVaultWatchers,
-    vault_name: &str,
-    vault_path: &Path,
-) -> anyhow::Result<Loaded> {
-    let budget = WaitBudget::default();
-    add_vault_live_within(state, vault_watchers, vault_name, vault_path, budget).await
-}
-
 async fn add_vault_live_within(
     state: &SharedAppState,
     vault_watchers: &SharedVaultWatchers,
@@ -195,18 +175,33 @@ async fn add_vault_live_within(
     vault_path: &Path,
     budget: WaitBudget,
 ) -> anyhow::Result<Loaded> {
-    let mut loaded = load_live(state, vault_watchers, vault_name, vault_path, budget).await;
+    let loaded = load_or_explain(state, vault_watchers, vault_name, vault_path, budget).await;
     let problems = state.read().await.vault_problems.clone();
-    if let Err(error) = loaded {
-        // It may have gone since it was read.
-        loaded = Err(problems.explain(vault_name, vault_path, error).await);
-    }
     match &loaded {
-        Ok(Loaded::Added | Loaded::AlreadyLive) => problems.clear(vault_name),
+        Ok(Loaded::Added | Loaded::AlreadyLive) => {
+            problems.clear(vault_name);
+        }
         Ok(Loaded::Outdated) => {}
         Err(error) => problems.record(vault_name, error),
     }
     loaded
+}
+
+async fn load_or_explain(
+    state: &SharedAppState,
+    vault_watchers: &SharedVaultWatchers,
+    vault_name: &str,
+    vault_path: &Path,
+    budget: WaitBudget,
+) -> anyhow::Result<Loaded> {
+    match load_live(state, vault_watchers, vault_name, vault_path, budget).await {
+        Err(error) => {
+            let problems = state.read().await.vault_problems.clone();
+            // It may have gone since it was read.
+            Err(problems.explain(vault_name, vault_path, error).await)
+        }
+        loaded => loaded,
+    }
 }
 
 async fn load_live(
@@ -344,16 +339,9 @@ pub(crate) async fn load_at_start(
     wait: Duration,
 ) {
     let problems = state.read().await.vault_problems.clone();
-    for (vault_name, _) in &vaults {
-        problems.record_loading(vault_name);
-    }
-    let loading = vaults.into_iter().map(|(vault_name, vault_path)| {
-        let (state, watchers) = (state.clone(), vault_watchers.clone());
-        tokio::spawn(async move { load_first(&state, &watchers, &vault_name, vault_path).await })
-    });
-    let loading: Vec<_> = loading.collect();
+    let loading = start_loads(state, vault_watchers, record_loads(&problems, vaults));
     let all = async {
-        for task in loading {
+        for task in loading.into_values() {
             let _ = task.await;
         }
     };
@@ -362,51 +350,46 @@ pub(crate) async fn load_at_start(
     }
 }
 
-/// Load a vault of the configuration without waiting for it. Requests for it say so meanwhile.
-pub(crate) async fn start_loading(
-    state: &SharedAppState,
-    vault_watchers: &SharedVaultWatchers,
-    vault_name: &str,
-    vault_path: PathBuf,
-) {
-    let problems = state.read().await.vault_problems.clone();
-    problems.record_loading(vault_name);
-    let (state, watchers, name) = (
-        state.clone(),
-        vault_watchers.clone(),
-        vault_name.to_string(),
-    );
-    tokio::spawn(async move { load_first(&state, &watchers, &name, vault_path).await });
+/// The loads that were started, by the names of the vaults. They go on when this is dropped.
+pub(crate) type StartedLoads = HashMap<String, JoinHandle<anyhow::Result<()>>>;
+
+/// Requests for these vaults say from now on that they are being loaded. Whoever calls this
+/// starts the loads.
+fn record_loads(
+    problems: &VaultProblems,
+    vaults: Vec<(String, PathBuf)>,
+) -> Vec<(String, PathBuf, u64)> {
+    let vaults = vaults.into_iter().map(|(name, path)| {
+        let number = problems.record_loading(&name, &path);
+        (name, path, number)
+    });
+    vaults.collect()
 }
 
-/// Load a vault that was just added to the configuration, and wait for it.
-pub(crate) async fn load_added(
+/// Load vaults of the configuration, each in a task of its own.
+fn start_loads(
     state: &SharedAppState,
     vault_watchers: &SharedVaultWatchers,
-    vault_name: &str,
-    vault_path: PathBuf,
-) -> anyhow::Result<()> {
-    let problems = state.read().await.vault_problems.clone();
-    problems.record_loading(vault_name);
-    let (state, watchers, name) = (
-        state.clone(),
-        vault_watchers.clone(),
-        vault_name.to_string(),
-    );
-    // A task of its own, because changes of the configuration are left to it from now on, also
-    // when the client that asks for this goes away. What waits for the event needs it then too.
-    let load = async move { load_first(&state, &watchers, &name, vault_path).await };
-    tokio::spawn(load).await?
+    loads: Vec<(String, PathBuf, u64)>,
+) -> StartedLoads {
+    let start = |(name, path, number): (String, PathBuf, u64)| {
+        let (state, watchers, of) = (state.clone(), vault_watchers.clone(), name.clone());
+        let load = async move { load_first(&state, &watchers, &of, path, number).await };
+        (name, tokio::spawn(load))
+    };
+    loads.into_iter().map(start).collect()
 }
 
 /// Goes on until the vault is loaded from where the configuration has it, or cannot be, or is
-/// not in the configuration. The caller recorded that it is being loaded. Everybody hears of it
-/// here, and the error is in the log, so the caller only has to tell its client.
+/// not in the configuration, or a newer load has this name. The caller recorded that it is
+/// being loaded. Everybody hears of it here, and the error is in the log, so the caller only has
+/// to tell its client.
 async fn load_first(
     state: &SharedAppState,
     vault_watchers: &SharedVaultWatchers,
     vault_name: &str,
     mut vault_path: PathBuf,
+    mut number: u64,
 ) -> anyhow::Result<()> {
     let (problems, config_path) = {
         let state = state.read().await;
@@ -416,48 +399,75 @@ async fn load_first(
         )
     };
     loop {
-        let error = match add_vault_live(state, vault_watchers, vault_name, &vault_path).await {
-            Ok(Loaded::Added) => {
-                emit_vaults_changed(state, vault_name).await;
-                return Ok(());
+        let budget = WaitBudget::default();
+        let loaded = load_or_explain(state, vault_watchers, vault_name, &vault_path, budget).await;
+        let is_added = matches!(loaded, Ok(Loaded::Added));
+        let error = match loaded {
+            Ok(Loaded::Added | Loaded::AlreadyLive) => {
+                // Not while the configuration is followed, which leaves the vault to this task
+                // as long as it is being loaded.
+                let turn = problems.config_turn().await;
+                let live = live(state, vault_name).await;
+                let is_served = live.is_some_and(|(root, _)| root == vault_path);
+                let is_newest = problems.is_newest_load(vault_name, number);
+                if is_served && is_newest {
+                    problems.clear(vault_name);
+                }
+                drop(turn);
+                if is_added {
+                    emit_vaults_changed(state, vault_name).await;
+                }
+                if is_served || !is_newest {
+                    return Ok(());
+                }
+                None
             }
-            Ok(Loaded::AlreadyLive) => return Ok(()),
             Ok(Loaded::Outdated) => None,
             Err(error) => Some(error),
         };
-        // Meanwhile, changes of the configuration leave this vault to this task.
-        let now = loop {
-            let now = path_in_config(&config_path, vault_name).await;
-            // Not to be loaded from where it is not any more, only because nobody can tell where
-            // it is.
-            if now.is_ok() || error.is_some() {
-                break now;
+        let (turn, now) = loop {
+            let seen = path_in_config(&config_path, vault_name).await;
+            let turn = problems.config_turn().await;
+            if !problems.is_newest_load(vault_name, number) {
+                // The newer one says how it ended.
+                return error.map_or(Ok(()), Err);
             }
-            tokio::time::sleep(CONFIG_DEBOUNCE_WINDOW).await;
+            let now = GlobalConfig::load_from(&config_path);
+            match (seen, now.map(|config| registered_path(&config, vault_name))) {
+                (Ok(seen), Ok(now)) if seen == now => break (turn, now),
+                (Ok(_), Ok(_)) => {}
+                // Not to be loaded from where it is not any more, only because nobody can tell
+                // where it is.
+                _ if error.is_some() => break (turn, Some(vault_path.clone())),
+                _ => {
+                    drop(turn);
+                    tokio::time::sleep(CONFIG_DEBOUNCE_WINDOW).await;
+                }
+            }
         };
-        match now {
-            Ok(Some(path)) if path != vault_path => {
-                problems.record_loading(vault_name);
+        let Some(path) = now else {
+            let is_news = problems.clear(vault_name);
+            drop(turn);
+            if is_news {
+                emit_vaults_changed(state, vault_name).await;
+            }
+            return Ok(());
+        };
+        let error = match error {
+            Some(error) if path == vault_path => error,
+            _ => {
+                number = problems.record_loading(vault_name, &path);
+                drop(turn);
+                if path == vault_path {
+                    // It was changed and changed back.
+                    tokio::time::sleep(CONFIG_DEBOUNCE_WINDOW).await;
+                }
                 vault_path = path;
                 continue;
             }
-            Ok(None) => {
-                problems.clear(vault_name);
-                // It may have been added again just before that.
-                let Ok(Some(path)) = path_in_config(&config_path, vault_name).await else {
-                    return Ok(());
-                };
-                problems.record_loading(vault_name);
-                vault_path = path;
-                continue;
-            }
-            Ok(Some(_)) | Err(_) => {}
-        }
-        let Some(error) = error else {
-            // It was changed and changed back.
-            tokio::time::sleep(CONFIG_DEBOUNCE_WINDOW).await;
-            continue;
         };
+        problems.record(vault_name, &error);
+        drop(turn);
         // Per ADR 0009, a vault that cannot be loaded does not end the daemon, which would
         // take down every other vault too.
         tracing::error!(
@@ -794,41 +804,73 @@ async fn path_in_config(config_path: &Path, vault_name: &str) -> anyhow::Result<
     Ok(registered_path(&config, vault_name))
 }
 
-async fn reconcile_vaults(
+/// Bring the vaults that are served in line with the configuration file. When this returns, those
+/// that it does not have any more are not served, and those that are new are being loaded, which
+/// nothing here waits for. `asked` was just put there by a request that waits for its load.
+pub(crate) async fn apply_config(
     state: &SharedAppState,
     vault_watchers: &SharedVaultWatchers,
-    config_path: &Path,
-) -> anyhow::Result<()> {
-    let (new_config, current_vaults, problems) = {
+    turn: ConfigTurn,
+    asked: Option<&str>,
+) -> anyhow::Result<StartedLoads> {
+    let (state, watchers) = (state.clone(), vault_watchers.clone());
+    let asked = asked.map(str::to_string);
+    // To its end, also when the client that asks for this goes away.
+    let apply = async move { apply_config_now(&state, &watchers, turn, asked.as_deref()).await };
+    tokio::spawn(apply).await?
+}
+
+async fn apply_config_now(
+    state: &SharedAppState,
+    vault_watchers: &SharedVaultWatchers,
+    mut turn: ConfigTurn,
+    asked: Option<&str>,
+) -> anyhow::Result<StartedLoads> {
+    let (new_config, current_vaults, problems, stamp) = {
         // Nobody can add a vault meanwhile, so none is live that this configuration is too
         // old to have.
         let state = state.read().await;
-        let new_config = GlobalConfig::load_from(config_path)?;
+        let stamp = FileStamp::of(&state.global_config_path);
+        let new_config = GlobalConfig::load_from(&state.global_config_path)?;
         state.access.reload(&new_config.daemon);
         let current_vaults = state
             .vaults
             .iter()
             .map(|(name, vault)| (name.clone(), vault.root.clone()))
             .collect::<HashMap<_, _>>();
-        (new_config, current_vaults, state.vault_problems.clone())
+        let problems = state.vault_problems.clone();
+        (new_config, current_vaults, problems, stamp)
     };
-    for name in problems.loading() {
-        if !new_config.vaults.contains_key(&name) {
-            // Its task ends too, but maybe only after a very large note.
-            problems.clear(&name);
-        }
-    }
+    // After a request changed the file, the watcher of the file comes here too.
+    let is_news = stamp.is_none() || *turn != stamp;
+    *turn = stamp;
+
     let mut plan = plan_vault_changes(&current_vaults, &new_config);
-    // The task that loads one looks at the configuration when it is done. Another one would
-    // change the same indexes at the same time.
-    plan.to_add.retain(|(name, _)| !problems.is_loading(name));
-    if plan.to_add.is_empty() && plan.to_remove.is_empty() {
-        return Ok(());
+    let mut not_served = problems.names();
+    plan.to_add.retain(|(name, path)| {
+        let is_tried = problems.is_loading_from(name, path)
+            // It failed, and everybody heard of it. Nothing has changed since.
+            || !is_news && not_served.contains(name) && !problems.is_loading(name);
+        !is_tried || asked == Some(name.as_str())
+    });
+    not_served.retain(|name| !new_config.vaults.contains_key(name));
+    if plan.to_add.is_empty() && plan.to_remove.is_empty() && not_served.is_empty() {
+        return Ok(HashMap::new());
     }
+    for vault_name in &not_served {
+        // If it is being loaded, that ends too, but maybe only after a very large note.
+        problems.clear(vault_name);
+    }
+
+    // Clients of the vaults that stay hear of the new list, too.
+    let served = current_vaults.keys().cloned();
+    let mut told: BTreeSet<_> = served.chain(not_served).collect();
     for (vault_name, _) in &plan.to_add {
-        // One with another folder is still served from the old one, if that can be read.
-        problems.record_loading(vault_name);
+        tracing::info!("adding vault: {vault_name}");
+        // This is told when it is loaded, which may take a while.
+        told.remove(vault_name);
     }
+    let loads = record_loads(&problems, plan.to_add);
 
     for vault_name in &plan.to_remove {
         tracing::info!("removing vault: {vault_name}");
@@ -848,19 +890,10 @@ async fn reconcile_vaults(
         }
     }
 
-    // Before the others are loaded, which may take a while and is told for each of them.
-    for vault_name in &plan.event_targets {
-        if !plan.to_add.iter().any(|(added, _)| added == vault_name) {
-            emit_vaults_changed(state, vault_name).await;
-        }
+    for vault_name in &told {
+        emit_vaults_changed(state, vault_name).await;
     }
-
-    for (vault_name, vault_path) in &plan.to_add {
-        tracing::info!("adding vault: {vault_name}");
-        let _ = load_first(state, vault_watchers, vault_name, vault_path.clone()).await;
-    }
-
-    Ok(())
+    Ok(start_loads(state, vault_watchers, loads))
 }
 
 fn affects_config(event: &notify::Event, config_path: &Path) -> bool {
@@ -931,10 +964,6 @@ mod tests {
             vec![("home".to_string(), PathBuf::from("/vaults/home"))]
         );
         assert_eq!(plan.to_remove, vec!["old".to_string()]);
-        assert_eq!(
-            plan.event_targets,
-            vec!["home".to_string(), "old".to_string(), "work".to_string()]
-        );
     }
 
     #[tokio::test]
@@ -996,9 +1025,7 @@ mod tests {
         };
         updated_config.save_to(&config_path).unwrap();
 
-        reconcile_vaults(&state, &vault_watchers, &config_path)
-            .await
-            .unwrap();
+        reconcile_vaults(&state, &vault_watchers).await;
 
         let state = state.read().await;
         assert!(!state.vaults.contains_key(&work_name));
@@ -1095,6 +1122,33 @@ mod tests {
         app_state.global_config_path = root.join("config/config.toml");
         config.save_to(&app_state.global_config_path).unwrap();
         (config, Arc::new(RwLock::new(app_state)), Default::default())
+    }
+
+    async fn add_vault_live(
+        state: &SharedAppState,
+        vault_watchers: &SharedVaultWatchers,
+        vault_name: &str,
+        vault_path: &Path,
+    ) -> anyhow::Result<Loaded> {
+        let budget = WaitBudget::default();
+        add_vault_live_within(state, vault_watchers, vault_name, vault_path, budget).await
+    }
+
+    /// What the watcher of the configuration does, and the loads that this starts.
+    async fn reconcile_vaults(state: &SharedAppState, vault_watchers: &SharedVaultWatchers) {
+        for load in follow_config(state, vault_watchers).await.into_values() {
+            let _ = load.await.unwrap();
+        }
+    }
+
+    async fn follow_config(
+        state: &SharedAppState,
+        vault_watchers: &SharedVaultWatchers,
+    ) -> StartedLoads {
+        let problems = state.read().await.vault_problems.clone();
+        let turn = problems.config_turn().await;
+        let loads = apply_config(state, vault_watchers, turn, None).await;
+        loads.unwrap()
     }
 
     /// One round of [`follow_vault_folders`], to its end.
@@ -1226,13 +1280,14 @@ mod tests {
                 config.vaults.clear();
             }
             config.save_to(&config_path).unwrap();
-            // It leaves the vault to the task that loads it, and does not wait for that.
-            reconcile_vaults(&state, &vault_watchers, &config_path)
-                .await
-                .unwrap();
+            // It does not wait for a load.
+            follow_config(&state, &vault_watchers).await;
             let problems = state.read().await.vault_problems.clone();
             // Nobody waits for a vault that will not come.
             assert_eq!(problems.is_loading("work"), change == "moved");
+            if change == "removed" {
+                assert_eq!(event_rx.try_recv().unwrap().vault, "work");
+            }
             assert!(event_rx.try_recv().is_err(), "{change}");
             lock.execute_batch("ROLLBACK").unwrap();
 
@@ -1328,6 +1383,18 @@ mod tests {
         }
     }
 
+    /// A load that waits here would keep a test that has failed from ending.
+    #[cfg(unix)]
+    impl Drop for HeldLoad {
+        fn drop(&mut self) {
+            // With both ends open, nobody waits for the other one.
+            let mut options = fs::OpenOptions::new();
+            if let Ok(_ends) = options.read(true).write(true).open(&self.0) {
+                let _ = fs::remove_file(&self.0);
+            }
+        }
+    }
+
     #[cfg(unix)]
     fn begin_loading(
         state: &SharedAppState,
@@ -1337,8 +1404,8 @@ mod tests {
         let (state, watchers, path) = (state.clone(), vault_watchers.clone(), path.to_path_buf());
         tokio::spawn(async move {
             let problems = state.read().await.vault_problems.clone();
-            problems.record_loading("work");
-            let _ = load_first(&state, &watchers, "work", path).await;
+            let number = problems.record_loading("work", &path);
+            let _ = load_first(&state, &watchers, "work", path, number).await;
         })
     }
 
@@ -1456,6 +1523,7 @@ mod tests {
             let path = config.vaults["work"].path.clone();
             let config_path = state.read().await.global_config_path.clone();
             GlobalConfig::default().save_to(&config_path).unwrap();
+            let _watcher = follow_for_real(&state).await;
             let held = HeldLoad::of(&path);
             let mut events = state.read().await.event_tx.subscribe();
             let body = serde_json::json!({ "name": "work", "path": path });
@@ -1480,8 +1548,199 @@ mod tests {
             assert_eq!(state.read().await.vaults.contains_key("work"), !fails);
             let problems = state.read().await.vault_problems.clone();
             assert_eq!(problems.message("work").is_some(), fails, "{what}");
-            tokio::time::sleep(Duration::from_millis(300)).await;
+            // The watcher of the file has seen the change by then.
+            tokio::time::sleep(CONFIG_DEBOUNCE_WINDOW * 4).await;
             assert!(events.try_recv().is_err(), "{what}");
+            if fails {
+                // Whoever saves the file again wants another try.
+                let config = GlobalConfig::load_from(&config_path).unwrap();
+                config.save_to(&config_path).unwrap();
+                assert_eq!(next_changed_vault(&mut events).await, "work", "{what}");
+            }
+        }
+    }
+
+    /// The watcher of the configuration file, as the daemon runs it.
+    async fn follow_for_real(state: &SharedAppState) -> GlobalConfigWatcher {
+        let watchers = state.read().await.vault_watchers.clone();
+        let watcher = watch_global_config(state.clone(), watchers).await;
+        watcher.unwrap().unwrap()
+    }
+
+    /// The status of the list of notes of a vault, as a client gets it.
+    async fn notes_status(state: &SharedAppState, vault_name: &str) -> u16 {
+        let access = state.read().await.access.clone();
+        let routes = crate::server::routes(state.clone(), PathBuf::from("no-app"));
+        let request = Request::builder().uri(format!("/api/v/{vault_name}/notes"));
+        let request = request.header("host", "localhost").body(Body::empty());
+        let answer = GuardedRouter::new(routes, access).oneshot(request.unwrap());
+        answer.await.unwrap().status().as_u16()
+    }
+
+    async fn wait_for_notes(state: &SharedAppState, vault_name: &str, status: u16) {
+        for _ in 0..600 {
+            if notes_status(state, vault_name).await == status {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        panic!("{vault_name} never got the status {status}");
+    }
+
+    /// The vaults that were told of, until nothing is told for a while.
+    async fn all_changed_vaults(events: &mut events::EventReceiver) -> Vec<String> {
+        let mut told = Vec::new();
+        let quiet = CONFIG_DEBOUNCE_WINDOW * 4;
+        while let Ok(event) = tokio::time::timeout(quiet, events.recv()).await {
+            told.push(event.unwrap().vault);
+        }
+        told
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_name_that_was_renamed_or_deleted_serves_nothing_from_the_answer_on() {
+        use crate::{access::FromThisComputer, routes::vaults};
+
+        for change in ["renamed", "deleted"] {
+            let temp_dir = tempfile::tempdir().unwrap();
+            let (config, state, _) = unserved_vault(temp_dir.path());
+            let watchers = state.read().await.vault_watchers.clone();
+            reconcile_vaults(&state, &watchers).await;
+            let _watcher = follow_for_real(&state).await;
+            assert_eq!(notes_status(&state, "work").await, 200);
+            let held = HeldLoad::of(&config.vaults["work"].path);
+            let mut events = state.read().await.event_tx.subscribe();
+            let name = UrlPath("work".to_string());
+            if change == "renamed" {
+                let body = serde_json::json!({ "name": "new" });
+                let body = axum::Json(serde_json::from_value(body).unwrap());
+                let renamed = vaults::update_vault(State(state.clone()), name, body).await;
+                assert_eq!(renamed.unwrap().0["status"], "updated");
+            } else {
+                let query = axum::extract::Query(serde_json::from_str("{}").unwrap());
+                let local = Ok(FromThisComputer::assumed());
+                let deleted = vaults::remove_vault(local, State(state.clone()), name, query);
+                assert_eq!(deleted.await.unwrap(), 204);
+            }
+            assert_eq!(notes_status(&state, "work").await, 404, "{change}");
+            assert!(!watchers.lock().await.contains_key("work"), "{change}");
+            assert_eq!(events.try_recv().unwrap().vault, "work", "{change}");
+            if change == "renamed" {
+                let end = held.reached().await;
+                assert_eq!(notes_status(&state, "new").await, 503);
+                assert_eq!(all_changed_vaults(&mut events).await, [""; 0]);
+                drop(end);
+                assert_eq!(all_changed_vaults(&mut events).await, ["new"]);
+                assert_eq!(notes_status(&state, "new").await, 200);
+            } else {
+                assert_eq!(all_changed_vaults(&mut events).await, [""; 0]);
+            }
+            assert_eq!(notes_status(&state, "work").await, 404, "{change}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_vault_that_takes_long_to_load_does_not_hold_up_later_changes() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let root = temp_dir.path();
+        let (mut config, state, _) = unserved_vault(root);
+        let watchers = state.read().await.vault_watchers.clone();
+        reconcile_vaults(&state, &watchers).await;
+        let _watcher = follow_for_real(&state).await;
+        let config_path = state.read().await.global_config_path.clone();
+        let add = |config: &mut GlobalConfig, name: &str| {
+            let path = root.join("vaults").join(name);
+            fs::create_dir_all(&path).unwrap();
+            fs::write(path.join("Note.md"), "# Note\n").unwrap();
+            let registration = VaultRegistration { path: path.clone() };
+            config.vaults.insert(name.to_string(), registration);
+            path
+        };
+        let held = HeldLoad::of(&add(&mut config, "slow"));
+        config.save_to(&config_path).unwrap();
+        let end = held.reached().await;
+
+        let mut events = state.read().await.event_tx.subscribe();
+        config.vaults.remove("work");
+        let held = HeldLoad::of(&add(&mut config, "other"));
+        config.save_to(&config_path).unwrap();
+        let other_end = held.reached().await;
+        assert_eq!(notes_status(&state, "work").await, 404);
+        assert_eq!(notes_status(&state, "other").await, 503);
+        assert_eq!(notes_status(&state, "slow").await, 503);
+        drop(other_end);
+        assert_eq!(all_changed_vaults(&mut events).await, ["work", "other"]);
+        assert_eq!(notes_status(&state, "other").await, 200);
+        assert_eq!(notes_status(&state, "slow").await, 503);
+        // One that is not wanted any more is gone at once, too.
+        config.vaults.remove("slow");
+        config.save_to(&config_path).unwrap();
+        wait_for_notes(&state, "slow", 404).await;
+        drop(end);
+        let mut told = all_changed_vaults(&mut events).await;
+        told.sort();
+        assert_eq!(told, ["other", "slow"]);
+        assert_eq!(notes_status(&state, "slow").await, 404);
+    }
+
+    /// The load is of a vault that is not in the configuration any more, which nobody followed yet.
+    #[tokio::test]
+    async fn whoever_adds_a_vault_gets_it_also_when_an_older_load_of_its_name_goes_on() {
+        use crate::{access::FromThisComputer, routes::vaults};
+
+        let temp_dir = tempfile::tempdir().unwrap();
+        let (config, state, _) = unserved_vault(temp_dir.path());
+        let path = &config.vaults["work"].path;
+        let config_path = state.read().await.global_config_path.clone();
+        GlobalConfig::default().save_to(&config_path).unwrap();
+        let problems = state.read().await.vault_problems.clone();
+        problems.record_loading("work", path);
+        let body = serde_json::json!({ "name": "work", "path": path });
+        let body = axum::Json(serde_json::from_value(body).unwrap());
+        let added = vaults::add_vault(FromThisComputer::assumed(), State(state.clone()), body);
+        assert_eq!(added.await.unwrap().0, 201);
+        assert_eq!(notes_status(&state, "work").await, 200);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn only_the_newest_load_of_a_name_says_how_that_ended() {
+        for change in ["another folder", "removed and added again"] {
+            let temp_dir = tempfile::tempdir().unwrap();
+            let root = temp_dir.path();
+            let (mut config, state, _) = unserved_vault(root);
+            let config_path = state.read().await.global_config_path.clone();
+            let old = config.vaults["work"].path.clone();
+            let held = HeldLoad::of(&old);
+            let _watcher = follow_for_real(&state).await;
+            config.save_to(&config_path).unwrap();
+            let end = held.reached().await;
+            let mut events = state.read().await.event_tx.subscribe();
+            if change == "another folder" {
+                let new = root.join("vaults/new");
+                fs::create_dir_all(&new).unwrap();
+                config.vaults.get_mut("work").unwrap().path = new.clone();
+                config.save_to(&config_path).unwrap();
+                // The drive of the old folder still hangs.
+                assert_eq!(all_changed_vaults(&mut events).await, ["work"], "{change}");
+                assert_eq!(state.read().await.vaults["work"].root, new);
+                drop(end);
+            } else {
+                GlobalConfig::default().save_to(&config_path).unwrap();
+                assert_eq!(all_changed_vaults(&mut events).await, ["work"], "{change}");
+                let held = HeldLoad::of(&old);
+                config.save_to(&config_path).unwrap();
+                let new_end = held.reached().await;
+                fs::remove_dir_all(&old).unwrap();
+                drop((end, new_end));
+                assert_eq!(all_changed_vaults(&mut events).await, ["work"], "{change}");
+                let problems = state.read().await.vault_problems.clone();
+                assert!(!problems.is_loading("work"));
+                assert!(problems.message("work").is_some());
+            }
+            assert_eq!(all_changed_vaults(&mut events).await, [""; 0], "{change}");
         }
     }
 
@@ -1494,7 +1753,7 @@ mod tests {
         let held = HeldLoad::of(&old);
         let adding = {
             let (state, watchers) = (state.clone(), vault_watchers.clone());
-            tokio::spawn(async move { load_added(&state, &watchers, "work", old).await })
+            tokio::spawn(async move { reconcile_vaults(&state, &watchers).await })
         };
         let end = held.reached().await;
         let new = temp_dir.path().join("vaults/new");
@@ -1503,7 +1762,7 @@ mod tests {
         let config_path = state.read().await.global_config_path.clone();
         config.save_to(&config_path).unwrap();
         drop(end);
-        adding.await.unwrap().unwrap();
+        adding.await.unwrap();
         assert_eq!(state.read().await.vaults["work"].root, new);
     }
 
@@ -1512,9 +1771,7 @@ mod tests {
         let temp_dir = tempfile::tempdir().unwrap();
         let (mut config, state, vault_watchers) = unserved_vault(temp_dir.path());
         let config_path = state.read().await.global_config_path.clone();
-        reconcile_vaults(&state, &vault_watchers, &config_path)
-            .await
-            .unwrap();
+        reconcile_vaults(&state, &vault_watchers).await;
         let mut added = config.vaults["work"].clone();
         config.vaults.clear();
         config.vaults.insert("free".to_string(), added.clone());
@@ -1522,15 +1779,15 @@ mod tests {
         config.vaults.insert("gone".to_string(), added);
         config.save_to(&config_path).unwrap();
         let mut event_rx = state.read().await.event_tx.subscribe();
-        reconcile_vaults(&state, &vault_watchers, &config_path)
-            .await
-            .unwrap();
+        reconcile_vaults(&state, &vault_watchers).await;
         let mut told = Vec::new();
         while let Ok(event) = event_rx.try_recv() {
             told.push(event.vault);
         }
         // The one that is not there any more comes first, as the others may take a while.
-        assert_eq!(told, ["work", "free", "gone"]);
+        assert_eq!(told[0], "work");
+        told.sort();
+        assert_eq!(told, ["free", "gone", "work"]);
         let problems = state.read().await.vault_problems.clone();
         assert!(!problems.is_loading("gone"));
         assert!(problems.message("gone").is_some());
@@ -1542,18 +1799,15 @@ mod tests {
         let temp_dir = tempfile::tempdir().unwrap();
         let (config, state, vault_watchers) = unserved_vault(temp_dir.path());
         let held = HeldLoad::of(&config.vaults["work"].path);
-        let config_path = state.read().await.global_config_path.clone();
         let following = {
             let state = state.clone();
-            tokio::spawn(
-                async move { reconcile_vaults(&state, &vault_watchers, &config_path).await },
-            )
+            tokio::spawn(async move { reconcile_vaults(&state, &vault_watchers).await })
         };
         let end = held.reached().await;
         let problems = state.read().await.vault_problems.clone();
         assert!(problems.is_loading("work"));
         drop(end);
-        following.await.unwrap().unwrap();
+        following.await.unwrap();
         assert!(!problems.is_loading("work"));
         assert!(state.read().await.vaults.contains_key("work"));
     }
@@ -1581,7 +1835,7 @@ mod tests {
                     added.unwrap().0
                 }))
             } else {
-                problems.record_loading("work");
+                problems.record_loading("work", &old);
                 let body = serde_json::json!({ "name": "new" });
                 let renamed = vaults::update_vault(
                     State(state.clone()),
@@ -1597,10 +1851,8 @@ mod tests {
             assert!(problems.is_loading("new"), "{change}");
             assert!(!problems.is_loading("work"), "{change}");
             // Whoever follows the configuration leaves it to that task.
-            let config_path = state.read().await.global_config_path.clone();
-            reconcile_vaults(&state, &vault_watchers, &config_path)
-                .await
-                .unwrap();
+            let others = follow_config(&state, &vault_watchers).await;
+            assert!(others.is_empty(), "{change}");
             assert!(problems.is_loading("new"), "{change}");
             match adding {
                 Some(adding) if change == "added" => {
@@ -2237,9 +2489,7 @@ mod tests {
             let config_path = state.read().await.global_config_path.clone();
             config.save_to(&config_path).unwrap();
             if is_removed_first {
-                reconcile_vaults(&state, &vault_watchers, &config_path)
-                    .await
-                    .unwrap();
+                reconcile_vaults(&state, &vault_watchers).await;
             } else {
                 add_vault_live(&state, &vault_watchers, "work", &new)
                     .await

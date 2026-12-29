@@ -626,13 +626,17 @@ async fn add_vault_emits_vaults_changed_event() {
         .unwrap();
     assert_eq!(response.status(), reqwest::StatusCode::CREATED);
 
-    let event = timeout(Duration::from_secs(2), rx.recv())
-        .await
-        .expect("event arrived in time")
-        .expect("event channel ok");
+    // Who has another vault open hears of the new list, too: a stream has only the events of its
+    // own vault.
+    for vault in ["alpha", "beta-events"] {
+        let event = timeout(Duration::from_secs(2), rx.recv())
+            .await
+            .expect("event arrived in time")
+            .expect("event channel ok");
 
-    assert_eq!(event.event_type.as_str(), "vaults.changed");
-    assert_eq!(event.vault, "beta-events");
+        assert_eq!(event.event_type.as_str(), "vaults.changed");
+        assert_eq!(event.vault, vault);
+    }
 
     server.abort();
 }

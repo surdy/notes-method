@@ -2484,7 +2484,9 @@ the CLI — see [`notesmith kit apply`](cli.md#kit-apply).
 
 ### `PUT /api/app/vaults/{name}`
 
-Renames a vault. Its folder cannot be changed with the API, only in `config.toml`.
+Renames a vault. Its folder cannot be changed with the API, only in `config.toml`. When the
+answer comes, requests with the old name get `404`, and the vault is
+[loaded](vault-configuration.md#when-a-vault-takes-long-to-load) with the new one.
 
 **Body:**
 ```json
@@ -2502,7 +2504,8 @@ Renames a vault. Its folder cannot be changed with the API, only in `config.toml
 
 ### `DELETE /api/app/vaults/{name}`
 
-Unregisters a vault. Does not delete files by default.
+Unregisters a vault. Does not delete files by default. When the answer comes, requests for the
+vault get `404`.
 
 **Query parameters:**
 - `delete_files` (optional, default `false`) — when `true`, recursively deletes

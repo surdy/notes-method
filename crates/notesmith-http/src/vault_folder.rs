@@ -15,6 +15,7 @@ use std::{
 
 use notesmith_git::HeldDeletions;
 use notesmith_index::VaultCache;
+use notesmith_vault::FileStamp;
 use rusqlite::{Connection, OpenFlags};
 use tokio::{
     sync::{OwnedMutexGuard, OwnedSemaphorePermit, Semaphore, watch},
@@ -248,10 +249,17 @@ pub struct VaultProblems {
     checks: Arc<Mutex<HashMap<String, RunningCheck>>>,
     /// For the vaults that are served.
     held_deletions: Arc<Mutex<HashMap<String, HeldDeletions>>>,
+    /// The last load that was begun of each name, and its folder.
+    newest_loads: Arc<Mutex<HashMap<String, (u64, PathBuf)>>>,
+    config: Arc<tokio::sync::Mutex<Option<FileStamp>>>,
     pub(crate) loads: Loads,
     #[cfg(test)]
     pub(crate) answer_time: Option<Duration>,
 }
+
+/// To be kept while the list of vaults in the configuration is changed or followed. It has the
+/// configuration file as it was when that was last done.
+pub(crate) type ConfigTurn = OwnedMutexGuard<Option<FileStamp>>;
 
 /// Keeps the loads of vaults apart.
 #[derive(Debug, Clone)]
@@ -348,7 +356,15 @@ impl VaultProblems {
         lock(&self.problems).insert(vault_name.to_string(), problem);
     }
 
-    pub(crate) fn record_loading(&self, vault_name: &str) {
+    pub(crate) async fn config_turn(&self) -> ConfigTurn {
+        self.config.clone().lock_owned().await
+    }
+
+    /// Returns the number of the load. Only the newest one of a name says how that ended.
+    pub(crate) fn record_loading(&self, vault_name: &str, path: &Path) -> u64 {
+        let mut newest = lock(&self.newest_loads);
+        let number = newest.get(vault_name).map_or(0, |(number, _)| number + 1);
+        newest.insert(vault_name.to_string(), (number, path.to_path_buf()));
         let problem = VaultProblem {
             message: "The vault is still being loaded. With many or large notes this can take \
                       some minutes. It opens by itself when that is done."
@@ -357,22 +373,33 @@ impl VaultProblems {
             is_loading: true,
         };
         lock(&self.problems).insert(vault_name.to_string(), problem);
+        number
     }
 
-    /// Whether there is a task that loads the vault, wherever the configuration has it.
+    pub(crate) fn is_newest_load(&self, vault_name: &str, number: u64) -> bool {
+        let newest = lock(&self.newest_loads);
+        newest.get(vault_name).is_some_and(|(n, _)| *n == number)
+    }
+
     pub(crate) fn is_loading(&self, vault_name: &str) -> bool {
         let problems = lock(&self.problems);
         problems.get(vault_name).is_some_and(|p| p.is_loading)
     }
 
-    pub(crate) fn loading(&self) -> Vec<String> {
-        let problems = lock(&self.problems);
-        let loading = problems.iter().filter(|(_, p)| p.is_loading);
-        loading.map(|(name, _)| name.clone()).collect()
+    pub(crate) fn is_loading_from(&self, vault_name: &str, path: &Path) -> bool {
+        let newest = lock(&self.newest_loads);
+        let is_newest = newest.get(vault_name).is_some_and(|(_, of)| of == path);
+        is_newest && self.is_loading(vault_name)
     }
 
-    pub(crate) fn clear(&self, vault_name: &str) {
-        lock(&self.problems).remove(vault_name);
+    /// The vaults that are not served.
+    pub(crate) fn names(&self) -> Vec<String> {
+        lock(&self.problems).keys().cloned().collect()
+    }
+
+    /// Whether there was a problem.
+    pub(crate) fn clear(&self, vault_name: &str) -> bool {
+        lock(&self.problems).remove(vault_name).is_some()
     }
 
     pub(crate) fn message(&self, vault_name: &str) -> Option<String> {

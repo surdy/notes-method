@@ -126,7 +126,8 @@ afterwards. Your own scripts get the status 503 with the code
 Only two vaults with more than 8 MB of notes are loaded at the same time, because each needs
 much memory for a moment. Smaller ones do not wait for them, and only for each other while
 they have more than about 16 MB together. If you remove a vault while it is
-loaded, or give it another folder, that load ends and its notes do not appear.
+loaded, or give it another folder, that load ends and its notes do not appear. Other changes of
+`config.toml` do not wait for it either.
 
 ### When the folder of a vault is missing
 
