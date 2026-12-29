@@ -1821,6 +1821,10 @@ fuzz/embed/f4c912111e.md :: html/strict-on
 fuzz/embed/f4c912111e.md :: metadata/embeds
 fuzz/embed/f4c912111e.md :: metadata/sections
 fuzz/embed/f4c912111e.md :: metadata/unresolvedLinks
+fuzz/embeds/d6de588e53.md :: html/strict-off
+fuzz/embeds/d6de588e53.md :: html/strict-on
+fuzz/embeds/d6de588e53.md :: metadata/embeds
+fuzz/embeds/d6de588e53.md :: metadata/sections
 fuzz/emphasis/06dbe32721.md :: html/strict-off
 fuzz/emphasis/06dbe32721.md :: html/strict-on
 fuzz/emphasis/06dbe32721.md :: metadata/sections
@@ -1853,6 +1857,10 @@ fuzz/footnote-refs/5d68090126.md :: html/strict-on
 fuzz/footnote-refs/5d68090126.md :: metadata/footnoteRefs
 fuzz/footnote-refs/5d68090126.md :: metadata/listItems
 fuzz/footnote-refs/5d68090126.md :: metadata/sections
+fuzz/footnote-refs/c0aa4e3cf0.md :: html/strict-off
+fuzz/footnote-refs/c0aa4e3cf0.md :: html/strict-on
+fuzz/footnote-refs/c0aa4e3cf0.md :: metadata/footnoteRefs
+fuzz/footnote-refs/c0aa4e3cf0.md :: metadata/sections
 fuzz/footnote/21a8ecfd66.md :: html/strict-off
 fuzz/footnote/21a8ecfd66.md :: html/strict-on
 fuzz/footnote/21a8ecfd66.md :: metadata/footnoteRefs
@@ -1879,6 +1887,10 @@ fuzz/footnotes/54434d7a39.md :: metadata/footnotes
 fuzz/footnotes/54434d7a39.md :: metadata/sections
 fuzz/footnotes/ee8a226f34.md :: metadata/footnotes
 fuzz/footnotes/ee8a226f34.md :: metadata/sections
+fuzz/footnotes/f3190014ae.md :: html/strict-off
+fuzz/footnotes/f3190014ae.md :: html/strict-on
+fuzz/footnotes/f3190014ae.md :: metadata/footnotes
+fuzz/footnotes/f3190014ae.md :: metadata/sections
 fuzz/frontmatter/f484ad0e40.md :: html/strict-off
 fuzz/frontmatter/f484ad0e40.md :: html/strict-on
 fuzz/frontmatter/f484ad0e40.md :: metadata/frontmatter
@@ -1908,6 +1920,12 @@ fuzz/links/553be00579.md :: html/strict-off
 fuzz/links/553be00579.md :: html/strict-on
 fuzz/links/553be00579.md :: metadata/links
 fuzz/links/553be00579.md :: metadata/sections
+fuzz/links/ae704c6dbd.md :: html/strict-off
+fuzz/links/ae704c6dbd.md :: html/strict-on
+fuzz/links/ae704c6dbd.md :: metadata/links
+fuzz/links/ae704c6dbd.md :: metadata/resolvedLinks
+fuzz/links/ae704c6dbd.md :: metadata/sections
+fuzz/links/ae704c6dbd.md :: metadata/unresolvedLinks
 fuzz/links/efbfdc83d5.md :: html/strict-off
 fuzz/links/efbfdc83d5.md :: html/strict-on
 fuzz/links/efbfdc83d5.md :: metadata/links
@@ -2185,6 +2203,10 @@ fuzz/table/b0f6e6fa61.md :: html/strict-off
 fuzz/table/b0f6e6fa61.md :: html/strict-on
 fuzz/table/b0f6e6fa61.md :: metadata/footnotes
 fuzz/table/b0f6e6fa61.md :: metadata/sections
+fuzz/tags/3815c29882.md :: html/strict-off
+fuzz/tags/3815c29882.md :: html/strict-on
+fuzz/tags/3815c29882.md :: metadata/sections
+fuzz/tags/3815c29882.md :: metadata/tags
 fuzz/tags/875ac105a5.md :: html/strict-off
 fuzz/tags/875ac105a5.md :: html/strict-on
 fuzz/tags/875ac105a5.md :: metadata/sections
@@ -3271,6 +3293,10 @@ handwritten/byte-order-mark/malformed-after-newline-before-frontmatter.md :: met
 handwritten/byte-order-mark/malformed-inside-line.md :: html/strict-off
 handwritten/byte-order-mark/malformed-inside-line.md :: html/strict-on
 handwritten/byte-order-mark/malformed-inside-line.md :: metadata/sections
+handwritten/byte-order-mark/malformed-marks-two-before-list.md :: html/strict-off
+handwritten/byte-order-mark/malformed-marks-two-before-list.md :: html/strict-on
+handwritten/byte-order-mark/malformed-marks-two-before-list.md :: metadata/listItems
+handwritten/byte-order-mark/malformed-marks-two-before-list.md :: metadata/sections
 handwritten/byte-order-mark/malformed-second-line.md :: html/strict-off
 handwritten/byte-order-mark/malformed-second-line.md :: html/strict-on
 handwritten/byte-order-mark/malformed-second-line.md :: metadata/sections
@@ -8735,6 +8761,9 @@ handwritten/raw-html/boundary-tag-svg-with-active-content.md :: metadata/section
 handwritten/raw-html/boundary-tag-svg.md :: html/strict-off
 handwritten/raw-html/boundary-tag-svg.md :: html/strict-on
 handwritten/raw-html/boundary-tag-svg.md :: metadata/sections
+handwritten/raw-html/boundary-tag-tabindex-one.md :: html/strict-off
+handwritten/raw-html/boundary-tag-tabindex-one.md :: html/strict-on
+handwritten/raw-html/boundary-tag-tabindex-one.md :: metadata/sections
 handwritten/raw-html/boundary-tag-tabindex-zero-and-minus-one.md :: html/strict-off
 handwritten/raw-html/boundary-tag-tabindex-zero-and-minus-one.md :: html/strict-on
 handwritten/raw-html/boundary-tag-tabindex-zero-and-minus-one.md :: metadata/sections
