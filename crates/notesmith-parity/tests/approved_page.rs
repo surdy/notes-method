@@ -1107,3 +1107,118 @@ fn a_table_in_a_paragraph() {
         );
     }
 }
+
+#[test]
+fn only_the_style_lets_a_paragraph_scroll() {
+    let table = "<table><tbody><tr><td>b</td></tr></tbody></table>";
+    let note = "<p title=\"keep; overflow-x: auto;\" style=\"color: red;\">";
+    for title in ["keep; overflow-x: auto;", " style=", "overflow-x: auto;"] {
+        for style in ["", "color: red; "] {
+            let obsidian =
+                format!("<p title=\"{title}\" style=\"{style}overflow-x: auto;\">{table}</p>");
+            let candidate = |title: &str| {
+                let style = if style.is_empty() {
+                    ""
+                } else {
+                    " style=\"color: red;\""
+                };
+                format!("<p{title}{style}></p>{table}<p></p>")
+            };
+            let right = candidate(&format!(" title=\"{title}\""));
+            assert_approved(note, &obsidian, &right, "table in a paragraph");
+            for wrong in ["", " title=\"\"", " title=\"keep;\"", " title=\"keep\""] {
+                let found = compared(note, &obsidian, &candidate(wrong));
+                assert!(found.1.is_some(), "{obsidian}: {wrong}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_direction_is_only_lost_if_there_are_only_tables() {
+    const WHY: &str = "table in a paragraph";
+    let table = "<table><tbody><tr><td>b</td></tr></tbody></table>";
+    let pages = |inside: &str| {
+        (
+            format!("<p dir=\"rtl\">{inside}</p>"),
+            format!("<p></p>{inside}<p></p>"),
+        )
+    };
+    let (obsidian, candidate) = pages(&format!("{table}{table}{table}"));
+    assert_approved("<p><table>", &obsidian, &candidate, WHY);
+    // The direction is one of the note.
+    let found = compared("<p dir=rtl><table>", &obsidian, &candidate);
+    assert!(found.1.is_some());
+    let auto = obsidian.replace("rtl", "auto");
+    assert_approved("<p dir=\"auto\"><table>", &auto, &candidate, WHY);
+    assert_approved("<table dir=\"rtl\"><p><table>", &obsidian, &candidate, WHY);
+    for between in ["text", " ", "<br>", "<b>c</b>", "<!-- c -->"] {
+        for inside in [
+            format!("{table}{between}{table}"),
+            format!("{table}{between}{table}{table}"),
+            format!("{table}{table}{between}{table}"),
+        ] {
+            let (obsidian, candidate) = pages(&inside);
+            let found = compared("<p><table>", &obsidian, &candidate);
+            assert!(found.1.is_some(), "{inside}");
+            let right = candidate.replacen("<p>", "<p dir=\"rtl\">", 1);
+            assert_approved("<p><table>", &obsidian, &right, WHY);
+        }
+    }
+}
+
+#[test]
+fn an_attribute_that_acts_by_itself_and_stays_counts() {
+    const LEFT: &str = "acts by itself and is still there";
+    let video = |more: &str| {
+        format!("<p>a <video{more} src=\"https://example.com/a.mp4\">clip</video></p>")
+    };
+    let note =
+        "a <video autoplay=\"\" role=\"alert\" src=\"https://example.com/a.mp4\">clip</video>";
+    let both = video(" autoplay=\"\" role=\"alert\"");
+    assert_approved(note, &both, &video(""), "attribute that acts by itself");
+    let is_left = |found: (Vec<String>, Option<String>), name: &str| {
+        let group = found.1.expect(name);
+        assert!(group.contains(name) && group.contains(LEFT), "{group}");
+    };
+    for (left, name) in [
+        (" autoplay=\"\"", "autoplay"),
+        (" role=\"alert\"", "role"),
+        (" autoplay=\"\" role=\"alert\"", "autoplay"),
+    ] {
+        is_left(compared(note, &both, &video(left)), name);
+    }
+    // On another element, before and behind the one that is right.
+    for name in ["autoplay=\"\"", "tabindex=\"3\"", "role=\"note  Alert\""] {
+        let word = name.split('=').next().unwrap();
+        let note = format!("a <i {name}>b</i> <b role=\"alert\">c</b> <u {name}>d</u>");
+        let page =
+            |i: &str, b: &str, u: &str| format!("<p>a <i{i}>b</i> <b{b}>c</b> <u{u}>d</u></p>");
+        let kept = format!(" {name}");
+        let role = " role=\"alert\"";
+        is_left(
+            compared(&note, &page(&kept, role, ""), &page(&kept, "", "")),
+            word,
+        );
+        is_left(
+            compared(&note, &page("", role, &kept), &page("", "", &kept)),
+            word,
+        );
+    }
+    for fine in [
+        "tabindex=\"0\"",
+        "tabindex=\"-1\"",
+        "role=\"note\"",
+        "aria-label=\"d\"",
+        "title=\"autoplay\"",
+    ] {
+        let page = |more: &str| format!("<p>a <b {fine}{more}>c</b></p>");
+        assert_approved(
+            "a <b role=\"alert\">",
+            &page(" role=\"alert\"").replace("role=\"note\" ", ""),
+            &page("").replace("role=\"note\"", ""),
+            "attribute that acts by itself",
+        );
+        assert_eq!(compared("", &page(""), &page("")), (vec![], None));
+    }
+}

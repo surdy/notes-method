@@ -55,8 +55,27 @@ pub fn reconcile(
     }
     Reconciled {
         approved,
-        difference: compare::html(&obsidian, &candidate),
+        difference: compare::html(&obsidian, &candidate).or_else(|| kept(&candidate)),
     }
+}
+
+/// An attribute on the candidate's page that acts by itself, on any element. It is decided that these go, so one that
+/// is still there is wrong also if Obsidian has it.
+pub fn kept(candidate: &Tree) -> Option<Difference> {
+    candidate.iter().enumerate().find_map(|(at, node)| {
+        let Data::Element { attrs, .. } = &node.data else {
+            return None;
+        };
+        let (name, _) = attrs.iter().find(|(name, value)| match name.as_str() {
+            // One of several is enough, as a browser takes the first that it knows.
+            "role" => value
+                .split_ascii_whitespace()
+                .any(|role| is_acting(name, role)),
+            _ => is_acting(name, value),
+        })?;
+        let what = format!("attribute {name} acts by itself and is still there");
+        Some(compare::wrong_node(candidate, at, &what))
+    })
 }
 
 const MOST_CHANGES: usize = 1000;
@@ -160,6 +179,7 @@ fn without_tables_in_paragraphs(html: &str) -> Option<String> {
         tag: Tag<'a>,
         /// Where the first table in it starts, and where the last one ends.
         tables: Option<Range<usize>>,
+        is_other_between_tables: bool,
         is_other_block_in_it: bool,
     }
     let mut open: Vec<Open> = Vec::new();
@@ -178,6 +198,7 @@ fn without_tables_in_paragraphs(html: &str) -> Option<String> {
                 open.push(Open {
                     tag,
                     tables: None,
+                    is_other_between_tables: false,
                     is_other_block_in_it: false,
                 });
             }
@@ -187,26 +208,30 @@ fn without_tables_in_paragraphs(html: &str) -> Option<String> {
         if tag.name == "table" {
             if let Some(around) = open.last_mut().filter(|around| around.tag.name == "p") {
                 let start = ended.tag.text.start;
-                let start = around.tables.as_ref().map_or(start, |tables| tables.start);
-                around.tables = Some(start..tag.text.end);
+                if let Some(tables) = &mut around.tables {
+                    around.is_other_between_tables |= tables.end != start;
+                    tables.end = tag.text.end;
+                } else {
+                    around.tables = Some(start..tag.text.end);
+                }
             }
         }
         let Some(tables) = ended.tables.filter(|_| !ended.is_other_block_in_it) else {
             continue;
         };
-        let start = ended.tag.text;
-        if (start.end..tag.text.start) == tables {
-            let all = format!(" style=\"{SCROLLS}\"");
-            let behind_others = format!("; {SCROLLS}\"");
-            let text = &html[start.clone()];
+        let start = ended.tag.text.clone();
+        if (start.end..tag.text.start) == tables && !ended.is_other_between_tables {
             let name = start.start + "<p".len();
             changes.push((name..name, format!(" {ONLY_A_TABLE}=\"\"")));
-            if let Some(at) = text.find(&all) {
-                let at = start.start + at;
-                changes.push((at..at + all.len(), String::new()));
-            } else if let Some(at) = text.find(&behind_others) {
-                let at = start.start + at;
-                changes.push((at..at + behind_others.len() - 1, ";".to_string()));
+            if let Some((place, style)) = ended.tag.find("style") {
+                let place = start.start + place.start..start.start + place.end;
+                if style == SCROLLS {
+                    changes.push((place, String::new()));
+                } else if let Some(rest) = style.strip_suffix(SCROLLS)
+                    && let Some(rest) = rest.strip_suffix(' ').filter(|rest| rest.ends_with(';'))
+                {
+                    changes.push((place, format!("style=\"{rest}\"")));
+                }
             }
         }
         changes.push((tables.start..tables.start, "</p>".to_string()));
@@ -277,8 +302,9 @@ const BEHIND_TABLE: &str = "behind-table";
 const ONLY_A_TABLE: &str = "only-a-table";
 
 /// Whether the candidate has such a paragraph, which may have the direction of any other or not. Obsidian's may have
-/// the one of the table in it, and says nothing for the candidate's, which is empty.
-fn is_around_table(theirs: &Node, ours: &Node) -> bool {
+/// the one of the table in it, and says nothing for the candidate's, which is empty. Not if the note has a `<p>` with a
+/// direction, as that one may be lost.
+fn is_around_table(note: &str, theirs: &Node, ours: &Node) -> bool {
     let is_marked = theirs.attr(BEHIND_TABLE).is_some() || theirs.attr(ONLY_A_TABLE).is_some();
     let plain = |node: &Node, directions: &[&str]| {
         let mut node = without(&without(node, BEHIND_TABLE), ONLY_A_TABLE);
@@ -293,9 +319,14 @@ fn is_around_table(theirs: &Node, ours: &Node) -> bool {
             _ => node,
         }
     };
-    let all = &["auto", "ltr", "rtl"];
-    is_marked
-        && (plain(theirs, all) == plain(ours, &["auto"]) || plain(theirs, &[]) == plain(ours, &[]))
+    let is_from_note = || {
+        parse(note).map_or(true, |note| {
+            let mut paragraphs = note.iter().filter(|node| node.name() == "p");
+            paragraphs.any(|node| node.attr("dir").is_some())
+        })
+    };
+    let is_same = |all: &[&str]| plain(theirs, all) == plain(ours, &["auto"]);
+    is_marked && (is_same(&["auto"]) || is_same(&["auto", "ltr", "rtl"]) && !is_from_note())
 }
 
 const BASE_BLOCK: &str = "block-language-base";
@@ -351,7 +382,7 @@ fn at_place(note: &str, obsidian: &mut Tree, candidate: &mut Tree, at: usize) ->
     }
     let theirs = obsidian.get(at)?;
     if let Some(ours) = candidate.get(at) {
-        if is_around_table(theirs, ours) {
+        if is_around_table(note, theirs, ours) {
             obsidian[at] = ours.clone();
             return why("table in a paragraph");
         }

@@ -512,7 +512,9 @@ fn compare_page(
         (Err(difference), _) => Outcome::Fail(difference.clone()),
         (Ok((obsidian, page)), Ok((answer, ours))) => {
             let difference = compare::html(obsidian, ours);
-            let difference = difference.or_else(|| misplaced(answer, &page.html, recorded(page)));
+            let difference = difference
+                .or_else(|| misplaced(answer, &page.html, recorded(page)))
+                .or_else(|| approved_page::kept(ours));
             Outcome::new(obsidian.is_empty(), difference)
         }
         (Ok((obsidian, _)), Err(difference)) => {
@@ -935,7 +937,9 @@ pub fn diff(
                     format!("{MISPLACED}:\n{}", compare::html_diff(&expected, &ours))
                 }
                 Some(Err(error)) => format!("{error}\n"),
-                _ => String::new(),
+                _ => approved_page::kept(&ours).map_or(String::new(), |found| {
+                    format!("{}: {}\n", found.path, found.group)
+                }),
             }
         };
         if is_waived {

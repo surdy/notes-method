@@ -946,3 +946,39 @@ fn the_seed_of_a_sample_is_the_hash_of_the_vault() {
         assert_eq!(repository.load()[0].drift, expected);
     }
 }
+
+#[test]
+fn an_attribute_that_was_to_go_is_a_difference_also_if_obsidian_has_it() {
+    let results = |attribute: &str| {
+        let page = format!("<p>a <b{attribute}>c</b></p>");
+        let repository = Repository::new(&["a"]);
+        repository.capture("html/strict-off/a.html", &page);
+        let vaults = repository.load();
+        let fake = Fake(move |_: &Document| Some(page.clone()));
+        let results = report::run(&vaults, &fake);
+        let case = results
+            .cases
+            .into_iter()
+            .find(|case| case.kind == "html/strict-off")
+            .unwrap();
+        let text = report::diff(Path::new(""), &vaults, &fake, &[], &case.id).unwrap();
+        let used = report::used(&vaults);
+        let (left, approved) =
+            Single::new(&vaults[0], &fake, &used).without_approved(&vaults[0].documents[0], &case);
+        assert_eq!(approved, [""; 0]);
+        assert_eq!(left.as_ref(), case.outcome.difference());
+        (left.map(|left| left.group), text)
+    };
+    for attribute in [" autoplay=\"\"", " tabindex=\"1\"", " role=\"alert\""] {
+        let (left, text) = results(attribute);
+        let name = attribute.trim().split('=').next().unwrap();
+        let group = format!("b: attribute {name} acts by itself and is still there");
+        assert_eq!(left.as_ref(), Some(&group));
+        assert!(text.contains(&format!("p:1 > b:1: {group}")), "{text}");
+    }
+    for attribute in ["", " tabindex=\"0\"", " role=\"note\""] {
+        let (left, text) = results(attribute);
+        assert_eq!(left, None);
+        assert!(text.contains("no difference"), "{text}");
+    }
+}

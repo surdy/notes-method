@@ -70,7 +70,9 @@ place that asks for it, without its `data-ns-part` and `data-ns-mark`. There are
    have something in another place there, such as a card behind its paragraph and not in it. A browser that
    saves a page gives each element its end, so the capture says which tree it was written from
    (`as_written` in [html.rs](src/html.rs)). The nodes are compared as they were put together, so what is in an `input` or an
-   `iframe`, which no text can say, counts too. So does whether an element is one of HTML, SVG or MathML. The report calls such a difference "in another place, though the page reads the same".
+   `iframe`, which no text can say, counts too. So does whether an element is one of HTML, SVG or MathML. The report calls such a difference "in another place, though the page reads the same". At last,
+   an attribute that acts by itself and that was decided to go (23 in [the list](../../docs/obsidian-differences.md)) is a difference if the
+   candidate still has it, also if Obsidian has it too.
 
 A [waived](#waivers) page is compared in both ways too. For the second, the file has to have all end tags, and each where the element ends:
 a missing or stray one fails the case. No page of Obsidian's in the corpus has one, and a test checks that.

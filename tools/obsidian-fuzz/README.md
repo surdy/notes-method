@@ -116,9 +116,11 @@ The rules are in `src/approved_page.rs` of the crate for pages and in `src/appro
   the note has as many tags of this name as Obsidian's page. The list is what Obsidian 1.16.2 took away when it was asked for 640 words.
 - **An attribute that acts by itself or on the app**, such as `autoplay`, `for` or `role="alert"`, may be missing, and `tabindex` with any other value
   than 0 and -1. Only those that are in [the list](../../docs/obsidian-differences.md) as 23, only on an element that Obsidian cannot have made itself, and
-  only if the element is otherwise the same. A `role` with several words counts.
+  only if the element is otherwise the same. A `role` with several words counts. One that is still there, on any element, is a difference, also if
+  Obsidian has it and the rest of the page is the same.
 - **A table right inside a `<p>`** is taken out of it, as a browser does with a standard page, with all behind it. The style with which Obsidian lets
-  such a paragraph scroll goes too, and it and the empty paragraph behind the table may have `dir="auto"` or not. A table that is in a `<b>` in the `<p>` counts.
+  such a paragraph scroll goes too, and it and the empty paragraph behind the table may have `dir="auto"` or not. If there is nothing but
+  tables in it, any direction may be missing, as Obsidian takes that one from the table, unless a `<p>` in the note has a `dir`. A table that is in a `<b>` in the `<p>` counts.
 - **An embedded base** is compared as the card of a file, and **a block with a base** as the code of any other
   language, with exactly the text that it has in the note. That only if its fence begins a line outside of any
   quote, item or callout, and if the note has no other fence and nothing that could hide this one, such as HTML or a comment.
