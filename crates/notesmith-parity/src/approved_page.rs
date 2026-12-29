@@ -366,69 +366,25 @@ pub fn is_too_deep(obsidian: &Tree) -> bool {
 
 /// What is wrong with a page of which something is too deep. It is shown as text there, with the signs of Markdown,
 /// so it can look different, but every letter and digit is still to be there, in this order.
+/// The title `Note` that Obsidian makes of `[!note]` is told, too: nothing here knows whether the note has that title.
 pub fn lost_below_limit(obsidian: &Tree, candidate: &Tree) -> Option<Difference> {
-    // Each with its node and its place in the text there.
     let letters = |tree: &Tree| {
-        let mut letters = Vec::new();
-        for (at, node) in tree.iter().enumerate() {
-            if let Data::Text(text) = &node.data {
-                let all = text.char_indices();
-                let all = all.filter(|(_, char)| char.is_alphanumeric());
-                letters.extend(all.map(|(byte, char)| (char, at, byte)));
-            }
-        }
+        let texts = tree.iter().filter_map(|node| match &node.data {
+            Data::Text(text) => Some(text.as_str()),
+            _ => None,
+        });
+        let letters = texts.flat_map(str::chars);
         letters
+            .filter(|char| char.is_alphanumeric())
+            .collect::<Vec<_>>()
     };
     let mut ours = letters(candidate).into_iter();
-    let is_there = letters(obsidian).into_iter().all(|(char, at, _)| {
-        let is_name = LazyCell::new(|| is_name_of_callout(obsidian, at));
-        ours.any(|(our, at, byte)| {
-            our == char
-                || our.to_lowercase().eq(char.to_lowercase())
-                    && *is_name
-                    && is_in_sign_of_callout(candidate, at, byte)
-        })
-    });
+    let is_there = letters(obsidian)
+        .into_iter()
+        .all(|char| ours.any(|our| our == char));
     (!is_there)
         .then(|| compare::html(obsidian, candidate))
         .flatten()
-}
-
-/// Whether this can be the title that a callout without one gets of its name. In the note this can have other capitals.
-fn is_name_of_callout(page: &Tree, at: usize) -> bool {
-    let is_title = |node: &Node| node.has_class("callout-title-inner");
-    let callout = around(page, at, |node| node.attr("data-callout").is_some());
-    let name = callout.and_then(|callout| page[callout].attr("data-callout"));
-    let name = name.unwrap_or_default().replace('-', " ");
-    let mut chars = name.chars();
-    let first = chars.next().map(char::to_uppercase);
-    let title: String = first.into_iter().flatten().chain(chars).collect();
-    // Nothing else is in such a title.
-    let is_alone = page
-        .get(at + 1)
-        .is_none_or(|next| next.depth < page[at].depth);
-    let is_in_title = at > 0 && is_title(&page[at - 1]) && page[at - 1].depth < page[at].depth;
-    matches!(&page[at].data, Data::Text(text) if *text == title) && is_alone && is_in_title
-}
-
-/// Whether this place in a text is in the `[!name]` of a callout that is shown as it is written, with no title behind it.
-fn is_in_sign_of_callout(page: &Tree, at: usize, byte: usize) -> bool {
-    let Data::Text(text) = &page[at].data else {
-        return false;
-    };
-    let is_in_it = text[..byte]
-        .rfind("[!")
-        .is_some_and(|start| !text[start..byte].contains(']'));
-    let Some((_, behind)) = text[byte..].split_once(']').filter(|_| is_in_it) else {
-        return false;
-    };
-    let behind = behind.strip_prefix(['+', '-']).unwrap_or(behind);
-    let next = page.get(at + 1);
-    let is_end = next.is_none_or(|next| next.depth < page[at].depth || next.name() == "br");
-    match behind.split_once('\n') {
-        Some((line, _)) => line.trim().is_empty(),
-        None => is_end && behind.trim().is_empty(),
-    }
 }
 
 pub const TOO_DEEP: &str = "approved: limit of nesting";

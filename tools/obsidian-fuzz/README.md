@@ -125,6 +125,8 @@ The rules are in `src/approved_page.rs` of the crate for pages and in `src/appro
   language, with exactly the text that it has in the note. That only if its fence begins a line outside of any
   quote, item or callout, and if the note has no other fence and nothing that could hide this one, such as HTML or a comment.
 - **The whole note**, only beyond the limits of nesting, and only if every letter and digit of Obsidian's page is still there, in the same order.
+  Capitals count. So a callout without a title that lies deeper than the limits is reported without need, as Obsidian shows `Note` for `[!note]`,
+  and the pages do not tell whether the note has that title. Somebody has to look at such a report.
 - **Positions** on the line below the title of a callout inside something else, where Obsidian's can be too far to the right. Only that line, and only if
   the candidate has the very position that follows from the note and from what Obsidian has.
 - **Positions** on the line on which a comment of several lines ends, if a list, a quote, a callout or a footnote begins right behind its `%%`.

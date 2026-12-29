@@ -1831,43 +1831,21 @@ fn below_the_limit_no_text_is_lost() {
     ] {
         assert!(!is_right(wrong), "{wrong}");
     }
-    // Obsidian makes a title of the name of a callout that has none.
-    let callout = |name: &str, title: &str, class: &str| {
-        deep(&format!(
-            "<div class=\"callout\" data-callout=\"{name}\"><div class=\"{class}\">{title}</div></div>"
-        ))
-    };
-    let title = "callout-title-inner";
-    for (theirs, ours, is_right) in [
-        (callout("note", "Note", title), "[!note]", true),
-        (callout("my-kind", "My kind", title), "[!mY-Kind]", true),
-        (callout("note", "Note", title), "[!not]", false),
-        (callout("note", "NOTE", title), "[!note]", false),
-        (callout("note", "Note", title), "note", false),
-        (callout("note", "Note", title), "[!x] note", false),
-        (callout("note", "Note", "callout-content"), "[!note]", false),
-        (
-            callout("note", "Note", title),
-            "> [!note]- <br>\n> US",
-            true,
-        ),
-        (callout("note", "Note", title), "[!note]+\nUS", true),
-        (callout("note", "Note", title), "note]", false),
-        // The note has a title, and that counts as it is.
-        (callout("note", "Note", title), "[!note] Note", true),
-        (callout("note", "Note", title), "[!note] note", false),
-        (callout("note", "Note", title), "[!note]- note<br>", false),
-        (callout("note", "Note", title), "[!note] note\nUS", false),
-        (callout("note", "Note", title), "[!note] <b>note</b>", false),
-        (callout("note", "<b>Note</b>", title), "[!note]", false),
-        (callout("note", "Note<b></b>", title), "[!note]", false),
-        (callout("tip", "Note", title), "note", false),
+    // Whether the note has this title, the pages do not tell.
+    let theirs = deep(
+        "<div class=\"callout\" data-callout=\"note\"><div class=\"callout-title-inner\">Note</div></div>",
+    );
+    let is_right = |ours: &str| lost_below_limit(&theirs, &page(ours)).is_none();
+    assert!(is_right("[!note] Note"));
+    for wrong in [
+        "[!note] note",
+        "<span>[!note]</span> note",
+        "[!note]\nnote",
+        "[!note]<br>note",
+        // It is told although only Obsidian made the title.
+        "[!note]",
     ] {
-        assert_eq!(
-            lost_below_limit(&theirs, &page(ours)).is_none(),
-            is_right,
-            "{ours}"
-        );
+        assert!(!is_right(wrong), "{wrong}");
     }
 }
 
