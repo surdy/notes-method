@@ -423,6 +423,8 @@ HTML in the note is passed through as it is, script included. A client that puts
 
 Get a note as HTML in parts, as Obsidian would show it: the note itself, and each note that is embedded in it. The app does not use this route yet.
 
+**Query:** `at` — where the reader wants to be: what a link has after its first `#`, such as `Costs`, `Costs#Travel` or `^block-id`. Optional.
+
 **Response:** `200 OK`
 ```json
 {
@@ -443,6 +445,7 @@ Get a note as HTML in parts, as Obsidian would show it: the note itself, and eac
 - `file` is the path in the vault as it is on the disk. Links in a part start from there. If a folder of the path that you ask for is a link to another folder of the vault, `file` has the real one, like the list of files.
 - `hash` is the blake3 hash of the whole file.
 - `tasks` has all tasks of the note itself, also those in quotes and numbered lists. `mark` is the place of the character in the box, in bytes from the start of the file, and the checkbox has `data-ns-mark="{key} {mark}"`. `hash` is that of the line, and `alike` says how many tasks have such a line. `group` goes by [`[task_statuses]`](vault-configuration.md). To change a task, send its place to [`tasks/toggle`](#post-apivvaulttaskstoggle). The list is empty for a note that cannot be changed in that way: one that is a symbolic link, or lies in a folder that is a link out of the vault.
+- With `at`, the element that starts at that heading, block or list item has `data-ns-at="{key}"`. The rules are those for embeds such as `![[Note#Costs]]`. If the note has no such place, no element has it, and the answer is otherwise the same. The first one counts: an item of a footnote can be there twice.
 - Pictures, sounds and films have an address of the [file route](#get-apivvaultfilepathkproof), without a host and with its proof. It is good until the daemon ends, so a page from before a restart has to be asked for again.
 - HTML of the note is on the page only as far as it cannot run a script or change the page around it. A client should not rely on that alone if it does not know the daemon.
 - **An embedded note is only read if it really lies in the vault** and is not hidden. A symbolic link to a note elsewhere is a card with its name. The note that is asked for can be such a link.

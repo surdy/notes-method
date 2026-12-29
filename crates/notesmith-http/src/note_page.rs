@@ -23,7 +23,7 @@ use notesmith_core::{
 };
 use notesmith_ofm::{
     Files, Resolver,
-    html::{MOST_HTML, Options, media_type, write_parts},
+    html::{MOST_HTML, Options, media_type, write_parts_at},
     normal_path, parse,
 };
 use notesmith_vault::syntax::extract;
@@ -57,6 +57,8 @@ pub(crate) struct NotePage {
     pub files: Arc<FileList>,
     pub statuses: Arc<TaskStatusMap>,
     pub strict_line_breaks: bool,
+    /// Where the reader wants to be, as in a link after the first `#`.
+    pub at: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -129,7 +131,7 @@ impl NotePage {
             footnotes: random(),
         };
         let vault = Embedded::new(self);
-        let page = write_parts(&note, path, &options, key, &vault);
+        let page = write_parts_at(&note, path, &options, key, &vault, self.at.as_deref());
         let page = page.map_err(refused)?;
         let part = |(number, part)| {
             let part: &notesmith_ofm::html::Part = part;
@@ -474,6 +476,7 @@ mod tests {
             files: files.list(dir.path()).await.unwrap(),
             statuses: Default::default(),
             strict_line_breaks: false,
+            at: None,
         };
         let mut vault = Embedded::new(&page);
         vault.left.set(25);
