@@ -371,7 +371,7 @@ At the top, not in a list of small things:
 > - **New:** tasks in numbered lists, with `*` or `+`, in quotes, callouts and footnotes, with `` `code` `` in their line, and several on one line.
 > - **Gone:** what only looked like a task: in comments, in HTML, in formulas, in text that is indented as code, and with an emoji in the box.
 > - **If you have SQL of your own:** each task has a new `id`, once. `line_number` counts from the start of the file; before, the properties did not count.
-> - Your notes are not changed. The index is made anew at the first start. Update the app, the daemon and the command line together: an old one beside a new one makes the index as it was before, until the daemon starts again.
+> - Your notes are not changed. The index is made anew at the first start, in a file with another name: `cache-v7.sqlite`, no longer `cache.sqlite`. An older command line beside the new daemon keeps its own index, so its `vault reindex` has no effect until you update it, too.
 >
 > The whole list is in [Differences from Obsidian](../docs/obsidian-differences.md#tasks).
 
