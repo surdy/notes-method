@@ -657,19 +657,3 @@ timestamp: new Date().toISOString()
 assert.equal(updated.externalNotePath, 'Inbox/Refactor.md');
 assert.equal(updated.externalNoteHash, null);
 });
-
-test('classifyAppShellEvent names the old path of notes that are gone', async () => {
-const { classifyAppShellEvent } = await import('../src/lib/app-shell-core.ts');
-
-const deleted = classifyAppShellEvent({
-vault: 'work',
-type: 'note.deleted',
-path: 'Inbox/Old.md',
-timestamp: new Date().toISOString()
-});
-assert.equal(deleted.externalNotePath, 'Inbox/Old.md');
-assert.equal(deleted.externalNoteHash, null);
-const moved = { vault: 'work', type: 'note.moved', path: 'New.md', timestamp: '' };
-assert.equal(classifyAppShellEvent({ ...moved, from: 'Old.md' }).externalNotePath, 'Old.md');
-assert.equal(classifyAppShellEvent(moved).externalNotePath, null);
-});

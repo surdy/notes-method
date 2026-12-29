@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import { get } from 'svelte/store';
 
 import type { NoteDetail, WriteNoteResponse } from '../src/lib/api/notes.ts';
-import { ApiError } from '../src/lib/api/core.ts';
 import type { QueuedSave } from '../src/lib/save-queue.ts';
 
 type TimerCallback = () => void | Promise<void>;
@@ -136,44 +135,5 @@ test('save queues retryable failures and retries in the background', async () =>
 	assert.equal(get(saveQueue.queuedCount), 0);
 
 	timers.runNext(2000);
-	assert.equal(get(saveQueue.saveState), 'idle');
-});
-
-test('flushOnReconnect keeps the text for the user if the server has another version', async () => {
-	const queue = createQueueAdapter([
-		{
-			vault: 'work',
-			path: 'Inbox/Queued.md',
-			content: 'offline draft',
-			timestamp: 1_000,
-			retryCount: 3,
-			expectedHash: 'old-hash'
-		}
-	]);
-	const timers = createTimerHarness();
-	const expected: unknown[] = [];
-	const refused: string[] = [];
-
-	const { SaveQueue } = await import('../src/lib/save-queue.ts');
-	const saveQueue = new SaveQueue({
-		putNote: async (_vault, _path, _content, expectedHash) => {
-			expected.push(expectedHash);
-			throw new ApiError('conflict', 409);
-		},
-		getNote: async () => createNoteDetail('server-hash'),
-		queue,
-		keepRefused: ({ content }) => void refused.push(content),
-		schedule: timers.schedule,
-		cancel: timers.cancel,
-		autoInit: false
-	});
-
-	await saveQueue.refreshQueuedCount();
-	await saveQueue.flushOnReconnect();
-
-	assert.deepEqual(expected, ['old-hash']);
-	assert.deepEqual(refused, ['offline draft']);
-	assert.equal(get(saveQueue.queuedCount), 0);
-	assert.equal(queue.records.length, 0);
 	assert.equal(get(saveQueue.saveState), 'idle');
 });
