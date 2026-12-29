@@ -763,7 +763,7 @@ test('a link goes to its heading or block, in another note and in the same one',
 	const lines = (count: number) => Array.from({ length: count }, (_, at) => `<p>line ${at}</p>`).join('');
 	const places: Record<string, string> = { Far: 'h2', Folded: 'h3', '^id': 'p' };
 	const asked: string[] = [];
-	await open(page, {
+	await openWithEvents(page, {
 		page: (route) => {
 			const url = new URL(route.request().url());
 			const [at, name] = [url.searchParams.get('at'), decodeURIComponent(url.pathname).split('/').at(-1)!];
@@ -811,4 +811,31 @@ test('a link goes to its heading or block, in another note and in the same one',
 	await expect.poll(() => asked.at(-1)).toBe('Other.md?at=Nowhere');
 	await page.waitForTimeout(500);
 	expect(await page.locator('.note-viewer').evaluate((it) => it.scrollTop)).toBe(0);
+});
+
+test('a link to the end of a large page does not block the window for long', async ({ page }) => {
+	const callout = (text: string, start = '<p>') =>
+		`<div class="callout is-collapsible is-collapsed" data-callout-fold="-"><div class="callout-title"><div class="callout-title-inner">Title</div><div class="callout-fold is-collapsed"></div></div><div class="callout-content" style="display: none;">${start}${text}</p></div></div>`;
+	const link = '<p><a class="internal-link" data-href="#^id" href="#^id">to the end</a></p>';
+	await openWithEvents(page, {
+		page: (route) => {
+			const at = new URL(route.request().url()).searchParams.get('at');
+			const last = callout('the end', at === '^id' ? `<p data-ns-at="${KEY}">` : '<p>');
+			const html = `${link}<div>${callout('Body').repeat(16_667)}${last}</div>`;
+			return route.fulfill({ json: { ...PAGE, parts: [{ file: 'Note.md', frame: '', html }], tasks: [] } });
+		}
+	});
+	test.setTimeout(300_000);
+	const isThere = () => document.querySelectorAll('.note-html .callout').length === 16_668;
+	await page.waitForFunction(isThere, undefined, { timeout: 90_000, polling: 200 });
+	const busy = new Busy(page);
+	await busy.start();
+	await page.evaluate(() => document.querySelector<HTMLElement>('.note-html .internal-link')!.click());
+	// Whether the place is on the screen is looked at later, as that takes time too.
+	const hasGone = () => document.querySelector('.note-viewer')!.scrollTop > 0;
+	await page.waitForFunction(hasGone, undefined, { timeout: 90_000, polling: 200 });
+	const { gap } = await busy.end('to the end');
+	expect(gap).toBeLessThan(LONGEST_GAP);
+	await expect(page.locator('.note-html .callout:not(.is-collapsed)')).toHaveCount(1);
+	await expect(page.getByText('the end', { exact: true })).toBeInViewport();
 });
