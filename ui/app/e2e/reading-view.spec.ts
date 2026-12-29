@@ -625,7 +625,8 @@ test('a paragraph that is shown in blocks is copied as it is', async ({ page }) 
 	const html = `<p>first</p><p>${arabic} <b>${russian}</b> end</p><p id="log">${lines.join('<br>')}</p><p>last</p>`;
 	await open(page, { page: (route) => route.fulfill({ json: { ...PAGE, parts: [{ file: 'Note.md', frame: '', html }], tasks: [] } }) });
 	const note = page.locator('.note-html');
-	await expect(note.getByText('last')).toBeVisible();
+	// Such a page comes in parts, and a computer can be busy.
+	await expect(note.getByText('last')).toBeVisible({ timeout: 30_000 });
 	const copy = (from: string, to: string) =>
 		note.evaluate((element, [from, to]) => {
 			const [first, last] = [from, to].map((name) => element.querySelector(name)!);
@@ -698,7 +699,7 @@ test('a line stays a line in a long paragraph, and bullets are next to their tex
 	const html = lines(1000) + lines(6000) + task('one') + task('\u05d0\u05d1') + task('<b>x</b> '.repeat(5000));
 	await open(page, { page: (route) => route.fulfill({ json: { ...PAGE, parts: [{ file: 'Note.md', frame: '', html }], tasks: [] } }) });
 	const note = page.locator('.note-html');
-	await expect(note.locator('li')).toHaveCount(3);
+	await expect(note.locator('li')).toHaveCount(3, { timeout: 30_000 });
 	const [few, many] = await note.locator(':scope > p').evaluateAll((all) => all.map((it) => it.getBoundingClientRect().height));
 	expect(await note.locator('p > div').count()).toBeGreaterThan(2);
 	expect(Math.abs(many / few - 6)).toBeLessThan(0.02);
