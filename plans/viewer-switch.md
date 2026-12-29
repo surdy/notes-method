@@ -338,7 +338,7 @@ All styles of a note are in `NoteViewer.svelte:233-508`; themes only set tokens 
 
 ## 6. Steps
 
-Each can be merged alone. Up to step 7 nobody sees anything new: the new page is shown only with **a hidden setting in the browser** (`localStorage`, `notesmith.newPage` = `1`). From step 7 on it is shown without it, and `0` brings the old one back. That is simpler than a setting in `vault.toml`, which
+Each can be merged alone. Up to step 7 nobody sees anything new: the new page is shown only with **a hidden setting in the browser** (`localStorage`, `notesmith.newPage` = `1`). From step 7 on it is shown without it, and `0` brings the old one back, with the switch "Previous reading view" in the settings of the editor. That is simpler than a setting in `vault.toml`, which
 would need docs and a way out, and it lets both pages run in the same tests. It goes in step 8.
 
 1. **Judge: can compare a page in parts** (section 1, a). No verdict changes.
@@ -357,7 +357,7 @@ would need docs and a way out, and it lets both pages run in the same tests. It 
 7. **The switch.** One change: `parse_note` takes its tasks from the tree, with them index, lists, `getNote` and toggling by hash; `SCHEMA_VERSION` 7 and new ids; the new page and the new boxes of the editor are there for all, and the setting `0` turns them off. Docs and a release note.
    *Tests:* one note with every kind of box, for which page, index, lists and the editor must agree; the line in `getNote` with properties; an old database; the vaults of the corpus. By hand: desktop app on Linux and macOS, both kinds of window, a remote vault.
    *Way back:* undo this one change. Databases are filled again, and no note on disk was changed by the switch.
-8. **Cleaning up**, after a release or some days of use: the hidden setting and the old way in the editor. **The old viewer stays**, read only, with `duplicate-h1.ts` and its rules in `safe-html.ts`, until the conditions in "An app that is newer than its daemon" are met.
+8. **Cleaning up**, after a release or some days of use: the setting, its switch in the settings, and the old way in the editor. **The old viewer stays**, read only, with `duplicate-h1.ts` and its rules in `safe-html.ts`, until the conditions in "An app that is newer than its daemon" are met.
    The old route and renderer stay for that, for older apps and for copying (#327).
 9. **Going to headings and blocks.** Library first, then app.
 
@@ -373,8 +373,8 @@ At the top, not in a list of small things:
 > - **Gone:** what only looked like a task: in comments, in HTML, in formulas, in text that is indented as code, and with an emoji in the box.
 > - **If you have SQL of your own:** each task has a new `id`, once. `line_number` counts from the start of the file; before, the properties did not count.
 > - Your notes are not changed. The index is made anew at the first start, in a file with another name: `cache-v7.sqlite`, no longer `cache.sqlite`. An older command line beside the new daemon keeps its own index, so its `vault reindex` has no effect until you update it, too.
-> - The reading view is a new one, and the boxes of the editor look like its boxes. If something is wrong with it, please tell us. The old one can be had back for now, in a browser and not in the desktop app: open the developer tools, run
->   `localStorage.setItem('notesmith.newPage', '0')` in their console, and load the page again. It counts for that browser only. In the old one, only tasks of the old kind can be clicked. `localStorage.removeItem('notesmith.newPage')` turns the new one on again. A later version takes this setting out.
+> - The reading view is a new one, and the boxes of the editor look like its boxes. If something is wrong with it, please tell us. The old one can be had back for now: Settings → Editor → **Previous reading view**. It counts for all vaults on
+>   that device. The desktop app keeps it once for vaults of this computer and once for those of other servers. An editor that is open in another window meanwhile keeps its boxes until it is opened again. In the old view, only tasks of the old kind can be clicked. A later version takes this setting out.
 >
 > The whole list is in [Differences from Obsidian](../docs/obsidian-differences.md#tasks).
 

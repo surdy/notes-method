@@ -7,7 +7,9 @@
 
 	let { path }: { path: string | null } = $props();
 
-	const isNew = wantsNewPage();
+	let isNew = $state(wantsNewPage());
+	/** The settings can be in a window of their own. */
+	const lookAgain = () => (isNew = wantsNewPage());
 	/** The note for which the daemon said that it has no pages. */
 	let without = $state<string | null>(null);
 	let newPage = $state<NotePageView>();
@@ -22,6 +24,8 @@
 		);
 	}
 </script>
+
+<svelte:window onstorage={lookAgain} onfocus={lookAgain} />
 
 {#if !isNew}
 	<NoteViewer {path} />

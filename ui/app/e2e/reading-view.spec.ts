@@ -125,6 +125,43 @@ test('the setting brings the old page back, and nobody asks for the new one', as
 	expect(asked.filter((path) => path.includes('/page/'))).toEqual([]);
 });
 
+test('a switch in the settings brings the old page back, also in a window that is open', async ({ page, context }) => {
+	await open(page);
+	const note = page.locator('.note-html');
+	await expect(note).toContainText('Task 6');
+	await page.evaluate(() => Object.assign(window, { isSame: true }));
+
+	// The desktop app has the settings in a window of their own.
+	const settings = await context.newPage();
+	await open(settings, { isShown: false });
+	const editor = { live_preview: true, default_mode: 'source', strict_line_breaks: false, show_line_numbers: true, hide_duplicate_h1: true };
+	const config = { name: 'made-up', capture: {}, daily: {}, editor, git: {}, hooks: {}, embed: {}, jobs: [] };
+	const saved: string[] = [];
+	await settings.route('**/config', (route) => {
+		if (route.request().method() !== 'GET') saved.push(route.request().url());
+		return route.fulfill({ json: { config, hash: 'one', path: 'vault.toml', warnings: {} } });
+	});
+	await settings.goto('/app/settings?vault=made-up&section=editor');
+	const old = settings.getByLabel('Previous reading view');
+	await expect(old).not.toBeChecked({ timeout: 60_000 });
+	await old.check();
+	await expect(note).toHaveText('Old');
+	await settings.reload();
+	await expect(old).toBeChecked({ timeout: 60_000 });
+
+	// And in the same window.
+	await settings.getByRole('button', { name: 'Back to vault' }).click();
+	await expect(settings.locator('.note-html')).toHaveText('Old');
+	await settings.goto('/app/settings?vault=made-up&section=editor');
+	await old.uncheck({ timeout: 60_000 });
+	await expect(note).toContainText('Task 6');
+	await settings.getByRole('button', { name: 'Back to vault' }).click();
+	await expect(settings.locator('.note-html')).toContainText('Task 6');
+	expect(await page.evaluate(() => 'isSame' in window)).toBe(true);
+	// It is no setting of the vault.
+	expect(saved).toEqual([]);
+});
+
 test('the old page colours a long block of code', async ({ page }) => {
 	const code = 'let abc = 1234;\n'.repeat(2600);
 	await open(page, { isNew: false, html: `<pre><code class="language-js">${code}</code></pre>` });
