@@ -7,8 +7,9 @@
 //! Parsing is deliberately lenient per entry: one malformed `[[jobs]]` table
 //! must never fail the whole `vault.toml` parse (which would take out capture,
 //! daily notes, git timers, … per ADR 0009). Bad entries are skipped with a
-//! WARN, and saving the config writes them back; the rest of the config loads normally. Schedule *semantics* (e.g.
-//! `every` vs `at` mutual exclusion) are validated by the runner, not here, so
+//! WARN, and saving the config writes them back at their place; the rest of the
+//! config loads normally. Schedule *semantics* (e.g. `every` vs `at` mutual
+//! exclusion) are validated by the runner, not here, so
 //! an invalid schedule still round-trips through the config API and can be
 //! surfaced/fixed by the user.
 //!
@@ -109,12 +110,102 @@ fn default_enabled() -> bool {
     true
 }
 
+/// An entry of `[[jobs]]` that is wrong, as the file has it. It never becomes JSON, which has no
+/// `nan`: without its wrong value, the job would run.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SkippedJob {
+    entry: toml::Value,
+    /// The names of the good jobs before and after it, as their order counts.
+    before: Vec<String>,
+    after: Vec<String>,
+}
+
+impl SkippedJob {
+    /// Its place among `jobs`, which may have changed since.
+    fn place(&self, jobs: &[JobConfig]) -> usize {
+        // A name on both sides says nothing.
+        let is_in = |names: &[String], others: &[String], job: &JobConfig| {
+            names.contains(&job.name) && !others.contains(&job.name)
+        };
+        let last_before = jobs
+            .iter()
+            .rposition(|job| is_in(&self.before, &self.after, job));
+        let first_after = jobs
+            .iter()
+            .position(|job| is_in(&self.after, &self.before, job));
+        let least = last_before.map_or(0, |index| index + 1);
+        let most = first_after.unwrap_or(jobs.len());
+        self.before.len().min(most).max(least)
+    }
+}
+
+/// An entry of `[[jobs]]` to be written.
+#[derive(Serialize)]
+#[serde(untagged)]
+pub(crate) enum PersistedJob<'a> {
+    Valid(&'a JobConfig),
+    Skipped(&'a toml::Value),
+}
+
+/// All entries in the order that they had.
+pub(crate) fn jobs_to_write<'a>(
+    jobs: &'a [JobConfig],
+    skipped: &'a [SkippedJob],
+) -> Vec<PersistedJob<'a>> {
+    let mut entries = Vec::new();
+    let mut written = 0;
+    for job in skipped {
+        let place = job.place(jobs).max(written);
+        entries.extend(jobs[written..place].iter().map(PersistedJob::Valid));
+        entries.push(PersistedJob::Skipped(&job.entry));
+        written = place;
+    }
+    entries.extend(jobs[written..].iter().map(PersistedJob::Valid));
+    entries
+}
+
 /// The `[[jobs]]` of a file.
 #[derive(Debug, Default)]
 pub(crate) struct JobEntries {
     pub(crate) jobs: Vec<JobConfig>,
-    /// Those that do not fit, as the file has them.
-    pub(crate) skipped: Vec<toml::Value>,
+    pub(crate) skipped: Vec<SkippedJob>,
+}
+
+/// An entry before it is looked at.
+#[derive(Deserialize)]
+#[serde(untagged)]
+pub(crate) enum RawJob {
+    Toml(toml::Value),
+    /// From a client, with something that TOML does not have, as a null.
+    Json(serde_json::Value),
+}
+
+impl RawJob {
+    fn read(&self) -> Result<JobConfig, String> {
+        let entry = match self {
+            Self::Toml(entry) => entry,
+            Self::Json(entry) => return JobConfig::deserialize(entry).map_err(|e| e.to_string()),
+        };
+        let job = JobConfig::deserialize(entry.clone()).map_err(|error| error.to_string())?;
+        // A wrong `agent` is kept as JSON.
+        if let Some(JobAgentField::Malformed(_)) = job.agent
+            && !entry.get("agent").is_some_and(is_like_json)
+        {
+            return Err("a date, nan or inf in the settings of the agent".to_string());
+        }
+        Ok(job)
+    }
+}
+
+/// Whether the value stays as it is when it becomes JSON and TOML again.
+fn is_like_json(value: &toml::Value) -> bool {
+    match value {
+        toml::Value::Datetime(_) => false,
+        toml::Value::Float(value) => value.is_finite(),
+        toml::Value::Array(values) => values.iter().all(is_like_json),
+        toml::Value::Table(entries) => entries.values().all(is_like_json),
+        toml::Value::String(_) | toml::Value::Integer(_) | toml::Value::Boolean(_) => true,
+    }
 }
 
 /// Lenient deserializer for the `[[jobs]]` array: each entry is first read as
@@ -125,58 +216,39 @@ pub(crate) fn deserialize_jobs_lenient<'de, D>(deserializer: D) -> Result<JobEnt
 where
     D: Deserializer<'de>,
 {
-    let raw: Vec<serde_json::Value> = Vec::deserialize(deserializer)?;
+    let raw: Vec<RawJob> = Vec::deserialize(deserializer)?;
     Ok(convert_job_entries(raw))
 }
 
 /// Convert loosely-typed job entries into [`JobConfig`]s, skipping (with a
 /// WARN) any entry that does not fit the schema. Pure and unit-testable.
-pub(crate) fn convert_job_entries(raw: Vec<serde_json::Value>) -> JobEntries {
+pub(crate) fn convert_job_entries(raw: Vec<RawJob>) -> JobEntries {
     let mut entries = JobEntries::default();
+    let names = |jobs: &[JobConfig]| jobs.iter().map(|job| job.name.clone()).collect::<Vec<_>>();
     for (index, value) in raw.into_iter().enumerate() {
-        match JobConfig::deserialize(&value) {
+        match value.read() {
             Ok(job) => entries.jobs.push(job),
             Err(error) => {
                 tracing::warn!(
                     entry = index,
-                    reason = %crate::error::without_values(&error.to_string()),
+                    reason = %crate::error::without_values(&error),
                     "skipping malformed [[jobs]] entry in vault.toml"
                 );
-                entries.skipped.extend(as_toml(value));
+                // The file has only TOML.
+                if let RawJob::Toml(entry) = value {
+                    entries.skipped.push(SkippedJob {
+                        entry,
+                        before: names(&entries.jobs),
+                        after: Vec::new(),
+                    });
+                }
             }
         }
     }
+    for skipped in &mut entries.skipped {
+        skipped.after = names(&entries.jobs[skipped.before.len()..]);
+    }
     entries
-}
-
-/// `None` for a null, which TOML does not have.
-fn as_toml(value: serde_json::Value) -> Option<toml::Value> {
-    use serde_json::Value;
-
-    /// How the `toml` crate hands over a time to a type that has none.
-    const TIME: &str = "$__toml_private_datetime";
-
-    Some(match value {
-        Value::Null => return None,
-        Value::Bool(value) => value.into(),
-        Value::Number(value) => match value.as_i64() {
-            Some(value) => value.into(),
-            None => value.as_f64()?.into(),
-        },
-        Value::String(value) => value.into(),
-        Value::Array(values) => {
-            toml::Value::Array(values.into_iter().filter_map(as_toml).collect())
-        }
-        Value::Object(entries) => {
-            let time = entries.get(TIME).and_then(Value::as_str);
-            if let Some(time) = time.and_then(|time| time.parse().ok()) {
-                return Some(toml::Value::Datetime(time));
-            }
-            let entries = entries.into_iter();
-            let entries = entries.filter_map(|(key, value)| Some((key, as_toml(value)?)));
-            toml::Value::Table(entries.collect())
-        }
-    })
 }
 
 #[cfg(test)]
@@ -192,6 +264,7 @@ mod tests {
             json!({ "name": "email-digest", "at": "07:30", "weekdays_only": true }),
         ];
 
+        let entries = entries.into_iter().map(RawJob::Json).collect();
         let jobs = convert_job_entries(entries).jobs;
 
         assert_eq!(jobs.len(), 2);
@@ -199,6 +272,50 @@ mod tests {
         assert_eq!(jobs[0].every.as_deref(), Some("15m"));
         assert_eq!(jobs[1].name, "email-digest");
         assert!(jobs[1].weekdays_only);
+    }
+
+    fn order(written: &[&str], jobs: &[&str]) -> String {
+        let raw = written.iter().map(|name| {
+            let mut entry = toml::Table::new();
+            entry.insert("name".to_string(), (*name).into());
+            if name.starts_with('!') {
+                entry.insert("enabled".to_string(), f64::NAN.into());
+            }
+            RawJob::Toml(entry.into())
+        });
+        let skipped = convert_job_entries(raw.collect()).skipped;
+        let jobs = jobs.iter().map(|name| JobConfig {
+            name: name.to_string(),
+            ..Default::default()
+        });
+        let jobs: Vec<_> = jobs.collect();
+        let entries = jobs_to_write(&jobs, &skipped).into_iter();
+        let names = entries.map(|entry| match entry {
+            PersistedJob::Valid(job) => job.name.clone(),
+            PersistedJob::Skipped(entry) => entry["name"].as_str().unwrap().to_string(),
+        });
+        names.collect::<Vec<_>>().join(" ")
+    }
+
+    #[test]
+    fn a_skipped_job_keeps_its_place_among_the_others() {
+        let written = ["!1", "a", "!2", "!3", "b", "c", "!4"];
+        for (jobs, expected) in [
+            (&["a", "b", "c"][..], "!1 a !2 !3 b c !4"),
+            // Another one was taken out, renamed, added or moved.
+            (&["b", "c"], "!1 !2 !3 b c !4"),
+            (&["a", "c"], "!1 a !2 !3 c !4"),
+            (&["x", "b", "c"], "!1 x !2 !3 b c !4"),
+            (&["a", "x", "c"], "!1 a !2 !3 x c !4"),
+            (&["a", "b", "c", "x"], "!1 a !2 !3 b c !4 x"),
+            (&["x", "a", "b", "c"], "!1 x a !2 !3 b c !4"),
+            (&["b", "a", "c"], "!1 b a !2 !3 c !4"),
+            (&[], "!1 !2 !3 !4"),
+        ] {
+            assert_eq!(order(&written, jobs), expected, "{jobs:?}");
+        }
+        // Names are not always different.
+        assert_eq!(order(&["a", "!1", "a"], &["a", "a"]), "a !1 a");
     }
 
     #[test]

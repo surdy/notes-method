@@ -1,5 +1,5 @@
 use crate::error::ConfigError;
-use crate::jobs::{JobConfig, JobEntries};
+use crate::jobs::{JobConfig, JobEntries, PersistedJob, SkippedJob, jobs_to_write};
 use crate::task_statuses::TaskStatuses;
 use notesmith_core::PeriodKind;
 use serde::{Deserialize, Serialize};
@@ -29,7 +29,7 @@ pub struct VaultConfig {
     pub jobs: Vec<JobConfig>,
     /// Entries of `[[jobs]]` that are wrong, so that saving the settings of a vault loses nothing.
     #[serde(skip)]
-    pub skipped_jobs: Vec<toml::Value>,
+    pub skipped_jobs: Vec<SkippedJob>,
     /// What the characters in the box of a task mean, besides the defaults.
     #[serde(skip_serializing_if = "TaskStatuses::is_empty")]
     pub task_statuses: TaskStatuses,
@@ -630,13 +630,6 @@ struct RawVaultConfig {
 }
 
 #[derive(Serialize)]
-#[serde(untagged)]
-enum PersistedJob<'a> {
-    Valid(&'a JobConfig),
-    Skipped(&'a toml::Value),
-}
-
-#[derive(Serialize)]
 struct PersistedVaultConfig<'a> {
     schema_version: u32,
     name: &'a str,
@@ -792,8 +785,6 @@ impl VaultConfig {
 
     pub fn save_to(&self, path: &Path) -> Result<(), ConfigError> {
         let periodic = self.periodic_for_persistence();
-        let jobs = self.jobs.iter().map(PersistedJob::Valid);
-        let skipped = self.skipped_jobs.iter().map(PersistedJob::Skipped);
         let content = toml::to_string_pretty(&PersistedVaultConfig {
             schema_version: self.schema_version,
             name: &self.name,
@@ -808,7 +799,7 @@ impl VaultConfig {
             clip: &self.clip,
             ingest: &self.ingest,
             transcribe: &self.transcribe,
-            jobs: jobs.chain(skipped).collect(),
+            jobs: jobs_to_write(&self.jobs, &self.skipped_jobs),
             task_statuses: &self.task_statuses,
         })
         .map_err(|error| ConfigError::SerializeError {
@@ -1471,33 +1462,47 @@ filename = ""
         assert_eq!(config.jobs[0].name, "good");
     }
 
+    /// Without its wrong value, or at another place, it would run, or run in another order.
     #[test]
-    fn a_malformed_jobs_entry_is_written_back_as_it_was() {
-        let entry = r#"
-            name = "bad"
-            enabled = "definitely"
-            at = 07:30:00
-            after = [1, 2.5, true]
-            agent = { prompt = "daily-note", since = 2026-01-02 }
-        "#;
-        let text = format!("name = \"v\"\n[[jobs]]\n{entry}\n[[jobs]]\nname = \"good\"\n");
-        let temp_dir = tempfile::TempDir::new().unwrap();
-        let path = temp_dir.path().join("vault.toml");
-        std::fs::write(&path, text).unwrap();
-        for _ in 0..2 {
-            let config = VaultConfig::load_from(&path).unwrap();
-            assert_eq!(config.jobs.len(), 1);
-            config.save_to(&path).unwrap();
+    fn a_malformed_jobs_entry_stays_as_it_was_and_where_it_was() {
+        let good = "every = \"1h\"\ncommand = \"run.sh\"";
+        for wrong in [
+            "enabled = nan",
+            "enabled = -inf",
+            "enabled = \"definitely\"",
+            "enabled = 2026-01-02",
+            "weekdays_only = inf",
+            "timeout = 07:30:00",
+            "timeout = 2026-01-02T07:30:00Z",
+            "after = [1, 2.5, true, nan, inf, 2026-01-02]",
+            "enabled = 9223372036854775807",
+            "agent = { prompt = \"daily-note\", allow_writes = nan }",
+            "agent = { prompt = \"daily-note\", allow_writes = [2026-01-02] }",
+            "agent = inf",
+        ] {
+            let entry = format!("name = \"bad\"\n{good}\n{wrong}\n");
+            let text = format!(
+                "name = \"v\"\n[[jobs]]\nname = \"first\"\n{good}\n[[jobs]]\n{entry}\
+                 [[jobs]]\nname = \"last\"\n{good}\n"
+            );
+            let temp_dir = tempfile::TempDir::new().unwrap();
+            let path = temp_dir.path().join("vault.toml");
+            std::fs::write(&path, text).unwrap();
+            let entry: toml::Table = toml::from_str(&entry).unwrap();
+            for _ in 0..3 {
+                let config = VaultConfig::load_from(&path).unwrap();
+                let running: Vec<_> = config.jobs.iter().map(|job| &*job.name).collect();
+                assert_eq!(running, ["first", "last"], "{wrong}");
+                config.save_to(&path).unwrap();
+                let saved = std::fs::read_to_string(&path).unwrap();
+                let saved: toml::Table = toml::from_str(&saved).unwrap();
+                let jobs = saved["jobs"].as_array().unwrap();
+                assert_eq!(jobs.len(), 3, "{wrong}");
+                // As text, because `nan` is not equal to itself.
+                assert_eq!(jobs[1].to_string(), entry.to_string(), "{wrong}");
+                assert_eq!(jobs[0]["name"].as_str(), Some("first"), "{wrong}");
+            }
         }
-        let saved = std::fs::read_to_string(&path).unwrap();
-        // Reading takes a table with a certain key for a time, too.
-        assert!(saved.contains("at = 07:30:00\n"), "{saved}");
-        assert!(saved.contains("since = 2026-01-02\n"), "{saved}");
-        let saved: toml::Table = toml::from_str(&saved).unwrap();
-        let jobs = saved["jobs"].as_array().unwrap();
-        assert_eq!(jobs.len(), 2);
-        let entry: toml::Table = toml::from_str(entry).unwrap();
-        assert_eq!(jobs[1], toml::Value::Table(entry));
     }
 
     #[test]
