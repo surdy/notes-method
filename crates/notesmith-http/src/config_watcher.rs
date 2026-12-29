@@ -928,6 +928,10 @@ const CONFIG_LOOK_INTERVAL: Duration = Duration::from_millis(50);
 /// counts only when the watcher has followed it, or when it stays as it is. An error if there is
 /// nothing in it, as nobody knows then what was.
 ///
+/// With all vaults, it can still end too early: the rest that the other program writes would end
+/// up in the middle of what is written here. So nobody else may have changed the file for a
+/// moment. A program that pauses for longer in the middle of a save is not noticed.
+///
 /// Some drives tell the watcher nothing. So a file that nobody writes any more is followed here,
 /// too.
 pub(crate) async fn config_to_change(
@@ -956,27 +960,28 @@ pub(crate) async fn config_to_change(
         };
         let is_late = started.elapsed() >= LONGEST_CONFIG_WAIT;
         let stamp = stillness.stamp;
+        // Without an age, the clock was set back, or the file came with such a time. Only looking
+        // at it for a while tells then whether somebody still writes it.
         let age = stamp.and_then(|stamp| stamp.age());
-        // The clock was set back, or the file came with such a time. Only looking at it for a
-        // while tells then whether somebody still writes it.
-        let is_from_future = stamp.is_some() && age.is_none();
-        let must_look = is_from_future && !was_still && followed != Some(stamp);
-        if has_all && !must_look || is_late {
+        let is_settled = was_still || age.is_some_and(|age| age > CONFIG_DEBOUNCE_WINDOW);
+        // Whoever adds several vaults does not wait for each.
+        let is_own = stamp == *turn;
+        let may_grow = stamp.is_some() && !is_settled && !is_own && followed != Some(stamp);
+        if has_all && !may_grow || is_late {
             let config = match config? {
-                Some(config) if has_all || was_still => config,
-                None if has_all => return Ok((GlobalConfig::default(), turn)),
-                Some(_) => anyhow::bail!(
+                Some(config) if has_all && !may_grow || was_still => config,
+                None if has_all && !may_grow => return Ok((GlobalConfig::default(), turn)),
+                config if config.is_some() || has_all => anyhow::bail!(
                     "config.toml is being changed by another program. The list of vaults was not \
                      changed; try again."
                 ),
-                None => anyhow::bail!(
+                _ => anyhow::bail!(
                     "config.toml is missing or empty, but there are vaults. The list of vaults was \
                      not changed. Put the file back, or restart the daemon if it is to begin \
                      without vaults."
                 ),
             };
-            let is_old = age.is_some_and(|age| age > CONFIG_DEBOUNCE_WINDOW);
-            if (was_still || is_old) && followed != Some(stamp) {
+            if is_settled && followed != Some(stamp) {
                 followed = Some(stamp);
                 // It takes the turn, so look again afterwards.
                 apply_config(state, &watchers, turn, config, None).await?;
@@ -2090,15 +2095,91 @@ mod tests {
         let new = VaultRegistration { path };
         config.vaults.insert("new".to_string(), new);
         config.save_to(&config_path).unwrap();
-        // Just written, so it may not be whole yet.
-        let (_, turn) = config_to_change(&state).await.unwrap();
-        drop(turn);
-        assert_eq!(notes_status(&state, "new").await, 404);
         tokio::time::sleep(CONFIG_DEBOUNCE_WINDOW * 2).await;
         let (status, _) = add_other(state.clone(), root.to_path_buf()).await;
         assert_eq!(status, 201);
         wait_for_notes(&state, "new", 200).await;
         assert_eq!(names_in(&config_path), ["a", "b", "new", "other"]);
+    }
+
+    /// A program that saves the file in two pieces, the first of which has all vaults.
+    #[tokio::test]
+    async fn a_request_waits_for_the_rest_of_the_configuration() {
+        use std::io::Write;
+
+        let temp_dir = tempfile::tempdir().unwrap();
+        let root = temp_dir.path();
+        let (state, _watcher) = followed_vaults(root, &["a", "b"]).await;
+        let config_path = state.read().await.global_config_path.clone();
+        let mut file = fs::File::create(&config_path).unwrap();
+        for name in ["a", "b"] {
+            let path = root.join("vaults").join(name);
+            writeln!(file, "[vaults.{name}]\npath = {path:?}").unwrap();
+        }
+        let adding = tokio::spawn(add_other(state.clone(), root.to_path_buf()));
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        file.write_all(b"\n[mcp.companion_memory]\nenabled = true\n")
+            .unwrap();
+        drop(file);
+        assert_eq!(adding.await.unwrap(), (201, String::new()));
+        assert_eq!(names_in(&config_path), ["a", "b", "other"]);
+        let saved = fs::read_to_string(&config_path).unwrap();
+        assert_eq!(saved.matches("[mcp.companion_memory]").count(), 1);
+        assert!(saved.contains("enabled = true"), "{saved}");
+    }
+
+    #[tokio::test]
+    async fn a_configuration_that_is_written_all_the_time_is_left_alone_by_requests() {
+        use std::io::Write;
+
+        let temp_dir = tempfile::tempdir().unwrap();
+        let root = temp_dir.path();
+        let (state, _watcher) = followed_vaults(root, &["a", "b"]).await;
+        let config_path = state.read().await.global_config_path.clone();
+        let mut text = fs::read_to_string(&config_path).unwrap();
+        let mut file = fs::File::create(&config_path).unwrap();
+        file.write_all(text.as_bytes()).unwrap();
+        let adding = tokio::spawn(add_other(state.clone(), root.to_path_buf()));
+        while !adding.is_finished() {
+            file.write_all(b"# more\n").unwrap();
+            text.push_str("# more\n");
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        let (status, error) = adding.await.unwrap();
+        assert_eq!((status, &*error), (503, "\"config_not_whole\""));
+        assert_eq!(fs::read_to_string(&config_path).unwrap(), text);
+        let made = root.join("vaults/other/.notesmith").exists();
+        assert!(!made, "something was made in the folder");
+        drop(file);
+        let (status, _) = add_other(state.clone(), root.to_path_buf()).await;
+        assert_eq!(status, 201);
+    }
+
+    #[tokio::test]
+    async fn requests_do_not_wait_after_one_another() {
+        use crate::routes::vaults;
+
+        let temp_dir = tempfile::tempdir().unwrap();
+        let root = temp_dir.path();
+        let (state, _watcher) = followed_vaults(root, &["a"]).await;
+        let config_path = state.read().await.global_config_path.clone();
+        let (status, _) = add_other(state.clone(), root.to_path_buf()).await;
+        assert_eq!(status, 201);
+        for name in ["a", "other"] {
+            let body = serde_json::from_value(serde_json::json!({ "name": name })).unwrap();
+            let set = vaults::set_default_vault(State(state.clone()), axum::Json(body)).await;
+            assert!(set.is_ok());
+            let started = Instant::now();
+            drop(config_to_change(&state).await.unwrap());
+            let waited = started.elapsed();
+            assert!(waited < CONFIG_DEBOUNCE_WINDOW / 2, "{waited:?}");
+        }
+        // Somebody else changes it.
+        let text = fs::read_to_string(&config_path).unwrap();
+        fs::write(&config_path, format!("{text}# mine\n")).unwrap();
+        let started = Instant::now();
+        drop(config_to_change(&state).await.unwrap());
+        assert!(started.elapsed() > CONFIG_DEBOUNCE_WINDOW / 2);
     }
 
     /// The clock may have been set back since it was written.

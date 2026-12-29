@@ -7,7 +7,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use notesmith_config::GlobalConfig;
-use notesmith_vault::{InFolder, notes_in_folder};
+use notesmith_vault::{FileStamp, InFolder, notes_in_folder};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -84,14 +84,16 @@ impl ConfigChange {
         })
     }
 
-    fn save(&self) -> Result<(), (StatusCode, Json<Value>)> {
+    fn save(&mut self) -> Result<(), (StatusCode, Json<Value>)> {
         let saved = self.config.save_to(&self.config_path);
-        saved.map_err(internal_error)
+        saved.map_err(internal_error)?;
+        *self.turn = FileStamp::of(&self.config_path);
+        Ok(())
     }
 
     /// Everybody hears of it, too.
     async fn save_and_apply(
-        self,
+        mut self,
         state: &SharedAppState,
         names: &[&String],
     ) -> Result<StartedLoads, (StatusCode, Json<Value>)> {
