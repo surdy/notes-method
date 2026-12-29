@@ -66,7 +66,11 @@ What counts as a task will be **as in Obsidian**. This is a change from Notesmit
 - **New:** tasks in numbered lists, with `*` or `+`, in quotes and callouts, with `` `code` `` in their line, and with a tab where a space is usual. They will also be in dashboards and counts.
 - **Gone:** tasks in comments, in HTML and in formulas; lines that are indented so far that they are code or go on with the text before; and those with most emoji in the box, such as `- [🎉]`. A few old signs such as `☀` still work there.
 
+To see beforehand what this changes in a vault, run [`notesmith vault task-changes`](cli.md#vault-task-changes). It only reads.
+
 Notesmith's own statuses and inline fields, `[key:: value]`, stay. In the reading view a click does what it does today: `[/]` becomes done, and what is done or cancelled becomes open. Obsidian does not have those. Only a field that is really something else no longer counts, such as the link `[[a:: b]]`, or `\[a:: b]`, where the backslash says that it is text.
+
+**How a task looks:** the bullet or the number of the list is before the box, as in Notesmith today. Obsidian shows only the box.
 
 ## Why these were chosen
 

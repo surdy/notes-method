@@ -8,6 +8,10 @@ pub fn stop_indexing() {
     IS_STOPPING.store(true, Ordering::Relaxed);
 }
 
+/// Asked between the notes of a load, so it has to be quick. An error ends the load, and what it
+/// changed is taken back.
+pub type IsWanted<'a> = &'a dyn Fn() -> anyhow::Result<()>;
+
 /// To be called between the notes.
 pub(crate) fn check_not_stopping() -> anyhow::Result<()> {
     anyhow::ensure!(

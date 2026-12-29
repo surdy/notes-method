@@ -13,6 +13,7 @@ use std::{
 use anyhow::Context;
 use notesmith_config::{VaultConfig, migration};
 use notesmith_core::VaultPath;
+use notesmith_vault::FileStamp;
 use notify::{
     Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher,
     event::{CreateKind, ModifyKind, RemoveKind},
@@ -72,7 +73,12 @@ pub struct WatcherState {
     turn: Arc<tokio::sync::Mutex<()>>,
     /// Whether another vault has the name and the indexes of this one now.
     is_replaced: Arc<Mutex<bool>>,
+    /// The files of the notes as they were just before they were read for the first time, until
+    /// they were compared with the disk once.
+    at_load: Arc<Mutex<Option<Stamps>>>,
 }
+
+type Stamps = Arc<HashMap<String, FileStamp>>;
 
 impl WatcherState {
     pub fn new() -> Self {
@@ -81,7 +87,25 @@ impl WatcherState {
             message: Arc::new(Mutex::new(None)),
             turn: Arc::default(),
             is_replaced: Arc::default(),
+            at_load: Arc::default(),
         }
+    }
+
+    pub(crate) fn loaded_from(stamps: HashMap<String, FileStamp>) -> Self {
+        let state = Self::new();
+        state.set_at_load(Some(Arc::new(stamps)));
+        state
+    }
+
+    pub(crate) fn at_load(&self) -> Option<Stamps> {
+        self.at_load
+            .lock()
+            .expect("watcher state mutex poisoned")
+            .clone()
+    }
+
+    fn set_at_load(&self, stamps: Option<Stamps>) {
+        *self.at_load.lock().expect("watcher state mutex poisoned") = stamps;
     }
 
     /// Whether both are of the same vault, and not of one that was loaded anew.
@@ -305,11 +329,14 @@ pub async fn watch_vault(
     let task_state = state.clone();
     let task_vault_name = vault_name.clone();
     let task_root = root.clone();
+    let loaded_state = watcher_state.clone();
     let task = tokio::spawn(async move {
         // What changed after the vault was read and before the watcher was there.
         if let Err(error) = follow_missed(&task_state, &task_vault_name).await {
             tracing::warn!("first comparison failed for {task_vault_name}: {error}");
         }
+        // From here on, the watcher tells what changes.
+        loaded_state.set_at_load(None);
 
         let mut pending = Pending::default();
         let mut failing = Failing::default();

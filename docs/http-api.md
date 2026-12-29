@@ -2375,6 +2375,8 @@ Lists all registered vaults with default indicator.
 
 `problem` is the reason why the daemon does not serve the vault now, or `null`. Requests for such a vault, `/api/v/{vault}/…`, `/mcp/{vault}`, `/mcp-ro/{vault}` and its reindex, get `503` with `"error": "vault_unavailable"` and the reason as `message`. See [When the folder of a vault is missing](vault-configuration.md#when-the-folder-of-a-vault-is-missing).
 
+After the daemon starts, a large vault can take a while [to load](vault-configuration.md#when-a-vault-takes-long-to-load). Until then the answer is `503` with `"error": "vault_loading"` and `Retry-After`. Nothing was done with the request, so any can be sent again, for example with `curl --retry 100`. Requests for `/mcp/{vault}` and `/mcp-ro/{vault}` wait for the vault for up to 20 seconds before they get this answer.
+
 ### `GET /api/app/kits`
 
 List the vault kits built into the daemon. Not vault-scoped — kits ship with the
