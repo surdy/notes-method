@@ -7,7 +7,7 @@
 //! Parsing is deliberately lenient per entry: one malformed `[[jobs]]` table
 //! must never fail the whole `vault.toml` parse (which would take out capture,
 //! daily notes, git timers, … per ADR 0009). Bad entries are skipped with a
-//! WARN; the rest of the config loads normally. Schedule *semantics* (e.g.
+//! WARN, and saving the config writes them back; the rest of the config loads normally. Schedule *semantics* (e.g.
 //! `every` vs `at` mutual exclusion) are validated by the runner, not here, so
 //! an invalid schedule still round-trips through the config API and can be
 //! surfaced/fixed by the user.
@@ -109,11 +109,19 @@ fn default_enabled() -> bool {
     true
 }
 
+/// The `[[jobs]]` of a file.
+#[derive(Debug, Default)]
+pub(crate) struct JobEntries {
+    pub(crate) jobs: Vec<JobConfig>,
+    /// Those that do not fit, as the file has them.
+    pub(crate) skipped: Vec<toml::Value>,
+}
+
 /// Lenient deserializer for the `[[jobs]]` array: each entry is first read as
 /// a free-form value, then converted to [`JobConfig`]. Entries that fail
-/// conversion (wrong types, etc.) are logged with a WARN and dropped instead
+/// conversion (wrong types, etc.) are logged with a WARN and kept apart instead
 /// of failing the whole `vault.toml` parse (ADR 0009).
-pub(crate) fn deserialize_jobs_lenient<'de, D>(deserializer: D) -> Result<Vec<JobConfig>, D::Error>
+pub(crate) fn deserialize_jobs_lenient<'de, D>(deserializer: D) -> Result<JobEntries, D::Error>
 where
     D: Deserializer<'de>,
 {
@@ -123,23 +131,52 @@ where
 
 /// Convert loosely-typed job entries into [`JobConfig`]s, skipping (with a
 /// WARN) any entry that does not fit the schema. Pure and unit-testable.
-pub(crate) fn convert_job_entries(raw: Vec<serde_json::Value>) -> Vec<JobConfig> {
-    raw.into_iter()
-        .enumerate()
-        .filter_map(
-            |(index, value)| match serde_json::from_value::<JobConfig>(value) {
-                Ok(job) => Some(job),
-                Err(error) => {
-                    tracing::warn!(
-                        entry = index,
-                        reason = %error,
-                        "skipping malformed [[jobs]] entry in vault.toml"
-                    );
-                    None
-                }
-            },
-        )
-        .collect()
+pub(crate) fn convert_job_entries(raw: Vec<serde_json::Value>) -> JobEntries {
+    let mut entries = JobEntries::default();
+    for (index, value) in raw.into_iter().enumerate() {
+        match JobConfig::deserialize(&value) {
+            Ok(job) => entries.jobs.push(job),
+            Err(error) => {
+                tracing::warn!(
+                    entry = index,
+                    reason = %crate::error::without_values(&error.to_string()),
+                    "skipping malformed [[jobs]] entry in vault.toml"
+                );
+                entries.skipped.extend(as_toml(value));
+            }
+        }
+    }
+    entries
+}
+
+/// `None` for a null, which TOML does not have.
+fn as_toml(value: serde_json::Value) -> Option<toml::Value> {
+    use serde_json::Value;
+
+    /// How the `toml` crate hands over a time to a type that has none.
+    const TIME: &str = "$__toml_private_datetime";
+
+    Some(match value {
+        Value::Null => return None,
+        Value::Bool(value) => value.into(),
+        Value::Number(value) => match value.as_i64() {
+            Some(value) => value.into(),
+            None => value.as_f64()?.into(),
+        },
+        Value::String(value) => value.into(),
+        Value::Array(values) => {
+            toml::Value::Array(values.into_iter().filter_map(as_toml).collect())
+        }
+        Value::Object(entries) => {
+            let time = entries.get(TIME).and_then(Value::as_str);
+            if let Some(time) = time.and_then(|time| time.parse().ok()) {
+                return Some(toml::Value::Datetime(time));
+            }
+            let entries = entries.into_iter();
+            let entries = entries.filter_map(|(key, value)| Some((key, as_toml(value)?)));
+            toml::Value::Table(entries.collect())
+        }
+    })
 }
 
 #[cfg(test)]
@@ -155,7 +192,7 @@ mod tests {
             json!({ "name": "email-digest", "at": "07:30", "weekdays_only": true }),
         ];
 
-        let jobs = convert_job_entries(entries);
+        let jobs = convert_job_entries(entries).jobs;
 
         assert_eq!(jobs.len(), 2);
         assert_eq!(jobs[0].name, "calendar-sync");

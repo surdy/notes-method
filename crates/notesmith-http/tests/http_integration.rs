@@ -4136,7 +4136,7 @@ async fn get_vault_config_returns_404_for_unknown_vault() {
 #[tokio::test]
 async fn put_vault_config_succeeds_with_correct_if_match() {
     let server = TestServer::empty().await;
-    let toml_content = "name = \"test-vault\"\n";
+    let toml_content = "name = \"test-vault\"\n\n[[jobs]]\nname = \"wrong\"\nafter = 7\n";
     write_vault_config(&server.root, toml_content);
 
     // First GET to obtain the hash
@@ -4185,6 +4185,10 @@ async fn put_vault_config_succeeds_with_correct_if_match() {
     assert_eq!(body["config"]["appearance"]["lightTheme"], "light");
     assert_eq!(body["config"]["appearance"]["visualMode"], "high-contrast");
     assert!(body["hash"].as_str().unwrap().len() > 10);
+
+    // Nobody was told of this one, so it was not left out on purpose.
+    let saved = fs::read_to_string(server.root.join(".notesmith/vault.toml")).unwrap();
+    assert!(saved.contains("after = 7"), "{saved}");
 
     server.server.abort();
 }

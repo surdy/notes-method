@@ -258,7 +258,7 @@ pub async fn put_vault_config(
     State(state): State<SharedAppState>,
     Path(vault_name): Path<String>,
     headers: axum::http::HeaderMap,
-    Json(body): Json<VaultConfig>,
+    Json(mut body): Json<VaultConfig>,
 ) -> Result<axum::response::Response, (StatusCode, Json<Value>)> {
     let state = state.read().await;
     let vault = state.vaults.get(&vault_name).ok_or_else(|| {
@@ -324,6 +324,9 @@ pub async fn put_vault_config(
             })),
         ));
     }
+
+    // The client does not know of these.
+    body.skipped_jobs = saved.skipped_jobs;
 
     // Write config to disk
     let config_path = vault.root.join(".notesmith").join("vault.toml");
