@@ -103,7 +103,9 @@ fn remove(path: &Path) -> anyhow::Result<()> {
     let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
     conn.busy_timeout(Duration::ZERO)?;
     // SQLite does this only if no other connection is open, in no process. The log is gone then.
-    let mode = conn.query_row("PRAGMA journal_mode = DELETE", [], |row| row.get::<_, String>(0));
+    let mode = conn.query_row("PRAGMA journal_mode = DELETE", [], |row| {
+        row.get::<_, String>(0)
+    });
     drop(conn);
     match mode {
         Ok(mode) => ensure!(mode == "delete", "its journal is still {mode}"),
