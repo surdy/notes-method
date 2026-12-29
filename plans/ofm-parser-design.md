@@ -198,6 +198,9 @@ The syntax is that of remark-parse 8, see "Inlines". From the captures:
   - **What starts right behind the `%%` that ends a comment**, if it is a list, a quote, a callout or a footnote, is two too early, but not the block itself: of `%%`, `%%- [[a]]` the link is at 5, where the item starts, and its `original` is `- [[a`. So is the `data-heading` of a heading there.
   - **In the first line of a comment that is a block**, links, embeds, tags and footnotes are too early by the marks and the spaces before them, so `original` of `%%[[a]]` is `%%[[a`. That is so if the block does not end on its first line.
   - **On the line below the title of a callout** within something else.
+
+  **No mistakes, so as in Obsidian** (#323, captures): a definition of a link or a footnote has the spaces before it on its line, as in ` [r]: a`; and behind the section of a footnote come an empty `text` and `element`,
+  at the end of the file but with the line after the last one and column 0. Only the offset of these two says where they are. Nothing uses either to change a file; what does must go by bytes.
 - **An image may have `data:image/…`**, a link may not. In Markdown an image with any other `data:`, such as `![](data:)`, gets no `src`,
   which is decided (2026-12-27, difference 20 of `docs/obsidian-differences.md`); in HTML it keeps it. Obsidian writes files of the computer with an address of
   its own, `app://…`. Here **an image with `file:` gets no `src`**, which is decided (2026-12-26, "HTML in notes").
