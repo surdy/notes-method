@@ -72,7 +72,10 @@ pub fn write_parts_at(
 ) -> Result<Page, Refusal> {
     let mut parts = Parts::new(path, key)?;
     // A page without the place is better than none, if there is too much in the note to look for it.
-    parts.at = at.and_then(|name| part::place(note, name).ok().flatten());
+    parts.at = match at.map(|name| part::place(note, name)) {
+        Some(Err(Refusal::OutOfMemory)) => return Err(Refusal::OutOfMemory),
+        found => found.and_then(Result::ok).flatten(),
+    };
     let (html, parts) = write_with(note, path, options, resolver, Some(parts))?;
     let mut parts = parts.map(|it| it.all).unwrap_or_default();
     if let Some(first) = parts.first_mut() {
@@ -157,11 +160,16 @@ impl Parts {
     }
 
     /// The attribute that says where the reader wants to be. No note can have it.
-    pub(super) fn place(&self) -> String {
-        format!(
-            " data-ns-at=\"{}\"",
-            self.key.text().trim_start_matches('-')
-        )
+    pub(super) fn place(&self) -> Result<String, Refusal> {
+        let mut mark = String::new();
+        for text in [
+            " data-ns-at=\"",
+            self.key.text().trim_start_matches('-'),
+            "\"",
+        ] {
+            wikilink::push(&mut mark, text)?;
+        }
+        Ok(mark)
     }
 
     /// Ends the open tag on the page, puts that aside, and starts the frame of a new part. Returns its number.

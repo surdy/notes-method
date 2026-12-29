@@ -132,9 +132,12 @@ fn write_with(
     let mut writer = Writer::new(note, &footnotes, context, Html::new(text.len(), most));
     writer.write_all();
     let at = writer.html.place();
-    let mark = writer.parts.as_ref().map(Parts::place).unwrap_or_default();
+    let mark = match writer.parts.as_ref().filter(|_| at.is_some()) {
+        Some(parts) => parts.place()?,
+        None => String::new(),
+    };
     let html = if writer.html.notes.is_empty() {
-        with_place(writer.html.finish()?, at, &mark)
+        with_place(writer.html.finish()?, at, &mark)?
     } else {
         let at = at.map(|at| (at, mark.as_str()));
         writer.html.cleaned(path, resolver, place, at)?
@@ -2443,14 +2446,13 @@ impl Html {
     }
 }
 
-/// A page without the mark is better than none, if there is no memory for it.
-fn with_place(mut page: String, at: Option<usize>, mark: &str) -> String {
-    if let Some(at) = at.filter(|at| page.is_char_boundary(*at))
-        && page.try_reserve(mark.len()).is_ok()
-    {
+fn with_place(mut page: String, at: Option<usize>, mark: &str) -> Result<String, Refusal> {
+    if let Some(at) = at.filter(|at| page.is_char_boundary(*at)) {
+        let memory = page.try_reserve_exact(mark.len());
+        memory.map_err(|_| Refusal::OutOfMemory)?;
         page.insert_str(at, mark);
     }
-    page
+    Ok(page)
 }
 
 /// Gives back what the page did not need, if it is much. `shrink_to_fit` could abort the program.
