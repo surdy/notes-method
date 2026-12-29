@@ -1,6 +1,6 @@
 /**
- * Whether notes are shown as the page that `notesmith-ofm` writes, or by the old viewer (#325). It is hidden until all of it
- * is there: `localStorage.setItem('notesmith.newPage', '1')`.
+ * Whether notes are shown as the page that `notesmith-ofm` writes, or by the old viewer (#325). For the days after the switch,
+ * `localStorage.setItem('notesmith.newPage', '0')` and loading the app again bring the old one back, and the old boxes of the editor.
  */
 import { getCapabilities } from './api/config';
 
@@ -8,9 +8,9 @@ export const NEW_PAGE_KEY = 'notesmith.newPage';
 
 export function wantsNewPage(): boolean {
 	try {
-		return localStorage.getItem(NEW_PAGE_KEY) === '1';
+		return localStorage.getItem(NEW_PAGE_KEY) !== '0';
 	} catch {
-		return false;
+		return true;
 	}
 }
 

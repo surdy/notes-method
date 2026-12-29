@@ -684,7 +684,6 @@ test.describe('a change of the open note that the page hears of', () => {
 
 	/** A note with a task whose status is one of the vault's own. */
 	async function openWithTask(page: Page) {
-		await page.addInitScript(() => localStorage.setItem('notesmith.newPage', '1'));
 		const { daemon } = await openWithEvents(page);
 		const position = { line: 1, column: 1, offset: 0, length: 7 };
 		const setGroup = (status_group: string) => {

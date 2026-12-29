@@ -62,7 +62,7 @@ async function open(page: Page, { notePage = 1, isNew = true, isShown = true, ..
 	await page.addInitScript((isNew) => {
 		const tabs = ['Note', 'Other'].map((title) => ({ path: `${title}.md`, title, viewMode: 'reading' }));
 		localStorage.setItem('notesmith:tabs:made-up', JSON.stringify({ tabs, activeIndex: 0 }));
-		if (isNew) localStorage.setItem('notesmith.newPage', '1');
+		if (!isNew) localStorage.setItem('notesmith.newPage', '0');
 	}, isNew);
 	await page.goto('/app/?vault=made-up');
 	if (isShown) await expect(page.locator('.note-html')).not.toBeEmpty({ timeout: 60_000 });
@@ -117,7 +117,7 @@ test('what is on the page can be folded, copied and opened, also with the keyboa
 	await expect.poll(() => asked.some((path) => path.endsWith('/notes/Other.md'))).toBe(true);
 });
 
-test('without the hidden setting nobody asks for the new page', async ({ page }) => {
+test('the setting brings the old page back, and nobody asks for the new one', async ({ page }) => {
 	const asked = await open(page, { isNew: false });
 	await expect(page.locator('.note-html')).toHaveText('Old');
 	await expect(page.locator('.note-html input')).toBeEnabled();

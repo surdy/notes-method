@@ -1,4 +1,4 @@
-<!-- The reading view: the page of `notesmith-ofm` if the hidden setting is on and the daemon has it, or the old one. -->
+<!-- The reading view: the page of `notesmith-ofm`, or the old one if the daemon does not have it or the setting says so. -->
 <script lang="ts">
 	import NotePageView from '$lib/components/NotePageView.svelte';
 	import NoteViewer from '$lib/components/NoteViewer.svelte';
