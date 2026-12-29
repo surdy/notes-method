@@ -258,7 +258,7 @@ fn parse_inline_fields(body: &str) -> Vec<InlineField> {
     fields
 }
 
-fn parse_tasks(body: &str, statuses: &TaskStatusMap) -> Vec<Task> {
+pub(crate) fn parse_tasks(body: &str, statuses: &TaskStatusMap) -> Vec<Task> {
     let excluded = find_code_block_ranges(body);
     let mut positions = Positions::new(body);
     let mut tasks = Vec::new();

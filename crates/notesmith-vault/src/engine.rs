@@ -369,14 +369,23 @@ pub fn notes_in_folder(root: &Path, folder: &str) -> InFolder<Note> {
 
 /// The paths of all files that [`VaultEngine::scan`] would read.
 pub fn note_paths(root: &Path) -> InFolder<String> {
-    let files = note_files(root, root);
+    let notes = notes_and_files(root);
     InFolder {
-        found: files
-            .found
-            .iter()
-            .filter_map(|path| relative_vault_path(root, path).ok())
-            .map(|path| path.to_string())
-            .collect(),
+        found: notes.found.into_iter().map(|(path, _)| path).collect(),
+        unreadable: notes.unreadable,
+    }
+}
+
+/// [`note_paths`], each with the file to read. A path is not always enough to find that: a name can have a `\\`, or
+/// bytes that are no UTF-8.
+pub fn notes_and_files(root: &Path) -> InFolder<(String, PathBuf)> {
+    let files = note_files(root, root);
+    let found = files.found.into_iter().filter_map(|file| {
+        let path = relative_vault_path(root, &file).ok()?;
+        Some((path.to_string(), file))
+    });
+    InFolder {
+        found: found.collect(),
         unreadable: files.unreadable,
     }
 }

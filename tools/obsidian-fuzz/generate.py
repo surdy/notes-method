@@ -1,7 +1,8 @@
 """Makes notes that Obsidian and a parser may read differently.
 
 One half is from a grammar, which puts every feature into every other one. The other half are
-changed notes of the corpus. With the option `usual_html` all are from another grammar, of HTML as people write it. What a note is depends on the seed, its number, the options, this
+changed notes of the corpus. With the option `usual_html` all are from another grammar, of HTML as people write it, and
+with `usual` from a third, of ordinary notes. What a note is depends on the seed, its number, the options, this
 file and the notes of the corpus that it starts from, and on nothing else; `sha256` covers the
 last three.
 """
@@ -27,6 +28,8 @@ DEEPEST = 6  # blocks in one another
 
 # An address in angle brackets is no HTML.
 HTML = re.compile(r"<(?![a-z][a-z0-9+.-]{1,31}:|[^\s<>@]+@)[a-z/!?]", re.IGNORECASE)
+# Nor is one of a link. Only the ordinary notes know that, so that older rounds stay as they were.
+TARGET = re.compile(r"""(?<=\]\()<[^<>\n]*>(?=\)|[ \t]+(?:"[^"\n]*"|'[^'\n]*')[ \t]*\))""")
 EMBED = re.compile(r"!\[\[")
 # It waits for good for an embed of nothing but spaces. Others without an answer are only listed.
 ENDLESS = re.compile(r"!\[\[[^\S\r\n]+[|\]]")
@@ -60,7 +63,7 @@ class LeftOut:
 
 def left_out(text, options):
     """Why nothing may be asked about this text, or nothing."""
-    if not options.get("html") and HTML.search(text):
+    if not options.get("html") and HTML.search(TARGET.sub("", text) if options.get("usual") else text):
         return "option: raw HTML"
     if not options.get("embeds") and EMBED.search(text):
         return "option: embeds"
@@ -655,6 +658,277 @@ class UsualHtml(Writer):
                 return text.replace("\n\n", "\n", 1) if "\n\n" in text and self.one_in(2) else text[:end] + "\n\n" + text[end:]
 
 
+# --- Ordinary notes -----------------------------------------------------------------------------
+
+THINGS = ("the harbour", "a rope", "the old lamp", "our boat", "the tide table", "one plank", "the ferry", "her bucket", "a crane", "the pier", "his chart")
+DOINGS = ("needs paint", "is late again", "was moved to the shed", "has to be checked", "came back on Monday", "costs more than last year", "will do for now",
+          "broke in the storm", "is where we left it", "smells of tar")
+WHENS = ("at 10:30", "on 2026-02-01", "in the morning", "before noon", "since May", "twice a week", "by 5 p.m.", "from 9–11", "(as always)", "for ~10 days")
+NAMES = ("Anker", "Möwe", "T. Lund", "Dr. Voss", "the crew", "nobody")
+HEADINGS = ("Notes", "To do", "2026-02-01", "1. Harbour", "Boats & ropes", "What's next?", "Q&A", "Tide: low", "Here", "Links", "Step 2 - Paint", "`rope()`", "Costs (in €)",
+            "The *old* pier", "[[Harbour]]", "C#", "Week 5 #boat", "水と灯台")
+# Each with its language. Nothing here is from anywhere else.
+CODES = (("js", "const tide = (a, b) => a * b;\nif (tide(1, 2) > 1 && !done) {\n  log(`high ${tide}`);\n}"),
+         ("python", "# not a heading\ndef tide(a, *rest, **more):\n    return a[0] % 2 == 1  # not a comment\n\n\nprint(\"\"\"x\"\"\")"),
+         ("bash", "$ cd ~/boats && ls -la | grep 'rope'\nexport LAMP=$HOME/lamp   # $5"), ("sh", "cat *.txt \\\n  > all.txt"),
+         ("json", "{\n  \"boats\": [\"a\", \"b\"],\n  \"tide\": null\n}"), ("yaml", "---\nname: lamp\nlist:\n  - rope\n---"), ("css", ".boat > a { color: #fff; }"),
+         ("sql", "select * from boats where name = 'a_b';"), ("diff", "- old rope\n+ new rope\n@@ -1 +1 @@"), ("", "one\n\n  two\n\n\n\tthree"), ("", "+---+\n| a |\n+---+"),
+         ("md", "# Title\n\n- [ ] *task*\n\n> [!note]"), ("tex", "\\begin{a}\n$x$ % rest\n\\end{a}"), ("text", "[[Harbour]] #boat ^a1 %% x %%"),
+         ("rust", "fn tide<'a>(x: &'a str) -> u8 { x[0] }"), ("ts", "let a: Array<number> = [];"), ("query", "tag:#boat"), ("python title=\"a.py\"", "x = 1"))
+LINED = ("\\begin{aligned}\na &= b + c \\\\\n  &= d\n\\end{aligned}", "\\begin{bmatrix}\n1 & 0 & t \\\\\n0 & 1 & 2t\n\\end{bmatrix}", "\\sum_{i=0}^{n} x_i^2", "a = b\n\n+ c",
+         "\\begin{cases}\nx & x > 0 \\\\\n-x & \\text{else}\n\\end{cases}", "\\frac{a_1}{b_1} * c", "r = 7 - \\frac{t}{3} \\tag{1}", "% rest\nx")
+SHORT = ("x^2", "a_1 + b_1", "\\alpha", "O(n)", "\\frac{1}{2}", "x < y", "\\{a, b\\}", "f'(x)", "a \\cdot b", "n!", "\\text{if } a_i", "\\$5")
+CHARTS = ("graph TD\n    A[Harbour] --> B{Tide?}\n    B -->|high| C(Boat)\n    B -->|low| D((Wait))\n\n    class A,C internal-link;", "sequenceDiagram\n    A->>+B: Ready?\n    B-->>-A: Yes",
+          "flowchart LR\n    a[\"the *old* pier\"] -.-> b", "gantt\n    title Repairs\n    section Pier\n    Planks :a1, 2026-02-01, 3d", "pie title Ropes\n    \"new\" : 3\n    \"old\" : 7",
+          "classDiagram\n    Boat <|-- Ferry\n    Boat : +name", "stateDiagram-v2\n    [*] --> Low\n    Low --> High")
+TITLES = ("note", "abstract", "summary", "tldr", "info", "todo", "tip", "hint", "important", "success", "check", "done", "question", "help", "faq", "warning", "caution",
+          "attention", "failure", "fail", "missing", "danger", "error", "bug", "example", "quote", "cite", "NOTE", "Tip", "recipe")
+FIELDS = ("title: Tide table", "title: \"Tide: low\"", "tags:\n  - boat\n  - project/pier", "tags: [boat, pier]", "tags: boat, pier", "tags:\n- boat", "aliases:\n  - Pier\n  - The old pier",
+          "aliases: []", "cssclasses:\n  - wide", "date: 2026-02-01", "created: 2026-02-01T09:30:00", "updated: 2026-02-01 09:30", "done: false", "rating: 4.5", "year: 2026", "status: open",
+          "author: \"[[Harbour]]\"", "related:\n  - \"[[Harbour]]\"\n  - \"[[Old Mill|the mill]]\"", "url: https://example.com/a?b=c#d", "description: >\n  A long text\n  over two lines.",
+          "publish: true", "permalink: pier", "cover: lamp.png", "tag: boat", "alias: Pier", "cssclass: wide", "time: 10:30", "empty:", "version: 1.10", "phone: +15550100",
+          "note: 'It''s late'", "place:\n  name: Pier\n  number: 3", "# for later")
+
+
+class UsualNote(Writer):
+    """Writes a note as people write it in Markdown, almost always right: headings, text of some lines, lists in lists, tables, code, and
+    all that the public help of Obsidian names, each in the ways that are usual."""
+
+    def __init__(self, chance, options):
+        super().__init__(chance, options)
+        self.space = self.pick(("\t", "\t", "  ", "    "))  # as the editor has it
+
+    def sentence(self):
+        text = f"{self.pick(THINGS)} {self.pick(DOINGS)}"
+        if self.one_in(2):
+            text += " " + self.pick(WHENS)
+        if self.one_in(3):
+            joint = self.pick((", and ", ", but ", " – ", "; ", " (see ", " because ", " / ", "... "))
+            text += joint + self.piece() + (")" if "(" in joint else "")
+        elif self.one_in(2):
+            text += self.pick((" ", " ", ": ", ", ")) + self.piece()
+        elif self.one_in(3):
+            text = self.piece() + " " + text
+        if not self.one_in(5) and text[0].islower() and text.split(" ")[0].isalpha():
+            text = text[0].upper() + text[1:]
+        return text + self.pick((".", ".", ".", ".", "!", "?", "", ":", "...", ".)" if "(" in text and ")" not in text else "."))
+
+    def plain(self):
+        return self.pick((self.pick(THINGS), self.pick(DOINGS), self.pick(NAMES), self.pick(WHENS)))
+
+    def piece(self):
+        """One thing in the middle of a text."""
+        return self.weighted({
+            self.marked: 8, self.inner_link: 5, self.outer_link: 4, self.typed: 5,
+            lambda: "`" + self.pick(("rope()", "a_b", "npm run tide", "C:\\boats\\a", "**", "x | y" if self.one_in(4) else "x", "$HOME", "[[a]]", "#fff", "--all")) + "`": 3,
+            lambda: "``a ` b``": 1, lambda: f"${self.pick(SHORT)}$": 2,
+            lambda: self.pick(("#boat", "#boat/small", "#to-do", "#2026/02", "#läufer", "#boat_2")): 3,
+            lambda: self.pick(("[^1]", "[^tide]", "^[A note in the text.]", "^[See [[Harbour]], p. 3.]")): 2,
+            lambda: self.pick(("%%check this%%", "%% to do: *times* %%")): 1,
+            lambda: "![[" + self.embedded() + "]]" if self.options.get("embeds") else self.plain(): 1,
+            lambda: self.pick(("<br>", "<u>rope</u>", "<kbd>Ctrl</kbd>", "x<sup>2</sup>", "<mark>tide</mark>", "<!-- later -->", "&nbsp;")) if self.options.get("html") else "&nbsp;": 1})()
+
+    def marked(self):
+        text = self.plain()
+        return self.pick((f"**{text}**", f"**{text}**", f"*{text}*", f"_{text}_", f"__{text}__", f"***{text}***", f"___{text}___", f"~~{text}~~", f"=={text}==", f"**{text}:**", f"**{text}**:",
+                          f"=={self.pick('🔴🟠🟡🟢🔵🟣🟥🟧🟨🟩🟦🟪')}{text}==", f"**{text} _{self.plain()}_**", f"*{text}* **{self.plain()}**", f"**\"{text}\"**", f"(*{text}*)", f"**{text}**'s",
+                          f"==**{text}**==", f"~~*{text}*~~", f"**[[Harbour]]**", f"*{text}*, _{self.plain()}_", f"**`{text}`**", f"**#boat**", f"\"*{text}*\""))
+
+    def inner_link(self):
+        return self.pick(("[[Harbour]]", "[[Harbour]]", "[[Old Mill|the mill]]", "[[Harbour#Boats]]", "[[Harbour#Boats|the boats]]", "[[Harbour#Boats#Small boats]]", "[[#Here]]", "[[#^a1]]",
+                          "[[Harbour#^crane]]", "[[deep/Well]]", "[[Nowhere yet]]", "[[2026-02-01]]", "[[Timetable.pdf]]", "[[Harbour.md]]", "[the mill](Old%20Mill.md)",
+                          "[the mill](<Old Mill.md>)", "[boats](Harbour.md#Boats)", "[Harbour](Harbour)", "[[Harbour]]s", "[[##Boats]]", "[[^^crane]]", "[[Tide chart.canvas]]",
+                          "[[Boats.base]]", "[[Harbour|**bold** name]]", "[[Harbour#Boats|Harbour > Boats]]", "[here](#Here)"))
+
+    def outer_link(self):
+        return self.pick(("https://example.com", "https://example.com/a_b/c-d?x=1&y=2#z", "[site](https://example.com)", "[site](https://example.com \"The site\")", "www.example.com",
+                          "<https://example.com/tide>", "lamp@example.com", "[mail](mailto:lamp@example.com)", "(https://example.com)", "https://example.com/a_(b)", "https://example.com,",
+                          "[a [b] c](https://example.com)", "[site][1]", "[vault](obsidian://open?vault=Pier&file=Old%20Mill.md)", "[vault](<obsidian://open?vault=Pier&file=Old Mill.md>)",
+                          "![lamp](https://example.com/lamp.png)", "![lamp|100x50](https://example.com/lamp.png)", "![100](https://example.com/lamp.png)", "[**site**](https://example.com)",
+                          "[![lamp](https://example.com/lamp.png)](https://example.com)", "http://localhost:3000/a", "[call](tel:+15550100)"))
+
+    def typed(self):
+        """What is meant as it stands there, though it has signs of Markdown in it."""
+        return self.pick(("$5 and $10", "$20", "5 * 3 * 2 = 30", "2^10", "a_b_c", "snake_case and more_case", "~10 m", "10%", "50% of 20%", "1/2", "C++", "C#", "A&B", "R&D", "x > y", "a <= b", "a >= b",
+                          "->", "=>", "<-", "--", "---x", ":smile:", ":)", "🙂", "№ 5", "#1", "# 1", "[x]", "[1]", "[sic]", "[ ]", "(c)", "@anker", "key:: value", "[due:: 2026-02-01]", "{{date}}",
+                          "\\*not bold\\*", "1\\.", "\\#boat", "\\[[Harbour]]", "“quoted”", "‘it’s’", "it's", "\"5'10\"\"", "e.g.", "i.e.,", "etc.", "3.5", "1,000", "10–12", "**", "*", "_", "=", "==", "|", "a|b", "\\", "C:\\boats",
+                          "~/boats", "`", "x = y", "a == b", "!important", "![", "?!", "100€", "5°C", "½", "×", "水", "灯台です。", "вода", "ماء", "\u00a0", "—", "* * *x", "_ _", "^2", "H~2~O", "x^2^", "+1", "-1", "T_1", "*.md", "**/*.md", "/path/to/", "&", "&c."))
+
+    def embedded(self):
+        return self.pick(("lamp.png", "lamp.png|100", "lamp.png|100x50", "lamp.png|the lamp", "lamp.png|the lamp|100", "lamp.png#invert", "lamp.png#invert|100", "Harbour", "Harbour#Boats", "Harbour#^crane", "Harbour#^tide",
+                          "deep/Well", "Tasks", "Nowhere yet", "tone.wav", "beam.webm", "Timetable.pdf#page=1", "Timetable.pdf#height=200", "Tide chart.canvas", "store/Bucket", "Harbour|the harbour"))
+
+    def text(self, most=4):
+        return " ".join(self.sentence() for _ in range(self.number(1, most)))
+
+    def cut(self, text):
+        """In lines of one width, wherever that ends, as an editor or a mail does it."""
+        width, lines = self.number(30, 80), [""]
+        for word in text.split(" "):
+            if lines[-1] and len(lines[-1]) + len(word) >= width:
+                lines.append(word)
+            else:
+                lines[-1] += (" " if lines[-1] else "") + word
+        return lines
+
+    # Blocks
+
+    def prose(self, _):
+        way = self.weighted({"one": 6, "cut": 3, "lines": 3})
+        if way == "one":
+            lines = [self.text()]
+        elif way == "cut":
+            lines = self.cut(self.text(5))
+        else:
+            lines = [self.sentence() + self.pick(("", "", "", "  ", " ", "\\")) for _ in range(self.number(2, 4))]
+        if self.one_in(10):
+            lines[-1] = lines[-1].rstrip(" \\") + self.pick((" ^a1", " ^lamp-and-rope", " ^3f2a1b"))
+        return lines
+
+    def title(self, _):
+        if self.one_in(15):
+            return [self.plain(), self.pick(("===", "---", "======="))]
+        return ["#" * self.weighted({1: 3, 2: 8, 3: 6, 4: 2, 5: 1, 6: 1}) + " " + (self.pick(HEADINGS) if not self.one_in(4) else self.sentence()) + self.pick(("", "", "", "", "", " ", " ##", " ^a1"))]
+
+    def items(self, deeper, first=None):
+        """A list, or a list in a list, each with the mark and the indentation that belongs to it."""
+        kind = first or self.weighted({"-": 8, "*": 3, "+": 1, "1.": 4, "1)": 1, "task": 5})
+        # An editor puts tabs, people two or four spaces. Below `1.` it takes three.
+        space = self.space if not self.one_in(10) else self.pick(("\t", "  ", "    "))
+        if space == "  " and kind in ("1.", "1)"):
+            space = "   "
+        apart = self.one_in(8)
+        start = self.pick((1, 1, 1, 1, 0, 3, 9))
+        lines = []
+        for number in range(self.number(1, 5)):
+            mark = {"1.": f"{start + (0 if self.one_in(20) else number)}.", "1)": f"{start + number})", "task": f"- [{self.pick('  xxX/-?!>')}]"}.get(kind, kind)
+            inside = self.pick((self.sentence, self.plain, self.piece, lambda: f"**{self.plain()}**: {self.sentence()}", lambda: f"{self.plain()} - {self.plain()}"))()
+            lines.append(f"{mark} {inside}".rstrip() if not self.one_in(40) else mark + " ")
+            more = []
+            if deeper > 0 and self.one_in(5):
+                more = self.items(deeper - 1)
+            elif self.one_in(8):
+                more = [self.sentence() for _ in range(self.number(1, 2))]
+            elif self.one_in(10):
+                more = ["", *self.weighted({self.prose: 3, self.program: 3, self.quoted: 1, self.box: 2, self.grid: 1, self.formula: 1})(0), *([""] if self.one_in(2) else [])]
+            elif self.one_in(25):
+                more = ["^a1"]
+            lines += [space + line if line else line for line in more]
+            if apart:
+                lines.append("")
+        return lines[:-1] if apart else lines
+
+    def grid(self, _):
+        width = self.number(2, 4)
+        if self.one_in(12):  # as the app inserts it
+            return ["|     " * width + "|", "| --- " * width + "|", *["|     " * width + "|"] * self.number(1, 2)]
+
+        def cell():
+            inside = self.pick((self.plain, self.plain, self.piece, self.marked, self.inner_link, lambda: str(self.number(0, 500)), lambda: "", lambda: self.pick(("✅", "-", "n/a", "`a`"))))()
+            return inside.replace("|", "\\|")
+
+        rows = [[cell() for _ in range(width)] for _ in range(self.number(2, 5))]
+        rows.insert(1, [self.pick(("---", "---", "---", ":--", "--:", ":-:", ":---:", "-")) for _ in range(width)])
+        way = self.weighted({"bars": 6, "wide": 4, "tight": 1, "bare": 1})
+        if way == "wide":
+            wide = [max(3, *(len(row[at]) for row in rows)) for at in range(width)]
+            rows = [[one.ljust(wide[at]) if number != 1 else one.replace("---", "-" * wide[at], 1) for at, one in enumerate(row)] for number, row in enumerate(rows)]
+        if way == "bare":
+            return [" | ".join(row) for row in rows]
+        return ["|" + "|".join(row) + "|" if way == "tight" else "| " + " | ".join(row) + " |" for row in rows]
+
+    def program(self, _):
+        language, text = self.pick([(language, text) for language, text in CODES if self.options.get("html") or not HTML.search(text)])
+        mark = self.pick(("```", "```", "```", "```", "~~~", "````"))
+        if language == "md" and self.one_in(2):
+            mark, text = "````", text + "\n\n```js\nx\n```"
+        return [mark + language, *text.split("\n"), mark]
+
+    def quoted(self, deeper):
+        inside = self.prose(0) if self.one_in(2) else self.content(deeper - 1)
+        lines = [f"> {line}" if line or self.one_in(6) else ">" for line in inside]
+        if self.one_in(4):
+            lines += [">", f"> {self.pick(('— ', chr(92) + '- ', '-- ', '- '))}{self.pick(NAMES)}"]
+        return lines
+
+    def box(self, deeper):
+        title = f"[!{self.pick(TITLES)}]" + self.pick(("", "", "", "-", "+")) + self.pick(("", " " + self.plain(), " " + self.sentence(), " " + self.piece()))
+        return ["> " + title, *(f"> {line}" if line else ">" for line in (self.content(deeper - 1) if not self.one_in(10) else []))]
+
+    def content(self, deeper):
+        lines = []
+        for number in range(self.weighted({1: 5, 2: 3, 3: 1})):
+            kinds = {self.prose: 5, self.items: 5, self.program: 1, self.formula: 1, self.grid: 1, self.box: 3 if deeper > 0 else 0, self.quoted: 1 if deeper > 0 else 0}
+            lines += ([""] if number and not self.one_in(3) else []) + self.weighted(kinds)(max(deeper, 0))
+        return lines
+
+    def formula(self, _):
+        text = self.pick(LINED)
+        return f"$${text}$$".split("\n") if self.one_in(4) else ["$$", *text.split("\n"), "$$"]
+
+    def chart(self, _):
+        return ["```mermaid", *self.pick([text for text in CHARTS if self.options.get("html") or not HTML.search(text)]).split("\n"), "```"]
+
+    def shown(self, _):
+        """An embed that stands alone."""
+        return [f"![[{self.embedded()}]]"] if self.options.get("embeds") else [f"![{self.plain()}](https://example.com/lamp.png)"]
+
+    def remark(self, _):
+        return self.pick((["%%", self.sentence(), "%%"], ["%%", "", *self.items(0), "", "%%"], [f"%% {self.sentence()} %%"]))
+
+    def other(self, _):
+        return self.pick(([self.pick(("---", "---", "***", "___", "* * *", "- - -", "_ _ _"))], ["^a1"], ["tags: #boat #pier"], ["due:: 2026-02-01", "by:: [[Harbour]]"], ["    " + self.plain(), "    " + self.plain()],
+                          ["#boat #pier"], ["Rope, 20 m  ", "Lamp oil\\", "Two planks"], ["2019. That winter the pier froze."], ["- [ ]"], ["+ 5 is more"], ["#no heading"]))
+
+    def fields(self):
+        if self.one_in(12):
+            return ["---", "{", '  "tags": ["boat"],', f'  "done": {self.pick(("false", "true", "null", "1.5"))}', "}", "---"]
+        some = {field.split(":")[0]: field for field in self.chance.sample(FIELDS, self.number(1, 5))}  # each name once
+        return ["---", *(line for field in some.values() for line in field.split("\n")), "---"]
+
+    def note(self):
+        lines = self.fields() + ([""] if self.one_in(2) else []) if self.one_in(3) else []
+        before = None
+        for number in range(self.weighted({3: 2, 4: 3, 5: 3, 6: 2, 7: 1})):
+            kinds = {self.prose: 8, self.title: 5, self.items: 7, self.grid: 2, self.program: 2, self.quoted: 2, self.box: 3, self.formula: 1, self.chart: 1, self.shown: 2, self.remark: 1, self.other: 2}
+            block = self.weighted(kinds)
+            # A block needs no blank line where another begins by itself, and many leave it out.
+            if number and not (before == self.title and self.one_in(2) or self.one_in(6)):
+                lines += [""] * self.weighted({1: 12, 2: 1})
+            lines += block(3)
+            if block in (self.items, self.quoted, self.box, self.grid) and self.one_in(10):
+                lines += ["", "^a1", ""]
+            before = block
+        text = "\n".join(lines)
+        for sign, meant in (("[^1]", "[^1]: The first note."), ("[^tide]", "[^tide]: The second, with *more*.\n  \n  - in it"), ("[site][1]", "[1]: https://example.com \"Site\"")):
+            if sign in text and not self.one_in(10):
+                text += "\n\n" + meant
+        ending = "\r\n" if self.one_in(8) else "\n"
+        text = text.replace("\n", ending) + self.weighted({ending: 6, "": 3, ending * 2: 1})
+        if self.one_in(5):
+            text = slip_of_hand(text, self.chance)
+        return text
+
+
+def slip_of_hand(text, chance):
+    """One small mistake: a sign too few or too many, a line lost or a blank line."""
+    signs = [match.start() for match in re.finditer(r"[*_`~=$\[\]()|>#%-]", text)]
+    lines = re.split(r"(?<=\n)", text)
+    one = chance.randrange(len(lines))
+    match chance.randrange(5):
+        case 0 | 1 if signs:
+            at = chance.choice(signs)
+            return text[:at] + text[at + 1:]
+        case 2 if signs:
+            at = chance.choice(signs)
+            return text[:at] + text[at] + text[at:]
+        case 3:
+            del lines[one]
+        case _:
+            lines.insert(one, "\n")
+    return "".join(lines)
+
+
 def with_endings(lines, writer):
     ending = writer.weighted({"\n": 12, "\r\n": 2, "\r": 1})
     text = "\n".join(lines).replace("\n", ending)
@@ -727,6 +1001,8 @@ class Generator:
     def draft(self, chance, number):
         if self.options.get("usual_html"):
             return UsualHtml(chance, self.options).note()
+        if self.options.get("usual"):
+            return UsualNote(chance, self.options).note()
         if number % 2 and self.sources:
             text = self.sources[chance.randrange(len(self.sources))]
             for _ in range(chance.randint(1, 4)):

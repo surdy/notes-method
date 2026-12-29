@@ -11,6 +11,7 @@ pub mod parser;
 mod rename;
 pub mod save_pipeline;
 pub mod syntax;
+pub mod task_changes;
 mod temp_file;
 mod toggle;
 pub mod wikilink_rewrite;
@@ -19,7 +20,7 @@ pub use change_file::change_file;
 pub use change_note::{change_note, change_note_if};
 pub use engine::{
     FileStamp, InFolder, NativeVaultEngine, delete_unchanged, file_paths, is_gone, note_paths,
-    note_stamps, notes_in_folder, real_folder,
+    note_stamps, notes_and_files, notes_in_folder, real_folder,
 };
 pub use frontmatter::extract_frontmatter;
 pub use managed_section::{

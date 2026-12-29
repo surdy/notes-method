@@ -19,6 +19,49 @@ pub const DEEPEST_BLOCK: usize = 400;
 /// How many inlines can be inside of each other in a block, without the innermost one.
 pub const DEEPEST_INLINE: usize = 100;
 
+/// Of a highlight, by a sign at its start. By captures that are not in the corpus yet: 42 other signs give none, also hearts and small squares.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Colour {
+    /// 🔴 or 🟥
+    Red,
+    /// 🟠 or 🟧
+    Orange,
+    /// 🟡 or 🟨
+    Yellow,
+    /// 🟢 or 🟩
+    Green,
+    /// 🔵 or 🟦
+    Blue,
+    /// 🟣 or 🟪
+    Purple,
+}
+
+impl Colour {
+    pub(crate) fn of_sign(sign: char) -> Option<Self> {
+        Some(match sign {
+            '🔴' | '🟥' => Self::Red,
+            '🟠' | '🟧' => Self::Orange,
+            '🟡' | '🟨' => Self::Yellow,
+            '🟢' | '🟩' => Self::Green,
+            '🔵' | '🟦' => Self::Blue,
+            '🟣' | '🟪' => Self::Purple,
+            _ => return None,
+        })
+    }
+
+    /// As the page has it in `data-highlight`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Red => "red",
+            Self::Orange => "orange",
+            Self::Yellow => "yellow",
+            Self::Green => "green",
+            Self::Blue => "blue",
+            Self::Purple => "purple",
+        }
+    }
+}
+
 /// What a node is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
@@ -126,8 +169,8 @@ pub enum Kind {
     Strong,
     /// Text in `~~`. It can be empty.
     Strikethrough,
-    /// Text in `==`. Its children are inlines.
-    Highlight,
+    /// Text in `==`. Its children are inlines. If a sign of a colour is right behind the first `==`, that is in no child.
+    Highlight(Option<Colour>),
     /// A backslash and a character, which stands for itself.
     Escape,
     /// `[text](address "title")`. Its children are inlines, and after them a [`Kind::Destination`] and, if it is
@@ -271,7 +314,7 @@ impl Kind {
                 | Self::Emphasis
                 | Self::Strong
                 | Self::Strikethrough
-                | Self::Highlight
+                | Self::Highlight(_)
                 | Self::Link
                 | Self::Image
                 | Self::Reference
@@ -824,7 +867,7 @@ mod tests {
         assert_eq!(open(Kind::Math { is_display: false }), 0);
         tree.close(1);
         assert!(tree.has_room(Kind::CodeSpan));
-        for kind in [Kind::Highlight, Kind::InlineFootnote] {
+        for kind in [Kind::Highlight(None), Kind::InlineFootnote] {
             let mut tree = Builder::new(1, 999);
             let opened = (0..999).filter(|_| tree.open(kind, 0)).count();
             assert_eq!(opened, DEEPEST_INLINE + 1);
