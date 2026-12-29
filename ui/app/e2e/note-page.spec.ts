@@ -179,20 +179,31 @@ test('pictures of the vault say which page asks', async ({ page }) => {
 	await expect(other).not.toHaveAttribute('crossorigin');
 });
 
-test('no element of a note takes the place of something on `document`', async ({ page }) => {
+test('no element of a note takes the place of something on `document` or `window`', async ({ page }) => {
 	await open(page);
-	const { changed, missing, refused, count } = await page.evaluate(() => {
+	const { changed, missing, refused, counts } = await page.evaluate(() => {
 		const { cleanPart, mediaAddress, ELEMENTS } = (window as unknown as Shown).notePage;
-		const own = document as unknown as Record<string, unknown>;
-		const names = new Set(['x']);
-		for (let it: object | null = document; it; it = Object.getPrototypeOf(it)) for (const name of Object.getOwnPropertyNames(it)) names.add(name);
+		// It is on `window` itself.
+		document.querySelector('#outside')!.remove();
+		const owners = [document, window].map((owner) => {
+			// Svelte has some on `window` that throw.
+			const read = (name: string) => {
+				try {
+					return (owner as unknown as Record<string, unknown>)[name];
+				} catch {
+					return undefined;
+				}
+			};
+			const names = new Set<string>();
+			for (let it: object | null = owner; it; it = Object.getPrototypeOf(it)) for (const name of Object.getOwnPropertyNames(it)) names.add(name);
+			const before = new Map([...names].map((name) => [name, read(name)]));
+			// Not such as an object that is made for each question.
+			return { read, before, stable: new Set([...names].filter((name) => Object.is(before.get(name), read(name)))) };
+		});
+		const names = new Set(['x', ...owners.flatMap(({ before }) => [...before.keys()])]);
 		const note = document.querySelector('.note-html')!;
 		const isVoid = /^(?:br|col|hr|img|input|source|wbr)$/;
 		const isInTable = /^(?:caption|col|colgroup|tbody|td|tfoot|th|thead|tr)$/;
-		const before = new Map([...names].map((name) => [name, own[name]]));
-		// Such as an object that is made for each question.
-		const isStable = (name: string) => Object.is(before.get(name), own[name]);
-		const stable = new Set([...names].filter(isStable));
 		const properties = Object.getOwnPropertyNames(document).join();
 		const [changed, missing, refused]: string[][] = [[], [], []];
 		for (const name of names) {
@@ -212,18 +223,24 @@ test('no element of a note takes the place of something on `document`', async ({
 			}
 			if (name === 'x') missing.push(...ELEMENTS.filter((tag) => body.querySelectorAll(`${tag}#x`).length < 3));
 			note.replaceChildren(...body.childNodes);
-			const value = own[name];
-			const isOfNote = (value instanceof Element && note.contains(value)) || (value instanceof HTMLCollection && !stable.has(name));
-			if (isOfNote || (stable.has(name) && !Object.is(before.get(name), value))) changed.push(name);
+			for (const { read, before, stable } of owners) {
+				// A new one on `window` does no harm. `prepare` knows those that the app looks for.
+				if (!before.has(name)) continue;
+				const value = read(name);
+				// Such as `lastModified`, which is the time.
+				const isText = typeof value === 'string' && typeof before.get(name) === 'string';
+				const isOfNote = (value instanceof Element && note.contains(value)) || (value instanceof HTMLCollection && !stable.has(name));
+				if (isOfNote || (stable.has(name) && !isText && !Object.is(before.get(name), value))) changed.push(name);
+			}
 			if (Object.getOwnPropertyNames(document).join() !== properties) changed.push(`property for ${name}`);
 		}
 		note.replaceChildren();
-		return { changed, missing, refused, count: stable.size };
+		return { changed, missing, refused, counts: owners.map(({ stable }) => stable.size) };
 	});
 	expect(missing).toEqual([]);
 	// In WebKit, and `notesmith-ofm` takes such names off.
 	expect(refused.filter((name) => name !== 'body')).toEqual([]);
-	expect(count).toBeGreaterThan(200);
+	expect(Math.min(...counts)).toBeGreaterThan(200);
 	expect(changed).toEqual([]);
 });
 

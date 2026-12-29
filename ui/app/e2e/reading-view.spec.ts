@@ -133,6 +133,19 @@ test('a link goes to any id of the note, and an id of the app is not one of the 
 	expect(new Set(controlled)).toEqual(new Set(['aside']));
 });
 
+test('a link goes to a place with a name, also from an embedded note and into one', async ({ page }) => {
+	const lines = '<p>line</p>'.repeat(200);
+	const html = `<p><a href="#part">into the other</a></p>${EMBED}${lines}<p><a name="title"></a>the title</p>${lines}`;
+	const other = `<p><a href="#title">to the title</a></p>${lines}<p><a name="part">the part</a></p>`;
+	const parts = [{ file: 'Note.md', frame: '', html }, { file: 'Other.md', frame: FRAME, html: other }];
+	await open(page, { page: (route) => route.fulfill({ json: { ...PAGE, parts, tasks: [] } }) });
+	for (const [link, place] of [['to the title', 'the title'], ['into the other', 'the part']]) {
+		await expect(page.getByText(place, { exact: true })).not.toBeInViewport();
+		await page.getByText(link).click();
+		await expect(page.getByText(place, { exact: true })).toBeInViewport();
+	}
+});
+
 test('without the hidden setting nobody asks for the new page', async ({ page }) => {
 	const asked = await open(page, { isNew: false });
 	await expect(page.locator('.note-html')).toHaveText('Old');
