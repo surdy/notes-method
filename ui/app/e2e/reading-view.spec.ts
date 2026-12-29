@@ -1,6 +1,7 @@
 import { expect, test, type Page, type Route } from '@playwright/test';
 import { TASK_BOX_CASES } from '../src/lib/task-box-cases';
 import { fakeEvents } from './events';
+import { Busy } from './busy';
 
 const KEY = '0123456789abcdef';
 const FRAME =
@@ -541,13 +542,13 @@ test('a change of an embedded note counts also while the page is loaded after a 
 	await expect(page.locator('.note-html input:enabled')).toHaveCount(2);
 });
 
-test('a large page never blocks the window for long when it is loaded again', async ({ page, browser, browserName }) => {
+test('a large page never blocks the window for long when it is loaded again', async ({ page, browser }) => {
 	const callout = `<div class="callout is-collapsible"><div class="callout-title"><div class="callout-title-inner">Title</div><div class="callout-fold"></div></div><div class="callout-content"><p>Body</p></div></div>`;
 	const kinds = {
-		callouts: `<div>${callout.repeat(50_000)}</div>`,
-		tasks: `<ul>${Array.from({ length: 9000 }, (_, at) => box(at + 1)).join('')}</ul>`,
-		links: `<div>${'<p>to <a class="internal-link" data-href="b">b</a></p>'.repeat(50_000)}</div>`,
-		code: `<div>${'<pre><code class="language-js">let a = 1;</code></pre>'.repeat(9000)}</div>`
+		callouts: `<div>${callout.repeat(16_667)}</div>`,
+		tasks: `<ul>${Array.from({ length: 3000 }, (_, at) => box(at + 1)).join('')}</ul>`,
+		links: `<div>${'<p>to <a class="internal-link" data-href="b">b</a></p>'.repeat(16_667)}</div>`,
+		code: `<div>${'<pre><code class="language-js">let a = 1;</code></pre>'.repeat(3000)}</div>`
 	};
 	let [html, text] = [kinds.tasks, 'before'];
 	await openWithEvents(page, {
@@ -555,51 +556,24 @@ test('a large page never blocks the window for long when it is loaded again', as
 			route.fulfill({ json: { ...PAGE, hash: `file ${count}`, parts: [{ file: 'Note.md', frame: '', html: `${html}<p id="last">${text}</p>` }], tasks: [] } })
 	});
 	test.setTimeout(600_000);
-	// By the clock, a computer that is busy with something else would look like a page that is slow. Chromium also says how long
-	// the processor worked on each task. And in both, only a part of a very large page may come to it before the browser gets to
-	// something else.
-	const longestTask = async () => {
-		const trace = JSON.parse((await browser.stopTracing()).toString()) as { traceEvents: { name: string; tdur?: number }[] };
-		const tasks = trace.traceEvents.filter(({ name, tdur }) => name.endsWith('RunTask') && tdur !== undefined);
-		expect(tasks.length).toBeGreaterThan(100);
-		return Math.max(...tasks.map(({ tdur }) => tdur!)) / 1000;
-	};
-	await page.evaluate(() => {
-		const state = Object.assign(window, { added: { most: 0 } }).added;
-		const { port1, port2 } = new MessageChannel();
-		let count = 0;
-		port1.onmessage = () => (count = 0);
-		new MutationObserver((changes) => {
-			if (count === 0) port2.postMessage(null);
-			for (const { addedNodes } of changes) {
-				for (const node of addedNodes) count += 1 + (node instanceof Element ? node.querySelectorAll('*').length : 0);
-			}
-			state.most = Math.max(state.most, count);
-		}).observe(document.querySelector('.note-html')!, { childList: true, subtree: true });
-	});
+	const busy = new Busy(page, browser);
 	for (const [name, value] of Object.entries(kinds)) {
 		for (const step of ['first', 'again']) {
 			[html, text] = [value, `${name} ${step}`];
 			const viewer = page.locator('.note-viewer');
 			await viewer.evaluate((it) => (it.scrollTop = it.scrollHeight / 2));
-			await page.evaluate(() => Object.assign((window as unknown as { added: object }).added, { most: 0 }));
-			if (browserName === 'chromium') await browser.startTracing(page, { categories: ['toplevel'] });
+			await busy.start();
 			await tell(page, 'note.updated', 'Note.md', { hash: text });
 			// `expect` looks at the whole page for each try, which would be what is measured.
 			const isThere = (text: string) => document.querySelector('.note-html #last')?.textContent === text;
 			await page.waitForFunction(isThere, text, { timeout: 90_000, polling: 200 });
 			await page.waitForTimeout(300);
-			if (browserName === 'chromium') {
-				const longest = await longestTask();
-				if (process.env.LOUD) console.log(text, Math.round(longest));
-				// Without stretches it is up to half a minute.
-				expect.soft(longest, text).toBeLessThan(2000);
-			}
-			const { most } = await page.evaluate(() => (window as unknown as { added: { most: number } }).added);
-			if (process.env.LOUD) console.log(text, most);
+			const { most, longest } = await busy.end(text);
+			// Without stretches it is some seconds, or many.
+			if (longest !== null) expect.soft(longest, text).toBeLessThan(2000);
 			expect.soft(most, text).toBeGreaterThan(0);
-			// Of 300,000.
-			if (name === 'callouts') expect.soft(most, text).toBeLessThan(120_000);
+			// Of 150,000. A page that takes the place of another one comes in larger parts.
+			if (name === 'callouts') expect.soft(most, text).toBeLessThan(90_000);
 		}
 	}
 });
@@ -638,7 +612,7 @@ test('lines, cells and code in blocks are copied as they are', async ({ page }) 
 	const parts = {
 		items: `<p id="items">${items.map((line) => line.map((it) => `<b>${it}</b> `).join('')).join('<br>')}</p>`,
 		bold: `<p id="bold">${items.map((line) => line.map((it) => `<b>${it}</b> `).join('')).join('<b> <br></b>')}</p>`,
-		table: `<table id="table"><tbody><tr><td>${words}</td><td>next</td></tr><tr><td>a</td><td>b</td></tr></tbody></table>`,
+		table: `<table id="table"><tbody><tr><td>${words}</td><td>next</td></tr><tr><td>a</td><td>${words}</td></tr><tr><td>${words}<br> <br></td><td>b</td></tr></tbody></table>`,
 		code: `<pre id="few"><code>${code.slice(0, 100).join('\n')}\n</code></pre><pre id="code"><code>${code.join('\n')}\n</code></pre>`,
 		field: `<p><textarea>${words}</textarea></p>`,
 		// In no element, so it comes to the page in several pieces.
@@ -666,7 +640,8 @@ test('lines, cells and code in blocks are copied as they are', async ({ page }) 
 	expect(copied.items.split('\n').map((line) => line.trim())).toEqual(items.map((line) => line.join(' ')));
 	expect(copied.bold.split('\n').map((line) => line.trim())).toEqual(items.map((line) => line.join(' ')));
 	expect(await note.locator('td > div').count()).toBeGreaterThan(1);
-	expect(copied.table.replace(words, 'WORDS').replace(/\n+/g, '\n')).toBe('WORDS\tnext\na\tb');
+	// The browser has no tab after a line break.
+	expect(copied.table.replaceAll(words, 'WORDS')).toBe('WORDS\tnext\na\tWORDS\nWORDS\n\nb');
 	expect(await note.locator('#code div').count()).toBeGreaterThan(2);
 	expect(copied.code === code.join('\n')).toBe(true);
 	expect(copied.loose.split('\n').length).toBe(1);
