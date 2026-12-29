@@ -1,15 +1,17 @@
-//! What the tasks from the tree (#325) change in a vault: which tasks the lists of today do not have, which they have and
-//! which are none in Obsidian, and why. `notesmith vault task-changes` reports it before the switch, and the tests see to it that every
-//! difference has a reason.
+//! What the tasks from the tree (#325) change in a vault: which tasks the lists of before did not have, which they had and
+//! which are none, and why. `notesmith vault task-changes` reports it, and the tests see to it that every difference has a reason.
 //!
-//! "Before" is [`parse_note`](crate::parse_note), "now" is [`extract`].
+//! "Before" is [`tasks_before`], "now" is [`extract`]. All of this can go when nobody comes from a version of before any more.
 
-use crate::parser::parse_tasks;
+mod before;
+
 use crate::syntax::extract;
 use notesmith_core::{Task, TaskStatusMap};
 use notesmith_ofm::{Document, Kind, NodeId, Refusal, parse};
 use std::collections::BTreeMap;
 use std::ops::Range;
+
+pub use before::parse_tasks as tasks_before;
 
 /// Why a task is new, gone or another one. If there are several reasons, it is the first one of these.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -128,14 +130,14 @@ pub struct Changes {
 pub fn compare(content: &str, statuses: &TaskStatusMap) -> Changes {
     let (_, body) = crate::extract_frontmatter(content);
     let start = content.len() - body.len();
-    let old = parse_tasks(body, statuses);
+    let old = tasks_before(body, statuses);
     let above = content[..start].matches('\n').count();
     let tree = match parse(content) {
         Ok(tree) => tree,
         Err(refusal) => {
             let gone = old.iter().map(|task| Change {
                 line: task.position.line + above,
-                mark: mark_in(content, start + task.position.offset),
+                mark: start + task.mark,
                 was: true,
                 is: false,
                 is_open: task.status_group.is_open(),
@@ -160,7 +162,7 @@ pub fn compare(content: &str, statuses: &TaskStatusMap) -> Changes {
         .into_iter()
         .map(|mut task| {
             task.position.offset += start;
-            (mark_in(content, task.position.offset), task)
+            (task.mark + start, task)
         })
         .collect();
     let taken = Taken::new(&tree);
@@ -186,7 +188,7 @@ pub fn compare(content: &str, statuses: &TaskStatusMap) -> Changes {
                 // The line up to the CR, read as before: is that the same as now?
                 let cut = &content[line_at(content, it.mark.start).start..];
                 let cut = cut.split(['\r', '\n']).next().unwrap_or_default();
-                let cut = parse_tasks(cut, statuses);
+                let cut = tasks_before(cut, statuses);
                 if has_lone_cr(content, it.mark.start)
                     && cut.iter().any(|cut| {
                         cut.content == it.task.content && cut.inline_fields == it.task.inline_fields
@@ -234,11 +236,6 @@ pub fn compare(content: &str, statuses: &TaskStatusMap) -> Changes {
     }
     found.changes.sort_by_key(|it| it.mark);
     found
-}
-
-/// The character in the box of a task of before, whose line starts here. Only white space and `-` are before the box.
-fn mark_in(content: &str, line: usize) -> usize {
-    content[line..].find('[').map_or(line, |it| line + it + 1)
 }
 
 /// The line with this byte, for which only LF ends one.

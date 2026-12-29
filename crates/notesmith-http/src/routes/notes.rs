@@ -13,7 +13,8 @@ use axum::{
 use notesmith_core::{Note, VaultEngine, VaultName, VaultPath};
 use notesmith_index::SearchResult;
 use notesmith_vault::{
-    WikilinkRewriteResult, apply_save_pipeline, parse_note, parse_note_with, rename_new, same_entry,
+    WikilinkRewriteResult, apply_save_pipeline, parse_note, parse_note_with, rename_new,
+    same_entry, syntax::count_from_body,
 };
 use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
@@ -539,12 +540,10 @@ pub async fn get_note(
         .map_err(note_error)?;
     let vault_id = VaultName::new(vault_name.clone());
     let statuses = vault.cache.statuses();
-    Ok(Json(parse_note_with(
-        &vault_id,
-        &vault_path,
-        &content,
-        &statuses,
-    )))
+    let mut note = parse_note_with(&vault_id, &vault_path, &content, &statuses);
+    // The editor looks for the lines of the tasks in the body.
+    count_from_body(&mut note, &content);
+    Ok(Json(note))
 }
 
 /// The key of the marks on checkboxes. The app takes only those that begin with it.
@@ -578,12 +577,12 @@ pub async fn render_note_html(
         let statuses = vault.cache.statuses();
         let vault_name = VaultName::new(vault_name);
         let note = parse_note_with(&vault_name, &vault_path, &content, &statuses);
+        let unique = notesmith_tasks::unique_task_hashes(&content, &note.tasks);
         let groups: HashMap<_, _> = note
             .tasks
             .into_iter()
             .filter_map(|task| Some((task.content_hash?, task.status_group)))
             .collect();
-        let unique = notesmith_tasks::unique_task_hashes(&content);
         // What a click on the box asks for: the hash of the line, and its new status. None if the
         // hash does not tell which line it is.
         let mark = |line: &str| {

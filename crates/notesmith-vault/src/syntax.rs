@@ -1,9 +1,10 @@
-//! Tasks and inline fields from the tree of `notesmith-ofm`, as [`parse_note`](crate::parse_note) finds them with regular
-//! expressions. Nothing uses it yet: #325 and #326 do. What differs, and why, is in `tests/syntax.rs` and in "The adapter" of
+//! Tasks and inline fields from the tree of `notesmith-ofm`. [`parse_note`](crate::parse_note), and so the index and all lists, has its
+//! tasks from here, and so have the page of a note and everything that changes the status of a task. Fields that are not of a task
+//! come with #326. What differs from the regular expressions of before, and why, is in `tests/syntax.rs` and in "The adapter" of
 //! `plans/ofm-parser-design.md`.
 
 use crate::parser::{InlineFieldScanner, normalize_whitespace};
-use notesmith_core::{InlineField, SourcePosition, Task, TaskStatusMap};
+use notesmith_core::{InlineField, Note, SourcePosition, Task, TaskStatusMap};
 use notesmith_ofm::{Document, Kind, NodeId};
 use std::{collections::HashMap, ops::Range};
 
@@ -24,6 +25,8 @@ pub struct PlacedTask {
     /// The character in the box, in bytes of the file, which is all that a change of the status replaces. The brackets are right
     /// beside it. No two tasks have the same, also if they are on one line.
     pub mark: Range<usize>,
+    /// Its line, or its part of it if there are several on one line. All parts of a line are the line, and none is there twice.
+    pub source: Range<usize>,
     /// How many tasks of the note have a line like this one, with itself. [`mark_of`] needs it.
     pub alike: usize,
     /// The innermost task that it is in, by its place in the list.
@@ -41,6 +44,7 @@ pub fn extract(note: &Document, statuses: &TaskStatusMap) -> Extracted {
     // The tasks around the next one, and where they end.
     let mut open: Vec<(usize, usize)> = Vec::new();
     let mut hash = (usize::MAX, String::new());
+    let mut last_line = usize::MAX;
     for (index, (item, mark)) in marks.iter().enumerate() {
         while open.last().is_some_and(|(_, end)| *end <= item.start) {
             open.pop();
@@ -62,6 +66,12 @@ pub fn extract(note: &Document, statuses: &TaskStatusMap) -> Extracted {
             .next()
             .unwrap_or(' ');
         let (content, inline_fields) = fields.taken_out_of(start..end);
+        let is_first = std::mem::replace(&mut last_line, line.range.start) != line.range.start;
+        let from = if is_first {
+            line.range.start
+        } else {
+            item.start
+        };
         tasks.push(PlacedTask {
             task: Task {
                 status_char,
@@ -70,8 +80,11 @@ pub fn extract(note: &Document, statuses: &TaskStatusMap) -> Extracted {
                 position: SourcePosition::new(line.number, 1, line.range.start, text.len()),
                 inline_fields,
                 content_hash: Some(hash.1.clone()),
+                mark: mark.start,
+                source: String::new(),
             },
             mark: mark.clone(),
+            source: from..end,
             alike: 0,
             parent: open.last().map(|(index, _)| *index),
         });
@@ -88,6 +101,26 @@ pub fn extract(note: &Document, statuses: &TaskStatusMap) -> Extracted {
         tasks,
         inline_fields: fields.placed(source),
     }
+}
+
+/// Counts the places of its tasks from the start of the text without properties, as those of its links do. So it is what whoever
+/// asks for a note has always got: the editor looks for the line of a task in the `body`. `content` is the whole file.
+///
+/// Those above the body are left out, as nobody could find them there. That is so if the properties end sooner for
+/// Obsidian than for [`extract_frontmatter`](crate::extract_frontmatter).
+pub fn count_from_body(note: &mut Note, content: &str) {
+    let start = content.len().saturating_sub(note.body.len());
+    // Of the first line of the body. A file whose properties are all of it has none there.
+    let above = Lines::new(content).at(start).number - 1;
+    note.tasks.retain_mut(|task| {
+        let is_below = task.position.offset >= start;
+        if is_below {
+            task.position.offset -= start;
+            task.position.line -= above;
+            task.mark -= start;
+        }
+        is_below
+    });
 }
 
 /// Whether the task that was at this place is still there. If so, the character to replace. If not, nothing may be changed.
@@ -120,7 +153,7 @@ pub fn mark_of(note: &Document, mark: usize, hash: &str, alike: usize) -> Option
 }
 
 /// Whether the character in the box of a task starts here.
-pub(crate) fn is_mark(note: &Document, mark: usize) -> bool {
+pub fn is_mark(note: &Document, mark: usize) -> bool {
     marks(note).any(|(_, it)| it.start == mark)
 }
 

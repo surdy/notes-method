@@ -79,14 +79,14 @@ WHERE c.key = 'customers' AND c.value = '[[Acme]]';
 
 ## v_tasks
 
-Parsed tasks with generic statuses.
+Parsed tasks with generic statuses. What a task is, is [as in Obsidian](obsidian-differences.md#tasks): also numbered ones, those with `*` or `+`, and those in quotes and callouts.
 
 | Column | Type | Description |
 |--------|------|-------------|
 | `vault_name` | TEXT | Vault identifier |
-| `id` | INTEGER | Task row id |
+| `id` | INTEGER | Task row id. It is made of the path, the line and the place of the task, so it changes when something above the task does. To keep hold of a task, give it a [field](#v_task_fields) |
 | `note_path` | TEXT | Note containing the task |
-| `line_number` | INTEGER | 1-based line number in the note |
+| `line_number` | INTEGER | 1-based line number in the file, properties included. Two tasks can be on one line |
 | `text` | TEXT | Task text content |
 | `status_char` | TEXT | Raw checkbox marker |
 | `status_group` | TEXT | `open` or `done` |

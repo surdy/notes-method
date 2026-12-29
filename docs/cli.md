@@ -68,14 +68,15 @@ The daemon answers web pages only when they are Notesmith's own app, and only un
 The daemon indexes all registered vaults on startup and watches for file changes.
 It also writes daily-rotated daemon logs to the platform log directory (`~/Library/Logs/Notesmith/` on macOS, `$XDG_STATE_HOME/notesmith/` or `~/.local/state/notesmith/` on Linux) and retains the last 7 days.
 On startup it also runs SQLite/Tantivy integrity checks and automatically rebuilds corrupted cache artifacts from markdown files.
-A corrupt `cache.sqlite` is kept next to the new one as `cache.sqlite.corrupt.<YYYYMMDDhhmmss>`, and can be deleted. The empty `cache.sqlite.lock` belongs to the cache; leave it in place.
+The cache of a vault is the file `cache-v<number>.sqlite`, with the number of the version of its tables. When a new version of Notesmith changes the tables, it builds a new file beside the old one, so an older and a newer Notesmith do not get in each other's way. The old file is deleted when the vault is opened again after the new one was filled. Up to number 6 the file was named `cache.sqlite`.
+A corrupt cache is kept next to the new one as `cache-v<number>.sqlite.corrupt.<YYYYMMDDhhmmss>`, and can be deleted. The empty files that end in `.sqlite.lock` belong to the caches; leave them in place.
 
 When the folder of a vault is missing or cannot be read, the daemon runs without that vault and [opens it later](vault-configuration.md#when-the-folder-of-a-vault-is-missing).
 
 When the cache or the search index of a vault cannot be used, the daemon starts without that vault and logs the reason:
 
 - **Another process keeps it locked.** The daemon waits up to 5 seconds, for all vaults together. It tries the vault again later, at least once a minute, and loads it as soon as the other process is done.
-- **Any other error.** Check the permissions of the file named in the log and the free space on the disk. If that does not help, stop Notesmith and delete that file (`cache.sqlite`) or folder (`tantivy`). It is rebuilt from the notes, which are not touched.
+- **Any other error.** Check the permissions of the file named in the log and the free space on the disk. If that does not help, stop Notesmith and delete that file (`cache-v<number>.sqlite`) or folder (`tantivy`). It is rebuilt from the notes, which are not touched.
 
 Daemon-backed CLI commands auto-start the daemon when `[daemon].auto_start = true` (the default). Set `auto_start = false` to require manual `notesmith daemon start`.
 
@@ -214,11 +215,11 @@ Rebuild the SQLite cache and Tantivy search index from scratch.
 notesmith vault reindex
 ```
 
-Output: `Reindexed 42 notes for work into ~/.cache/notesmith/work/cache.sqlite`
+Output: `Reindexed 42 notes for work into ~/.cache/notesmith/work/cache-v7.sqlite`
 
 ### `vault task-changes`
 
-A later version of Notesmith will read tasks as Obsidian does (see [Tasks](obsidian-differences.md#tasks)). This command counts beforehand which tasks of a vault will come and go, and why. **It only reads**: no note, no index and no setting is changed. It looks at the folder itself, without the daemon, and starts none, so `--url` has no effect.
+Notesmith reads tasks as Obsidian does (see [Tasks](obsidian-differences.md#tasks)). Older versions did not. This command counts which tasks of a vault came and went with that, and why. **It only reads**: no note, no index and no setting is changed. It looks at the folder itself, without the daemon, and starts none, so `--url` has no effect.
 
 ```bash
 notesmith vault task-changes                  # the detected vault
@@ -251,7 +252,7 @@ Nothing was changed: this command only reads.
 
 - A task that has several reasons is counted once.
 - Which tasks are open follows [`[task_statuses]`](vault-configuration.md) of the vault. A folder without a `vault.toml` has the statuses that Notesmith comes with.
-- "Another line number" counts tasks that stay, but whose `line_number` in [SQL](sql-views.md) becomes another one.
+- "Another line number" counts tasks that stay, but whose `line_number` in [SQL](sql-views.md) became another one.
 - Notes that could not be read, or that were deleted or renamed while the command ran, are not in the counts. The output says how many there are.
 - `--format json` has the same numbers, and with `--notes` also `changes`, `too_large_notes`, `unreadable_paths` and `missing_paths`.
 
@@ -963,7 +964,7 @@ notesmith task add Inbox/tasks.md "Send quarterly report" -f owner=me -f stream=
 
 ### `task toggle`
 
-Toggle a task to a new status using its content hash. The hash uniquely identifies the task line and is returned by `note get` or `task list`.
+Toggle a task to a new status using its content hash. The hash is that of the task line and is returned by `note get` or `task list`.
 
 ```bash
 notesmith task toggle <note_path> <task_hash> <new_status>
@@ -981,7 +982,7 @@ notesmith task toggle <note_path> <task_hash> <new_status>
 | `done` | `todo` |
 | `cancelled` | `todo` |
 
-Returns `404` if the hash is not found, `409` if it matches more than one task, `422` if the transition is not allowed.
+Returns `404` if the hash is not found, `409` if it matches more than one task, also two on one line, `422` if the transition is not allowed.
 
 ### `task set-status`
 
