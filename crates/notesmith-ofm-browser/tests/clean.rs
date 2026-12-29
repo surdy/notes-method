@@ -920,7 +920,7 @@ fn names_that_the_viewer_acts_on() {
         &format!("<a href=\"b\" {LINK}>c</a>"),
     );
     check_paragraph(
-        "<b class=\"a  Internal-Link\tb tag\" id=\"fn-1-0\" data-task=\"x\" data-Href=\"a\" name=\"__TAURI__\">c</b>",
+        "<b class=\"a  internal-link\tb tag\" id=\"fn-1-0\" data-task=\"x\" data-Href=\"a\" name=\"__TAURI__\">c</b>",
         "<b class=\"a b\">c</b>",
     );
     check_paragraph(
@@ -976,7 +976,18 @@ fn names_that_the_viewer_acts_on() {
             &format!("<b data-{name}s=\"b\">c</b>"),
         );
     }
-    for id in ["fn-1", "FnRef-1", "__TAURI__", "__"] {
+    // All that reads them is exact.
+    for kept in [
+        "class=\"Tag Internal-Link Svelte-x\"",
+        "id=\"FN-1\"",
+        "id=\"FnRef-1\"",
+        "id=\"NotesmithCaptures\"",
+        "id=\"requestidlecallback\"",
+    ] {
+        check_paragraph(&format!("<b {kept}>c</b>"), &format!("<b {kept}>c</b>"));
+    }
+    check_paragraph("<b DATA-Href=\"a\">c</b>", "<b>c</b>");
+    for id in ["fn-1", "fnref-1", "__TAURI__", "__"] {
         check_paragraph(&format!("<b id=\"{id}\">c</b>"), "<b>c</b>");
     }
     // What a browser has as a property of `document` or `window` itself is not hidden by these.
@@ -1069,7 +1080,7 @@ fn names_in_the_sources_of_the_viewer() {
     // Of a component of Svelte, and of parts of the app that no note is in, but which look in all of the window.
     for class in [
         "svelte-1a2b3c",
-        "Svelte-x",
+        "svelte-x",
         "cm-lp-table-context-menu",
         "agent-notelink",
     ] {

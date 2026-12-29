@@ -718,10 +718,14 @@ is a difference from a capture, and so a class of waivers (#322).
    `transform`, `z-index`, `inset`, `content` or `animation`, no negative margins, no `url()`, no `var()`.
    A `line-height` can have a unit or a `%`, also behind the `/` in `font` (#323, asked). Up it has the limits of a size, and 10 times the text for `em`, `%` and a plain number. Down it
    ends at the size of the text, and for other units at 10 pixels or as much, so that no line is flat. Larger text in a line of 10 pixels hangs over its neighbours, as the `padding` of
-   something in a line does too. The viewer has `contain: paint`, so neither gets out of the note. The name of a font can have every letter, and in quotes every sign but `\`, a control character and `;`.
+   something in a line does too. The viewer cuts that off at the edge of the note and of an embedded one (`note.css`), so neither covers the head of the note or the title of another. The name of a font can have every letter, and in quotes every sign but `\`, a control character and `;`.
    The app reads styles again by the same rules (`note-page.ts`).
+   Logical names (`margin-inline`, `inline-size`) stay too. Only an image, a sound, a video and a few fields can say how high they are: elsewhere the content would run out, and be over an
+   embedded note behind it with its title. A `%` of a size or a space ends at 100, as more of it can be far over 1,000 pixels, and one of the
+   size of text at 6000, as 60 `em`. A shadow of text is at most 20 pixels away and as blurred. An underline can have a colour and a kind, but no size, and is not moved.
 3. **Names that Notesmith acts on**: `internal-link`, `data-href`, those of the checkbox of a task, and
-   whatever else the writer itself writes and the viewer reads. A note's own HTML cannot have them. They are in `CLASSES` and `DATA` in `clean.rs`,
+   whatever else the writer itself writes and the viewer reads. A note's own HTML cannot have them, but `Tag` and `FN-1` stay (#323), because all that reads
+   `tag` and `fn-1` is exact about capitals. (A document without a doctype is not, which is what the app cleans a page in, so its code there does not look for classes with a selector.) They are in `CLASSES` and `DATA` in `clean.rs`,
    each with the file of the app that has it, and `names_in_the_sources_of_the_viewer` reads these files. All other
    `class`, `id` and `data-…` stay, and so do `callout` and `data-callout`: a capture has them, and without `data-fold` and
    `callout-title` they are a colour. The viewer still asks for a task by its place in the file, which the

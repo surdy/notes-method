@@ -734,6 +734,14 @@ describe('the rules for a part', () => {
 		}
 	});
 
+	it('lose nothing for a name that only looks like one of the app', () => {
+		const page = '<div class="Frontmatter">a</div><button class="Copy-Code-Button">b</button><i id="FN-1">c</i>';
+		expect(cleaned(page).textContent).toBe('abc');
+		expect(cleaned(page).querySelector('i')!.id).toBe('FN-1');
+		const own = '<div class="x frontmatter">a</div><button class="copy-code-button">b</button>c';
+		expect(cleaned(own).textContent).toBe('c');
+	});
+
 	it('keep only classes that they know', async () => {
 		const classes = 'cm-editor math sidebar language-x lucide-x lucide-X svelte-1 ns-highlighted-code callout-note';
 		expect(await alone(`<p class="${classes}">a</p><p class="wikilink">b</p>`)).toBe(
@@ -758,6 +766,16 @@ describe('the rules for a part', () => {
 			'margin: 0 auto 1.5em; padding-left: 20px; WIDTH: 1px !important',
 			'border: 1px solid #ccc; line-height: 1.5; max-width: 1000px; opacity: .5',
 			'text-decoration: underline wavy #f00; vertical-align: middle; background: hsla(120deg, 50%, 50%, .5)',
+			'min-height: 100%; min-block-size: 0; Inline-Size: 2em; max-inline-size: 60em',
+			'margin-inline: 1px auto; padding-block-start: 2lh; MARGIN-Inline-End: 1040Q; gap: 1px 2px; row-gap: 40lh',
+			'border-top-left-radius: 5px / 10px; border-start-end-radius: 1000%; border-inline-start-color: red',
+			'border-width: 1px; border-top: 0; border-left-style: solid; border-block: 1px solid',
+			'text-shadow: 0 0 2px red, 1px 20px .4pc rgb(0 0 0 / 50%)',
+			'text-decoration-color: red; text-decoration-line: underline; text-decoration-thickness: from-font',
+			'text-underline-offset: auto; direction: rtl; unicode-bidi: isolate; font-variant-caps: small-caps',
+			'overflow-wrap: anywhere; word-wrap: break-word; hyphens: auto; accent-color: red; font-stretch: 200%',
+			'font-size: 6000%; font: 6000%/1000% a; opacity: 150%; width: 100%; text-indent: 100%',
+			'line-height: 1lh; line-height: 10LH; line-height: 11q',
 			'line-height: 150%; line-height: 1.5em; line-height: 24px; line-height: 18PT; line-height: 1rem',
 			'font: 12px/1.5 serif; font: 12px / 150% serif; font: 1em/normal a; font: 12px/1000px a; border-radius: 5px / 10px',
 			"font-family: 'Café', \"a: b\", 'a\"b', \"a's\", '新宋体', Café, 新宋, Fira_Code, _a",
@@ -766,7 +784,11 @@ describe('the rules for a part', () => {
 			expect(style(text)).toBe(text);
 			expect(style(`${text};position:fixed`)).toBe(text);
 		}
-		expect(style('height: 2em', 'img')).toBe('height: 2em');
+		for (const text of ['height: 0', 'max-height: 1000px', 'block-size: 2em', 'max-block-size: 100%']) {
+			expect(style(text, 'img')).toBe(text);
+			expect(style(text)).toBeNull();
+		}
+		expect(style('height: 1001px', 'img')).toBeNull();
 		for (const text of [
 			...['position: fixed', 'z-index: 9', 'inset: 0', 'transform: none', 'float: left', 'display: block'],
 			...['display: none; x', 'overflow-x: scroll', '--a: 1', 'color: var(--a)', 'width: calc(1px)'],
@@ -779,7 +801,14 @@ describe('the rules for a part', () => {
 			...['font: 1001px/1 serif', 'font: 12px/**/ serif', 'font: 12px//* a */1 serif', 'margin: 1px / -1px'],
 			...['font-family: url(a)', 'font-family: é(a)', 'font-family: aé(a)', "font-family: 'a\\'", 'color: "red"'],
 			...["font-family: 'a\nb'", "font-family: 'a; b'", 'color: é', 'color: a_b'],
-			...['vertical-align: 9px', 'text-decoration: underline 9px', 'height: 0'],
+			...['vertical-align: 9px', 'text-decoration: underline 9px'],
+			...['min-height: 101%', 'width: 101%', 'margin: 101%', 'padding-inline: 0 101%', 'gap: 101%'],
+			...['text-indent: 101%', 'font-size: 6001%', 'font: 6001% a', 'border-top-left-radius: 1001%', 'margin-block: -1px'],
+			...['margin-inline-start: 1001px', 'padding: 41lh', 'padding: 1041q', 'border-top-middle-radius: 1px'],
+			...['border-left-radius: 1px', 'border-top-image: none', 'border-topcolor: red', 'text-shadow: 21px 0 red'],
+			...['text-shadow: 0 0 2em red', 'text-shadow: -1px 0 red', 'text-decoration-thickness: 9px'],
+			...['text-underline-offset: 9px', 'line-height: .9lh', 'line-height: 11lh', 'line-height: 9q'],
+			...['aspect-ratio: 1 / 1000', 'zoom: 9', 'font-size-adjust: 9'],
 			...["font-family: 'a", 'color: red}', 'color: rgb(1', 'color: a:b', 'color: re/**/d', 'color:', 'color'],
 			...['font: 12px/0 serif', 'color: rgb(1))', 'margin: 1.2.3px', 'margin: 1000.5px', 'font: 9999px b']
 		]) {

@@ -4,7 +4,7 @@ Notesmith has a new parser, `notesmith-ofm`, which is to show and index notes as
 
 The reading view and [tasks](#tasks) go by it. Not yet the links, tags, headings and properties of the index and of the editor ([#326](https://github.com/surdy/notes-method/issues/326)), and **Copy as HTML** ([#327](https://github.com/surdy/notes-method/issues/327)): for those this describes what is to come. None of it changes a note on disk.
 
-The maintainer decided all of these from 2026-12-26 to 2026-12-28. A new one needs such a decision too. The numbers stay as they are, so new ones are at the end of a table.
+The maintainer decided all of these from 2026-12-26 to 2026-12-29. A new one needs such a decision too. The numbers stay as they are, so new ones are at the end of a table.
 
 ## Summary
 
@@ -13,7 +13,7 @@ The maintainer decided all of these from 2026-12-26 to 2026-12-28. A new one nee
 | # | In the note | Obsidian | Notesmith |
 |---|---|---|---|
 | 1 | `<iframe>`, also a video from YouTube | shows the other page in the note | shows a link to it; nothing for a frame without a real address, such as `src=""`, `src="about:blank"` or only a `srcdoc` |
-| 2 | `style="…"` | all of it counts | only text, colour, size and space count, and sizes only up to about 1,000 pixels |
+| 2 | `style="…"` | all of it counts | only text, colour, size and space count, and sizes only up to about 1,000 pixels; nothing negative, calculated or measured by the window |
 | 3 | names that the app itself acts on, such as the class `internal-link`, `data-href`, or those of task checkboxes | stay | go |
 | 4 | an image with an address that starts with `file:`, in Markdown too | tries to show it | no image, only its text |
 | 5 | `<form>` | stays | goes; its fields and text stay |
@@ -80,7 +80,7 @@ Three questions decided. Can a note from somebody else do harm? Does copying Obs
 Notes come from many places: shared vaults, clipped web pages, agents. Notesmith shows them inside an app that can read and change all notes, so a note must not be able to run something, to imitate the app, or to reach out of its own page. Where Obsidian lets more through than that, safety comes first.
 
 1. **Frames.** A frame runs the scripts of another site while the note is open, can send requests into the user's network, and can draw what it likes inside the note. A link leaves the choice to the reader. Sites that the user allows could come later. A frame without a real address is empty until a script fills it, or has its page in the note itself, so there is nothing that a link could lead to.
-2. **Styles.** With all of CSS a note can lay an invisible or faked element over the app's own buttons, or load something from the web unseen. Colour, size and space are what people use in notes.
+2. **Styles.** With all of CSS a note can lay an invisible or faked element over the app's own buttons, or load something from the web unseen. Colour, size and space are what people use in notes. Decided on 2026-12-29: negative numbers, `calc()`, `var()` and other functions that are not a colour, and units of the window such as `vw` and `vh` go as well. A negative space can put a text over other parts of the page. How large a calculated value or one of the window is, only the browser knows, so the limit could not be kept. Only the style goes, the text itself always stays.
 3. **Names of the app.** The app recognizes its own links and checkboxes by such names. A note that has them could make a link that shows one note and opens another, or a checkbox that changes another task.
 4. **Images from `file:`.** A page has no business with files of the computer outside of the vault. Images in the vault work as always.
 5. **Forms.** A form can send a request with the rights of the app, or take the window to another page.

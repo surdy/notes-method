@@ -1008,8 +1008,12 @@ export function cleanPart(html: string, address: MediaAddress, prefix = 'note-')
 	const body = purify().sanitize(html, PAGE) as unknown as HTMLElement;
 	const { starts, ends } = takeBorders(body);
 	// The app has a button of its own, and properties are not to be found on the page.
-	const unwanted = body.querySelectorAll(`button.copy-code-button, .frontmatter, svg :not(${SHAPES.join()})`);
-	for (const element of unwanted) element.remove();
+	// This document has no doctype, so that a selector would find `Frontmatter` too, which a note can have.
+	for (const element of body.querySelectorAll(`button[class], [class*="frontmatter"], svg :not(${SHAPES.join()})`)) {
+		const has = (name: string) => element.classList.contains(name);
+		const isButton = element.localName === 'button' && has('copy-code-button');
+		if (isButton || has('frontmatter') || element.closest('svg')) element.remove();
+	}
 
 	const cleaned: Cleaned = { body, asked: [], marked: [], depth: 0, nodes: 0, starts, ends };
 	const walker = body.ownerDocument.createTreeWalker(body, NodeFilter.SHOW_ALL);
@@ -1171,12 +1175,23 @@ function prepareMedia(element: Element, address: MediaAddress) {
 /** Text, colour, size and space, as in `style.rs`. Nothing that lays an element over others or loads something. */
 const STYLES = new RegExp(
 	`^(?:${[
-		'background(?:-color)?|color|font(?:-(?:family|size|style|variant|weight))?|line-height|opacity',
-		'(?:margin|padding)(?:-(?:top|right|bottom|left))?|(?:min-|max-)?width|min-height',
-		'border(?:-(?:top|right|bottom|left))?(?:-(?:color|style|width))?|border-(?:collapse|radius|spacing)',
-		'text-(?:align|decoration|indent|transform)|vertical-align|white-space|word-(?:break|spacing)|letter-spacing'
+		'background(?:-color)?|(?:accent-)?color|direction|unicode-bidi|hyphens|opacity|(?:row-|column-)?gap',
+		'font(?:-(?:family|kerning|size|stretch|style|weight|variant(?:-(?:alternates|caps|east-asian|ligatures|numeric|position))?))?',
+		'(?:min-|max-)?(?:width|inline-size)|min-(?:height|block-size)',
+		'(?:margin|padding)(?:-(?:top|right|bottom|left|(?:block|inline)(?:-start|-end)?))?',
+		'border(?:-(?:top|right|bottom|left|(?:block|inline)(?:-start|-end)?))?(?:-(?:color|style|width))?',
+		'border-(?:collapse|spacing|(?:(?:top|bottom)-(?:left|right)-|(?:start|end)-(?:start|end)-)?radius)',
+		'text-(?:align(?:-last)?|indent|justify|shadow|transform|wrap(?:-mode|-style)?|underline-(?:offset|position))',
+		'text-decoration(?:-(?:color|line|skip-ink|style|thickness))?|vertical-align|line-(?:break|height)',
+		'white-space(?:-collapse)?|word-(?:break|spacing|wrap)|overflow-wrap|letter-spacing'
 	].join('|')})$`
 );
+/** Only for what no content can run out of: elsewhere that would be over an embedded note and its title. */
+const HEIGHT = /^(?:max-)?(?:height|block-size)$/;
+/** Whose numbers would lay a line or text over what is around it. */
+const MOVED = /^(?:vertical-align|text-decoration(?:-thickness)?|text-underline-offset)$/;
+/** Of these a `%` is no size. */
+const NO_SIZE = /^(?:opacity|font-stretch|background|border-.*radius)$/;
 /** Words, numbers without a minus, colours, and names of fonts, also in quotes. No bracket or quote stays open. */
 const STYLE_VALUE =
 	/^(?:[\s,!/]|#[0-9a-f]+(?![\w-])|[a-z][a-z0-9-]*(?![\p{Alphabetic}\w(-])|(?:\d+(?:\.\d+)?|\.\d+)(?:[a-z]+|%)?(?![\p{Alphabetic}\w.%-])|(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch)\([\w\s,.%/+-]*\))+$/iu;
@@ -1192,8 +1207,8 @@ const LONGEST_STYLE = 2000;
 /** About a thousand pixels. */
 const MOST = new Map(
 	Object.entries({
-		...{ '': 1000, '%': 1000, px: 1000, pt: 750, pc: 62, em: 60, rem: 60, ex: 120, ch: 120 },
-		...{ cm: 26, mm: 260, in: 10 }
+		...{ '': 1000, '%': 100, px: 1000, pt: 750, pc: 62, em: 60, rem: 60, ex: 120, ch: 120 },
+		...{ lh: 40, cm: 26, mm: 260, q: 1040, in: 10 }
 	})
 );
 
@@ -1204,7 +1219,7 @@ function allowedStyle(style: string, hasHeight: boolean): string {
 		const [property, value] = [name.trim().toLowerCase(), rest.join(':')];
 		// The library itself writes these two, for a callout that is closed and for wide tables.
 		if (/^\s*(?:display:\s*none|overflow-x:\s*auto)\s*$/.test(declaration)) return true;
-		if (!STYLES.test(property) && !(hasHeight && /^(?:max-)?height$/.test(property))) return false;
+		if (!STYLES.test(property) && !(hasHeight && HEIGHT.test(property))) return false;
 		if (!value.trim() || !(/^font(?:-family)?$/.test(property) ? FONT_VALUE : STYLE_VALUE).test(value)) return false;
 		// Larger ones would move the rest of the page out of sight, and lower lines be over others.
 		const plain = value.replace(/[a-z]+\([^)]*\)|[\p{Alphabetic}_#][\p{Alphabetic}\w-]*|"[^"]*"|'[^']*'/giu, (it, at) =>
@@ -1213,15 +1228,17 @@ function allowedStyle(style: string, hasHeight: boolean): string {
 		);
 		const numbers = [...plain.matchAll(/([\d.]+)([a-z%]*)/gi)];
 		return numbers.every(({ 1: number, 2: unit, index }) => {
-			if (property === 'vertical-align' || property === 'text-decoration') return false;
+			if (MOVED.test(property)) return false;
 			const size = Number(number);
 			const most = MOST.get(unit.toLowerCase()) ?? -1;
 			// In `font` it is behind the `/`. By the size of the text, and else no lower than small text is.
 			if (property === 'line-height' || (property === 'font' && plain.slice(0, index).includes('/'))) {
-				if (/^(?:em)?$/i.test(unit)) return size >= 1 && size <= 10;
-				return size >= (unit === '%' ? 100 : most / 100) && size <= most;
+				if (/^(?:em|lh)?$/i.test(unit)) return size >= 1 && size <= 10;
+				return unit === '%' ? size >= 100 && size <= 1000 : size >= most / 100 && size <= most;
 			}
-			return size <= most;
+			if (unit === '%') return size <= (/^font(?:-size)?$/.test(property) ? 6000 : NO_SIZE.test(property) ? 1000 : most);
+			// It is beside its text, and over other text there.
+			return size <= (property === 'text-shadow' ? most / 50 : most);
 		});
 	};
 	return style

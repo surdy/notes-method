@@ -325,6 +325,13 @@
 	border-left: 3px solid var(--accent);
 }
 
+/* Text can be higher than its line, and have a padding: that is not to cover the head of the note, or an embedded note above. */
+.note-page,
+.note-page .markdown-embed-content {
+	overflow-x: visible;
+	overflow-y: clip;
+}
+
 .note-page .markdown-embed-title {
 	font-weight: 700;
 }

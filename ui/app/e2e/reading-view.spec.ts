@@ -80,6 +80,36 @@ test('a note is shown with what is embedded in it', async ({ page }) => {
 	await expect.poll(() => asked.some((path) => path.endsWith('/notes/Third.md'))).toBe(true);
 });
 
+test('no text covers the head of the note or the title of an embedded one', async ({ page }) => {
+	const styles = [
+		['padding: 300px', ''],
+		['font-size: 400px', 'line-height: 10px'],
+		['font-size: 400px', 'line-height: 1em'],
+		['font-size: 60px; text-shadow: 0 0 20px red', '']
+	];
+	const over = styles.map(([style, around]) => `<p style="${around}"><span style="${style}; background: red">over</span></p>`).join('');
+	const places = [1, 2].map((part) => EMBED.replace(`${KEY} 1`, `${KEY} ${part}`)).join('');
+	const parts = [
+		{ file: 'Note.md', frame: '', html: `${over}${places}${over}` },
+		{ file: 'Other.md', frame: FRAME, html: '<p>first</p>' },
+		{ file: 'Third.md', frame: FRAME, html: over }
+	];
+	await open(page, { page: (route) => route.fulfill({ json: { ...PAGE, parts, tasks: [] } }) });
+	const titles = page.locator('.title-header--viewer, .markdown-embed-title');
+	await expect(titles).toHaveCount(3);
+	for (const title of await titles.all()) {
+		await title.scrollIntoViewIfNeeded();
+		const isOnTop = await title.evaluate((element) => {
+			const range = document.createRange();
+			range.selectNodeContents(element);
+			const { left, top, width, height } = range.getBoundingClientRect();
+			const places = [0.1, 0.5, 0.9].map((part) => document.elementFromPoint(left + width * part, top + height * part));
+			return places.every((it) => element.contains(it));
+		});
+		expect(isOnTop, await title.innerText()).toBe(true);
+	}
+});
+
 test('what is on the page can be folded, copied and opened, also with the keyboard', async ({ page }) => {
 	const html = `<h1 data-heading="Note">Note</h1>
 <div class="callout is-collapsible is-collapsed" data-callout="tip" data-callout-fold="-"><div class="callout-title"><div class="callout-title-inner">Closed</div><div class="callout-fold is-collapsed"></div></div><div class="callout-content" style="display: none;"><p>hidden text</p></div></div>
