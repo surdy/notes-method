@@ -2191,6 +2191,30 @@ fn sorted(page: &str) -> String {
 fn values_that_look_like_attributes() {
     for (source, expected) in [
         (
+            "<div data-dir=\"ltr\">\n\nمرحبا\n\n</div>",
+            "<div data-dir=\"ltr\">\n<p dir=\"auto\">مرحبا</p>\n</div>",
+        ),
+        (
+            "<div data-dir=\"ltr\"><p>مرحبا</p></div>",
+            "<div data-dir=\"ltr\"><p dir=\"auto\">مرحبا</p></div>",
+        ),
+        (
+            "<div data-style=\"a\"><table><tr><td>a</td></tr></table></div>",
+            "<div data-style=\"a\" dir=\"ltr\" style=\"overflow-x: auto;\"><table><tbody><tr><td dir=\"ltr\">a</td></tr></tbody></table></div>",
+        ),
+        (
+            "<pre data-class=\"b\"><code class=\"language-js\">a</code></pre>",
+            "<pre data-class=\"b\" class=\"language-js\"><code class=\"language-js is-loaded\">a</code><button class=\"copy-code-button\"><svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" class=\"svg-icon lucide-copy\"><rect x=\"8\" y=\"8\" width=\"14\" height=\"14\" rx=\"2\" ry=\"2\"></rect><path d=\"M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2\"></path></svg></button></pre>",
+        ),
+        (
+            "<pre><code data-class=\"b\" class=\"language-js\">a</code></pre>",
+            "<pre class=\"language-js\"><code data-class=\"b\" class=\"language-js is-loaded\">a</code><button class=\"copy-code-button\"><svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" class=\"svg-icon lucide-copy\"><rect x=\"8\" y=\"8\" width=\"14\" height=\"14\" rx=\"2\" ry=\"2\"></rect><path d=\"M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2\"></path></svg></button></pre>",
+        ),
+        (
+            "<div data-class=\"b\" class=\"c\"><table><tr><td>a</td></tr></table></div>",
+            "<div data-class=\"b\" class=\"c\" dir=\"ltr\" style=\"overflow-x: auto;\"><table><tbody><tr><td dir=\"ltr\">a</td></tr></tbody></table></div>",
+        ),
+        (
             "<div title=\"a dir=\">\n\nمرحبا\n\n</div>",
             "<div title=\"a dir=\">\n<p dir=\"auto\">مرحبا</p>\n</div>",
         ),
@@ -2328,10 +2352,22 @@ fn values_that_look_like_attributes() {
     }
 }
 
-/// White space that does not count in a scheme, and U+FEFF, which does. Captured, but not in the corpus yet.
+/// White space that does not count in a scheme, U+FEFF, which does, and posters. Captured, but not in the corpus yet.
 #[test]
-fn blanks_in_schemes_of_html() {
+fn programs_in_html() {
     for (source, expected) in [
+        (
+            "<video poster=\"data:image/png,a\"></video>",
+            "<p dir=\"auto\"><video></video></p>",
+        ),
+        (
+            "<video poster=\"a.png\"></video>",
+            "<p dir=\"auto\"><video poster=\"a.png\"></video></p>",
+        ),
+        (
+            "<video poster=\"data:text/html,a\"></video>",
+            "<p dir=\"auto\"><video></video></p>",
+        ),
         (
             "<a href=\"java\u{a0}script:a\">a</a>",
             "<p dir=\"auto\"><a target=\"_blank\" rel=\"noopener nofollow\">a</a></p>",
@@ -2498,10 +2534,83 @@ fn blanks_in_schemes_of_html() {
     }
 }
 
+/// The link that stands for a frame leads nowhere if the frame has a program.
+#[test]
+fn frames_with_programs() {
+    for address in [
+        "javascript:b",
+        "java\u{a0}script:b",
+        "DATA:text/html,b",
+        " vbscript:b",
+    ] {
+        let page = page(&format!("a <iframe src=\"{address}\"></iframe>"), false);
+        let shown = address.trim_matches(' ').replace('\u{a0}', "&nbsp;");
+        assert_eq!(
+            page,
+            format!(
+                "<p dir=\"auto\">a <a class=\"external-link\" target=\"_blank\" rel=\"noopener nofollow\">{shown}</a></p>"
+            )
+        );
+    }
+}
+
+/// Code of Markdown has its button already. Captured, but not in the corpus yet.
+#[test]
+fn code_of_markdown_beside_html() {
+    for (source, expected) in [
+        (
+            "<b>a</b>\n\n```js\nb\n```",
+            "<p dir=\"auto\"><b>a</b></p>\n<pre class=\"language-js\"><code class=\"language-js is-loaded\">b\n</code><button class=\"copy-code-button\"><svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" class=\"svg-icon lucide-copy\"><rect x=\"8\" y=\"8\" width=\"14\" height=\"14\" rx=\"2\" ry=\"2\"></rect><path d=\"M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2\"></path></svg></button></pre>",
+        ),
+        (
+            "<b>a</b>\n\n```\nb\n```",
+            "<p dir=\"auto\"><b>a</b></p>\n<pre><code>b\n</code><button class=\"copy-code-button\"><svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" class=\"svg-icon lucide-copy\"><rect x=\"8\" y=\"8\" width=\"14\" height=\"14\" rx=\"2\" ry=\"2\"></rect><path d=\"M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2\"></path></svg></button></pre>",
+        ),
+        (
+            "<b>a</b>\n\n    b",
+            "<p dir=\"auto\"><b>a</b></p>\n<pre><code>b\n</code><button class=\"copy-code-button\"><svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" class=\"svg-icon lucide-copy\"><rect x=\"8\" y=\"8\" width=\"14\" height=\"14\" rx=\"2\" ry=\"2\"></rect><path d=\"M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2\"></path></svg></button></pre>",
+        ),
+        (
+            "<div>a</div>\n\n```js\nb\n```\n\n<pre><code>c</code></pre>",
+            "<div>a</div>\n<pre class=\"language-js\"><code class=\"language-js is-loaded\">b\n</code><button class=\"copy-code-button\"><svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" class=\"svg-icon lucide-copy\"><rect x=\"8\" y=\"8\" width=\"14\" height=\"14\" rx=\"2\" ry=\"2\"></rect><path d=\"M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2\"></path></svg></button></pre>\n<pre><code>c</code><button class=\"copy-code-button\"><svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" class=\"svg-icon lucide-copy\"><rect x=\"8\" y=\"8\" width=\"14\" height=\"14\" rx=\"2\" ry=\"2\"></rect><path d=\"M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2\"></path></svg></button></pre>",
+        ),
+        (
+            "> <b>a</b>\n>\n> ```js\n> b\n> ```",
+            "<blockquote dir=\"auto\">\n<p><b>a</b></p>\n<pre class=\"language-js\"><code class=\"language-js is-loaded\">b\n</code><button class=\"copy-code-button\"><svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" class=\"svg-icon lucide-copy\"><rect x=\"8\" y=\"8\" width=\"14\" height=\"14\" rx=\"2\" ry=\"2\"></rect><path d=\"M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2\"></path></svg></button></pre>\n</blockquote>",
+        ),
+    ] {
+        assert_eq!(page(source, false), expected, "{source:?}");
+    }
+}
+
 /// An element with a table and nothing else scrolls, and it and the cells have a direction. Captured, but not in the corpus yet.
 #[test]
 fn tables_alone_in_an_element() {
     for (source, expected) in [
+        (
+            "<div><table><tr><td>a</td></tr></table></div><table><tr><td>a</td></tr></table>",
+            "<div dir=\"ltr\" style=\"overflow-x: auto;\"><table><tbody><tr><td dir=\"ltr\">a</td></tr></tbody></table></div><table><tbody><tr><td>a</td></tr></tbody></table>",
+        ),
+        (
+            "<div><table><tr><td>a</td></tr></table></div><div>b</div><table><tr><td>a</td></tr></table>",
+            "<div dir=\"ltr\" style=\"overflow-x: auto;\"><table><tbody><tr><td dir=\"ltr\">a</td></tr></tbody></table></div><div>b</div><table><tbody><tr><td>a</td></tr></tbody></table>",
+        ),
+        (
+            "<table><tr><td>a</td></tr></table><div><table><tr><td>a</td></tr></table></div><table><tr><td>a</td></tr></table>",
+            "<table><tbody><tr><td>a</td></tr></tbody></table><div dir=\"ltr\" style=\"overflow-x: auto;\"><table><tbody><tr><td dir=\"ltr\">a</td></tr></tbody></table></div><table><tbody><tr><td>a</td></tr></tbody></table>",
+        ),
+        (
+            "<div><table><tr><td>a</td></tr></table></div><div><table><tr><td>a</td></tr></table></div>",
+            "<div dir=\"ltr\" style=\"overflow-x: auto;\"><table><tbody><tr><td dir=\"ltr\">a</td></tr></tbody></table></div><div dir=\"ltr\" style=\"overflow-x: auto;\"><table><tbody><tr><td dir=\"ltr\">a</td></tr></tbody></table></div>",
+        ),
+        (
+            "<div><table><tr><td>a</td></tr></table></div><div><table><tr><td>a</td></tr></table>b</div>",
+            "<div dir=\"ltr\" style=\"overflow-x: auto;\"><table><tbody><tr><td dir=\"ltr\">a</td></tr></tbody></table></div><div><table><tbody><tr><td>a</td></tr></tbody></table>b</div>",
+        ),
+        (
+            "<div><table><tr><td>a</td><td>ב</td></tr></table></div><table><tr><td>a</td></tr></table>",
+            "<div dir=\"ltr\" style=\"overflow-x: auto;\"><table><tbody><tr><td dir=\"ltr\">a</td><td dir=\"rtl\">ב</td></tr></tbody></table></div><table><tbody><tr><td>a</td></tr></tbody></table>",
+        ),
         (
             "<div><table><tr><td>1</td><td>2</td><td>ב</td><td>a</td></tr></table></div>",
             "<div dir=\"auto\" style=\"overflow-x: auto;\"><table><tbody><tr><td dir=\"auto\">1</td><td dir=\"auto\">2</td><td dir=\"rtl\">ב</td><td dir=\"ltr\">a</td></tr></tbody></table></div>",
