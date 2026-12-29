@@ -645,6 +645,53 @@ test('a paragraph that is shown in blocks is copied as it is', async ({ page }) 
 	expect(some.text.trim() === `${arabic} ${russian} end`).toBe(true);
 });
 
+test('lines, cells and code in blocks are copied as they are', async ({ page }) => {
+	const words = '\u0441\u043b\u043e\u0432\u043e '.repeat(30_000).trim();
+	const items = Array.from({ length: 6 }, (_, line) => Array.from({ length: 999 + (line % 3) }, (_, at) => `x${line}-${at}`));
+	const code = Array.from({ length: 30_000 }, (_, at) => `${'  '.repeat(at % 3)}\u0441\u043b\u043e\u0432\u043e ${at}`);
+	const parts = {
+		items: `<p id="items">${items.map((line) => line.map((it) => `<b>${it}</b> `).join('')).join('<br>')}</p>`,
+		bold: `<p id="bold">${items.map((line) => line.map((it) => `<b>${it}</b> `).join('')).join('<b> <br></b>')}</p>`,
+		table: `<table id="table"><tbody><tr><td>${words}</td><td>next</td></tr><tr><td>a</td><td>b</td></tr></tbody></table>`,
+		code: `<pre id="few"><code>${code.slice(0, 100).join('\n')}\n</code></pre><pre id="code"><code>${code.join('\n')}\n</code></pre>`,
+		field: `<p><textarea>${words}</textarea></p>`,
+		// In no element, so it comes to the page in several pieces.
+		loose: `${`${words} <i>and</i> `.repeat(6)}<i id="end">end</i>`
+	};
+	await open(page, { page: (route) => route.fulfill({ json: { ...PAGE, parts: [{ file: 'Note.md', frame: '', html: Object.values(parts).join('') }], tasks: [] } }) });
+	const note = page.locator('.note-html');
+	await expect(note.locator('#end')).toBeVisible({ timeout: 30_000 });
+	const copied = await note.evaluate((element) => {
+		const copy = (from: Node, to: Node) => {
+			const range = document.createRange();
+			range.setStartBefore(from);
+			range.setEndAfter(to);
+			getSelection()!.removeAllRanges();
+			getSelection()!.addRange(range);
+			const clipboardData = new DataTransfer();
+			element.dispatchEvent(new ClipboardEvent('copy', { clipboardData, bubbles: true, cancelable: true }));
+			return clipboardData.getData('text/plain').trim();
+		};
+		const of = (id: string) => copy(element.querySelector(id)!.firstChild!, element.querySelector(id)!.lastChild!);
+		const paragraph = element.querySelector('textarea')!.closest('p')!;
+		return { items: of('#items'), bold: of('#bold'), table: of('#table'), code: of('#code code'), loose: copy(paragraph.nextSibling!, element.lastChild!) };
+	});
+	expect(await note.locator('#items > div').count()).toBeGreaterThan(5);
+	expect(copied.items.split('\n').map((line) => line.trim())).toEqual(items.map((line) => line.join(' ')));
+	expect(copied.bold.split('\n').map((line) => line.trim())).toEqual(items.map((line) => line.join(' ')));
+	expect(await note.locator('td > div').count()).toBeGreaterThan(1);
+	expect(copied.table.replace(words, 'WORDS').replace(/\n+/g, '\n')).toBe('WORDS\tnext\na\tb');
+	expect(await note.locator('#code div').count()).toBeGreaterThan(2);
+	expect(copied.code === code.join('\n')).toBe(true);
+	expect(copied.loose.split('\n').length).toBe(1);
+	expect(copied.loose === `${`${words} and `.repeat(6)}end`).toBe(true);
+	expect(await note.locator('textarea').evaluate((it) => (it as HTMLTextAreaElement).value)).toBe(words);
+	// A line of code is as high as in a short block, whose padding and border are there only once.
+	const heights = await note.evaluate((element) => ['#few', '#code'].map((id) => element.querySelector(`${id} code`)!.getBoundingClientRect().height));
+	const tops = await note.locator('#few').evaluate((it) => it.clientHeight - parseFloat(getComputedStyle(it).paddingTop) * 2);
+	expect(Math.abs(heights[1] / 30_000 - tops / 100)).toBeLessThan(0.05);
+});
+
 test('a line stays a line in a long paragraph, and bullets are next to their text', async ({ page }) => {
 	const lines = (count: number) => `<p dir="auto">${Array.from({ length: count }, (_, at) => `line ${at}`).join('<br>')}</p>`;
 	const task = (text: string, before = '') => `<ul><li class="task-list-item" dir="auto">${before}<input type="checkbox" class="task-list-item-checkbox"> ${text}</li></ul>`;
