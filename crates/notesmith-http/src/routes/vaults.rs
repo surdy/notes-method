@@ -4,6 +4,7 @@ use axum::{
     Json,
     extract::{Path, Query, State},
     http::StatusCode,
+    response::{IntoResponse, Response},
 };
 use notesmith_config::GlobalConfig;
 use notesmith_vault::{InFolder, notes_in_folder};
@@ -13,7 +14,7 @@ use serde_json::{Value, json};
 use crate::access::FromThisComputer;
 use crate::changed_folders::{Follower, in_place};
 use crate::events::{self, EventType, VaultEvent};
-use crate::server::{AppState, SharedAppState, VaultState, vault_unavailable};
+use crate::server::{AppState, SharedAppState, vault_loading, vault_unavailable};
 
 use super::helpers::internal_error;
 
@@ -357,7 +358,7 @@ pub async fn reindex_vault(
     State(state): State<SharedAppState>,
     Path(vault_name): Path<String>,
     Query(query): Query<ReindexVaultQuery>,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+) -> Result<Json<Value>, Response> {
     if query.cache_only && query.search_only {
         return Err((
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -365,12 +366,14 @@ pub async fn reindex_vault(
                 "error": "invalid_reindex_mode",
                 "message": "cache_only and search_only cannot both be true"
             })),
-        ));
+        )
+            .into_response());
     }
 
     let (root, cache, problems) = {
         let state = state.read().await;
-        let vault = served(&state, &vault_name)?;
+        let vault = state.vaults.get(&vault_name);
+        let vault = vault.ok_or_else(|| not_served(&state, &vault_name))?;
         (
             vault.root.clone(),
             vault.cache.clone(),
@@ -379,7 +382,7 @@ pub async fn reindex_vault(
     };
     let check = async || {
         let checked = problems.check_served(&vault_name, &root, &cache).await;
-        checked.map_err(|problem| vault_unavailable(problem.to_string()))
+        checked.map_err(|problem| vault_unavailable(problem.to_string()).into_response())
     };
     // Without the lock, because a drive can take long to answer.
     check().await?;
@@ -394,7 +397,8 @@ pub async fn reindex_vault(
     check().await?;
 
     let state = state.read().await;
-    let vault = served(&state, &vault_name)?;
+    let vault = state.vaults.get(&vault_name);
+    let vault = vault.ok_or_else(|| not_served(&state, &vault_name))?;
     if !std::sync::Arc::ptr_eq(&vault.cache, &cache) {
         // Loaded anew meanwhile, and indexed with that.
         return Ok(reindexed(&vault_name, notes.len()));
@@ -405,7 +409,7 @@ pub async fn reindex_vault(
     let _rebuild_guard = RebuildGuard(&vault.rebuilding);
 
     let writing = follower.as_ref().map(Follower::writing).transpose();
-    let _writing = writing.map_err(internal_error)?;
+    let _writing = writing.map_err(|error| internal_error(error).into_response())?;
     let unread = in_place(|| {
         let unread = vault.cache.unread(&vault_name, &unreadable, &notes)?;
         if !query.search_only {
@@ -421,7 +425,7 @@ pub async fn reindex_vault(
         }
         anyhow::Ok(unread)
     })
-    .map_err(internal_error)?;
+    .map_err(|error| internal_error(error).into_response())?;
 
     let now = chrono::Utc::now();
     let mut warnings = vault.parse_warnings.snapshot().warnings;
@@ -439,20 +443,17 @@ fn reindexed(vault_name: &str, notes: usize) -> Json<Value> {
     Json(json!({ "vault": vault_name, "status": "reindexed", "notes": notes }))
 }
 
-fn served<'a>(
-    state: &'a AppState,
-    vault_name: &str,
-) -> Result<&'a VaultState, (StatusCode, Json<Value>)> {
-    state
-        .vaults
-        .get(vault_name)
-        .ok_or_else(|| match state.vault_problems.message(vault_name) {
-            Some(problem) => vault_unavailable(problem),
-            None => (
-                StatusCode::NOT_FOUND,
-                Json(json!({ "error": "vault_not_found" })),
-            ),
-        })
+/// Why a vault is not among those that are served.
+fn not_served(state: &AppState, vault_name: &str) -> Response {
+    let problems = &state.vault_problems;
+    match problems.message(vault_name) {
+        Some(problem) if problems.is_loading(vault_name) => vault_loading(problem),
+        Some(problem) => vault_unavailable(problem).into_response(),
+        None => {
+            let body = json!({ "error": "vault_not_found" });
+            (StatusCode::NOT_FOUND, Json(body)).into_response()
+        }
+    }
 }
 
 struct RebuildGuard<'a>(&'a std::sync::atomic::AtomicBool);

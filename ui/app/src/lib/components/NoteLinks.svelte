@@ -1,0 +1,69 @@
+<!-- What a click on a link of a note does, in both reading views. -->
+<script lang="ts">
+	import { createNote } from '$lib/api';
+	import WikilinkResolvePopup from '$lib/components/WikilinkResolvePopup.svelte';
+	import type { UnresolvedWikilink } from '$lib/editor/ofm-decorations';
+	import { resolveWikilink, splitWikilinkTarget } from '$lib/editor/wikilink-resolver';
+	import { tabStore } from '$lib/tab-store.svelte';
+	import { toastStore } from '$lib/toast-store.svelte';
+	import { vaultStore } from '$lib/stores.svelte';
+
+	let popup = $state<UnresolvedWikilink | null>(null);
+
+	/** Opens the note with this name. If there is none, or more than one, it asks at the place of the click. */
+	export function open(target: string, { x, y }: { x: number; y: number }) {
+		const { path, name, candidates } = resolveWikilink(target, vaultStore.notes);
+		if (path) tabStore.selectNote(path);
+		else popup = { target: name, candidates, x, y };
+	}
+
+	/** Goes to a path as in an address, or to a place in `note`. */
+	export function openPath(href: string, note: Element | null) {
+		let target: string;
+		try {
+			target = decodeURIComponent(href);
+		} catch {
+			target = href;
+		}
+		if (target.startsWith('#')) {
+			const id = CSS.escape(target.slice(1));
+			if (id) note?.querySelector(`#${id}`)?.scrollIntoView();
+			return;
+		}
+		const name = target.replace(/^\.?\//, '').replace(/\.md(?=#|$)/i, '');
+		const { path } = resolveWikilink(name, vaultStore.notes);
+		if (path) tabStore.selectNote(path);
+		else toastStore.add(`“${target}” is not a note of this vault.`, 'warning');
+	}
+
+	async function create(target: string) {
+		popup = null;
+		const vault = vaultStore.currentVault;
+		if (!vault) return;
+		const { folder, title } = splitWikilinkTarget(target);
+		if (!title) return;
+		try {
+			const created = await createNote(vault, title, '', folder ?? 'Inbox');
+			await vaultStore.loadNotes();
+			tabStore.selectNote(created.path);
+			toastStore.add(`Created “${title}”.`);
+		} catch (err) {
+			toastStore.add(err instanceof Error ? err.message : 'Failed to create note.', 'error');
+		}
+	}
+</script>
+
+{#if popup}
+	<WikilinkResolvePopup
+		target={popup.target}
+		candidates={popup.candidates}
+		x={popup.x}
+		y={popup.y}
+		onNavigate={(path) => {
+			popup = null;
+			tabStore.selectNote(path);
+		}}
+		onCreate={() => create(popup?.target ?? '')}
+		onClose={() => (popup = null)}
+	/>
+{/if}

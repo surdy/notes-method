@@ -28,6 +28,10 @@ export interface AccessRefusal {
 
 export const accessRefusal = writable<AccessRefusal | null>(null);
 
+/** What the daemon says while requests wait for a vault that it is still loading. */
+export const vaultLoading = writable<string | null>(null);
+let waitingForVault = 0;
+
 type AppLocation = Pick<Location, 'search' | 'protocol' | 'hostname'>;
 
 /**
@@ -214,6 +218,51 @@ async function checkAccess(response: Response, method: string): Promise<void> {
 }
 
 /**
+ * A daemon that has just started may still load the vault. It does nothing with such a request,
+ * so any can be sent again until the vault is there. If the caller stops waiting, it gets the
+ * answer of the daemon, which says more than that the time was over.
+ */
+async function fetchLoaded(input: RequestInfo | URL, init: RequestInit): Promise<Response> {
+	let isWaiting = false;
+	try {
+		for (;;) {
+			// `fetch` uses up the body of a Request.
+			const response = await fetch(input instanceof Request ? input.clone() : input, init);
+			if (response.status !== 503) return response;
+			// Read now, because a signal takes the rest of the answer away.
+			const answer = new Response(await response.text(), response);
+			const { code, message } = await readErrorBody(answer);
+			if (code !== 'vault_loading') return answer;
+			if (!isWaiting) {
+				isWaiting = true;
+				waitingForVault += 1;
+			}
+			vaultLoading.set(message ?? 'The vault is still being loaded.');
+			const seconds = Number(response.headers.get('Retry-After')) || 2;
+			const signal = init.signal ?? (input instanceof Request ? input.signal : null);
+			if (!(await waited(seconds * 1000, signal))) return answer;
+		}
+	} finally {
+		if (isWaiting) waitingForVault -= 1;
+		if (waitingForVault === 0) vaultLoading.set(null);
+	}
+}
+
+/** Whether the time went by before `signal` ended it. */
+function waited(ms: number, signal: AbortSignal | null): Promise<boolean> {
+	if (signal?.aborted) return Promise.resolve(false);
+	return new Promise((resolve) => {
+		const end = () => {
+			clearTimeout(timer);
+			signal?.removeEventListener('abort', end);
+			resolve(!signal?.aborted);
+		};
+		const timer = setTimeout(end, ms);
+		signal?.addEventListener('abort', end);
+	});
+}
+
+/**
  * Without an answer nobody knows whether the daemon got the request. So it is sent again only if
  * it reads, or if the caller says that a `repeat` changes nothing more than the first one did.
  */
@@ -238,7 +287,7 @@ export async function apiFetch(
 	let lastError: unknown;
 	for (let attempt = 0; attempt <= retries; attempt += 1) {
 		try {
-			const response = await fetch(input, { ...init, headers });
+			const response = await fetchLoaded(input, { ...init, headers });
 			checkVersionHeaders(response);
 			await checkAccess(response, method);
 			return response;
