@@ -1846,6 +1846,21 @@ fn below_the_limit_no_text_is_lost() {
         (callout("note", "Note", title), "note", false),
         (callout("note", "Note", title), "[!x] note", false),
         (callout("note", "Note", "callout-content"), "[!note]", false),
+        (
+            callout("note", "Note", title),
+            "> [!note]- <br>\n> US",
+            true,
+        ),
+        (callout("note", "Note", title), "[!note]+\nUS", true),
+        (callout("note", "Note", title), "note]", false),
+        // The note has a title, and that counts as it is.
+        (callout("note", "Note", title), "[!note] Note", true),
+        (callout("note", "Note", title), "[!note] note", false),
+        (callout("note", "Note", title), "[!note]- note<br>", false),
+        (callout("note", "Note", title), "[!note] note\nUS", false),
+        (callout("note", "Note", title), "[!note] <b>note</b>", false),
+        (callout("note", "<b>Note</b>", title), "[!note]", false),
+        (callout("note", "Note<b></b>", title), "[!note]", false),
         (callout("tip", "Note", title), "note", false),
     ] {
         assert_eq!(
@@ -1856,69 +1871,66 @@ fn below_the_limit_no_text_is_lost() {
     }
 }
 
-/// Of images that look the same, all have to be of HTML.
+/// Where an image could be of Markdown, none keeps such an address.
 #[test]
 fn an_address_of_data_only_stays_on_an_image_of_html() {
     let html = "<img alt=\"x\" src=\"data:text/html,a\">";
     let is_left = |note: &str, page: &str| compared(note, page, page).1.is_some();
-    let markdown = "![x](data:text/html,a)";
-    for (note, page, left) in [
-        (html, html.to_string(), false),
-        (&format!("> `a` {html} `b`"), html.to_string(), false),
-        (&format!("`a\n\n{html}\n\n`"), html.to_string(), false),
-        (&format!("\\`{html}`"), html.to_string(), false),
-        (&format!("{html} {html}"), format!("{html}{html}"), false),
-        (markdown, html.to_string(), true),
-        (&format!("{markdown} {html}"), format!("{html}{html}"), true),
+    let with = |more: &str| html.replace('>', &format!(" {more}>"));
+    for (note, page) in [
+        (html.to_string(), html.to_string()),
+        (format!("> `a` {html}\n> [b](c)!"), html.to_string()),
+        (format!("{html} {html}"), format!("{html}{html}")),
         (
-            &format!("{markdown} {}", html.replace("\"x\"", "\"y\"")),
+            with("autoplay usemap=\"#a\" name=\"b\" onerror=\"c()\""),
             html.to_string(),
-            true,
-        ),
-        (&format!("{markdown} `{html}`"), html.to_string(), true),
-        (
-            &format!("{markdown} `a ``` {html}`"),
-            html.to_string(),
-            true,
         ),
         (
-            &format!("{markdown} ``a ` {html}``"),
-            html.to_string(),
-            true,
-        ),
-        (
-            &format!("{markdown}\n```\n{html}\n```"),
-            html.to_string(),
-            true,
-        ),
-        (&format!("{markdown}\n~~~~\n{html}"), html.to_string(), true),
-        (&format!("{markdown}\n\n    {html}"), html.to_string(), true),
-        (
-            &format!("> {markdown}\n>\n> \t{html}"),
-            html.to_string(),
-            true,
-        ),
-        (
-            &format!("{markdown} <!-- {html} -->"),
-            html.to_string(),
-            true,
-        ),
-        (&format!("{markdown} %%{html}%%"), html.to_string(), true),
-        (
-            &format!("{markdown} <`a`{}", &html[1..]),
-            html.to_string(),
-            true,
+            with("class=\"a b\" style=\"width: 1px\""),
+            with("class=\"b a\" style=\"width:1px\""),
         ),
     ] {
-        assert_eq!(is_left(note, &page), left, "{note}");
+        assert!(!is_left(&note, &page), "{note}");
+    }
+    // The tag has not all of the image.
+    for tag in [
+        html.replace("alt=\"x\" ", ""),
+        html.replace("\"x\"", "\"y\""),
+    ] {
+        assert!(is_left(&tag, html), "{tag}");
+    }
+    // Something of the tag is not there.
+    for more in ["title=\"other\"", "class=\"a\"", "style=\"width: 1px\""] {
+        assert!(is_left(&with(more), html), "{more}");
+    }
+    assert!(is_left(&with("class=\"a b\""), &with("class=\"a\"")));
+    let (one, two) = ("style=\"width: 1px\"", "style=\"width: 1px; height: 1px\"");
+    assert!(is_left(&with(two), &with(one)));
+    let markdown = "![x](data:text/html,a)";
+    for behind in [
+        String::new(),
+        html.to_string(),
+        with("title=\"other\""),
+        format!("`{html}`"),
+        format!("\n````\nx ``` y\n{html}\n````"),
+        format!("<!-- {html} -->"),
+        format!("$${html}$$"),
+    ] {
+        assert!(is_left(&format!("{markdown} {behind}"), html), "{behind}");
     }
     let embed = format!("<span class=\"internal-embed\" src=\"b#c\">{html}</span>");
     let left =
         |outer: &str, inner: &str| compared_with(&[("a/B.md", inner)], outer, &embed, &embed).1;
     assert_eq!(left(markdown, html), None);
     assert!(left(html, markdown).is_some());
-    let others = [("a/B.md", markdown), ("a/C.md", html)];
-    assert!(compared_with(&others, "A", &embed, &embed).1.is_some());
+    // Which of two notes with this name is embedded, nothing tells. One with another name is not.
+    for others in [
+        [("a/B.md", markdown), ("a/C.md", html)],
+        [("a/B.md", markdown), ("c/B.md", html)],
+        [("a/C.md", "A"), ("a/D.md", html)],
+    ] {
+        assert!(compared_with(&others, "A", &embed, &embed).1.is_some());
+    }
 }
 
 /// The library lets what is around a table scroll. That excuses nothing else.
