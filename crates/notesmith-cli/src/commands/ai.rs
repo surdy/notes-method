@@ -215,7 +215,7 @@ async fn fetch_rendered_prompt(
         url.query_pairs_mut().append_pair("date", date);
     }
 
-    let response = reqwest::Client::new()
+    let response = crate::daemon_client::http_client()
         .get(url)
         .send()
         .await

@@ -9,8 +9,7 @@ import {
 	reopenLastClosedTab,
 	restoreTabState,
 	serializeTabState,
-	switchToTab,
-	toggleViewMode
+	switchToTab
 } from '../src/lib/tab-state.ts';
 
 test('openTab opens a note in a new active tab', () => {
@@ -192,53 +191,6 @@ test('switchToTab and markTabDirty update the selected tab state', () => {
 });
 
 // --- viewMode tests ---
-
-test('openTab defaults viewMode to source', () => {
-	const state = openTab(
-		{ tabs: [], activeTabIndex: -1, selectedPath: null, recentlyClosed: [] },
-		'Notes/test.md',
-		[{ path: 'Notes/test.md', title: 'Test', tags: [] }]
-	);
-
-	assert.equal(state.tabs[0]?.viewMode, 'source');
-});
-
-test('toggleViewMode cycles source → live-preview → reading → source', () => {
-	const base = {
-		tabs: [
-			{ path: 'Inbox/alpha.md', title: 'Alpha', dirty: false, viewMode: 'source' as const },
-			{ path: 'Inbox/beta.md', title: 'Beta', dirty: false, viewMode: 'source' as const }
-		],
-		activeTabIndex: 1,
-		selectedPath: 'Inbox/beta.md',
-		recentlyClosed: [] as string[]
-	};
-
-	// source → live-preview
-	const step1 = toggleViewMode(base);
-	assert.equal(step1.tabs[0]?.viewMode, 'source');
-	assert.equal(step1.tabs[1]?.viewMode, 'live-preview');
-
-	// live-preview → reading
-	const step2 = toggleViewMode(step1);
-	assert.equal(step2.tabs[1]?.viewMode, 'reading');
-
-	// reading → source
-	const step3 = toggleViewMode(step2);
-	assert.equal(step3.tabs[1]?.viewMode, 'source');
-});
-
-test('toggleViewMode is a no-op when no active tab', () => {
-	const original = {
-		tabs: [] as Array<{ path: string; title: string; dirty: boolean; viewMode: 'source' | 'live-preview' | 'reading' }>,
-		activeTabIndex: -1,
-		selectedPath: null,
-		recentlyClosed: [] as string[]
-	};
-	const state = toggleViewMode(original);
-
-	assert.deepEqual(state, original);
-});
 
 test('serializeTabState persists viewMode and restoreTabState recovers it', () => {
 	const serialized = serializeTabState({

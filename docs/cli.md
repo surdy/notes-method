@@ -11,7 +11,7 @@ notesmith [--vault <name|path>] [--url <daemon-url>] [--format text|json] <comma
 | Flag | Description | Default |
 |------|-------------|---------|
 | `--vault <name\|path>` | Override vault detection (name from config or path) | auto-detect |
-| `--url <daemon-url>` | Target a daemon base URL (e.g. `https://host:8443`) instead of the local daemon. Also settable via the `NOTESMITH_URL` env var (the flag wins). A remote daemon is used as-is and never auto-started; terminate TLS with a reverse proxy. The daemon must know the host name ([`allowed_hosts`](vault-configuration.md#who-may-use-the-daemon)), unless the proxy replaces it. Reverse-proxy subpaths are supported (`https://host/notesmith`). | local daemon |
+| `--url <daemon-url>` | Target a daemon base URL (e.g. `https://host:8443`) instead of the local daemon. Also settable via the `NOTESMITH_URL` env var (the flag wins). A remote daemon is used as-is and never auto-started; terminate TLS with a reverse proxy. The daemon must know the host name ([`allowed_hosts`](vault-configuration.md#who-may-use-the-daemon)), unless the proxy replaces it. Reverse-proxy subpaths are supported (`https://host/notesmith`). A daemon on another computer that is newer than this command line may want a [header](http-api.md#requests-from-other-computers) that only a newer command line sends. | local daemon |
 | `--format text\|json` | Output format | `text` (JSON when piped) |
 
 `--url` / `NOTESMITH_URL` applies to all daemon-backed commands (query, note, search, reindex, task, capture, template, route, daily, periodic, clip, url-open, ai, and `mcp start`). The `daemon` lifecycle subcommands always manage the **local** daemon and ignore the override.
@@ -627,6 +627,9 @@ other invalid setting is skipped with a daemon WARN (visible in `job list` as
 `NOTESMITH_API_BASE` (daemon base URL), `NOTESMITH_VAULT` (vault name), and
 `NOTESMITH_STATE_DIR` (a per-job connector-state dir outside the vault,
 created if missing). Toggling `enabled` takes effect without a daemon restart.
+If `daemon.bind` is a single address of the network, `NOTESMITH_API_BASE` is that
+address, and scripts have to
+[send a header](http-api.md#requests-from-other-computers) with their requests.
 
 **Agent jobs.** `agent = { prompt = "<name>", allow_writes = <bool> }` makes
 the daemon shell out to the colocated CLI — the equivalent of

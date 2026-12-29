@@ -315,11 +315,12 @@ fn remove_indentation(source: &str, lines: &mut [Piece], steps: &mut Steps) -> b
 ///
 /// Nothing may be before the box, and right after it there has to be a space or a tab, of which one is taken. U+00A0 is
 /// none, by `task-list-items/unicode-checkbox-nbsp-after-box`. The character can be any one, also a `]` or a tab, but it is one of
-/// UTF-16, by captures that are not in the corpus yet.
+/// UTF-16 and none that ends a line in JavaScript, by captures that are not in the corpus yet.
 pub(crate) fn task_box(source: &str, line: &mut Piece, steps: &mut Steps) -> Option<(u32, u32)> {
     let inside = line.text(source).strip_prefix('[')?;
     steps.add(8);
-    let mark = inside.chars().next().filter(|it| it.len_utf16() == 1)?;
+    let is_one = |it: &char| it.len_utf16() == 1 && !matches!(it, '\u{2028}' | '\u{2029}');
+    let mark = inside.chars().next().filter(is_one)?;
     let after = inside.get(mark.len_utf8()..)?.strip_prefix(']')?;
     let content = after.strip_prefix([' ', '\t'])?;
     let start = line.start + 1;

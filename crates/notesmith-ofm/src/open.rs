@@ -200,10 +200,6 @@ impl Element {
         self.is_cell() || matches!(self.name, "caption" | "marquee")
     }
 
-    fn is_quote_or_item(&self) -> bool {
-        matches!(self.name, "blockquote" | "li")
-    }
-
     fn is_heading(&self) -> bool {
         matches!(self.name, "h1" | "h2" | "h3" | "h4" | "h5" | "h6")
     }
@@ -228,8 +224,6 @@ impl Element {
 struct Open {
     element: &'static Element,
     is_of_note: bool,
-    /// For a cell, where its direction is.
-    direction: u32,
     /// For what starts again, which of [`Elements::formats`] it is.
     number: u32,
     /// Where its tag is on the page.
@@ -289,14 +283,15 @@ pub(crate) struct Elements {
     /// How many of these are open, because each tag asks for that.
     selects: usize,
     links: usize,
-    quotes_and_items: usize,
+    /// An element that is not on our page but on that of Obsidian, and how many are open around it.
+    left_out: Option<(&'static str, usize)>,
+    /// A table has started in a paragraph, which goes on behind it in Obsidian.
+    has_table_in_paragraph: bool,
     places: usize,
     /// Start tags of the note that went because of [`DEEPEST`], and wait for their end tags.
     beyond: usize,
     /// How many have started again.
     again: usize,
-    /// The directions of the cells that have ended.
-    pub(crate) cells: Vec<u32>,
     /// What comes before the tag that was asked about, or instead of it.
     pub(crate) tags: Vec<Tag>,
     pub(crate) insertions: Vec<Insertion>,
@@ -309,18 +304,32 @@ impl Elements {
         self.open.len()
     }
 
+    /// The depth of what the last one that started is in. Without the memory for that one there can be none.
+    pub(crate) fn depth_around(&self) -> usize {
+        self.open.len().saturating_sub(1)
+    }
+
     pub(crate) fn is_in_select(&self) -> bool {
         self.selects > 0
     }
 
-    pub(crate) fn is_in_quote_or_item(&self) -> bool {
-        self.quotes_and_items > 0
+    /// What is in this one next is in it. Another one in it does not count.
+    pub(crate) fn leave_out(&mut self, name: &'static str) {
+        self.left_out = self.left_out.or(Some((name, self.open.len())));
     }
 
-    /// Whether these are the last two, the inner one first.
-    pub(crate) fn ends_with(&self, inner: &str, outer: &str) -> bool {
-        let mut last = self.open.iter().rev().map(|it| it.element.name);
-        last.next() == Some(inner) && last.next() == Some(outer)
+    pub(crate) fn end_left_out(&mut self, name: &str) {
+        self.left_out = self.left_out.filter(|(it, _)| *it != name);
+    }
+
+    /// Whether an element at this depth is right in one that was left out.
+    pub(crate) fn is_in_left_out(&self, depth: usize) -> bool {
+        self.left_out.is_some_and(|(_, at)| at == depth)
+    }
+
+    /// Whether a `</p>` without a start is only there because a table has ended its paragraph.
+    pub(crate) fn take_table_in_paragraph(&mut self) -> bool {
+        std::mem::take(&mut self.has_table_in_paragraph)
     }
 
     /// The innermost with this name, if nothing around which `stops` is in between.
@@ -352,7 +361,7 @@ impl Elements {
         self.find("button", |it| it.is(SCOPE)).is_some()
     }
 
-    fn last_is(&self, name: &str) -> bool {
+    pub(crate) fn last_is(&self, name: &str) -> bool {
         self.open.last().is_some_and(|it| it.element.name == name)
     }
 
@@ -399,11 +408,8 @@ impl Elements {
         self.of_note -= usize::from(open.is_of_note);
         self.selects -= usize::from(open.element.name == "select");
         self.links -= usize::from(open.element.name == "a");
-        self.quotes_and_items -= usize::from(open.element.is_quote_or_item());
+        self.left_out = self.left_out.filter(|(_, at)| *at <= self.open.len());
         self.places -= usize::from(open.element.has_place());
-        if open.direction != 0 {
-            self.push_cell(open.direction);
-        }
         if open.element.is(FORMAT) {
             let mut formats = self.formats.iter_mut().rev();
             if let Some(format) = formats.find(|it| it.number == open.number) {
@@ -421,14 +427,6 @@ impl Elements {
         self.formats.truncate(start.unwrap_or_default());
     }
 
-    fn push_cell(&mut self, direction: u32) {
-        if self.cells.try_reserve(1).is_err() {
-            self.refusal = Some(Refusal::OutOfMemory);
-            return;
-        }
-        self.cells.push(direction);
-    }
-
     fn push(&mut self, element: &'static Element, is_of_note: bool, number: u32, tag: (u32, u32)) {
         if self.open.try_reserve(1).is_err() {
             self.refusal = Some(Refusal::OutOfMemory);
@@ -437,12 +435,10 @@ impl Elements {
         self.of_note += usize::from(is_of_note);
         self.selects += usize::from(element.name == "select");
         self.links += usize::from(element.name == "a");
-        self.quotes_and_items += usize::from(element.is_quote_or_item());
         self.places += usize::from(element.has_place());
         self.open.push(Open {
             element,
             is_of_note,
-            direction: 0,
             number,
             tag,
         });
@@ -461,13 +457,6 @@ impl Elements {
             });
         }
         self.count
-    }
-
-    /// For the last one that started, which is a cell.
-    pub(crate) fn set_direction(&mut self, at: u32) {
-        if let Some(last) = self.open.last_mut() {
-            last.direction = at;
-        }
     }
 
     /// For the last one that started: where its tag is in what is written.
@@ -567,7 +556,13 @@ impl Elements {
             _ => {}
         }
         if element.is(BLOCK) {
-            if let Some(at) = self.paragraph() {
+            let paragraph = self.paragraph();
+            if element.name == "table" {
+                self.has_table_in_paragraph |= paragraph.is_some();
+            } else if self.find("table", |_| false).is_none() {
+                self.has_table_in_paragraph = false;
+            }
+            if let Some(at) = paragraph {
                 self.close(at);
             }
             if element.is_heading() && self.open.last().is_some_and(|it| it.element.is_heading()) {

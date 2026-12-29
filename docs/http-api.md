@@ -14,6 +14,8 @@ Every request, whatever its path and method, is checked before it is handled ([A
 
 Without `Sec-Fetch-Site`, `GET` requests below `/app/` are answered for every `Origin`. They are the static files of the app.
 
+A request from another computer also needs a header; see [Requests from other computers](#requests-from-other-computers).
+
 Every answer has `X-Content-Type-Options: nosniff` and a `Content-Security-Policy`: opened as a page in a browser, only the app runs script.
 
 ```json
@@ -23,6 +25,29 @@ Every answer has `X-Content-Type-Options: nosniff` and a `Content-Security-Polic
 curl, the CLI and other programs send neither `Origin` nor `Sec-Fetch-Site`. MCP clients that do send an `Origin`, such as MCP Inspector or VS Code, must be listed in `daemon.allowed_origins`. Allowed origins other than the daemon's own get CORS headers. See [Who may use the daemon](vault-configuration.md#who-may-use-the-daemon) for the settings.
 
 Adding a vault, `POST /api/app/vaults`, is only possible from the computer on which the daemon runs, because it makes a folder readable. The same holds for deleting the files of a vault, `DELETE /api/app/vaults/{name}?delete_files=true`. The request must come from a loopback address, name one in `Host` (or `localhost`), and carry no header of a proxy: `Forwarded`, `Via`, `X-Forwarded-*`, `X-Original-*`, `X-Real-IP`, `X-Client-IP`, `X-Envoy-*`, `CF-Connecting-IP`, `True-Client-IP`, `Fly-Client-IP`, `Tailscale-*`. Otherwise the answer is `403` with `"error": "only_from_this_computer"`. See [Who may add a vault](vault-configuration.md#who-may-add-a-vault).
+
+### Requests from other computers
+
+A request that comes from another computer needs the header `X-Notesmith-Client-Version`. Any value will do. The Notesmith app, the command line and the web clipper send it by themselves. Your own scripts have two ways:
+
+- On the computer of the daemon, use `http://localhost:27183` or `http://127.0.0.1:27183`. Nothing is needed there.
+- Everywhere else, add the header:
+
+```bash
+curl -H 'X-Notesmith-Client-Version: 1' http://192.168.1.9:27183/api/status
+```
+
+Without it the answer is `403`:
+
+```json
+{ "error": "client_header_missing", "message": "Requests from other computers must have the header X-Notesmith-Client-Version, with any value. …" }
+```
+
+- What counts is the address that the connection comes from. Only loopback addresses, as for `127.0.0.1`, `[::1]` and `localhost`, are on the same computer, and nothing is needed there. The address of the computer in the network, such as `192.168.1.9`, counts as another computer, also when it is used on the computer itself. If the daemon runs in a container, every request from outside the container does too, also one to `localhost` on the computer that runs the container, because the connection comes in over the container's network.
+- A request with an `Origin` that the daemon allows does not need the header.
+- `GET` and `HEAD` do not need it for the files of the app below `/app/`, for `/ping`, and for [pictures, sounds and films](#get-apivvaultfilepathkproof), whose address has a proof of its own.
+- MCP clients need nothing new: at `/mcp/{vault}` and `/mcp-ro/{vault}`, a `POST` with `Content-Type: application/json` and every request with `Mcp-Session-Id` are answered.
+- A proxy on the computer of the daemon connects from a loopback address, so requests through it do not need the header.
 
 ## Note paths
 
@@ -59,7 +84,7 @@ All daemon API and admin responses include compatibility headers:
 - `X-Notesmith-Server-Version` — daemon package version (for example `0.1.0`)
 - `X-Notesmith-Schema-Version` — API schema version integer (currently `1`)
 
-Rich clients should send `X-Notesmith-Client-Version` on requests and compare the returned server version/schema before assuming compatibility.
+Rich clients should send `X-Notesmith-Client-Version` on requests, which [other computers](#requests-from-other-computers) must do, and compare the returned server version/schema before assuming compatibility.
 
 ---
 

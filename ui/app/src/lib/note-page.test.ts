@@ -160,7 +160,9 @@ describe('a page in parts', () => {
 		for (const piece of pieces.slice(1)) expect(piece.startsWith('<div class="callout" dir="rtl">')).toBe(true);
 	});
 
-	it('is the same with any borders of its pieces', async () => {
+	/** Always the same ones. Some mistakes show in one or two of them, so these are not too many. */
+	const PAGES = 3000;
+	const anyPages = () => {
 		let seed = 1;
 		const random = (below: number) => {
 			seed = Math.imul(seed ^ (seed >>> 15), 0x2c1b3c6d) + 0x9e3779b9;
@@ -189,16 +191,22 @@ describe('a page in parts', () => {
 			const parts = depth > 5 ? [] : Array.from({ length: random(4) }, () => part(depth + 1, name));
 			return `<${tag}>${parts.join('')}</${name}>`;
 		};
-		let borders = 0;
-		for (let count = 0; count < 3000; count += 1) {
+		return Array.from({ length: PAGES }, () => {
 			const text = Array.from({ length: 1 + random(5) }, () => part(0, '')).join('');
-			const piece = 1 + random(12);
+			return { text, piece: 1 + random(12) };
+		});
+	};
+
+	// In parts, each with a limit of its own: together they take half a minute, and minutes on a busy computer.
+	it.each([1, 2, 3, 4, 5, 6])('is the same with any borders of its pieces, part %i of 6', async (number) => {
+		let borders = 0;
+		for (const { text, piece } of anyPages().slice(((number - 1) * PAGES) / 6, (number * PAGES) / 6)) {
 			borders += piecesOf(text, { ...LIMITS, piece }).length - 1;
 			const element = document.createElement('div');
 			await showPage(element, answer(text), { vault: 'v 1', source: '', limits: { ...LIMITS, piece } });
 			expect(plain(element), `${piece} ${text}`).toBe(plain(cleaned(text)));
 		}
-		expect(borders).toBeGreaterThan(5000);
+		expect(borders).toBeGreaterThan(1000);
 	}, 120_000);
 
 	it('is the same in pieces for the pages of the corpus', async () => {
@@ -679,11 +687,17 @@ describe('the rules for a part', () => {
 			['<p popover="" tabindex="1" slot="a" accesskey="x" contenteditable="" data-x="y" onclick="z">a</p>', '<p>a</p>'],
 			['<p tabindex="0">a</p><p tabindex="-1">b</p>', '<p tabindex="0">a</p><p tabindex="-1">b</p>'],
 			['<p tabindex="01">a</p><p tabindex="-2">b</p><p tabindex="">c</p>', '<p>a</p><p>b</p><p>c</p>'],
+			['<img id="createElement" name="x"><b name="x">a</b>', '<img id="createElement"><b>a</b>'],
+			['<a name="title">a</a><a name="__TAURI__">b</a><a name="requestIdleCallback">c</a>', '<a name="title">a</a><a>b</a><a>c</a>'],
 			['<label for="setting">a</label>', '<label>a</label>'],
 			['<video autoplay="" crossorigin="" poster="/x"></video>', '<video></video>'],
 			['<input type="password"><input type="file"><input type="image">', '<input type="text">'.repeat(3)],
 			['<button type="submit" formaction="/x">b</button>', '<button type="button">b</button>'],
-			['<b id="__TAURI__">b</b><b id="cookie">c</b>', '<b>b</b><b>c</b>'],
+			['<b id="__TAURI__">b</b><b id="__x">c</b>', '<b>b</b><b>c</b>'],
+			...['title', 'name', 'links', 'images', 'part', 'location', 'body', 'forms', 'cookie'].map((id) => {
+				const heading = `<h2 id="${id}">a</h2><a href="#${id}">up</a>`;
+				return [heading, heading];
+			}),
 			['<b id="notesmithCaptures">b</b><b id="requestIdleCallback">c</b><b id="captures">d</b>', '<b>b</b><b>c</b><b id="captures">d</b>'],
 			['<svg><text>a</text><a href="https://site.example/"><path d="M0"></path></a><use href="#a"></use><style>x</style></svg>', '<svg width="24" height="24">a</svg>'],
 			['<svg><svg><path d="M0"></path></svg><circle r="1"></circle></svg>', '<svg width="24" height="24"><circle r="1"></circle></svg>'],
@@ -695,14 +709,15 @@ describe('the rules for a part', () => {
 
 	it('give names a prefix, another one for each page', async () => {
 		const radio = '<input type="radio" name="companion-memory-access">';
-		const page = answer(radio + ask(1), radio + '<input name=""><a name="__TAURI__">x</a>');
+		const page = answer(radio + ask(1), radio + '<input name=""><input name="__TAURI__"><details name="cookie">x</details>');
 		const pages = [await shown(page), await shown(page)].map(({ element }) => {
 			const names = [...element.querySelectorAll('[name]')].map((it) => it.getAttribute('name')!);
-			expect(names).toHaveLength(3);
+			expect(names).toHaveLength(4);
 			// The same group as before, within the page.
 			expect(names[0]).toMatch(/^note-\d+-companion-memory-access$/);
 			expect(names[1]).toBe(names[0]);
 			expect(names[2]).toMatch(/^note-\d+-__TAURI__$/);
+			expect(names[3]).toMatch(/^note-\d+-cookie$/);
 			return names[0];
 		});
 		expect(pages[0]).not.toBe(pages[1]);

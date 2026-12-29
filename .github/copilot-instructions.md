@@ -12,7 +12,7 @@
 - **`notesmith-tauri` is excluded from the workspace** (`Cargo.toml`: `exclude = ["crates/notesmith-tauri", ...]`). The `--workspace` gates **do not** cover it. When you touch `notesmith-tauri` (or `notesmith-agent`, which it depends on), validate it separately: `cd crates/notesmith-tauri && cargo clippy -- -D warnings && cargo test && cargo fmt --all`.
 - **Tests never touch the user's own folders.** `tools/test-isolated.sh` runs `cargo test --workspace` with an empty home folder and fails when something appears in it. Daemon state in a test takes `StorageDirs::under(<temporary folder>)`, and the CLI is started with `common::notesmith`. Do not set `XDG_*` or `HOME` inside a test that shares its process with others.
 - **Run a single test** with `cargo test -p <crate> <test_name>` (e.g. `cargo test -p notesmith-agent select_mcp`). Per-crate suites: `cargo test -p notesmith-vault`, `-p notesmith-index`, `-p notesmith-query`, `-p notesmith-config`.
-- **Frontend (`ui/app`)**: `npm run check` (svelte-check), `npx vitest run` (unit), `npm run build` (adapter-static). Theme tokens: `bash scripts/check-theme-tokens.sh`.
+- **Frontend (`ui/app`)**: `npm run check` (svelte-check), `npx vitest run` (unit, in `src`), `npm run test:node` (unit, in `tests`), `npm run build` (adapter-static). Theme tokens: `bash scripts/check-theme-tokens.sh`.
 
 ## Obsidian Parity
 

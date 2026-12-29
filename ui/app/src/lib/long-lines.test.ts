@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
 import { LineCost } from './layout-cost';
-import { partLongLines, stretches } from './long-lines';
+import { partLongLines, stretches, type Line } from './long-lines';
 
 const part = async (html: string) => {
 	const element = document.createElement('div');
@@ -53,10 +53,11 @@ describe('long lines', () => {
 
 	it('leave a field and a dropdown in one piece', async () => {
 		const long = ARABIC.repeat(5000);
-		const [options, shapes] = ['<option>a</option>'.repeat(12_000), '<path></path>'.repeat(21_000)];
-		const element = await part(`<p>${long.repeat(4)}<textarea>${long}</textarea><select>${options}</select><svg>${shapes}</svg>${long.repeat(4)}</p>`);
+		const [options, shapes] = [`<option>${long.repeat(4)}</option>`.repeat(2), '<path></path>'.repeat(21_000)];
+		const element = await part(`<p>${long.repeat(4)}<textarea>${long.repeat(4)}</textarea><select>${options}</select><svg>${shapes}</svg>${long.repeat(4)}</p>`);
 		expect(element.querySelectorAll('p > div').length).toBeGreaterThan(2);
 		expect(element.querySelectorAll('textarea div, select div, svg div')).toHaveLength(0);
+		expect(element.querySelector('textarea')!.value === long.repeat(4)).toBe(true);
 	});
 
 	it('cost more for each letter, the longer they are, in an alphabet other than Latin', () => {
@@ -74,6 +75,30 @@ describe('long lines', () => {
 		expect(blocks.lastIndexOf('ul')).toBe(at);
 		expect(at).toBeGreaterThan(5);
 		expect(blocks.length - at).toBeGreaterThan(5);
+	});
+
+	it('have no empty line where one starts with a space', async () => {
+		for (const count of [999, 1000, 1001, 1999, 2000]) {
+			const line = '<b>x</b> '.repeat(count);
+			const element = await part(`<p>${[line, line, line, line, line, line].join('<br>')}</p>`);
+			const blocks = [...element.firstElementChild!.children];
+			expect(blocks.length).toBeGreaterThan(5);
+			for (const block of blocks) expect(block.innerHTML, `${count}`).not.toMatch(/^\s*<br>/);
+		}
+	});
+
+	it('go on in the next piece of a page if they are in no element', async () => {
+		const pieces = [ARABIC.repeat(20_000), 'and <i>more</i>', '<br>end', '<p>a</p>\n', 'b'].map((html) => {
+			const element = document.createElement('div');
+			element.innerHTML = html;
+			return element;
+		});
+		const line: Line = { isOpen: false, last: null };
+		for (const piece of pieces) await partLongLines(piece, async () => {}, line);
+		expect(pieces[0].childElementCount).toBeGreaterThan(5);
+		expect(pieces[1].innerHTML).toBe('<div>and <i>more</i><br></div>');
+		// The line ended before it.
+		expect(pieces.slice(2).map((it) => it.innerHTML)).toEqual(['<div>end</div>', '<p>a</p>\n', 'b']);
 	});
 
 	it('are parted if there is very much in them', async () => {

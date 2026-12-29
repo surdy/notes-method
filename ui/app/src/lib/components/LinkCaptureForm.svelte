@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { capture as saveCapture } from '$lib/api';
+	import { appId } from '$lib/app-id';
 	import { isNoAnswer, reasonOr } from '$lib/api/core';
 	import { linkCaptures, startsWithFrontmatter } from '$lib/link-captures.svelte';
 	import { toastStore } from '$lib/toast-store.svelte';
@@ -61,7 +62,7 @@
 </script>
 
 <div
-	aria-labelledby="link-capture-title"
+	aria-labelledby={appId('link-capture-title')}
 	aria-modal="true"
 	class="backdrop"
 	onkeydown={handleKeydown}
@@ -69,7 +70,7 @@
 	tabindex="-1"
 >
 	<div class="sheet">
-		<h2 id="link-capture-title">Quick capture</h2>
+		<h2 id={appId('link-capture-title')}>Quick capture</h2>
 		<p class="origin">
 			This text comes from a link that a website or a program opened. It is saved only if you
 			choose Save.

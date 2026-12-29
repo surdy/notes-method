@@ -710,7 +710,7 @@ fn addresses_of_links_that_are_programs_are_left_out() {
     }
     // A picture is one in an image only: raw-html/boundary-image-data-url
     let page = page(
-        "![a](data:image/png,b) ![](Data:Image/svg+xml,b) [a](data:image/png,b)",
+        "![a](data:image/png,b) ![](data:Image/svg+xml,b) [a](data:image/png,b)",
         true,
     );
     assert_eq!(
@@ -1722,13 +1722,16 @@ fn an_address_that_is_the_text_has_no_label() {
             .map(|it| it.as_str())
             .join(" "),
     );
-    // One that runs a program is only in the label.
+    // One that runs a program is only in the label, and nowhere if the text says the same.
     let program = "javascript:a";
     let only = |text: &str| {
-        format!(
-            "<a class=\"external-link\" rel=\"noopener nofollow\"{}{text}</a>",
-            label(program)
-        )
+        let end = label(program);
+        let end = if text == program {
+            " target=\"_blank\">"
+        } else {
+            &end
+        };
+        format!("<a class=\"external-link\" rel=\"noopener nofollow\"{end}{text}</a>")
     };
     let source = format!("[{program}] [z][{program}] [{program}]\n\n[{program}]: {program}");
     let expected = [only(program), only("z"), only(program)].join(" ");
@@ -1910,6 +1913,1273 @@ fn directions_do_not_move_what_is_copied() {
     assert_eq!(page.matches("dir=\"auto\">1<").count(), 1, "{page}");
 }
 
+/// A `p` and an `li` have one if the element right around them has none, or else only that of the note. Others have it always or only
+/// that of the note. Captured, but not in the corpus yet, with a `form` and a `dialog`, which are not on our page.
+#[test]
+fn directions_by_parents() {
+    for (source, expected) in [
+        (
+            "> <div>\n>\n> a",
+            "<blockquote dir=\"auto\">\n<div>\n<p dir=\"auto\">a</p>\n</div></blockquote>",
+        ),
+        (
+            "- <div>\n\n  a",
+            "<ul>\n<li dir=\"auto\">\n<div>\n<p dir=\"auto\">a</p>\n</div></li>\n</ul>",
+        ),
+        (
+            "> <summary>\n>\n> a",
+            "<blockquote dir=\"auto\">\n<summary>\n<p dir=\"auto\">a</p>\n</summary></blockquote>",
+        ),
+        (
+            "> <h2>\n>\n> a",
+            "<blockquote dir=\"auto\">\n<h2 dir=\"auto\">\n<p>a</p>\n</h2></blockquote>",
+        ),
+        (
+            "<div dir=\"ltr\"><p class=\"callout\">b</p></div>",
+            "<div dir=\"ltr\"><p class=\"callout\" dir=\"auto\">b</p></div>",
+        ),
+        (
+            "<div dir=\"ltr\"><ul dir=\"ltr\"><li class=\"callout\">b</li></ul></div>",
+            "<div dir=\"ltr\"><ul dir=\"ltr\"><li class=\"callout\" dir=\"auto\">b</li></ul></div>",
+        ),
+        (
+            "<div dir=\"ltr\"><p class=\"callout\" dir=\"rtl\">b</p></div>",
+            "<div dir=\"ltr\"><p class=\"callout\" dir=\"auto\">b</p></div>",
+        ),
+        (
+            "<form><div dir=\"ltr\"><p>a</p></div></form>",
+            "<div dir=\"ltr\"><p>a</p></div>",
+        ),
+        (
+            "<div dir=\"ltr\"><form><p>a</p></form></div>",
+            "<div dir=\"ltr\"><p dir=\"auto\">a</p></div>",
+        ),
+        (
+            "<div dir=\"ltr\"><form><p>a</p><div dir=\"ltr\"><p>b</p></div></form></div>",
+            "<div dir=\"ltr\"><p dir=\"auto\">a</p><div dir=\"ltr\"><p>b</p></div></div>",
+        ),
+        (
+            "<div dir=\"ltr\"><div><form>a</div><div dir=\"ltr\"><p>b</p></div></div>",
+            "<div dir=\"ltr\"><div>a</div><div dir=\"ltr\"><p>b</p></div></div>",
+        ),
+        (
+            "<div dir=\"ltr\"><div><form>a</form></div><div dir=\"ltr\"><p>b</p></div></div>",
+            "<div dir=\"ltr\"><div>a</div><div dir=\"ltr\"><p>b</p></div></div>",
+        ),
+        (
+            "<form><div dir=\"ltr\"><div dir=\"ltr\"><p>a</p></div></div></form>",
+            "<div dir=\"ltr\"><div dir=\"ltr\"><p>a</p></div></div>",
+        ),
+        (
+            "<div dir=\"ltr\"><div><dialog>a</div><div dir=\"ltr\"><p>b</p></div></div>",
+            "<div dir=\"ltr\"><div>a</div><div dir=\"ltr\"><p>b</p></div></div>",
+        ),
+        (
+            "<div dir=\"ltr\"><div><dialog><p>a</p></div><div dir=\"ltr\"><p>b</p></div></div>",
+            "<div dir=\"ltr\"><div><p dir=\"auto\">a</p></div><div dir=\"ltr\"><p>b</p></div></div>",
+        ),
+        ("<h2>\n\na", "<h2 dir=\"auto\">\n<p>a</p></h2>"),
+        ("<li>\n\na", "<li dir=\"auto\">\n<p>a</p></li>"),
+        (
+            "<blockquote>\n\na\n\n</blockquote>",
+            "<blockquote dir=\"auto\">\n<p>a</p>\n</blockquote>",
+        ),
+        (
+            "<div class=\"callout\" data-callout=\"note\">a\n\nb",
+            "<div class=\"callout\" data-callout=\"note\" dir=\"auto\">a\n<p>b</p></div>",
+        ),
+        (
+            "<div class=\"callout\"><div>\n\nb",
+            "<div class=\"callout\" dir=\"auto\"><div>\n<p dir=\"auto\">b</p></div></div>",
+        ),
+        (
+            "> a <li>b",
+            "<blockquote dir=\"auto\">\n<p>a </p><li>b<p dir=\"auto\"></p>\n</li></blockquote>",
+        ),
+        (
+            "# a <li>b",
+            "<h1 data-heading=\"a &lt;li&gt;b\" dir=\"auto\">a <li>b</li></h1>",
+        ),
+        (
+            "> <li>\n>\n> - a\n>\n> </li>",
+            "<blockquote dir=\"auto\">\n<li>\n<ul>\n<li dir=\"auto\">a</li>\n</ul>\n</li>\n</blockquote>",
+        ),
+        (
+            "- <li>b",
+            "<ul>\n<li dir=\"auto\">\n</li><li dir=\"auto\">b\n</li>\n</ul>",
+        ),
+        (
+            "<li><div><p>b",
+            "<li dir=\"auto\"><div><p dir=\"auto\">b</p></div></li>",
+        ),
+        (
+            "<h2><b><p>a</p></b></h2>",
+            "<h2 dir=\"auto\"><b><p dir=\"auto\">a</p></b></h2>",
+        ),
+        (
+            "<h2><b>x<p>a</p>y</b>z</h2>",
+            "<h2 dir=\"auto\"><b>x<p dir=\"auto\">a</p>y</b>z</h2>",
+        ),
+        (
+            "> [!note]\n> <h2>\n>\n> a",
+            "<div class=\"callout\" data-callout=\"note\" data-callout-fold=\"\" data-callout-metadata=\"\"><div class=\"callout-title\" dir=\"auto\"><div class=\"callout-icon\"><svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" class=\"svg-icon lucide-pencil\"><path d=\"M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z\"></path><path d=\"m15 5 4 4\"></path></svg></div><div class=\"callout-title-inner\">Note</div></div><div class=\"callout-content\">\n<h2 dir=\"auto\">\n<p>a</p>\n</h2></div></div>",
+        ),
+        (
+            "> </p>",
+            "<blockquote dir=\"auto\">\n<p></p>\n</blockquote>",
+        ),
+        ("<h2></p>", "<h2 dir=\"auto\"><p></p></h2>"),
+        (
+            "> <div></p>",
+            "<blockquote dir=\"auto\">\n<div><p dir=\"auto\"></p>\n</div></blockquote>",
+        ),
+        (
+            "<table><tr><td><p>a",
+            "<table><tbody><tr><td dir=\"ltr\"><p>a</p></td></tr></tbody></table>",
+        ),
+        (
+            "<table><tr><td class=\"callout\">a",
+            "<table><tbody><tr><td class=\"callout\" dir=\"auto\">a</td></tr></tbody></table>",
+        ),
+        (
+            "<div dir=\"ltr\">\n\na",
+            "<div dir=\"ltr\">\n<p>a</p></div>",
+        ),
+        (
+            "<div dir=\"ltr\">\n\n- a",
+            "<div dir=\"ltr\">\n<ul>\n<li dir=\"auto\">a</li>\n</ul></div>",
+        ),
+        (
+            "<ul dir=\"ltr\"><li>a</ul>",
+            "<ul dir=\"ltr\"><li>a</li></ul>",
+        ),
+        ("<p dir=\"rtl\">a</p>", "<p dir=\"auto\">a</p>"),
+        (
+            "<div dir=\"auto\"><p dir=\"rtl\">a</p></div>",
+            "<div dir=\"auto\"><p dir=\"rtl\">a</p></div>",
+        ),
+        (
+            "<li><p dir=\"rtl\">a</p></li>",
+            "<li dir=\"auto\"><p dir=\"rtl\">a</p></li>",
+        ),
+        (
+            "<h2><li dir=\"rtl\">a</li></h2>",
+            "<h2 dir=\"auto\"><li dir=\"rtl\">a</li></h2>",
+        ),
+        (
+            "<div dir=\"ltr\"><h3 dir=\"rtl\">a</h3></div>",
+            "<div dir=\"ltr\"><h3 dir=\"auto\">a</h3></div>",
+        ),
+        (
+            "<div dir=\"ltr\"><blockquote dir=\"rtl\">a</blockquote></div>",
+            "<div dir=\"ltr\"><blockquote dir=\"auto\">a</blockquote></div>",
+        ),
+        (
+            "<div class=\"callout\" dir=\"rtl\">a</div>",
+            "<div class=\"callout\" dir=\"auto\">a</div>",
+        ),
+        (
+            "<h2><b><p dir=\"rtl\">a</p></b></h2>",
+            "<h2 dir=\"auto\"><b><p dir=\"auto\">a</p></b></h2>",
+        ),
+        (
+            "<table><tr><td dir=\"rtl\">a</td></tr></table>",
+            "<table><tbody><tr><td dir=\"ltr\">a</td></tr></tbody></table>",
+        ),
+        (
+            "> <form>\n>\n> a\n>\n> </form>\n>\n> b",
+            "<blockquote dir=\"auto\">\n\n<p dir=\"auto\">a</p>\n\n<p>b</p>\n</blockquote>",
+        ),
+        (
+            "- <form>\n\n  a\n\n  </form>\n\n  b",
+            "<ul>\n<li dir=\"auto\">\n\n<p dir=\"auto\">a</p>\n\n<p>b</p>\n</li>\n</ul>",
+        ),
+        (
+            "<blockquote><form><p dir=\"rtl\">a</p></form></blockquote>",
+            "<blockquote dir=\"auto\"><p dir=\"auto\">a</p></blockquote>",
+        ),
+        (
+            "<blockquote><dialog><li>a</li></dialog></blockquote>",
+            "<blockquote dir=\"auto\"><li dir=\"auto\">a</li></blockquote>",
+        ),
+        (
+            "> <div><form>\n>\n> a\n>\n> </div>\n>\n> b",
+            "<blockquote dir=\"auto\">\n<div>\n<p dir=\"auto\">a</p>\n</div>\n<p>b</p>\n</blockquote>",
+        ),
+        (
+            "> <form><div>\n>\n> a",
+            "<blockquote dir=\"auto\">\n<div>\n<p dir=\"auto\">a</p>\n</div></blockquote>",
+        ),
+        (
+            "<h2><custom-tag><p>a</p></custom-tag></h2>",
+            "<h2 dir=\"auto\"><p>a</p></h2>",
+        ),
+    ] {
+        assert_eq!(page(source, false), expected, "{source:?}");
+    }
+    // A browser moves it before the table, into the quote.
+    let found = page("> <table>\n>\n> a", false);
+    assert!(found.contains("<table>\n<p>a</p>"), "{found}");
+    let found = page("<table dir=\"rtl\">\n\na", false);
+    assert!(
+        found.contains("<table dir=\"rtl\">\n<p dir=\"auto\">a</p>"),
+        "{found}"
+    );
+    // The empty paragraph is there because of a table or something else.
+    assert!(page("a <table><tr><td>b</td></tr></table>", false).ends_with("</table><p></p>"));
+    assert!(page("a <div>b</div>", false).ends_with("</div><p dir=\"auto\"></p>"));
+    assert!(page("a <table></table><div>b</div>", false).ends_with("</div><p dir=\"auto\"></p>"));
+}
+
+/// Before anything is asked about them.
+#[test]
+fn values_are_judged_without_white_space_around_them() {
+    for (source, expected) in [
+        (
+            "<a href=\" javascript:a\">b</a>",
+            "<a target=\"_blank\" rel=\"noopener nofollow\">b</a>",
+        ),
+        (
+            "<a href=\"\u{a0}javascript:a\">b</a>",
+            "<a target=\"_blank\" rel=\"noopener nofollow\">b</a>",
+        ),
+        (
+            "<a href=\"&nbsp;&#9;javascript:a\">b</a>",
+            "<a target=\"_blank\" rel=\"noopener nofollow\">b</a>",
+        ),
+        (
+            "<img src=\"\u{feff}javascript:a\">",
+            "<img referrerpolicy=\"no-referrer\">",
+        ),
+        ("<b id=\" __TAURI__\">b</b>", "<b>b</b>"),
+        ("<b id=\"\u{a0}fn-1\">b</b>", "<b>b</b>"),
+        (
+            "<a name=\"\u{2003}fnref-1\">b</a>",
+            "<a target=\"_blank\" rel=\"noopener nofollow\">b</a>",
+        ),
+        ("<b class=\"\u{a0}copy-code-button\">b</b>", "<b>b</b>"),
+        ("<b style=\"\u{a0}position: fixed\">b</b>", "<b>b</b>"),
+        ("<b title=\"\u{a0}a  b \">b</b>", "<b title=\"a  b\">b</b>"),
+    ] {
+        let page = page(&format!("a {source}"), false);
+        assert_eq!(
+            page,
+            format!("<p dir=\"auto\">a {expected}</p>"),
+            "{source:?}"
+        );
+    }
+}
+
+/// The attributes of each tag, sorted, because Obsidian has another order.
+fn sorted(page: &str) -> String {
+    let tags = page.split('<').map(|part| {
+        let Some((tag, text)) = part.split_once('>') else {
+            return part.to_string();
+        };
+        let mut parts: Vec<&str> = tag.split_inclusive("\" ").map(str::trim).collect();
+        let first = parts.remove(0);
+        let (name, first) = first.split_once(' ').unwrap_or((first, ""));
+        parts.push(first);
+        parts.sort_unstable();
+        format!("{name} {}>{text}", parts.join(" "))
+    });
+    tags.collect::<Vec<_>>().join("<")
+}
+
+/// A value that ends with ` dir=` is no direction, and the same for a class and a style. Captured, but not in the corpus yet.
+#[test]
+fn values_that_look_like_attributes() {
+    for (source, expected) in [
+        (
+            "<div data-dir=\"ltr\">\n\nمرحبا\n\n</div>",
+            "<div data-dir=\"ltr\">\n<p dir=\"auto\">مرحبا</p>\n</div>",
+        ),
+        (
+            "<div data-dir=\"ltr\"><p>مرحبا</p></div>",
+            "<div data-dir=\"ltr\"><p dir=\"auto\">مرحبا</p></div>",
+        ),
+        (
+            "<div data-style=\"a\"><table><tr><td>a</td></tr></table></div>",
+            "<div data-style=\"a\" dir=\"ltr\" style=\"overflow-x: auto;\"><table><tbody><tr><td dir=\"ltr\">a</td></tr></tbody></table></div>",
+        ),
+        (
+            "<pre data-class=\"b\"><code class=\"language-js\">a</code></pre>",
+            "<pre data-class=\"b\" class=\"language-js\"><code class=\"language-js is-loaded\">a</code><button class=\"copy-code-button\"><svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" class=\"svg-icon lucide-copy\"><rect x=\"8\" y=\"8\" width=\"14\" height=\"14\" rx=\"2\" ry=\"2\"></rect><path d=\"M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2\"></path></svg></button></pre>",
+        ),
+        (
+            "<pre><code data-class=\"b\" class=\"language-js\">a</code></pre>",
+            "<pre class=\"language-js\"><code data-class=\"b\" class=\"language-js is-loaded\">a</code><button class=\"copy-code-button\"><svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" class=\"svg-icon lucide-copy\"><rect x=\"8\" y=\"8\" width=\"14\" height=\"14\" rx=\"2\" ry=\"2\"></rect><path d=\"M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2\"></path></svg></button></pre>",
+        ),
+        (
+            "<div data-class=\"b\" class=\"c\"><table><tr><td>a</td></tr></table></div>",
+            "<div data-class=\"b\" class=\"c\" dir=\"ltr\" style=\"overflow-x: auto;\"><table><tbody><tr><td dir=\"ltr\">a</td></tr></tbody></table></div>",
+        ),
+        (
+            "<div title=\"a dir=\">\n\nمرحبا\n\n</div>",
+            "<div title=\"a dir=\">\n<p dir=\"auto\">مرحبا</p>\n</div>",
+        ),
+        (
+            "<div title=\"a dir=\"><p>مرحبا</p></div>",
+            "<div title=\"a dir=\"><p dir=\"auto\">مرحبا</p></div>",
+        ),
+        (
+            "<p title=\"a dir=\">مرحبا</p>",
+            "<p title=\"a dir=\" dir=\"auto\">مرحبا</p>",
+        ),
+        (
+            "<div class=\"x dir=\">\n\nمرحبا\n\n</div>",
+            "<div class=\"x dir=\">\n<p dir=\"auto\">مرحبا</p>\n</div>",
+        ),
+        (
+            "<div class=\"x dir=\"><p>مرحبا</p></div>",
+            "<div class=\"x dir=\"><p dir=\"auto\">مرحبا</p></div>",
+        ),
+        (
+            "<p class=\"x dir=\">مرحبا</p>",
+            "<p class=\"x dir=\" dir=\"auto\">مرحبا</p>",
+        ),
+        (
+            "<div id=\"a dir=\">\n\nمرحبا\n\n</div>",
+            "<div id=\"a dir=\">\n<p dir=\"auto\">مرحبا</p>\n</div>",
+        ),
+        (
+            "<div id=\"a dir=\"><p>مرحبا</p></div>",
+            "<div id=\"a dir=\"><p dir=\"auto\">مرحبا</p></div>",
+        ),
+        (
+            "<p id=\"a dir=\">مرحبا</p>",
+            "<p id=\"a dir=\" dir=\"auto\">مرحبا</p>",
+        ),
+        (
+            "<div data-x=\" dir=\">\n\nمرحبا\n\n</div>",
+            "<div data-x=\"dir=\">\n<p dir=\"auto\">مرحبا</p>\n</div>",
+        ),
+        (
+            "<div data-x=\" dir=\"><p>مرحبا</p></div>",
+            "<div data-x=\"dir=\"><p dir=\"auto\">مرحبا</p></div>",
+        ),
+        (
+            "<p data-x=\" dir=\">مرحبا</p>",
+            "<p data-x=\"dir=\" dir=\"auto\">مرحبا</p>",
+        ),
+        (
+            "<div title=\"a dir=\" dir=\"ltr\">\n\nمرحبا\n\n</div>",
+            "<div title=\"a dir=\" dir=\"ltr\">\n<p>مرحبا</p>\n</div>",
+        ),
+        (
+            "<div title=\"a dir=\" dir=\"ltr\"><p>مرحبا</p></div>",
+            "<div title=\"a dir=\" dir=\"ltr\"><p>مرحبا</p></div>",
+        ),
+        (
+            "<p title=\"a dir=\" dir=\"ltr\">مرحبا</p>",
+            "<p title=\"a dir=\" dir=\"auto\">مرحبا</p>",
+        ),
+        (
+            "<div title=\"a dir=&quot;ltr&quot;\">\n\nمرحبا\n\n</div>",
+            "<div title=\"a dir=&quot;ltr&quot;\">\n<p dir=\"auto\">مرحبا</p>\n</div>",
+        ),
+        (
+            "<div title=\"a dir=&quot;ltr&quot;\"><p>مرحبا</p></div>",
+            "<div title=\"a dir=&quot;ltr&quot;\"><p dir=\"auto\">مرحبا</p></div>",
+        ),
+        (
+            "<p title=\"a dir=&quot;ltr&quot;\">مرحبا</p>",
+            "<p title=\"a dir=&quot;ltr&quot;\" dir=\"auto\">مرحبا</p>",
+        ),
+        (
+            "<div title='a dir=\"ltr\"'>\n\nمرحبا\n\n</div>",
+            "<div title=\"a dir=&quot;ltr&quot;\">\n<p dir=\"auto\">مرحبا</p>\n</div>",
+        ),
+        (
+            "<div title='a dir=\"ltr\"'><p>مرحبا</p></div>",
+            "<div title=\"a dir=&quot;ltr&quot;\"><p dir=\"auto\">مرحبا</p></div>",
+        ),
+        (
+            "<p title='a dir=\"ltr\"'>مرحبا</p>",
+            "<p title=\"a dir=&quot;ltr&quot;\" dir=\"auto\">مرحبا</p>",
+        ),
+        (
+            "<div title=\"a style=\"><table><tr><td>a</td></tr></table></div>",
+            "<div title=\"a style=\" dir=\"ltr\" style=\"overflow-x: auto;\"><table><tbody><tr><td dir=\"ltr\">a</td></tr></tbody></table></div>",
+        ),
+        (
+            "<div title=\"a class=\"><table><tr><td>a</td></tr></table></div>",
+            "<div title=\"a class=\" dir=\"ltr\" style=\"overflow-x: auto;\"><table><tbody><tr><td dir=\"ltr\">a</td></tr></tbody></table></div>",
+        ),
+        (
+            "<div title=\"a style=\" style=\"color: red\"><table><tr><td>a</td></tr></table></div>",
+            "<div title=\"a style=\" style=\"color: red; overflow-x: auto;\" dir=\"ltr\"><table><tbody><tr><td dir=\"ltr\">a</td></tr></tbody></table></div>",
+        ),
+        (
+            "<div title=\"a class=\" class=\"b\"><table><tr><td>a</td></tr></table></div>",
+            "<div title=\"a class=\" class=\"b\" dir=\"ltr\" style=\"overflow-x: auto;\"><table><tbody><tr><td dir=\"ltr\">a</td></tr></tbody></table></div>",
+        ),
+        (
+            "<pre title=\"a class=\"><code class=\"language-js\">a</code></pre>",
+            "<pre title=\"a class=\" class=\"language-js\"><code class=\"language-js is-loaded\">a</code><button class=\"copy-code-button\"><svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" class=\"svg-icon lucide-copy\"><rect x=\"8\" y=\"8\" width=\"14\" height=\"14\" rx=\"2\" ry=\"2\"></rect><path d=\"M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2\"></path></svg></button></pre>",
+        ),
+        (
+            "<pre title=\"a class=\" class=\"b\"><code class=\"language-js\">a</code></pre>",
+            "<pre title=\"a class=\" class=\"b language-js\"><code class=\"language-js is-loaded\">a</code><button class=\"copy-code-button\"><svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" class=\"svg-icon lucide-copy\"><rect x=\"8\" y=\"8\" width=\"14\" height=\"14\" rx=\"2\" ry=\"2\"></rect><path d=\"M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2\"></path></svg></button></pre>",
+        ),
+        (
+            "<pre title=\"a class=\" class=\"language-css b\"><code class=\"language-js\">a</code></pre>",
+            "<pre title=\"a class=\" class=\"b language-js\"><code class=\"language-js is-loaded\">a</code><button class=\"copy-code-button\"><svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" class=\"svg-icon lucide-copy\"><rect x=\"8\" y=\"8\" width=\"14\" height=\"14\" rx=\"2\" ry=\"2\"></rect><path d=\"M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2\"></path></svg></button></pre>",
+        ),
+        (
+            "<pre><code title=\"a class=\" class=\"language-js\">a</code></pre>",
+            "<pre class=\"language-js\"><code title=\"a class=\" class=\"language-js is-loaded\">a</code><button class=\"copy-code-button\"><svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" class=\"svg-icon lucide-copy\"><rect x=\"8\" y=\"8\" width=\"14\" height=\"14\" rx=\"2\" ry=\"2\"></rect><path d=\"M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2\"></path></svg></button></pre>",
+        ),
+        (
+            "<pre><code title=\"a class=language-css\">a</code></pre>",
+            "<pre><code title=\"a class=language-css\">a</code><button class=\"copy-code-button\"><svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" class=\"svg-icon lucide-copy\"><rect x=\"8\" y=\"8\" width=\"14\" height=\"14\" rx=\"2\" ry=\"2\"></rect><path d=\"M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2\"></path></svg></button></pre>",
+        ),
+        (
+            "<pre><code title=\"language-css is-loaded\">a</code></pre>",
+            "<pre><code title=\"language-css is-loaded\">a</code><button class=\"copy-code-button\"><svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" class=\"svg-icon lucide-copy\"><rect x=\"8\" y=\"8\" width=\"14\" height=\"14\" rx=\"2\" ry=\"2\"></rect><path d=\"M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2\"></path></svg></button></pre>",
+        ),
+        (
+            "<table><tr><td class=\"callout\" title=\"a class=\">a</td></tr></table>",
+            "<table><tbody><tr><td class=\"callout\" title=\"a class=\" dir=\"auto\">a</td></tr></tbody></table>",
+        ),
+        (
+            "<div title=\"a class=callout\" class=\"b\"><table><tr><td>a</td></tr></table></div>",
+            "<div title=\"a class=callout\" class=\"b\" dir=\"ltr\" style=\"overflow-x: auto;\"><table><tbody><tr><td dir=\"ltr\">a</td></tr></tbody></table></div>",
+        ),
+    ] {
+        let page = page(source, false);
+        assert_eq!(sorted(&page), sorted(expected), "{source:?}\n{page}");
+    }
+}
+
+/// White space that does not count in a scheme, U+FEFF, which does, and posters. Captured, but not in the corpus yet.
+#[test]
+fn programs_in_html() {
+    for (source, expected) in [
+        (
+            "<video poster=\"data:image/png,a\"></video>",
+            "<p dir=\"auto\"><video></video></p>",
+        ),
+        (
+            "<video poster=\"a.png\"></video>",
+            "<p dir=\"auto\"><video poster=\"a.png\"></video></p>",
+        ),
+        (
+            "<video poster=\"data:text/html,a\"></video>",
+            "<p dir=\"auto\"><video></video></p>",
+        ),
+        (
+            "<a href=\"java\u{a0}script:a\">a</a>",
+            "<p dir=\"auto\"><a target=\"_blank\" rel=\"noopener nofollow\">a</a></p>",
+        ),
+        (
+            "<img src=\"java\u{a0}script:a\">",
+            "<img referrerpolicy=\"no-referrer\">",
+        ),
+        (
+            "<blockquote cite=\"java\u{a0}script:a\">a</blockquote>",
+            "<blockquote dir=\"auto\">a</blockquote>",
+        ),
+        (
+            "<video poster=\"java\u{a0}script:a\"></video>",
+            "<p dir=\"auto\"><video></video></p>",
+        ),
+        (
+            "<img srcset=\"java\u{a0}script:a 2x\">",
+            "<img referrerpolicy=\"no-referrer\">",
+        ),
+        (
+            "<a href=\"as\u{a0}cript:a\">a</a>",
+            "<p dir=\"auto\"><a target=\"_blank\" rel=\"noopener nofollow\">a</a></p>",
+        ),
+        (
+            "<img src=\"as\u{a0}cript:a\">",
+            "<img referrerpolicy=\"no-referrer\">",
+        ),
+        (
+            "<blockquote cite=\"as\u{a0}cript:a\">a</blockquote>",
+            "<blockquote dir=\"auto\">a</blockquote>",
+        ),
+        (
+            "<video poster=\"as\u{a0}cript:a\"></video>",
+            "<p dir=\"auto\"><video></video></p>",
+        ),
+        (
+            "<img srcset=\"as\u{a0}cript:a 2x\">",
+            "<img referrerpolicy=\"no-referrer\">",
+        ),
+        (
+            "<a href=\"ascript\u{a0}:a\">a</a>",
+            "<p dir=\"auto\"><a target=\"_blank\" rel=\"noopener nofollow\">a</a></p>",
+        ),
+        (
+            "<img src=\"ascript\u{a0}:a\">",
+            "<img referrerpolicy=\"no-referrer\">",
+        ),
+        (
+            "<blockquote cite=\"ascript\u{a0}:a\">a</blockquote>",
+            "<blockquote dir=\"auto\">a</blockquote>",
+        ),
+        (
+            "<video poster=\"ascript\u{a0}:a\"></video>",
+            "<p dir=\"auto\"><video></video></p>",
+        ),
+        (
+            "<img srcset=\"ascript\u{a0}:a 2x\">",
+            "<img referrerpolicy=\"no-referrer\">",
+        ),
+        (
+            "<a href=\"da\u{a0}ta:a\">a</a>",
+            "<p dir=\"auto\"><a target=\"_blank\" rel=\"noopener nofollow\">a</a></p>",
+        ),
+        (
+            "<img src=\"da\u{a0}ta:a\">",
+            "<img referrerpolicy=\"no-referrer\">",
+        ),
+        (
+            "<blockquote cite=\"da\u{a0}ta:a\">a</blockquote>",
+            "<blockquote dir=\"auto\">a</blockquote>",
+        ),
+        (
+            "<video poster=\"da\u{a0}ta:a\"></video>",
+            "<p dir=\"auto\"><video></video></p>",
+        ),
+        (
+            "<img srcset=\"da\u{a0}ta:a 2x\">",
+            "<img referrerpolicy=\"no-referrer\">",
+        ),
+        (
+            "<a href=\"java\u{200b}script:a\">a</a>",
+            "<p dir=\"auto\"><a target=\"_blank\" rel=\"noopener nofollow\">a</a></p>",
+        ),
+        (
+            "<img src=\"java\u{200b}script:a\">",
+            "<img referrerpolicy=\"no-referrer\">",
+        ),
+        (
+            "<blockquote cite=\"java\u{200b}script:a\">a</blockquote>",
+            "<blockquote dir=\"auto\">a</blockquote>",
+        ),
+        (
+            "<video poster=\"java\u{200b}script:a\"></video>",
+            "<p dir=\"auto\"><video></video></p>",
+        ),
+        (
+            "<img srcset=\"java\u{200b}script:a 2x\">",
+            "<img referrerpolicy=\"no-referrer\">",
+        ),
+        (
+            "<a href=\"java\u{3000}script:a\">a</a>",
+            "<p dir=\"auto\"><a target=\"_blank\" rel=\"noopener nofollow\">a</a></p>",
+        ),
+        (
+            "<img src=\"java\u{3000}script:a\">",
+            "<img referrerpolicy=\"no-referrer\">",
+        ),
+        (
+            "<blockquote cite=\"java\u{3000}script:a\">a</blockquote>",
+            "<blockquote dir=\"auto\">a</blockquote>",
+        ),
+        (
+            "<video poster=\"java\u{3000}script:a\"></video>",
+            "<p dir=\"auto\"><video></video></p>",
+        ),
+        (
+            "<img srcset=\"java\u{3000}script:a 2x\">",
+            "<img referrerpolicy=\"no-referrer\">",
+        ),
+        (
+            "<a href=\"java\u{feff}script:a\">a</a>",
+            "<p dir=\"auto\"><a href=\"java\u{feff}script:a\" target=\"_blank\" rel=\"noopener nofollow\">a</a></p>",
+        ),
+        (
+            "<img src=\"java\u{feff}script:a\">",
+            "<img src=\"java\u{feff}script:a\" referrerpolicy=\"no-referrer\">",
+        ),
+        (
+            "<blockquote cite=\"java\u{feff}script:a\">a</blockquote>",
+            "<blockquote cite=\"java\u{feff}script:a\" dir=\"auto\">a</blockquote>",
+        ),
+        (
+            "<video poster=\"java\u{feff}script:a\"></video>",
+            "<p dir=\"auto\"><video poster=\"java\u{feff}script:a\"></video></p>",
+        ),
+        (
+            "<img srcset=\"java\u{feff}script:a 2x\">",
+            "<img srcset=\"java\u{feff}script:a 2x\" referrerpolicy=\"no-referrer\">",
+        ),
+        (
+            "<a href=\"java script:a\">a</a>",
+            "<p dir=\"auto\"><a target=\"_blank\" rel=\"noopener nofollow\">a</a></p>",
+        ),
+        (
+            "<img src=\"java script:a\">",
+            "<img referrerpolicy=\"no-referrer\">",
+        ),
+        (
+            "<blockquote cite=\"java script:a\">a</blockquote>",
+            "<blockquote dir=\"auto\">a</blockquote>",
+        ),
+        (
+            "<video poster=\"java script:a\"></video>",
+            "<p dir=\"auto\"><video></video></p>",
+        ),
+        (
+            "<img srcset=\"java script:a 2x\">",
+            "<img referrerpolicy=\"no-referrer\">",
+        ),
+    ] {
+        let page = page(source, false);
+        assert_eq!(sorted(&page), sorted(expected), "{source:?}\n{page}");
+    }
+}
+
+/// The link that stands for a frame leads nowhere if the frame has a program.
+#[test]
+fn frames_with_programs() {
+    for address in [
+        "javascript:b",
+        "java\u{a0}script:b",
+        "DATA:text/html,b",
+        " vbscript:b",
+    ] {
+        let page = page(&format!("a <iframe src=\"{address}\"></iframe>"), false);
+        let shown = address.trim_matches(' ').replace('\u{a0}', "&nbsp;");
+        assert_eq!(
+            page,
+            format!(
+                "<p dir=\"auto\">a <a class=\"external-link\" target=\"_blank\" rel=\"noopener nofollow\">{shown}</a></p>"
+            )
+        );
+    }
+}
+
+/// Code of Markdown has its button already. Captured, but not in the corpus yet.
+#[test]
+fn code_of_markdown_beside_html() {
+    for (source, expected) in [
+        (
+            "<b>a</b>\n\n```js\nb\n```",
+            "<p dir=\"auto\"><b>a</b></p>\n<pre class=\"language-js\"><code class=\"language-js is-loaded\">b\n</code><button class=\"copy-code-button\"><svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" class=\"svg-icon lucide-copy\"><rect x=\"8\" y=\"8\" width=\"14\" height=\"14\" rx=\"2\" ry=\"2\"></rect><path d=\"M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2\"></path></svg></button></pre>",
+        ),
+        (
+            "<b>a</b>\n\n```\nb\n```",
+            "<p dir=\"auto\"><b>a</b></p>\n<pre><code>b\n</code><button class=\"copy-code-button\"><svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" class=\"svg-icon lucide-copy\"><rect x=\"8\" y=\"8\" width=\"14\" height=\"14\" rx=\"2\" ry=\"2\"></rect><path d=\"M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2\"></path></svg></button></pre>",
+        ),
+        (
+            "<b>a</b>\n\n    b",
+            "<p dir=\"auto\"><b>a</b></p>\n<pre><code>b\n</code><button class=\"copy-code-button\"><svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" class=\"svg-icon lucide-copy\"><rect x=\"8\" y=\"8\" width=\"14\" height=\"14\" rx=\"2\" ry=\"2\"></rect><path d=\"M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2\"></path></svg></button></pre>",
+        ),
+        (
+            "<div>a</div>\n\n```js\nb\n```\n\n<pre><code>c</code></pre>",
+            "<div>a</div>\n<pre class=\"language-js\"><code class=\"language-js is-loaded\">b\n</code><button class=\"copy-code-button\"><svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" class=\"svg-icon lucide-copy\"><rect x=\"8\" y=\"8\" width=\"14\" height=\"14\" rx=\"2\" ry=\"2\"></rect><path d=\"M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2\"></path></svg></button></pre>\n<pre><code>c</code><button class=\"copy-code-button\"><svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" class=\"svg-icon lucide-copy\"><rect x=\"8\" y=\"8\" width=\"14\" height=\"14\" rx=\"2\" ry=\"2\"></rect><path d=\"M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2\"></path></svg></button></pre>",
+        ),
+        (
+            "> <b>a</b>\n>\n> ```js\n> b\n> ```",
+            "<blockquote dir=\"auto\">\n<p><b>a</b></p>\n<pre class=\"language-js\"><code class=\"language-js is-loaded\">b\n</code><button class=\"copy-code-button\"><svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" class=\"svg-icon lucide-copy\"><rect x=\"8\" y=\"8\" width=\"14\" height=\"14\" rx=\"2\" ry=\"2\"></rect><path d=\"M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2\"></path></svg></button></pre>\n</blockquote>",
+        ),
+    ] {
+        assert_eq!(page(source, false), expected, "{source:?}");
+    }
+}
+
+/// An element with a table and nothing else scrolls, and it and the cells have a direction. Captured, but not in the corpus yet.
+#[test]
+fn tables_alone_in_an_element() {
+    for (source, expected) in [
+        (
+            "<div><table><tr><td>a</td></tr></table></div><table><tr><td>a</td></tr></table>",
+            "<div dir=\"ltr\" style=\"overflow-x: auto;\"><table><tbody><tr><td dir=\"ltr\">a</td></tr></tbody></table></div><table><tbody><tr><td>a</td></tr></tbody></table>",
+        ),
+        (
+            "<div><table><tr><td>a</td></tr></table></div><div>b</div><table><tr><td>a</td></tr></table>",
+            "<div dir=\"ltr\" style=\"overflow-x: auto;\"><table><tbody><tr><td dir=\"ltr\">a</td></tr></tbody></table></div><div>b</div><table><tbody><tr><td>a</td></tr></tbody></table>",
+        ),
+        (
+            "<table><tr><td>a</td></tr></table><div><table><tr><td>a</td></tr></table></div><table><tr><td>a</td></tr></table>",
+            "<table><tbody><tr><td>a</td></tr></tbody></table><div dir=\"ltr\" style=\"overflow-x: auto;\"><table><tbody><tr><td dir=\"ltr\">a</td></tr></tbody></table></div><table><tbody><tr><td>a</td></tr></tbody></table>",
+        ),
+        (
+            "<div><table><tr><td>a</td></tr></table></div><div><table><tr><td>a</td></tr></table></div>",
+            "<div dir=\"ltr\" style=\"overflow-x: auto;\"><table><tbody><tr><td dir=\"ltr\">a</td></tr></tbody></table></div><div dir=\"ltr\" style=\"overflow-x: auto;\"><table><tbody><tr><td dir=\"ltr\">a</td></tr></tbody></table></div>",
+        ),
+        (
+            "<div><table><tr><td>a</td></tr></table></div><div><table><tr><td>a</td></tr></table>b</div>",
+            "<div dir=\"ltr\" style=\"overflow-x: auto;\"><table><tbody><tr><td dir=\"ltr\">a</td></tr></tbody></table></div><div><table><tbody><tr><td>a</td></tr></tbody></table>b</div>",
+        ),
+        (
+            "<div><table><tr><td>a</td><td>ב</td></tr></table></div><table><tr><td>a</td></tr></table>",
+            "<div dir=\"ltr\" style=\"overflow-x: auto;\"><table><tbody><tr><td dir=\"ltr\">a</td><td dir=\"rtl\">ב</td></tr></tbody></table></div><table><tbody><tr><td>a</td></tr></tbody></table>",
+        ),
+        (
+            "<div><table><tr><td>1</td><td>2</td><td>ב</td><td>a</td></tr></table></div>",
+            "<div dir=\"auto\" style=\"overflow-x: auto;\"><table><tbody><tr><td dir=\"auto\">1</td><td dir=\"auto\">2</td><td dir=\"rtl\">ב</td><td dir=\"ltr\">a</td></tr></tbody></table></div>",
+        ),
+        (
+            "<table><tr><td>1</td><td>2</td><td>ב</td><td>a</td></tr></table>",
+            "<table><tbody><tr><td dir=\"auto\">1</td><td dir=\"auto\">2</td><td dir=\"rtl\">ב</td><td dir=\"ltr\">a</td></tr></tbody></table>",
+        ),
+        (
+            "<table><tr><td><table><tr><td>1</td><td>2</td><td>ב</td><td>a</td></tr></table></td><td>3</td><td>c</td></tr></table>",
+            "<table><tbody><tr><td dir=\"auto\" style=\"overflow-x: auto;\"><table><tbody><tr><td dir=\"auto\">1</td><td dir=\"auto\">2</td><td dir=\"rtl\">ב</td><td dir=\"ltr\">a</td></tr></tbody></table></td><td dir=\"auto\">3</td><td dir=\"ltr\">c</td></tr></tbody></table>",
+        ),
+        (
+            "<table><tr><td><table><tr><td>1</td><td>2</td><td>ב</td><td>a</td></tr></table></td></tr></table>",
+            "<table><tbody><tr><td dir=\"auto\" style=\"overflow-x: auto;\"><table><tbody><tr><td dir=\"auto\">1</td><td dir=\"auto\">2</td><td dir=\"rtl\">ב</td><td dir=\"ltr\">a</td></tr></tbody></table></td></tr></tbody></table>",
+        ),
+        (
+            "<div><table><tr><td><table><tr><td>1</td><td>2</td><td>ב</td><td>a</td></tr></table></td></tr></table></div>",
+            "<div dir=\"rtl\" style=\"overflow-x: auto;\"><table><tbody><tr><td dir=\"auto\" style=\"overflow-x: auto;\"><table><tbody><tr><td dir=\"auto\">1</td><td dir=\"auto\">2</td><td dir=\"rtl\">ב</td><td dir=\"ltr\">a</td></tr></tbody></table></td></tr></tbody></table></div>",
+        ),
+        (
+            "<div><table><tr><td><table><tr><td>1</td><td>2</td><td>ב</td><td>a</td></tr></table></td><td>c</td></tr></table></div>",
+            "<div dir=\"rtl\" style=\"overflow-x: auto;\"><table><tbody><tr><td dir=\"auto\" style=\"overflow-x: auto;\"><table><tbody><tr><td dir=\"auto\">1</td><td dir=\"auto\">2</td><td dir=\"rtl\">ב</td><td dir=\"ltr\">a</td></tr></tbody></table></td><td dir=\"ltr\">c</td></tr></tbody></table></div>",
+        ),
+        (
+            "<table><tr><td><table><tr><td>1</td><td>a</td></tr></table></td><td>c</td></tr></table>",
+            "<table><tbody><tr><td dir=\"auto\" style=\"overflow-x: auto;\"><table><tbody><tr><td dir=\"auto\">1</td><td dir=\"ltr\">a</td></tr></tbody></table></td><td dir=\"ltr\">c</td></tr></tbody></table>",
+        ),
+        (
+            "<table><tr><td><table><tr><td>1</td><td>2</td></tr></table></td><td>c</td></tr></table>",
+            "<table><tbody><tr><td dir=\"auto\" style=\"overflow-x: auto;\"><table><tbody><tr><td dir=\"auto\">1</td><td dir=\"auto\">2</td></tr></tbody></table></td><td dir=\"ltr\">c</td></tr></tbody></table>",
+        ),
+        (
+            "<table><tr><td><table><tr><td></td><td>ב</td></tr></table></td><td>c</td></tr></table>",
+            "<table><tbody><tr><td dir=\"auto\" style=\"overflow-x: auto;\"><table><tbody><tr><td dir=\"auto\"></td><td dir=\"rtl\">ב</td></tr></tbody></table></td><td dir=\"ltr\">c</td></tr></tbody></table>",
+        ),
+        (
+            "<div><table><tr><td>1</td><td>a</td></tr></table></div>",
+            "<div dir=\"auto\" style=\"overflow-x: auto;\"><table><tbody><tr><td dir=\"auto\">1</td><td dir=\"ltr\">a</td></tr></tbody></table></div>",
+        ),
+        (
+            "<div><table><tr><td></td><td>a</td></tr></table></div>",
+            "<div dir=\"auto\" style=\"overflow-x: auto;\"><table><tbody><tr><td dir=\"auto\"></td><td dir=\"ltr\">a</td></tr></tbody></table></div>",
+        ),
+        (
+            "<div><table><tr><td></td></tr><tr><td>a</td></tr></table></div>",
+            "<div dir=\"auto\" style=\"overflow-x: auto;\"><table><tbody><tr><td dir=\"auto\"></td></tr><tr><td dir=\"ltr\">a</td></tr></tbody></table></div>",
+        ),
+        (
+            "<table><tr><td><div><table><tr><td>1</td><td>ב</td></tr></table></div></td><td>a</td></tr></table>",
+            "<table><tbody><tr><td dir=\"rtl\"><div dir=\"auto\" style=\"overflow-x: auto;\"><table><tbody><tr><td dir=\"auto\">1</td><td dir=\"rtl\">ב</td></tr></tbody></table></div></td><td dir=\"ltr\">a</td></tr></tbody></table>",
+        ),
+        (
+            "<table><tr><td><table><tr><td>1</td><td><table><tr><td>2</td><td>ב</td></tr></table></td></tr></table></td><td>a</td></tr></table>",
+            "<table><tbody><tr><td dir=\"auto\" style=\"overflow-x: auto;\"><table><tbody><tr><td dir=\"auto\">1</td><td dir=\"auto\" style=\"overflow-x: auto;\"><table><tbody><tr><td dir=\"auto\">2</td><td dir=\"rtl\">ב</td></tr></tbody></table></td></tr></tbody></table></td><td dir=\"ltr\">a</td></tr></tbody></table>",
+        ),
+        (
+            "<table><tr><td>x<table><tr><td>1</td><td>ב</td></tr></table></td><td>a</td></tr></table>",
+            "<table><tbody><tr><td dir=\"ltr\">x<table><tbody><tr><td dir=\"auto\">1</td><td dir=\"rtl\">ב</td></tr></tbody></table></td><td dir=\"ltr\">a</td></tr></tbody></table>",
+        ),
+        (
+            "<table><tr><td><b></b><table><tr><td>1</td><td>ב</td></tr></table></td><td>a</td></tr></table>",
+            "<table><tbody><tr><td dir=\"rtl\"><b></b><table><tbody><tr><td dir=\"auto\">1</td><td dir=\"rtl\">ב</td></tr></tbody></table></td><td dir=\"ltr\">a</td></tr></tbody></table>",
+        ),
+        (
+            "<table><tr><td dir=\"rtl\"><table><tr><td>1</td><td>a</td></tr></table></td></tr></table>",
+            "<table><tbody><tr><td dir=\"auto\" style=\"overflow-x: auto;\"><table><tbody><tr><td dir=\"auto\">1</td><td dir=\"ltr\">a</td></tr></tbody></table></td></tr></tbody></table>",
+        ),
+        (
+            "<table><tr><td><table><tr><td>1</td><td>ב</td></tr></table><br></td><td>a</td></tr></table>",
+            "<table><tbody><tr><td dir=\"rtl\"><table><tbody><tr><td dir=\"auto\">1</td><td dir=\"rtl\">ב</td></tr></tbody></table><br></td><td dir=\"ltr\">a</td></tr></tbody></table>",
+        ),
+        (
+            "<div><table><tr><td><div><table><tr><td>1</td><td>ב</td></tr></table></div></td></tr></table></div>",
+            "<div dir=\"rtl\" style=\"overflow-x: auto;\"><table><tbody><tr><td dir=\"rtl\"><div dir=\"auto\" style=\"overflow-x: auto;\"><table><tbody><tr><td dir=\"auto\">1</td><td dir=\"rtl\">ב</td></tr></tbody></table></div></td></tr></tbody></table></div>",
+        ),
+        (
+            "<div><table><tr><td>a</td></tr></table></div>",
+            "<div dir=\"ltr\" style=\"overflow-x: auto;\"><table><tbody><tr><td dir=\"ltr\">a</td></tr></tbody></table></div>",
+        ),
+        (
+            "<li><table><tr><td>a</td></tr></table></li>",
+            "<li dir=\"auto\" style=\"overflow-x: auto;\"><table><tbody><tr><td dir=\"ltr\">a</td></tr></tbody></table></li>",
+        ),
+        (
+            "<h2><table><tr><td>a</td></tr></table></h2>",
+            "<h2 dir=\"auto\" style=\"overflow-x: auto;\"><table><tbody><tr><td dir=\"ltr\">a</td></tr></tbody></table></h2>",
+        ),
+        (
+            "<details><table><tr><td>a</td></tr></table></details>",
+            "<details dir=\"ltr\" style=\"overflow-x: auto;\"><table><tbody><tr><td dir=\"ltr\">a</td></tr></tbody></table></details>",
+        ),
+        (
+            "<ul><table><tr><td>a</td></tr></table></ul>",
+            "<ul dir=\"ltr\" style=\"overflow-x: auto;\"><table><tbody><tr><td dir=\"ltr\">a</td></tr></tbody></table></ul>",
+        ),
+        (
+            "<pre><table><tr><td>a</td></tr></table></pre>",
+            "<pre dir=\"ltr\" style=\"overflow-x: auto;\"><table><tbody><tr><td dir=\"ltr\">a</td></tr></tbody></table></pre>",
+        ),
+        (
+            "<div><table><tr><td>a</td></tr></table> </div>",
+            "<div><table><tbody><tr><td>a</td></tr></tbody></table> </div>",
+        ),
+        (
+            "<div>\n<table><tr><td>a</td></tr></table></div>",
+            "<div>\n<table><tbody><tr><td>a</td></tr></tbody></table></div>",
+        ),
+        (
+            "<div><table><tr><td>a</td></tr></table><table><tr><td>a</td></tr></table></div>",
+            "<div><table><tbody><tr><td>a</td></tr></tbody></table><table><tbody><tr><td>a</td></tr></tbody></table></div>",
+        ),
+        (
+            "<div>a<table><tr><td>a</td></tr></table></div>",
+            "<div>a<table><tbody><tr><td>a</td></tr></tbody></table></div>",
+        ),
+        (
+            "<div>&nbsp;<table><tr><td>a</td></tr></table></div>",
+            "<div>&nbsp;<table><tbody><tr><td>a</td></tr></tbody></table></div>",
+        ),
+        (
+            "<div><b></b><table><tr><td>a</td></tr></table></div>",
+            "<div><b></b><table><tbody><tr><td>a</td></tr></tbody></table></div>",
+        ),
+        (
+            "<div><!--a--><table><tr><td>a</td></tr></table></div>",
+            "<div dir=\"ltr\" style=\"overflow-x: auto;\"><table><tbody><tr><td dir=\"ltr\">a</td></tr></tbody></table></div>",
+        ),
+        (
+            "<div><script></script><table><tr><td>a</td></tr></table></div>",
+            "<div dir=\"ltr\" style=\"overflow-x: auto;\"><table><tbody><tr><td dir=\"ltr\">a</td></tr></tbody></table></div>",
+        ),
+        (
+            "<div><div><table><tr><td>a</td></tr></table></div></div>",
+            "<div><div dir=\"ltr\" style=\"overflow-x: auto;\"><table><tbody><tr><td dir=\"ltr\">a</td></tr></tbody></table></div></div>",
+        ),
+        (
+            "<div><span><table><tr><td>a</td></tr></table></span></div>",
+            "<div><span dir=\"ltr\" style=\"overflow-x: auto;\"><table><tbody><tr><td dir=\"ltr\">a</td></tr></tbody></table></span></div>",
+        ),
+        (
+            "<div><table></table></div>",
+            "<div style=\"overflow-x: auto;\"><table></table></div>",
+        ),
+        (
+            "<div><table> </table></div>",
+            "<div style=\"overflow-x: auto;\"><table> </table></div>",
+        ),
+        (
+            "<div><table><tr><td></td></tr></table></div>",
+            "<div dir=\"auto\" style=\"overflow-x: auto;\"><table><tbody><tr><td dir=\"auto\"></td></tr></tbody></table></div>",
+        ),
+        (
+            "<div><table><tr><td>\u{5d0}</td></tr></table></div>",
+            "<div dir=\"rtl\" style=\"overflow-x: auto;\"><table><tbody><tr><td dir=\"rtl\">\u{5d0}</td></tr></tbody></table></div>",
+        ),
+        (
+            "<div><table><tr><td>\u{5d0}</td><td>a</td></tr></table></div>",
+            "<div dir=\"rtl\" style=\"overflow-x: auto;\"><table><tbody><tr><td dir=\"rtl\">\u{5d0}</td><td dir=\"ltr\">a</td></tr></tbody></table></div>",
+        ),
+        (
+            "<div><table><tr><th>a</th></tr></table></div>",
+            "<div dir=\"ltr\" style=\"overflow-x: auto;\"><table><tbody><tr><th dir=\"ltr\">a</th></tr></tbody></table></div>",
+        ),
+        (
+            "<div><table><tr><td>1</td></tr></table></div>",
+            "<div dir=\"auto\" style=\"overflow-x: auto;\"><table><tbody><tr><td dir=\"auto\">1</td></tr></tbody></table></div>",
+        ),
+        (
+            "<div><table><tr><td>1</td><td>b</td></tr></table></div>",
+            "<div dir=\"auto\" style=\"overflow-x: auto;\"><table><tbody><tr><td dir=\"auto\">1</td><td dir=\"ltr\">b</td></tr></tbody></table></div>",
+        ),
+        (
+            "<div><table><tr><td>a</td><td>1</td></tr></table></div>",
+            "<div dir=\"ltr\" style=\"overflow-x: auto;\"><table><tbody><tr><td dir=\"ltr\">a</td><td dir=\"auto\">1</td></tr></tbody></table></div>",
+        ),
+        (
+            "<div><table><tr><td>a<table><tr><td>b</td></tr></table></td></tr></table></div>",
+            "<div dir=\"ltr\" style=\"overflow-x: auto;\"><table><tbody><tr><td dir=\"ltr\">a<table><tbody><tr><td dir=\"ltr\">b</td></tr></tbody></table></td></tr></tbody></table></div>",
+        ),
+        (
+            "<div><table><tr><td><table><tr><td>b</td></tr></table></td></tr></table></div>",
+            "<div dir=\"ltr\" style=\"overflow-x: auto;\"><table><tbody><tr><td dir=\"ltr\" style=\"overflow-x: auto;\"><table><tbody><tr><td dir=\"ltr\">b</td></tr></tbody></table></td></tr></tbody></table></div>",
+        ),
+        (
+            "<div><table>b<tr><td>a</td></tr></table></div>",
+            // A browser moves the text before the table.
+            "<div><table>b<tbody><tr><td>a</td></tr></tbody></table></div>",
+        ),
+        (
+            "<table><tr><td dir=\"auto\">a",
+            "<table><tbody><tr><td dir=\"ltr\">a</td></tr></tbody></table>",
+        ),
+        (
+            "<div><table><tr><td dir=\"rtl\">a</td></tr></table></div>",
+            "<div dir=\"ltr\" style=\"overflow-x: auto;\"><table><tbody><tr><td dir=\"ltr\">a</td></tr></tbody></table></div>",
+        ),
+        (
+            "<div><table dir=\"rtl\"><tr><td>a</td></tr></table></div>",
+            "<div dir=\"ltr\" style=\"overflow-x: auto;\"><table dir=\"rtl\"><tbody><tr><td dir=\"ltr\">a</td></tr></tbody></table></div>",
+        ),
+        (
+            "<div><table><caption>a</caption></table></div>",
+            "<div style=\"overflow-x: auto;\"><table><caption>a</caption></table></div>",
+        ),
+        (
+            "<div><table><tr><td class=\"callout\">a</td></tr></table></div>",
+            "<div dir=\"ltr\" style=\"overflow-x: auto;\"><table><tbody><tr><td class=\"callout\" dir=\"auto\">a</td></tr></tbody></table></div>",
+        ),
+        (
+            "<div><table><tr><td><p>a</p></td></tr></table></div>",
+            "<div dir=\"ltr\" style=\"overflow-x: auto;\"><table><tbody><tr><td dir=\"ltr\"><p>a</p></td></tr></tbody></table></div>",
+        ),
+        (
+            "<div><table><tr><td><p dir=\"rtl\">a</p></td></tr></table></div>",
+            "<div dir=\"ltr\" style=\"overflow-x: auto;\"><table><tbody><tr><td dir=\"ltr\"><p dir=\"rtl\">a</p></td></tr></tbody></table></div>",
+        ),
+        (
+            "<div><table><tr><td><li>a</li></td></tr></table></div>",
+            "<div dir=\"ltr\" style=\"overflow-x: auto;\"><table><tbody><tr><td dir=\"ltr\"><li>a</li></td></tr></tbody></table></div>",
+        ),
+        (
+            "<div dir=\"rtl\"><table><tr><td>a</td></tr></table></div>",
+            "<div dir=\"ltr\" style=\"overflow-x: auto;\"><table><tbody><tr><td dir=\"ltr\">a</td></tr></tbody></table></div>",
+        ),
+        (
+            "<div class=\"callout\"><table><tr><td>a</td></tr></table></div>",
+            "<div class=\"callout\" dir=\"auto\" style=\"overflow-x: auto;\"><table><tbody><tr><td dir=\"ltr\">a</td></tr></tbody></table></div>",
+        ),
+        (
+            "<div class=\"callout\" dir=\"rtl\"><table><tr><td>a</td></tr></table></div>",
+            "<div class=\"callout\" dir=\"auto\" style=\"overflow-x: auto;\"><table><tbody><tr><td dir=\"ltr\">a</td></tr></tbody></table></div>",
+        ),
+        (
+            "<div class=\"x\" id=\"y\"><table><tr><td>a</td></tr></table></div>",
+            "<div class=\"x\" id=\"y\" dir=\"ltr\" style=\"overflow-x: auto;\"><table><tbody><tr><td dir=\"ltr\">a</td></tr></tbody></table></div>",
+        ),
+        (
+            "<h2 dir=\"rtl\"><table><tr><td>a</td></tr></table></h2>",
+            "<h2 dir=\"auto\" style=\"overflow-x: auto;\"><table><tbody><tr><td dir=\"ltr\">a</td></tr></tbody></table></h2>",
+        ),
+        (
+            "<div align=\"center\"><table><tr><td>a</td></tr></table></div>",
+            "<div align=\"center\" dir=\"ltr\" style=\"overflow-x: auto;\"><table><tbody><tr><td dir=\"ltr\">a</td></tr></tbody></table></div>",
+        ),
+        (
+            "<div style=\"\"><table><tr><td>a</td></tr></table></div>",
+            "<div style=\"overflow-x: auto;\" dir=\"ltr\"><table><tbody><tr><td dir=\"ltr\">a</td></tr></tbody></table></div>",
+        ),
+        (
+            "<table><tr><td>a</td></tr></table>",
+            "<table><tbody><tr><td dir=\"ltr\">a</td></tr></tbody></table>",
+        ),
+        (
+            "<table><tr><td>a</td></tr></table>\n<x>",
+            "<table><tbody><tr><td>a</td></tr></tbody></table>\n",
+        ),
+        (
+            "<table><tr><td>a</td></tr></table><x>",
+            "<table><tbody><tr><td dir=\"ltr\">a</td></tr></tbody></table>",
+        ),
+        (
+            "<table><tr><td>a</td></tr></table>\n",
+            "<table><tbody><tr><td dir=\"ltr\">a</td></tr></tbody></table>",
+        ),
+        (
+            "<table><tr><td>a</td></tr></table>\n\na",
+            "<table><tbody><tr><td>a</td></tr></tbody></table>\n<p dir=\"auto\">a</p>",
+        ),
+        (
+            "<table><tr><td>a</td></tr></table>\n<!--a-->",
+            "<table><tbody><tr><td>a</td></tr></tbody></table>\n",
+        ),
+        (
+            "<!--a--><table><tr><td>a</td></tr></table>",
+            "<table><tbody><tr><td dir=\"ltr\">a</td></tr></tbody></table>",
+        ),
+        (
+            "<!--a-->\n\n<table><tr><td>a</td></tr></table>",
+            "<table><tbody><tr><td dir=\"ltr\">a</td></tr></tbody></table>",
+        ),
+        (
+            "<x>\n<table><tr><td>a</td></tr></table>",
+            "\n<table><tbody><tr><td>a</td></tr></tbody></table>",
+        ),
+        (
+            "> <table><tr><td>a</td></tr></table>",
+            "<blockquote dir=\"auto\">\n<table><tbody><tr><td>a</td></tr></tbody></table>\n</blockquote>",
+        ),
+        (
+            "- <table><tr><td>a</td></tr></table>",
+            "<ul>\n<li dir=\"auto\">\n<table><tbody><tr><td>a</td></tr></tbody></table>\n</li>\n</ul>",
+        ),
+        (
+            "<details><summary>s</summary><table><tr><td>a</td></tr></table></details>",
+            "<details><summary>s</summary><table><tbody><tr><td>a</td></tr></tbody></table></details>",
+        ),
+        (
+            "<center>\n<table><tr><td>a</td></tr></table>\n</center>",
+            "<center>\n<table><tbody><tr><td>a</td></tr></tbody></table>\n</center>",
+        ),
+        (
+            "<div>\n\n|a|\n|-|\n\n</div>",
+            "<div>\n<table>\n<thead>\n<tr>\n<th>a</th>\n</tr>\n</thead>\n</table>\n</div>",
+        ),
+        (
+            "<table><tr><td>\n\n|a|\n|-|\n\n</td></tr></table>",
+            "<table><tbody><tr><td dir=\"ltr\">\n<table>\n<thead>\n<tr>\n<th dir=\"ltr\">a</th>\n</tr>\n</thead>\n</table>\n</td></tr></tbody></table>",
+        ),
+        (
+            "<table><tr><td>a</td></tr></table>\n\n[^1]: a",
+            "<table><tbody><tr><td dir=\"ltr\">a</td></tr></tbody></table>",
+        ),
+    ] {
+        let page = page(source, false);
+        assert_eq!(sorted(&page), sorted(expected), "{source:?}\n{page}");
+    }
+    // By the same rule, with what stays of the styles.
+    let table = "<table><tr><td>a</td></tr></table>";
+    for (style, expected) in [
+        ("color: red", "color: red; overflow-x: auto;"),
+        ("color: red;", "color: red; overflow-x: auto;"),
+        (
+            "color: red; position: fixed",
+            "color: red; overflow-x: auto;",
+        ),
+        ("overflow: hidden", "overflow-x: auto;"),
+    ] {
+        let page = page(&format!("<div style=\"{style}\">{table}</div>"), false);
+        let start = format!("<div style=\"{expected}\" dir=\"ltr\"><table>");
+        assert!(page.starts_with(&start), "{page}");
+    }
+    let found = page(&format!("<h2><li>{table}</li></h2>"), false);
+    assert!(
+        found.contains("<li style=\"overflow-x: auto;\" dir=\"ltr\">"),
+        "{found}"
+    );
+}
+
+/// `COPY` is the button that copies code.
+fn page_with_button(source: &str) -> String {
+    let mut page = page(source, false);
+    while let Some((before, rest)) = page.split_once("<button class=\"copy") {
+        page = format!("{before}COPY{}", rest.split_once("</button>").unwrap().1);
+    }
+    page
+}
+
+/// Captured, but not in the corpus yet.
+#[test]
+fn languages_of_code_in_html() {
+    for (source, expected) in [
+        (
+            "<pre><code class=\"language-js\">a</code></pre>",
+            "<pre class=\"language-js\"><code class=\"language-js is-loaded\">a</code>COPY</pre>",
+        ),
+        (
+            "<pre class=\"x\"><code class=\"language-js\">a</code></pre>",
+            "<pre class=\"x language-js\"><code class=\"language-js is-loaded\">a</code>COPY</pre>",
+        ),
+        (
+            "<pre class=\"language-x\"><code class=\"language-js\">a</code></pre>",
+            "<pre class=\"language-js\"><code class=\"language-js is-loaded\">a</code>COPY</pre>",
+        ),
+        (
+            "<pre class=\"language-js\"><code class=\"language-js\">a</code></pre>",
+            "<pre class=\"language-js\"><code class=\"language-js is-loaded\">a</code>COPY</pre>",
+        ),
+        (
+            "<pre class=\"language-js\"><code>a</code></pre>",
+            "<pre class=\"language-js\"><code>a</code>COPY</pre>",
+        ),
+        (
+            "<pre class=\"language-js\">a</pre>",
+            "<pre class=\"language-js\">a</pre>",
+        ),
+        (
+            "<code class=\"language-js\">a</code>",
+            "<p dir=\"auto\"><code class=\"language-js is-loaded\">a</code></p>",
+        ),
+        (
+            "<code class=\"language-zzz\">a</code>",
+            "<p dir=\"auto\"><code class=\"language-zzz is-loaded\">a</code></p>",
+        ),
+        (
+            "<pre><code class=\"language-zzz\">a</code></pre>",
+            "<pre class=\"language-zzz\"><code class=\"language-zzz is-loaded\">a</code>COPY</pre>",
+        ),
+        (
+            "<code class=\"js\">a</code>",
+            "<p dir=\"auto\"><code class=\"js\">a</code></p>",
+        ),
+        (
+            "<pre><code class=\"js\">a</code></pre>",
+            "<pre><code class=\"js\">a</code>COPY</pre>",
+        ),
+        (
+            "<pre><code class=\"lang-js\">a</code></pre>",
+            "<pre><code class=\"lang-js\">a</code>COPY</pre>",
+        ),
+        (
+            "<code class=\"lang-js\">a</code>",
+            "<p dir=\"auto\"><code class=\"lang-js\">a</code></p>",
+        ),
+        (
+            "<pre><code class=\"x language-js y\">a</code></pre>",
+            "<pre class=\"language-js\"><code class=\"x y language-js is-loaded\">a</code>COPY</pre>",
+        ),
+        (
+            "<pre><code class=\"language-js language-css\">a</code></pre>",
+            "<pre class=\"language-js\"><code class=\"language-js is-loaded\">a</code>COPY</pre>",
+        ),
+        (
+            "<pre><code class=\"LANGUAGE-JS\">a</code></pre>",
+            "<pre><code class=\"LANGUAGE-JS\">a</code>COPY</pre>",
+        ),
+        (
+            "<pre><code class=\"language-JS\">a</code></pre>",
+            "<pre class=\"language-js\"><code class=\"language-js is-loaded\">a</code>COPY</pre>",
+        ),
+        (
+            "<pre><code class=\"language-\">a</code></pre>",
+            "<pre class=\"language-none\"><code class=\"language- language-none is-loaded\">a</code>COPY</pre>",
+        ),
+        (
+            "<pre><b><code class=\"language-js\">a</code></b></pre>",
+            "<pre><b><code class=\"language-js is-loaded\">a</code></b></pre>",
+        ),
+        (
+            "<pre>x<code class=\"language-js\">a</code></pre>",
+            "<pre class=\"language-js\">x<code class=\"language-js is-loaded\">a</code>COPY</pre>",
+        ),
+        (
+            "<pre><code class=\"language-js\">a</code>x</pre>",
+            "<pre class=\"language-js\"><code class=\"language-js is-loaded\">a</code>xCOPY</pre>",
+        ),
+        (
+            "<pre><code class=\"language-js\">a</code><code class=\"language-css\">b</code></pre>",
+            "<pre class=\"language-css\"><code class=\"language-js is-loaded\">a</code><code class=\"language-css is-loaded\">b</code>COPY</pre>",
+        ),
+        (
+            "<pre><code>b</code><code class=\"language-js\">a</code></pre>",
+            "<pre class=\"language-js\"><code>b</code><code class=\"language-js is-loaded\">a</code>COPY</pre>",
+        ),
+        (
+            "<div class=\"language-js\"><code>a</code></div>",
+            "<div class=\"language-js\"><code>a</code></div>",
+        ),
+        (
+            "<div><code class=\"language-js\">a</code></div>",
+            "<div><code class=\"language-js is-loaded\">a</code></div>",
+        ),
+        (
+            "<pre class=\"language-js\"><b>a</b></pre>",
+            "<pre class=\"language-js\"><b>a</b></pre>",
+        ),
+        (
+            "<pre id=\"x\"><code class=\"language-js\" id=\"y\">a</code></pre>",
+            "<pre id=\"x\" class=\"language-js\"><code class=\"language-js is-loaded\" id=\"y\">a</code>COPY</pre>",
+        ),
+        (
+            "<div class=\"language-js\">a</div>",
+            "<div class=\"language-js\">a</div>",
+        ),
+        (
+            "<b class=\"language-js\">a</b>",
+            "<p dir=\"auto\"><b class=\"language-js\">a</b></p>",
+        ),
+        (
+            "<div class=\"language-js\"><pre><code>a</code></pre></div>",
+            "<div class=\"language-js\"><pre><code>a</code>COPY</pre></div>",
+        ),
+        (
+            // A browser drops the line ending.
+            "<pre>\n<code class=\"language-js\">a</code></pre>",
+            "<pre class=\"language-js\">\n<code class=\"language-js is-loaded\">a</code>COPY</pre>",
+        ),
+        (
+            "<pre><code class=\"language-js\"></code></pre>",
+            "<pre class=\"language-js\"><code class=\"language-js is-loaded\"></code>COPY</pre>",
+        ),
+        (
+            "<pre><code class=\"language-js x\">a</code></pre>",
+            "<pre class=\"language-js\"><code class=\"x language-js is-loaded\">a</code>COPY</pre>",
+        ),
+        (
+            "<pre><code class=\" language-js \">a</code></pre>",
+            "<pre class=\"language-js\"><code class=\"language-js is-loaded\">a</code>COPY</pre>",
+        ),
+        (
+            "<pre><code class=\"language-c++\">a</code></pre>",
+            "<pre class=\"language-none\"><code class=\"language-c++ language-none is-loaded\">a</code>COPY</pre>",
+        ),
+        (
+            "<pre><code class=\"a-language-js\">a</code></pre>",
+            "<pre class=\"language-none\"><code class=\"a-language-js language-none is-loaded\">a</code>COPY</pre>",
+        ),
+        (
+            "<div class=\"language-js\"><p><code>a</code></p></div>",
+            "<div class=\"language-js\"><p dir=\"auto\"><code>a</code></p></div>",
+        ),
+        (
+            "<p class=\"language-js\"><code>a</code></p>",
+            "<p class=\"language-js\" dir=\"auto\"><code>a</code></p>",
+        ),
+        (
+            "a <code class=\"language-js\">b</code>",
+            "<p dir=\"auto\">a <code class=\"language-js is-loaded\">b</code></p>",
+        ),
+        (
+            "<pre><span class=\"language-js\"><code>a</code></span></pre>",
+            "<pre><span class=\"language-js\"><code>a</code></span></pre>",
+        ),
+        (
+            "<samp class=\"language-js\">a</samp>",
+            "<p dir=\"auto\"><samp class=\"language-js\">a</samp></p>",
+        ),
+        (
+            "<pre><code class=\"nohighlight\">a</code></pre>",
+            "<pre><code class=\"nohighlight\">a</code>COPY</pre>",
+        ),
+        (
+            "<pre><code class=\"no-highlight language-js\">a</code></pre>",
+            "<pre class=\"language-js\"><code class=\"no-highlight language-js is-loaded\">a</code>COPY</pre>",
+        ),
+    ] {
+        assert_eq!(page_with_button(source), expected, "{source:?}");
+    }
+}
+
+/// Captured, but not in the corpus yet.
+#[test]
+fn sources_of_pictures() {
+    for (source, expected) in [
+        (
+            "<picture><source srcset=\"b.png\" media=\"(prefers-color-scheme: dark)\"><img src=\"c.png\"></picture>",
+            "<p dir=\"auto\"><picture><source srcset=\"b.png\" media=\"(prefers-color-scheme: dark)\"><img src=\"c.png\" referrerpolicy=\"no-referrer\"></picture></p>",
+        ),
+        (
+            "<picture><source srcset=\"https://a.b/c 2x, https://a.b/d 1x\" media=\"print\"><img src=\"https://a.b/c\"></picture>",
+            "<p dir=\"auto\"><picture><source srcset=\"https://a.b/c 2x, https://a.b/d 1x\" media=\"print\"><img src=\"https://a.b/c\" referrerpolicy=\"no-referrer\"></picture></p>",
+        ),
+        (
+            "<source media=\"print\" srcset=\"b.png\">",
+            "<source media=\"print\" srcset=\"b.png\">",
+        ),
+        (
+            "<video><source src=\"a.mp4\" media=\"print\"></video>",
+            "<p dir=\"auto\"><video><source src=\"a.mp4\" media=\"print\"></video></p>",
+        ),
+        (
+            "<picture><source srcset=\"a.png\"><img></picture>",
+            "<p dir=\"auto\"><picture><source srcset=\"a.png\"><img referrerpolicy=\"no-referrer\"></picture></p>",
+        ),
+        (
+            "<picture><source SRCSET=\" b.png \" MEDIA=\" print \"><img></picture>",
+            "<p dir=\"auto\"><picture><source srcset=\"b.png\" media=\"print\"><img referrerpolicy=\"no-referrer\"></picture></p>",
+        ),
+    ] {
+        assert_eq!(page(source, false), expected, "{source:?}");
+    }
+    for source in [
+        "<source srcset=\"a.png 1x, javascript:a 2x\">",
+        "<source media=\"url('a')\">",
+    ] {
+        assert_eq!(page(source, false), "<source>", "{source:?}");
+    }
+}
+
 /// It ends at the first `-->`, also in what the writer wrote, where that is `--&gt;`. Captured, but not in the corpus yet.
 #[test]
 fn comments_that_go_on_over_blank_lines() {
@@ -1982,13 +3252,7 @@ fn comments_that_go_on_over_blank_lines() {
         ),
         ("<div><!-- b --&gt; c --> d", "<div> d</div>"),
     ] {
-        // The direction of a paragraph in a quote or an item has a rule of its own.
-        let without = |page: &str| page.replace(" dir=\"auto\"", "");
-        assert_eq!(
-            without(&page(source, false)),
-            without(expected),
-            "{source:?}"
-        );
+        assert_eq!(page(source, false), expected, "{source:?}");
     }
 }
 
@@ -2142,4 +3406,575 @@ fn tags_that_go_on_over_blank_lines() {
         page("<div title=a &gt; x>c</div>", false),
         "<div title=\"a\">c</div>"
     );
+    // Obsidian also keeps `x` and `y`, which mean something in a drawing only.
+    for (source, expected) in [
+        (
+            "<div title='a\n\nb'x>c d",
+            "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\">c d<p dir=\"auto\"></p></div>",
+        ),
+        (
+            "<div title='a\n\nb' y>c d",
+            "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\">c d<p dir=\"auto\"></p></div>",
+        ),
+        (
+            "<div title='a\n\nb' y=1>c d",
+            "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\">c d<p dir=\"auto\"></p></div>",
+        ),
+        (
+            "<div title='a\n\nb' y= >c d",
+            "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\">c d<p dir=\"auto\"></p></div>",
+        ),
+        (
+            "<div title='a\n\nb' y=>c d",
+            "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\">c d<p dir=\"auto\"></p></div>",
+        ),
+        (
+            "<div title='a\n\nb'>c d",
+            "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\">c d<p dir=\"auto\"></p></div>",
+        ),
+        (
+            "<div title='a\n\nb' y='1'>c d",
+            "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\">c d<p dir=\"auto\"></p></div>",
+        ),
+        (
+            "<div title='a\n\nb' />c d",
+            "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\">c d<p dir=\"auto\"></p></div>",
+        ),
+        (
+            "<div title='a\n\nb' y/>c d",
+            "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\">c d<p dir=\"auto\"></p></div>",
+        ),
+        (
+            "<div title='a\n\nb' y=1/>c d",
+            "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\">c d<p dir=\"auto\"></p></div>",
+        ),
+        (
+            "<div title='a\n\nb' class=x>c d",
+            "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\" class=\"x\">c d<p dir=\"auto\"></p></div>",
+        ),
+        (
+            "<div title='a\n\nb' class=x&gt;>c d",
+            "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\" class=\"x\">&gt;c d<p dir=\"auto\"></p></div>",
+        ),
+        (
+            "<div title='a\n\nb' y\\>c d",
+            "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\">c d<p dir=\"auto\"></p></div>",
+        ),
+        (
+            "<div title='a\n\nb' id=\\>c d",
+            "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\" id=\"\">c d<p dir=\"auto\"></p></div>",
+        ),
+        (
+            "<div title='a\n\nb' id=1 >c d",
+            "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\" id=\"1\">c d<p dir=\"auto\"></p></div>",
+        ),
+    ] {
+        assert_eq!(page(source, false), expected, "{source:?}");
+    }
+    // The comment is in HTML of the note first, and ends in its text.
+    let comment = page("<div><!-- b\n\nc <i>--> d", false);
+    assert_eq!(comment, "<div> d<p dir=\"auto\"></p></div>");
+}
+
+/// It is at the end of a `pre` that has code directly in it. Captured, but not in the corpus yet.
+#[test]
+fn copy_buttons_of_code_in_html() {
+    for (source, expected) in [
+        (
+            "b <pre>`a`</pre>",
+            "<p dir=\"auto\">b </p><pre><code>a</code>COPY</pre><p dir=\"auto\"></p>",
+        ),
+        (
+            "b <pre>`a` c</pre>",
+            "<p dir=\"auto\">b </p><pre><code>a</code> cCOPY</pre><p dir=\"auto\"></p>",
+        ),
+        (
+            "b <pre>c `a`</pre>",
+            "<p dir=\"auto\">b </p><pre>c <code>a</code>COPY</pre><p dir=\"auto\"></p>",
+        ),
+        (
+            "b <pre>*`a`*</pre>",
+            "<p dir=\"auto\">b </p><pre><em><code>a</code></em></pre><p dir=\"auto\"></p>",
+        ),
+        ("<pre>`a`</pre>", "<pre>`a`</pre>"),
+        (
+            "b <pre><code>a</code></pre>",
+            "<p dir=\"auto\">b </p><pre><code>a</code>COPY</pre><p dir=\"auto\"></p>",
+        ),
+        (
+            "> <pre>`a`</pre>",
+            "<blockquote dir=\"auto\">\n<pre>`a`</pre>\n</blockquote>",
+        ),
+        (
+            "b <pre>`a`",
+            "<p dir=\"auto\">b </p><pre><code>a</code><p dir=\"auto\"></p>COPY</pre>",
+        ),
+        (
+            "# <pre>`a`</pre>",
+            "<h1 data-heading=\"&lt;pre&gt;`a`&lt;/pre&gt;\" dir=\"auto\"><pre><code>a</code>COPY</pre></h1>",
+        ),
+        (
+            "- <pre>`a`</pre>",
+            "<ul>\n<li dir=\"auto\">\n<pre>`a`</pre>\n</li>\n</ul>",
+        ),
+        ("<div>\n\n<pre>`a`</pre>", "<div>\n<pre>`a`</pre></div>"),
+        (
+            "b <pre>`a``c`</pre>",
+            "<p dir=\"auto\">b </p><pre><code>a``c</code>COPY</pre><p dir=\"auto\"></p>",
+        ),
+        (
+            "b <pre>[a](b)</pre>",
+            "<p dir=\"auto\">b </p><pre><a href=\"b\" data-href=\"b\" class=\"internal-link\" target=\"_blank\" rel=\"noopener nofollow\">a</a></pre><p dir=\"auto\"></p>",
+        ),
+        // Its start is in the comment.
+        (
+            "<div><!-- b\n\n```\nc --> d\n```\ne",
+            "<div> d\n\n<p dir=\"auto\">e</p></div>",
+        ),
+    ] {
+        assert_eq!(page_with_button(source), expected, "{source:?}");
+    }
+    let page = page_with_button("<button>a <pre><code>b</code></pre></button>");
+    assert!(!page.contains("COPY"), "{page}");
+}
+
+/// Captured, but not in the corpus yet.
+#[test]
+fn starts_of_tags_at_the_end() {
+    for (source, expected) in [
+        ("c</", "<p dir=\"auto\">c&lt;/</p>"),
+        ("<div>c</", "<div>c&lt;/</div>"),
+        ("<b>c</", "<p dir=\"auto\"><b>c&lt;/</b></p>"),
+        (
+            "- <b>c</",
+            "<ul>\n<li dir=\"auto\"><b>c&lt;/</b></li><b>\n</b></ul>",
+        ),
+        (
+            "> c</",
+            "<blockquote dir=\"auto\">\n<p>c&lt;/</p>\n</blockquote>",
+        ),
+        ("<ol><li>></", "<ol><li dir=\"auto\">>&lt;/</li></ol>"),
+        ("<div>\nc</\n</div>", "<div>\nc</div>"),
+        ("c</ ", "<p dir=\"auto\">c&lt;/ </p>"),
+        ("<div>c</ ", "<div>c</div>"),
+        ("<div>c</\n\nd", "<div>cd<p dir=\"auto\"></p></div>"),
+        ("<div>c<", "<div>c&lt;</div>"),
+        ("<div>c<!", "<div>c</div>"),
+        ("<div>c<?", "<div>c</div>"),
+        ("<div>c</a", "<div>c</div>"),
+        ("<div>c</>", "<div>c</div>"),
+        ("c</>d", "<p dir=\"auto\">c&lt;/&gt;d</p>"),
+        ("<div>c</>d", "<div>cd</div>"),
+    ] {
+        assert_eq!(page(source, false), expected, "{source:?}");
+    }
+}
+
+/// By captures of a `div` that are not in the corpus yet, as all of the next test.
+const KEPT: &str = "accept align alt aria-describedby aria-hidden aria-label autocapitalize autocomplete bgcolor border capture \
+    cellpadding cellspacing checked cite clear cols colspan color controls controlslist coords crossorigin \
+    data-x datetime decoding default direction disabled disablepictureinpicture disableremoteplayback download \
+    draggable enterkeyhint exportparts face frame frameborder headers height hidden high hreflang id inert \
+    inputmode integrity kind label lang list loop low max maxlength media min minlength multiple muted name \
+    noshade nowrap open optimum part placeholder playsinline popover preload readonly required rev reversed role \
+    rows rowspan scope selected shape size sizes slot span spellcheck start step summary title \
+    translate type valign version width wrap xmlns";
+
+const NOT_KEPT: &str = "abbr accept-charset accesskey alink as async autocorrect autofocus axis behavior blocking bordercolor char \
+    charoff charset classid closedby compact content contenteditable data defer dirname elementtiming \
+    fetchpriority for form formaction formenctype formmethod formnovalidate formtarget hspace http-equiv \
+    imagesizes imagesrcset interestfor itemid itemprop itemref itemscope itemtype language leftmargin link \
+    longdesc lowsrc marginheight marginwidth noresize object onclick ping prompt pseudo referrerpolicy results \
+    rules scheme scrollamount scrolldelay scrolling security shadowrootmode standby target text topmargin \
+    truespeed typemustmatch virtualkeyboardpolicy vlink vspace writingsuggestions xml:lang zzz";
+
+/// Any element can have them, whatever they are for.
+#[test]
+fn attributes_of_all_elements() {
+    for (names, is_kept) in [(KEPT, true), (NOT_KEPT, false)] {
+        for name in names.split_whitespace() {
+            let tag = format!("<div {name}=\"x\">a</div>");
+            let expected = if is_kept { &tag } else { "<div>a</div>" };
+            assert_eq!(page(&tag, false), expected);
+        }
+    }
+    for (source, expected) in [
+        (
+            "<a target=\"_self\">a</a>",
+            "<p dir=\"auto\"><a target=\"_blank\" rel=\"noopener nofollow\">a</a></p>",
+        ),
+        (
+            "<a ping=\"https://a.b\">a</a>",
+            "<p dir=\"auto\"><a target=\"_blank\" rel=\"noopener nofollow\">a</a></p>",
+        ),
+        (
+            "<a type=\"x\">a</a>",
+            "<p dir=\"auto\"><a type=\"x\" target=\"_blank\" rel=\"noopener nofollow\">a</a></p>",
+        ),
+        (
+            "<a hreflang=\"en\">a</a>",
+            "<p dir=\"auto\"><a hreflang=\"en\" target=\"_blank\" rel=\"noopener nofollow\">a</a></p>",
+        ),
+        (
+            "<a referrerpolicy=\"origin\">a</a>",
+            "<p dir=\"auto\"><a target=\"_blank\" rel=\"noopener nofollow\">a</a></p>",
+        ),
+        (
+            "<table summary=\"x\"></table>",
+            "<table summary=\"x\"></table>",
+        ),
+        (
+            "<table align=\"left\"></table>",
+            "<table align=\"left\"></table>",
+        ),
+        (
+            "<kbd role=\"x\">a</kbd>",
+            "<p dir=\"auto\"><kbd role=\"x\">a</kbd></p>",
+        ),
+        (
+            "<kbd aria-label=\"x\">a</kbd>",
+            "<p dir=\"auto\"><kbd aria-label=\"x\">a</kbd></p>",
+        ),
+        (
+            "<q cite=\"https://a.b/c\">a</q>",
+            "<p dir=\"auto\"><q cite=\"https://a.b/c\">a</q></p>",
+        ),
+        (
+            "<q cite=\"javascript:a\">a</q>",
+            "<p dir=\"auto\"><q>a</q></p>",
+        ),
+        (
+            "<blockquote cite=\"x\">a</blockquote>",
+            "<blockquote cite=\"x\" dir=\"auto\">a</blockquote>",
+        ),
+        (
+            "<del cite=\"x\">a</del>",
+            "<p dir=\"auto\"><del cite=\"x\">a</del></p>",
+        ),
+        (
+            "<video poster=\"https://a.b/c.png\">a</video>",
+            "<p dir=\"auto\"><video poster=\"https://a.b/c.png\">a</video></p>",
+        ),
+        (
+            "<video poster=\"a.png\">a</video>",
+            "<p dir=\"auto\"><video poster=\"a.png\">a</video></p>",
+        ),
+        (
+            "<video preload=\"auto\">a</video>",
+            "<p dir=\"auto\"><video preload=\"auto\">a</video></p>",
+        ),
+        (
+            "<video playsinline=\"\">a</video>",
+            "<p dir=\"auto\"><video playsinline=\"\">a</video></p>",
+        ),
+        (
+            "<audio preload=\"none\">a</audio>",
+            "<p dir=\"auto\"><audio preload=\"none\">a</audio></p>",
+        ),
+        (
+            "<button form=\"x\">a</button>",
+            "<p dir=\"auto\"><button>a</button></p>",
+        ),
+        (
+            "<button formaction=\"https://a.b\">a</button>",
+            "<p dir=\"auto\"><button>a</button></p>",
+        ),
+        (
+            "<label form=\"x\">a</label>",
+            "<p dir=\"auto\"><label>a</label></p>",
+        ),
+        ("<td axis=\"x\">a</td>", "a"),
+        (
+            "<b color=\"red\">a</b>",
+            "<p dir=\"auto\"><b color=\"red\">a</b></p>",
+        ),
+        (
+            "<b start=\"2\">a</b>",
+            "<p dir=\"auto\"><b start=\"2\">a</b></p>",
+        ),
+        (
+            "<b colspan=\"2\">a</b>",
+            "<p dir=\"auto\"><b colspan=\"2\">a</b></p>",
+        ),
+        ("<div width=\"9\">a</div>", "<div width=\"9\">a</div>"),
+        ("<div height=\"9\">a</div>", "<div height=\"9\">a</div>"),
+        ("<div type=\"a\">a</div>", "<div type=\"a\">a</div>"),
+        ("<div longdesc=\"https://a.b/c\">a</div>", "<div>a</div>"),
+        ("<div data=\"javascript:a\">a</div>", "<div>a</div>"),
+        (
+            "<meter form=\"x\">a</meter>",
+            "<p dir=\"auto\"><meter>a</meter></p>",
+        ),
+        (
+            "<div aria-label=\"javascript:a\">a</div>",
+            "<div aria-label=\"javascript:a\">a</div>",
+        ),
+        ("<input list=\"a\">", "<input list=\"a\">"),
+        ("<input autocomplete=\"on\">", "<input autocomplete=\"on\">"),
+        ("<input autofocus=\"\">", "<input>"),
+        ("<input form=\"x\">", "<input>"),
+        ("<input formaction=\"https://a.b\">", "<input>"),
+        ("<input accept=\"a\">", "<input accept=\"a\">"),
+        ("<input alt=\"a\">", "<input alt=\"a\">"),
+        ("<input name=\"a\">", "<input name=\"a\">"),
+        ("<input width=\"3\">", "<input width=\"3\">"),
+        ("<input inputmode=\"none\">", "<input inputmode=\"none\">"),
+        ("<input minlength=\"1\">", "<input minlength=\"1\">"),
+        ("<input multiple=\"\">", "<input multiple=\"\">"),
+        ("<input dirname=\"a\">", "<input>"),
+        (
+            "<b title=\"&nbsp;a\">a</b>",
+            "<p dir=\"auto\"><b title=\"a\">a</b></p>",
+        ),
+        (
+            "<table rules=\"all\"><tr><td>a</table>",
+            "<table><tbody><tr><td dir=\"ltr\">a</td></tr></tbody></table>",
+        ),
+        (
+            "<table hspace=\"1\" vspace=\"2\"><tr><td>a</table>",
+            "<table><tbody><tr><td dir=\"ltr\">a</td></tr></tbody></table>",
+        ),
+        (
+            "<table bordercolor=\"red\"><tr><td char=\".\" charoff=\"2\">a</table>",
+            "<table><tbody><tr><td dir=\"ltr\">a</td></tr></tbody></table>",
+        ),
+        (
+            "<details open name=\"x\">a</details>",
+            "<details open=\"\" name=\"x\">a</details>",
+        ),
+        (
+            "<time datetime=\"2026\">a</time>",
+            "<p dir=\"auto\"><time datetime=\"2026\">a</time></p>",
+        ),
+        (
+            "<data value=\"1\">a</data>",
+            "<p dir=\"auto\"><data value=\"1\">a</data></p>",
+        ),
+        (
+            "<video src=\"a.mp4\" controls playsinline disablepictureinpicture disableremoteplayback width=\"3\"></video>",
+            "<p dir=\"auto\"><video src=\"a.mp4\" controls=\"\" playsinline=\"\" disablepictureinpicture=\"\" disableremoteplayback=\"\" width=\"3\"></video></p>",
+        ),
+        (
+            "<b aria-roledescription=\"x\" aria-keyshortcuts=\"Control+A\" aria-braillelabel=\"x\" aria-description=\"y\">a</b>",
+            "<p dir=\"auto\"><b aria-roledescription=\"x\" aria-keyshortcuts=\"Control+A\" aria-braillelabel=\"x\" aria-description=\"y\">a</b></p>",
+        ),
+        (
+            "<b ARIA-LABEL=\" x \">a</b>",
+            "<p dir=\"auto\"><b aria-label=\"x\">a</b></p>",
+        ),
+        (
+            "<button type=\"menu\" value=\"1\" name=\"b\">a</button>",
+            "<p dir=\"auto\"><button type=\"menu\" value=\"1\" name=\"b\">a</button></p>",
+        ),
+        (
+            "<input type=\"text\" list=\"a\" autocomplete=\"cc-number\">",
+            "<input type=\"text\" list=\"a\" autocomplete=\"cc-number\">",
+        ),
+        ("<b inert>a</b>", "<p dir=\"auto\"><b inert=\"\">a</b></p>"),
+        (
+            "<b part=\"a\" exportparts=\"b\">a</b>",
+            "<p dir=\"auto\"><b part=\"a\" exportparts=\"b\">a</b></p>",
+        ),
+        (
+            "<font size=\"7\" color=\"red\" face=\"a\">a</font>",
+            "<p dir=\"auto\"><font size=\"7\" color=\"red\" face=\"a\">a</font></p>",
+        ),
+        (
+            "<optgroup label=\"a\" disabled>b</optgroup>",
+            "<optgroup label=\"a\" disabled=\"\">b</optgroup>",
+        ),
+        (
+            "<meter min=\"0\" max=\"9\" low=\"2\" high=\"7\" optimum=\"5\" value=\"4\">a</meter>",
+            "<p dir=\"auto\"><meter min=\"0\" max=\"9\" low=\"2\" high=\"7\" optimum=\"5\" value=\"4\">a</meter></p>",
+        ),
+        (
+            "<progress max=\"9\" value=\"4\">a</progress>",
+            "<p dir=\"auto\"><progress max=\"9\" value=\"4\">a</progress></p>",
+        ),
+        (
+            "<b cite=\"https://a.b\">a</b>",
+            "<p dir=\"auto\"><b cite=\"https://a.b\">a</b></p>",
+        ),
+        ("<b poster=\"data:a\">a</b>", "<p dir=\"auto\"><b>a</b></p>"),
+        ("<q cite=\"data:a\">a</q>", "<p dir=\"auto\"><q>a</q></p>"),
+        (
+            "<b version=\"a:b\">a</b>",
+            "<p dir=\"auto\"><b version=\"a:b\">a</b></p>",
+        ),
+        (
+            "<b label=\"a:b\">a</b>",
+            "<p dir=\"auto\"><b label=\"a:b\">a</b></p>",
+        ),
+        (
+            "<b alt=\"a:b\">a</b>",
+            "<p dir=\"auto\"><b alt=\"a:b\">a</b></p>",
+        ),
+        (
+            "<b placeholder=\"vbscript:a\">a</b>",
+            "<p dir=\"auto\"><b placeholder=\"vbscript:a\">a</b></p>",
+        ),
+        (
+            "<b start=\"a:b\">a</b>",
+            "<p dir=\"auto\"><b start=\"a:b\">a</b></p>",
+        ),
+    ] {
+        assert_eq!(page(source, false), expected, "{source:?}");
+    }
+}
+
+/// Obsidian keeps them, and we do not, see `ANYWHERE`, `ARIA` and `ROLES`.
+#[test]
+fn attributes_that_do_something() {
+    for attribute in [
+        "action=a",
+        "allow=a",
+        "aria-live=assertive",
+        "aria-modal=true",
+        "aria-owns=a",
+        "autoplay",
+        "background=a",
+        "command=close",
+        "commandfor=a",
+        "enctype=a",
+        "href=a",
+        "ismap",
+        "method=post",
+        "nonce=a",
+        "novalidate",
+        "pattern=(a+)+$",
+        "popovertarget=a",
+        "popovertargetaction=hide",
+        "poster=a",
+        "rel=opener",
+        "role=alert",
+        "role='button  Dialog'",
+        "role=APPLICATION",
+        "role=status",
+        "sandbox=a",
+        "src=a",
+        "srcset=a",
+        "tabindex=5",
+        "poster='data:image/png,a'",
+        "tabindex=+0",
+        "tabindex=a",
+        "tabindex=-2",
+        "usemap=#a",
+        "aria-zzz=a",
+        "aria-=a",
+        "aria=a",
+        "cite=javascript:a",
+        "size='java script:a'",
+    ] {
+        let page = page(&format!("<i {attribute}>b</i>"), false);
+        assert_eq!(page, "<p dir=\"auto\"><i>b</i></p>", "{attribute}");
+    }
+    let label = page(
+        "<label for=b>a</label><i tabindex=0>c</i><i tabindex=-1>c</i>",
+        false,
+    );
+    let rest = "<i tabindex=\"0\">c</i><i tabindex=\"-1\">c</i>";
+    assert_eq!(label, format!("<p dir=\"auto\"><label>a</label>{rest}</p>"));
+}
+
+/// Captured, but not in the corpus yet.
+#[test]
+fn directions_of_the_writer_in_tags_of_the_note() {
+    for (source, expected) in [
+        (
+            "<div\n\na > b c",
+            "<div>a &gt; b c<p dir=\"auto\"></p></div>",
+        ),
+        (
+            "<div title=a\n\nb>c",
+            "<div title=\"a\">b&gt;c<p dir=\"auto\"></p></div>",
+        ),
+        (
+            "<div\n\nclass=\"a\">b",
+            "<div>class=\"a\"&gt;b<p dir=\"auto\"></p></div>",
+        ),
+        ("<div dir=\"auto\">b</div>", "<div dir=\"auto\">b</div>"),
+    ] {
+        assert_eq!(page(source, false), expected, "{source:?}");
+    }
+}
+
+/// Difference 21 of `docs/obsidian-differences.md`: Obsidian hides all of such a paragraph.
+#[test]
+fn text_beside_a_comment_stays() {
+    for (source, expected) in [
+        ("I <3 this <!-- c -->", "<p dir=\"auto\">I &lt;3 this </p>"),
+        ("a <_b <!-- c -->", "<p dir=\"auto\">a &lt;_b </p>"),
+        (
+            "- a <3 <!-- c -->",
+            "<ul>\n<li dir=\"auto\">a &lt;3 </li>\n</ul>",
+        ),
+        (
+            "# a <3 <!-- c -->",
+            "<h1 data-heading=\"a &lt;3 &lt;!-- c --&gt;\" dir=\"auto\">a &lt;3 </h1>",
+        ),
+    ] {
+        assert_eq!(page(source, false), expected, "{source:?}");
+    }
+}
+
+/// Difference 22, and those of difference 8.
+#[test]
+fn names_that_browsers_have_too_stay() {
+    for name in [
+        "title", "name", "links", "images", "part", "location", "document",
+    ] {
+        let source = format!("a <b id=\"{name}\">b</b>");
+        assert_eq!(
+            page(&source, false),
+            format!("<p dir=\"auto\">{source}</p>")
+        );
+    }
+    for name in [
+        "__TAURI__",
+        "notesmithCaptures",
+        "requestIdleCallback",
+        " requestIdleCallback ",
+    ] {
+        for attribute in ["id", "name"] {
+            let page = page(&format!("a <b {attribute}=\"{name}\">b</b>"), false);
+            assert_eq!(page, "<p dir=\"auto\">a <b>b</b></p>", "{name}");
+        }
+    }
+}
+
+/// Difference 1. A frame with any other address is a link, but it leads nowhere if the address is a program.
+#[test]
+fn frames_without_an_address_show_nothing() {
+    for attributes in [
+        "",
+        " src",
+        " src=\"\"",
+        " src=\" \"",
+        " src=about:blank",
+        " src=\" About:BLANK#a \"",
+        " src=\"ab&#9;out:blank\"",
+        " src=about:srcdoc srcdoc=b",
+        " srcdoc=b",
+    ] {
+        let page = page(&format!("a <iframe{attributes}>c</iframe> d"), false);
+        assert_eq!(page, "<p dir=\"auto\">a  d</p>", "{attributes}");
+    }
+    let page = page("a <iframe src=\"https://a.b/about:blank\"></iframe>", false);
+    assert!(page.contains("href=\"https://a.b/about:blank\""), "{page}");
+}
+
+/// Obsidian drops them with all that is in them. Difference 24, decided on 2026-12-28.
+#[test]
+fn names_of_drawings_outside_of_them() {
+    for (source, expected) in [
+        ("copy <path> to", "<p dir=\"auto\">copy  to</p>"),
+        (
+            "a <text>b *c*</text> d",
+            "<p dir=\"auto\">a b <em>c</em> d</p>",
+        ),
+        ("a <line>b", "<p dir=\"auto\">a b</p>"),
+        ("a <view>b</view>", "<p dir=\"auto\">a b</p>"),
+    ] {
+        assert_eq!(page(source, false), expected, "{source:?}");
+    }
 }

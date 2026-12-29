@@ -43,8 +43,14 @@ every route added later: the result is a `GuardedRouter`, which takes no more ro
      always do. Then `Origin` has to match, except for `GET` below `/app/`: the files of
      the app are the same for everybody, and browsers send `Origin` with its scripts.
      Without them the app would be a blank page instead of showing the refusal.
-4. A request with none of these headers comes from a program, not from a page, and is
-   answered. So the CLI, MCP clients, jobs, hooks and health checks need nothing.
+4. On the same computer, a request with none of these headers comes from a program, not from a
+   page, and is answered. So the CLI, MCP clients, jobs, hooks and health checks need nothing.
+   From **other computers**, a request without `Origin` needs `X-Notesmith-Client-Version`,
+   with any value. The address of the connection says where a request comes from. It is
+   checked before the route. The header is not needed for `GET` and `HEAD` of the files of the
+   app (`/app/`), of files with their proof, and of `/ping`, nor at the MCP endpoints with
+   `Content-Type: application/json` or `Mcp-Session-Id`. The app reads its events with `fetch`,
+   as `EventSource` sends no headers.
 5. A refusal is a `403` with a message that names the setting, logged once per host or
    origin. An allowed origin gets CORS headers, also on a refusal of the host name. The app
    shows the message, and starts over when it is no longer refused.
@@ -83,8 +89,8 @@ Changes of both lists apply without a restart.
 - Browser extensions with permission for the daemon's address can still read: the browser
   sends no `Origin` for their `GET` requests.
 - Other sites can still cause some `GET` requests without seeing the answer: over plain HTTP
-  to an address in the network, and through a redirect from outside the browser. So `GET`
-  routes must stay free of effects.
+  in some cases, and through a redirect from outside the browser. So `GET` routes must stay
+  free of effects.
 - Behind a proxy without HTTPS that replaces `Host`, the app opens and reads, but its writes
   are refused until its origin is in `allowed_origins`, or the proxy passes `Host` on.
 - A proxy that replaces `Host` hides foreign names from the daemon. It has to refuse them

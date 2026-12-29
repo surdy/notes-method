@@ -49,7 +49,7 @@ async fn cmd_sql(
         .push("query")
         .push("sql");
 
-    let response = reqwest::Client::new()
+    let response = crate::daemon_client::http_client()
         .post(url)
         .json(&serde_json::json!({ "sql": sql }))
         .send()

@@ -179,6 +179,71 @@ test('pictures of the vault say which page asks', async ({ page }) => {
 	await expect(other).not.toHaveAttribute('crossorigin');
 });
 
+test('no element of a note takes the place of something on `document` or `window`', async ({ page }) => {
+	await open(page);
+	const { changed, missing, refused, counts } = await page.evaluate(() => {
+		const { cleanPart, mediaAddress, ELEMENTS } = (window as unknown as Shown).notePage;
+		// It is on `window` itself.
+		document.querySelector('#outside')!.remove();
+		const owners = [document, window].map((owner) => {
+			// Svelte has some on `window` that throw.
+			const read = (name: string) => {
+				try {
+					return (owner as unknown as Record<string, unknown>)[name];
+				} catch {
+					return undefined;
+				}
+			};
+			const names = new Set<string>();
+			for (let it: object | null = owner; it; it = Object.getPrototypeOf(it)) for (const name of Object.getOwnPropertyNames(it)) names.add(name);
+			const before = new Map([...names].map((name) => [name, read(name)]));
+			// Not such as an object that is made for each question.
+			return { read, before, stable: new Set([...names].filter((name) => Object.is(before.get(name), read(name)))) };
+		});
+		const names = new Set(['x', ...owners.flatMap(({ before }) => [...before.keys()])]);
+		const note = document.querySelector('.note-html')!;
+		const isVoid = /^(?:br|col|hr|img|input|source|wbr)$/;
+		const isInTable = /^(?:caption|col|colgroup|tbody|td|tfoot|th|thead|tr)$/;
+		const properties = Object.getOwnPropertyNames(document).join();
+		const [changed, missing, refused]: string[][] = [[], [], []];
+		for (const name of names) {
+			// Each of them with an id, a name, and both.
+			const html = ELEMENTS.map((tag) =>
+				[`id="${name}"`, `name="${name}"`, `id="${name}" name="${name}"`, `id="${name}" name="other"`]
+					.map((attributes) => `<div>${isInTable.test(tag) ? '<table>' : ''}<${tag} ${attributes}>${isVoid.test(tag) ? '' : `</${tag}>`}</div>`)
+					.join('')
+			).join('');
+			let body: Element;
+			try {
+				({ body } = cleanPart(html, mediaAddress('v')));
+			} catch {
+				// They take that place in the document in which they are cleaned, and then the note is not shown.
+				refused.push(name);
+				continue;
+			}
+			if (name === 'x') missing.push(...ELEMENTS.filter((tag) => body.querySelectorAll(`${tag}#x`).length < 3));
+			note.replaceChildren(...body.childNodes);
+			for (const { read, before, stable } of owners) {
+				// A new one on `window` does no harm. `prepare` knows those that the app looks for.
+				if (!before.has(name)) continue;
+				const value = read(name);
+				// Such as `lastModified`, which is the time.
+				const isText = typeof value === 'string' && typeof before.get(name) === 'string';
+				const isOfNote = (value instanceof Element && note.contains(value)) || (value instanceof HTMLCollection && !stable.has(name));
+				if (isOfNote || (stable.has(name) && !isText && !Object.is(before.get(name), value))) changed.push(name);
+			}
+			if (Object.getOwnPropertyNames(document).join() !== properties) changed.push(`property for ${name}`);
+		}
+		note.replaceChildren();
+		return { changed, missing, refused, counts: owners.map(({ stable }) => stable.size) };
+	});
+	expect(missing).toEqual([]);
+	// In WebKit, and `notesmith-ofm` takes such names off.
+	expect(refused.filter((name) => name !== 'body')).toEqual([]);
+	expect(Math.min(...counts)).toBeGreaterThan(200);
+	expect(changed).toEqual([]);
+});
+
 test('a page of a bad daemon cannot keep the browser busy', async ({ page }) => {
 	await open(page);
 	const fonts = Array.from({ length: 300 }, (_, i) => `<font size="${i}">`).join('');

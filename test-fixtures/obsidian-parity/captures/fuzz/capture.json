@@ -200,6 +200,196 @@
           "white-space-between-blocks/b8a8d123b3.md"
         ]
       }
+    },
+    {
+      "obsidian": {
+        "app": "1.16.2",
+        "installer": "1.16.2",
+        "electron": "45.3.4",
+        "chrome": "156.0.8078.100",
+        "unpacked_sha256": "ceebe172c5abaebd9cabc1540a875e73599ecbb7617117804e3a32b64c3bd539"
+      },
+      "tool_sha256": {
+        "capture.py": "8f82f0bc1c80125a39b48b1901f73859b223ffe36f92dbe358b4a899fbf588d4",
+        "driver.py": "98c336ce75780ce52ec12b5359b3850509543f77889f5c721a2b84b26302c82e",
+        "plugin/main.js": "aad8f05a558408daba5f185a2f5deaae7e6ab4d82cfce9284c5331c91cccf02d",
+        "plugin/manifest.json": "d9debba3818091893b9354bda872249ae46fed49f0335bda57406a23d6fa5161",
+        "pins.json": "72cad811f0cc6d743d8d359bec2e41bd2cb8c69086bd89fc6d24134f6cd41e91",
+        "Containerfile": "1c5ea3f8f4e7cc5dd6bcb5b686b315698f95bbb008580f40f41419ae19241554"
+      },
+      "corpus_sha256": "fd3cf7c60bbb2aac8d7e85d1b43c692d22ddc8840766fefdea806de6ec1cb8c3",
+      "environment": {
+        "render_width": 700,
+        "viewport": [
+          1280,
+          800
+        ],
+        "device_pixel_ratio": 1,
+        "theme": "light",
+        "locale": "en-US",
+        "app_language": "en",
+        "timezone": "UTC",
+        "image_packages_sha256": "286ff948671832546c6446d9cd14e82d8d7fdda45cd886b21a94d71cb30dbb99",
+        "random": "seeded per document",
+        "seeds": {
+          "1": 1852798053,
+          "2": 1936550260
+        },
+        "isolation": "new process, profile and settings for each capture of each document; metadata is captured for the whole vault at once",
+        "file_mtime": 946684800,
+        "updates": "disabled",
+        "network": "none"
+      },
+      "settings": {
+        "strict-off": {
+          "strictLineBreaks": false
+        },
+        "strict-on": {
+          "strictLineBreaks": true
+        }
+      },
+      "sample": {
+        "seed": "fd3cf7c60bbb2aac8d7e85d1b43c692d22ddc8840766fefdea806de6ec1cb8c3",
+        "same": [
+          "blocks/df81240ef1.md",
+          "blocks/fb00d51e43.md",
+          "code/dbda12d111.md",
+          "divider/eafdf2a231.md",
+          "embed/5e4a4c48fe.md",
+          "embed/f4c912111e.md",
+          "emphasis/59c1d612ed.md",
+          "emphasis/e6d429d036.md",
+          "footnote-refs/5d68090126.md",
+          "footnote/311a0e5270.md",
+          "footnote/fc1b909dd3.md",
+          "footnotes/54434d7a39.md",
+          "footnotes/ee8a226f34.md",
+          "frontmatter/f484ad0e40.md",
+          "highlight/c5b15be01a.md",
+          "image/19d6ead9ae.md",
+          "internal-link/e150660f14.md",
+          "links/0a92329088.md",
+          "links/efbfdc83d5.md",
+          "list-items/11121fc472.md",
+          "list-items/782e363dfe.md",
+          "list/8ddb383c84.md",
+          "list/9c7f09068d.md",
+          "math/d20dde7984.md",
+          "math/d87f294920.md",
+          "paragraph/44758bbba9.md",
+          "paragraph/c9d4fa593a.md",
+          "quote/3ee637d914.md",
+          "quote/59445c36f1.md",
+          "resolved-links/20638b59d4.md",
+          "sections/de6524e887.md",
+          "shared/Round.md",
+          "shared/deep/Bucket.md",
+          "table/9c8b5476d8.md",
+          "table/b0f6e6fa61.md",
+          "tags/875ac105a5.md",
+          "task/7fdc84014e.md",
+          "task/a040ae224b.md",
+          "text/331af2dec1.md",
+          "text/ad4c8a468e.md",
+          "white-space-between-blocks/9807893242.md",
+          "white-space-between-blocks/b8a8d123b3.md"
+        ]
+      }
+    },
+    {
+      "obsidian": {
+        "app": "1.16.2",
+        "installer": "1.16.2",
+        "electron": "45.3.4",
+        "chrome": "156.0.8078.100",
+        "unpacked_sha256": "ceebe172c5abaebd9cabc1540a875e73599ecbb7617117804e3a32b64c3bd539"
+      },
+      "tool_sha256": {
+        "capture.py": "8f82f0bc1c80125a39b48b1901f73859b223ffe36f92dbe358b4a899fbf588d4",
+        "driver.py": "98c336ce75780ce52ec12b5359b3850509543f77889f5c721a2b84b26302c82e",
+        "plugin/main.js": "aad8f05a558408daba5f185a2f5deaae7e6ab4d82cfce9284c5331c91cccf02d",
+        "plugin/manifest.json": "d9debba3818091893b9354bda872249ae46fed49f0335bda57406a23d6fa5161",
+        "pins.json": "72cad811f0cc6d743d8d359bec2e41bd2cb8c69086bd89fc6d24134f6cd41e91",
+        "Containerfile": "1c5ea3f8f4e7cc5dd6bcb5b686b315698f95bbb008580f40f41419ae19241554"
+      },
+      "corpus_sha256": "2b143383ca79ebd8ee4c16da4d350f850407983d13b5e0faa690e3fdec527d0c",
+      "environment": {
+        "render_width": 700,
+        "viewport": [
+          1280,
+          800
+        ],
+        "device_pixel_ratio": 1,
+        "theme": "light",
+        "locale": "en-US",
+        "app_language": "en",
+        "timezone": "UTC",
+        "image_packages_sha256": "286ff948671832546c6446d9cd14e82d8d7fdda45cd886b21a94d71cb30dbb99",
+        "random": "seeded per document",
+        "seeds": {
+          "1": 1852798053,
+          "2": 1936550260
+        },
+        "isolation": "new process, profile and settings for each capture of each document; metadata is captured for the whole vault at once",
+        "file_mtime": 946684800,
+        "updates": "disabled",
+        "network": "none"
+      },
+      "settings": {
+        "strict-off": {
+          "strictLineBreaks": false
+        },
+        "strict-on": {
+          "strictLineBreaks": true
+        }
+      },
+      "sample": {
+        "seed": "2b143383ca79ebd8ee4c16da4d350f850407983d13b5e0faa690e3fdec527d0c",
+        "same": [
+          "blocks/626eef1a01.md",
+          "blocks/df81240ef1.md",
+          "code/dbda12d111.md",
+          "divider/eafdf2a231.md",
+          "embed/5e4a4c48fe.md",
+          "embed/7570c43b2c.md",
+          "emphasis/e3362d39a7.md",
+          "emphasis/e6d429d036.md",
+          "footnote-refs/5d68090126.md",
+          "footnote/311a0e5270.md",
+          "footnote/fc1b909dd3.md",
+          "footnotes/54434d7a39.md",
+          "footnotes/ee8a226f34.md",
+          "frontmatter/f484ad0e40.md",
+          "highlight/c5b15be01a.md",
+          "image/19d6ead9ae.md",
+          "internal-link/e150660f14.md",
+          "links/0a92329088.md",
+          "links/fd51aebd2f.md",
+          "list-items/11121fc472.md",
+          "list-items/e35b731d3f.md",
+          "list/a1185a426c.md",
+          "list/fea56482fe.md",
+          "math/125c176cc4.md",
+          "math/a5d07a76de.md",
+          "paragraph/31dc26f53b.md",
+          "paragraph/44758bbba9.md",
+          "quote/3ee637d914.md",
+          "quote/59445c36f1.md",
+          "resolved-links/20638b59d4.md",
+          "sections/de6524e887.md",
+          "shared/deep/Bucket.md",
+          "shared/Ünder Café.md",
+          "table/9c8b5476d8.md",
+          "table/b0f6e6fa61.md",
+          "tags/875ac105a5.md",
+          "task/7fdc84014e.md",
+          "task/a040ae224b.md",
+          "text/331af2dec1.md",
+          "text/ad4c8a468e.md",
+          "white-space-between-blocks/9807893242.md",
+          "white-space-between-blocks/b8a8d123b3.md"
+        ]
+      }
     }
   ],
   "documents": [
@@ -328,8 +518,8 @@
       }
     },
     {
-      "run": 1,
       "path": "embeds/d6de588e53.md",
+      "run": 4,
       "captures": {
         "html/strict-off": {
           "empty": true,
@@ -452,8 +642,8 @@
       }
     },
     {
-      "run": 1,
       "path": "footnote-refs/c0aa4e3cf0.md",
+      "run": 4,
       "captures": {
         "html/strict-off": {
           "empty": true,
@@ -565,8 +755,8 @@
       }
     },
     {
-      "run": 1,
       "path": "footnotes/f3190014ae.md",
+      "run": 4,
       "captures": {
         "html/strict-off": {
           "empty": false,
@@ -674,8 +864,8 @@
       }
     },
     {
-      "run": 1,
       "path": "links/ae704c6dbd.md",
+      "run": 4,
       "captures": {
         "html/strict-off": {
           "empty": true,
@@ -1735,8 +1925,8 @@
       }
     },
     {
-      "path": "shared/store/Bucket.md",
       "run": 2,
+      "path": "shared/store/Bucket.md",
       "captures": {
         "html/strict-off": {
           "empty": false,
@@ -1795,8 +1985,8 @@
       }
     },
     {
-      "run": 1,
       "path": "tags/3815c29882.md",
+      "run": 4,
       "captures": {
         "html/strict-off": {
           "empty": true,

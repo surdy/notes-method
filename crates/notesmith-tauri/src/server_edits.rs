@@ -8,6 +8,7 @@
 use std::future::Future;
 
 use notesmith_config::{CompanionMemoryConfig, McpConfig};
+use notesmith_tauri::daemon::client_headers;
 use notesmith_tauri::servers::{self, ServerInput, ServerView};
 
 use crate::{ServersState, approval, open_windows_guard_message};
@@ -138,6 +139,8 @@ where
 
 /// For requests to a server, which may carry its token.
 ///
+/// For every request to a daemon.
+///
 /// reqwest removes the token when a redirect leads to another host or port, but not when it only
 /// goes from https to http.
 pub fn client_builder() -> reqwest::ClientBuilder {
@@ -149,7 +152,9 @@ pub fn client_builder() -> reqwest::ClientBuilder {
             reqwest::redirect::Policy::default().redirect(attempt)
         }
     });
-    reqwest::Client::builder().redirect(policy)
+    reqwest::Client::builder()
+        .redirect(policy)
+        .default_headers(client_headers())
 }
 
 fn loses_encryption(from: &reqwest::Url, to: &reqwest::Url) -> bool {
@@ -415,6 +420,10 @@ mod tests {
         let request = second.join().unwrap();
         assert!(request.starts_with("get / "), "{request}");
         assert!(!request.contains("authorization"), "{request}");
+        assert!(
+            request.contains("x-notesmith-client-version: "),
+            "{request}"
+        );
 
         let url = |url| reqwest::Url::parse(url).unwrap();
         for (from, to, loses) in [

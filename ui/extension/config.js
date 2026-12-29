@@ -49,8 +49,15 @@ async function daemonError(res, fallback) {
 // The daemon answered, and refused.
 export class DaemonError extends Error {}
 
+// A daemon on another computer wants to see this header, with any value.
+const CLIENT_HEADER = {
+  "X-Notesmith-Client-Version": chrome.runtime.getManifest().version,
+};
+
 export async function fetchVaults(baseUrl) {
-  const res = await fetch(`${baseUrl}/api/app/vaults`);
+  const res = await fetch(`${baseUrl}/api/app/vaults`, {
+    headers: CLIENT_HEADER,
+  });
   if (!res.ok) {
     throw await daemonError(res, "vault list failed");
   }
@@ -78,7 +85,7 @@ function sendClip(baseUrl, vault, url, tags) {
     `${baseUrl}/api/v/${encodeURIComponent(vault)}/clip`,
     {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { ...CLIENT_HEADER, "Content-Type": "application/json" },
       body: JSON.stringify({ url, tags }),
     },
   );

@@ -8707,9 +8707,9 @@ handwritten/raw-html/boundary-tag-form-in-text.md :: metadata/sections
 handwritten/raw-html/boundary-tag-form.md :: html/strict-off
 handwritten/raw-html/boundary-tag-form.md :: html/strict-on
 handwritten/raw-html/boundary-tag-form.md :: metadata/sections
-handwritten/raw-html/boundary-tag-ids-and-names.md :: html/strict-off
-handwritten/raw-html/boundary-tag-ids-and-names.md :: html/strict-on
-handwritten/raw-html/boundary-tag-ids-and-names.md :: metadata/sections
+handwritten/raw-html/boundary-tag-id-name-and-slot.md :: html/strict-off
+handwritten/raw-html/boundary-tag-id-name-and-slot.md :: html/strict-on
+handwritten/raw-html/boundary-tag-id-name-and-slot.md :: metadata/sections
 handwritten/raw-html/boundary-tag-iframe-srcdoc.md :: html/strict-off
 handwritten/raw-html/boundary-tag-iframe-srcdoc.md :: html/strict-on
 handwritten/raw-html/boundary-tag-iframe-srcdoc.md :: metadata/sections
@@ -8761,6 +8761,12 @@ handwritten/raw-html/boundary-tag-svg-with-active-content.md :: metadata/section
 handwritten/raw-html/boundary-tag-svg.md :: html/strict-off
 handwritten/raw-html/boundary-tag-svg.md :: html/strict-on
 handwritten/raw-html/boundary-tag-svg.md :: metadata/sections
+handwritten/raw-html/boundary-tag-tabindex-one.md :: html/strict-off
+handwritten/raw-html/boundary-tag-tabindex-one.md :: html/strict-on
+handwritten/raw-html/boundary-tag-tabindex-one.md :: metadata/sections
+handwritten/raw-html/boundary-tag-tabindex-zero-and-minus-one.md :: html/strict-off
+handwritten/raw-html/boundary-tag-tabindex-zero-and-minus-one.md :: html/strict-on
+handwritten/raw-html/boundary-tag-tabindex-zero-and-minus-one.md :: metadata/sections
 handwritten/raw-html/boundary-tag-template.md :: html/strict-off
 handwritten/raw-html/boundary-tag-template.md :: html/strict-on
 handwritten/raw-html/boundary-tag-template.md :: metadata/sections

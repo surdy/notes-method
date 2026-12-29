@@ -1,5 +1,6 @@
 //! What the parts of links mean: their addresses, titles and labels, and the text that they show.
 
+use crate::chars::is_white_space;
 use crate::entity::{self, Rules};
 use crate::html::size;
 use crate::source::{Steps, lines};
@@ -80,6 +81,7 @@ pub(crate) fn in_vault(address: &str) -> Result<Option<String>, Refusal> {
     if let Cow::Owned(normal) = normal(&decoded)? {
         decoded = normal;
     }
+    trim(&mut decoded);
     Ok(Some(decoded))
 }
 
@@ -92,7 +94,15 @@ pub(crate) fn file_in_vault(address: &str) -> Result<Option<String>, Refusal> {
     }
     let mut written = String::new();
     push(&mut written, &normal(address)?)?;
+    trim(&mut written);
     Ok(Some(written))
+}
+
+/// Without the white space around it, also that of an entity or of `%20`, by captures that are not in the corpus yet.
+pub(crate) fn trim(text: &mut String) {
+    text.truncate(text.trim_end_matches(is_white_space).len());
+    let blank = text.len() - text.trim_start_matches(is_white_space).len();
+    text.drain(..blank);
 }
 
 /// As JavaScript's `decodeURI`: `%2F` and the like stay, by `note-links/boundary-encoded-slash-and-hash`. It is
@@ -163,7 +173,8 @@ pub(crate) fn shows(note: &Document, link: NodeId, address: &str, is_strict: boo
     };
     let text = note.source(text);
     let line = text.split(['\n', '\r']).next().unwrap_or_default();
-    if is_strict && line.len() < text.len() {
+    // If the line ending is the first thing, there is a text, but it is not the same as no address.
+    if line.is_empty() || (is_strict && line.len() < text.len()) {
         return false;
     }
     let mut rest = address;

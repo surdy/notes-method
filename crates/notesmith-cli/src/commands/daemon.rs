@@ -54,7 +54,7 @@ async fn stop_daemon(global_config: &GlobalConfig) -> anyhow::Result<()> {
         .join("admin/shutdown")
         .map_err(|_| anyhow::anyhow!("invalid URL"))?;
 
-    let response = reqwest::Client::new()
+    let response = crate::daemon_client::http_client()
         .post(url)
         .timeout(std::time::Duration::from_secs(5))
         .send()
@@ -90,7 +90,7 @@ async fn show_status(global_config: &GlobalConfig) -> anyhow::Result<()> {
         .join("api/status")
         .map_err(|_| anyhow::anyhow!("invalid URL"))?;
 
-    let response = reqwest::Client::new()
+    let response = crate::daemon_client::http_client()
         .get(url)
         .timeout(std::time::Duration::from_secs(5))
         .send()

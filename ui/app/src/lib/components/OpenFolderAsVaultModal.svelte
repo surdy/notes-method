@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onMount, tick } from 'svelte';
 	import { addVault, getCapabilities, listKits, listVaults } from '$lib/api';
+	import { appId } from '$lib/app-id';
 	import { API_BASE } from '$lib/api/core';
 	import { createConnectionClient } from '$lib/connection/connection-client';
 	import {
@@ -178,13 +179,13 @@
 	class="modal-backdrop"
 	role="dialog"
 	aria-modal="true"
-	aria-labelledby="open-folder-title"
+	aria-labelledby={appId('open-folder-title')}
 	tabindex="-1"
 	onclick={(event) => event.target === event.currentTarget && onClose()}
 	onkeydown={handleKeydown}
 >
 	<div class="modal-sheet">
-		<h2 id="open-folder-title" class="modal-title">
+		<h2 id={appId('open-folder-title')} class="modal-title">
 			{copy.title}
 		</h2>
 
@@ -231,7 +232,7 @@
 					placeholder="e.g. Personal"
 					disabled={phase === 'submitting'}
 					aria-invalid={error !== null}
-					aria-describedby={error ? 'open-folder-error' : undefined}
+					aria-describedby={error ? appId('open-folder-error') : undefined}
 				/>
 			</label>
 			{#if choices.length > 1}
@@ -246,7 +247,7 @@
 				<p class="field-hint">{selectedChoice?.description}</p>
 			{/if}
 			{#if error}
-				<div id="open-folder-error" class="inline-error" role="alert">{error}</div>
+				<div id={appId('open-folder-error')} class="inline-error" role="alert">{error}</div>
 			{/if}
 			<div class="modal-actions">
 				<button type="button" class="btn-secondary" onclick={onClose}>Cancel</button>

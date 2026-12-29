@@ -158,7 +158,7 @@ async fn cmd_list(
         pairs.append_pair("limit", &limit.to_string());
     }
 
-    let response = reqwest::Client::new()
+    let response = crate::daemon_client::http_client()
         .get(url)
         .send()
         .await
@@ -233,7 +233,7 @@ async fn cmd_add(
         body["fields"] = serde_json::Value::Object(field_map);
     }
 
-    let response = reqwest::Client::new()
+    let response = crate::daemon_client::http_client()
         .post(url)
         .json(&body)
         .send()
@@ -271,7 +271,7 @@ async fn cmd_toggle(
     let detected = detect_vault(cwd, explicit_vault, global_config)?;
     let url = build_vault_url(global_config, &detected.name, "tasks/toggle")?;
 
-    let response = reqwest::Client::new()
+    let response = crate::daemon_client::http_client()
         .post(url)
         .json(&serde_json::json!({
             "note_path": note_path,

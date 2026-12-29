@@ -1,4 +1,5 @@
 import { expect as expectSoon, test, type Page, type Route } from '@playwright/test';
+import { fakeEvents } from './events';
 
 // Pages are loaded again here, which takes a while when other tests run too.
 const expect = expectSoon.configure({ timeout: 20_000 });
@@ -164,7 +165,7 @@ const ways: Record<string, (page: Page) => Promise<unknown>> = {
 		await expect(editor(page)).toHaveText('second');
 	},
 	'the file tree': async (page) => {
-		await page.locator('#left-sidebar').getByText('Second', { exact: true }).first().click();
+		await page.locator('aside.sidebar').getByText('Second', { exact: true }).first().click();
 		await expect(editor(page)).toHaveText('second');
 	},
 	'closing the tab': async (page) => {
@@ -615,29 +616,15 @@ test.describe('a change of the open note that the page hears of', () => {
 
 	/** With an event stream that `tell` writes to, and saves that give up after 3 seconds. */
 	async function openWithEvents(page: Page) {
+		await fakeEvents(page);
 		await page.addInitScript(() => {
-			const streams: EventTarget[] = [];
-			class Stream extends EventTarget {
-				onopen: (() => void) | null = null;
-				onerror: (() => void) | null = null;
-				constructor() {
-					super();
-					streams.push(this);
-					setTimeout(() => this.onopen?.(), 0);
-				}
-				close() {}
-			}
-			const tell = (data: string) =>
-				streams.at(-1)?.dispatchEvent(new MessageEvent(JSON.parse(data).type, { data }));
-			const disconnect = () => (streams.at(-1) as Stream).onerror?.();
-			Object.assign(window, { EventSource: Stream, streams, tell, disconnect });
 			const timeout = AbortSignal.timeout.bind(AbortSignal);
 			AbortSignal.timeout = (ms) => timeout(Math.min(ms, 3000));
 		});
 		const daemon = await open(page);
 		// The page listens only once it has the list of notes.
 		await page.waitForFunction(
-			() => (window as unknown as { streams: EventTarget[] }).streams.length > 0
+			() => (window as unknown as { streams: unknown[] }).streams.length > 0
 		);
 		// The real one often tells the same change twice.
 		const tell = (
@@ -953,7 +940,7 @@ test.describe('a change of the open note that the page hears of', () => {
 		const { daemon, tell } = await openWithEvents(page);
 		daemon.notes[id].title = 'Before';
 		await tell('note.updated', 'First.md');
-		await expect(page.locator('#left-sidebar').getByText('Before').first()).toBeVisible();
+		await expect(page.locator('aside.sidebar').getByText('Before').first()).toBeVisible();
 		daemon.isMoving = true;
 		daemon.movedTitle = 'After';
 		daemon.heldLists = [];

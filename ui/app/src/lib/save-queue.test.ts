@@ -138,6 +138,17 @@ describe('what the queue sends', () => {
 		expect(await waiting()).toEqual([]);
 	});
 
+	it('does not count a text any more that is refused when the connection is back', async () => {
+		const { queue, notes, state, save, waiting } = await setup();
+		await save('a.md');
+		expect(get(queue.queuedCount)).toBe(1);
+		notes['a.md'] = { body: 'theirs', hash: 'v7' };
+		state.refuse = () => null;
+		await queue.flushOnReconnect();
+		expect(await waiting()).toEqual([]);
+		expect(get(queue.queuedCount)).toBe(0);
+	});
+
 	it('tries again after a 429', async () => {
 		const { queue, state, kept, save, waiting } = await setup();
 		state.refuse = () => 429;
