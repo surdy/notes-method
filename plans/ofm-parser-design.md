@@ -640,10 +640,14 @@ a browser does and writes a new one:
   that have no attributes. An element has 64 attributes. `clean` has no budget of steps: its time is that of the length times the depth.
 - `dir="auto"` is on each `blockquote` and heading of a note too, and on what has the class `callout`, whatever `dir` the note gives them; cells have a
   direction if the page is nothing but their table, as in those of Markdown. White space beside the table is something too.
+- **A Markdown table behind HTML that leaves nothing in the body is alone too** (#323, captures), so its cells have directions: behind a comment, a `<style>`, a `<link>` or a `</div>` that ends nothing, but not behind `<b></b>`,
+  and not with a comment below it, as a line ending is between them. When the table starts, the writer asks the cleaner about the page so far (`leaves_nothing`). In an embedded note this is not done.
 - **An element with a table and nothing else scrolls** (#323, captures): it gets `overflow-x: auto;` behind its own styles and, instead of its own `dir`, that of the first letter of the first cell, `auto` if there is
   none. All cells in it have one too. A line ending, a `<br>` or an empty `<b>` beside the table is enough that nothing of this happens. A pass over the clean page does it (`with_what_is_inside`), since only there it is known what is in an element.
   `form` and `dialog` are not on our page, so what they hold counts as what is in the element around them.
   A table in a paragraph, also in a `span` or `b` there, has none of this, see below.
+- **Of a `code` with a language only the text stays** (#323, captures), also in a line and without a `pre`: `<code class="language-js"><b>a</b><br>c</code>` shows `ac`. Obsidian colours the text and puts that there
+  instead of the elements, so an image or a list in it goes, and a U+00A0 is a space. Code without any text has no colours, so an image alone stays. The same pass does it.
 - **A `p` and an `li` have it if the element right around them has no `dir`**, be they of Markdown or of HTML (#323, about 1,000 such tags in captures). If that has one, they have only what the note
   gives them. So `> <div>`, blank, `a` has it on the `p`, and `<h2>`, blank, `a` does not. What is around them is that of the finished tree, so the last pass of `clean`
   says it, over the page as it will be. It only takes a `dir` off or changes its value. A `form` and a `dialog` are not on our page, but count as what is around; an embedded note with one of these, in a note with HTML, is an exception.

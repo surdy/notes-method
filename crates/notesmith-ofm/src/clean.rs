@@ -471,6 +471,21 @@ pub(crate) fn clean(
     with_directions_by_parents(with_what_is_inside(cleaned, most, is_table)?)
 }
 
+/// Whether a browser has nothing on the page yet after this start of one, such as only a comment or a `<style>` and white space.
+pub(crate) fn leaves_nothing(
+    page: &str,
+    notes: &[(u32, u32)],
+    most: usize,
+) -> Result<bool, Refusal> {
+    let mut cleaner = Cleaner::new(page, notes, most, &|_| Ok(None));
+    cleaner.read();
+    match cleaner.html.refusal.or(cleaner.open.refusal) {
+        Some(refusal) => Err(refusal),
+        // White space at the start stays, see [`Cleaner::clean`].
+        None => Ok(cleaner.is_in_head && !page.starts_with(is_space)),
+    }
+}
+
 /// How the class of a language starts.
 const LANGUAGE: &str = "language-";
 
@@ -518,6 +533,26 @@ fn language(tag: &str) -> Option<&str> {
         .filter(|it| it.starts_with(LANGUAGE))
 }
 
+/// As the page has U+00A0. As in code of Markdown, the colours have cost it.
+const NO_BREAK_SPACE: &str = "&nbsp;";
+
+/// What is between the tags there.
+fn texts(page: &str, (start, end): (usize, usize)) -> impl Iterator<Item = &str> {
+    let pieces = page.get(start..end).unwrap_or_default().split('<');
+    // The first one has no tag before it.
+    let texts = pieces.enumerate().map(|(index, piece)| match index {
+        0 => piece,
+        _ => piece.split_once('>').map_or("", |(_, text)| text),
+    });
+    texts.filter(|text| !text.is_empty())
+}
+
+/// Whether colours leave something else of it.
+fn is_changed_by_colours(page: &str, content: (usize, usize)) -> bool {
+    let text = page.get(content.0..content.1).unwrap_or_default();
+    (text.contains('<') || text.contains(NO_BREAK_SPACE)) && texts(page, content).next().is_some()
+}
+
 /// The tag of a `pre` with the language of the code in it instead of its own one.
 fn with_language(tag: &str, language: &str, html: &mut Html) {
     let Some((from, to)) = classes(tag) else {
@@ -551,6 +586,8 @@ struct Around {
     has_code: bool,
     /// For a `pre`, the tag of the last code in it that has a language.
     language: Option<(usize, usize)>,
+    /// For a `code`, whether it has a language.
+    is_coloured: bool,
 }
 
 struct Cell {
@@ -575,6 +612,8 @@ enum New {
     Language((usize, usize)),
     /// At the end of a `pre`.
     CopyButton,
+    /// Without the tags in it, for a `code` with a language.
+    Text,
 }
 
 impl Change {
@@ -681,10 +720,13 @@ fn name_of_direction(is_from_right: Option<bool>) -> &'static str {
 ///
 /// A `pre` gets the language of the `code` that is directly in it, and the button that copies it, by captures too.
 ///
+/// Of a `code` with a language only the text stays, because Obsidian colours that and puts it there instead. Without any text nothing is
+/// coloured, so all stays. A U+00A0 is a space then. By captures too.
+///
 /// As [`with_directions_by_parents`], this reads the tags that the cleaner wrote. It adds nothing but `dir`, one fixed style, the class
 /// of a language, which the cleaner wrote too, and the writer's button.
 fn with_what_is_inside(page: String, most: usize, is_table: bool) -> Result<String, Refusal> {
-    if !page.contains("<table") && !page.contains("<pre") {
+    if !page.contains("<table") && !page.contains("<pre") && !page.contains("<code") {
         return Ok(page);
     }
     let mut open: Vec<Around> = Vec::new();
@@ -692,8 +734,10 @@ fn with_what_is_inside(page: String, most: usize, is_table: bool) -> Result<Stri
     // The open cells that have no letter yet.
     let mut waiting: Vec<usize> = Vec::new();
     let mut changes: Vec<Change> = Vec::new();
-    // How many are open.
-    let mut buttons = 0;
+    // How many are open, also of the code with a language.
+    let (mut buttons, mut codes) = (0, 0);
+    // How long the buttons are that this adds.
+    let mut copies = 0;
     // For each element with a lone table, which cell is the first behind it. Never less than for the one before.
     let mut ends: Vec<usize> = Vec::new();
     let mut at = 0;
@@ -741,11 +785,28 @@ fn with_what_is_inside(page: String, most: usize, is_table: bool) -> Result<Stri
                 waiting.pop();
             }
             buttons -= usize::from(last.element.name == "button");
+            if last.is_coloured {
+                codes -= 1;
+                let content = (last.tag.1 + 1, start);
+                if codes == 0 && is_changed_by_colours(&page, content) {
+                    changes.try_reserve(1).map_err(|_| Refusal::OutOfMemory)?;
+                    changes.push(Change {
+                        tag: content,
+                        is_around: true,
+                        what: New::Text,
+                    });
+                }
+            }
             // That of the writer is there already. No button can be in another one.
             let before = page.get(..start).unwrap_or_default();
             let has_button = buttons > 0 || !last.has_code || before.ends_with(COPY_BUTTON);
             changes.try_reserve(3).map_err(|_| Refusal::OutOfMemory)?;
             if !has_button {
+                // In a code with a language it can go again. All others stay, and this saves the time for the rest.
+                copies += if codes == 0 { COPY_BUTTON.len() } else { 0 };
+                if copies > most {
+                    return Err(Refusal::TooMuchHtml);
+                }
                 changes.push(Change {
                     tag: (start, start),
                     is_around: false,
@@ -781,11 +842,14 @@ fn with_what_is_inside(page: String, most: usize, is_table: bool) -> Result<Stri
         if element.is_void() {
             continue;
         }
+        let has_language =
+            element.name == "code" && language(rest.get(..length).unwrap_or_default()).is_some();
+        codes += usize::from(has_language);
         buttons += usize::from(element.name == "button");
         if element.name == "code" {
             if let Some(pre) = open.last_mut().filter(|it| it.element.name == "pre") {
                 pre.has_code = true;
-                if language(rest.get(..length).unwrap_or_default()).is_some() {
+                if has_language {
                     pre.language = Some(tag);
                 }
             }
@@ -809,6 +873,7 @@ fn with_what_is_inside(page: String, most: usize, is_table: bool) -> Result<Stri
             cells: cells.len(),
             has_code: false,
             language: None,
+            is_coloured: has_language,
         });
     }
     let mut lone = usize::from(is_table);
@@ -838,6 +903,10 @@ fn with_what_is_inside(page: String, most: usize, is_table: bool) -> Result<Stri
     let mut from = 0;
     for change in &changes {
         let (start, end) = change.tag;
+        // In a code of which only the text stays.
+        if start < from {
+            continue;
+        }
         html.push(page.get(from..start).unwrap_or_default());
         let tag = page.get(start..end).unwrap_or_default();
         match change.what {
@@ -846,6 +915,14 @@ fn with_what_is_inside(page: String, most: usize, is_table: bool) -> Result<Stri
             New::Language((from, to)) => {
                 let language = page.get(from..to).and_then(language).unwrap_or_default();
                 with_language(tag, language, &mut html);
+            }
+            New::Text => {
+                for text in texts(&page, change.tag) {
+                    for (index, part) in text.split(NO_BREAK_SPACE).enumerate() {
+                        html.push(if index > 0 { " " } else { "" });
+                        html.push(part);
+                    }
+                }
             }
         }
         from = end;
@@ -1210,8 +1287,8 @@ impl<'p> Cleaner<'p> {
 
     /// A tag of the writer stays as it is, if a browser does not drop it.
     fn own_tag(&mut self) {
-        self.is_in_head = false;
         let rest = self.page.get(self.at..).unwrap_or_default();
+        self.is_in_head &= rest.starts_with("</");
         let is_icon = rest.starts_with("<svg");
         let length = if is_icon {
             rest.find("</svg>").map(|at| at + "</svg>".len())
@@ -1241,7 +1318,8 @@ impl<'p> Cleaner<'p> {
             return;
         };
         if tag.starts_with("</") {
-            if self.is_shown_at_end(element) {
+            // Its start is in a comment of the note, and before the body a browser drops such an end.
+            if self.is_shown_at_end(element) && !self.is_in_head {
                 self.end(element, false);
             }
         } else if self.is_shown_at_start(element) && self.start(element, false) {

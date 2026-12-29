@@ -2959,6 +2959,183 @@ fn page_with_button(source: &str) -> String {
     page
 }
 
+/// The cells of a table have directions if nothing is beside it, and what a browser has not in the body is nothing.
+#[test]
+fn tables_behind_html_that_leaves_nothing() {
+    let page =
+        |before: &str, after: &str| page(&format!("{before}\n\n|a|\n|-|\n|\u{5d1}|{after}"), false);
+    for before in [
+        "<!-- a --><!-- b -->",
+        "<!-- a -->\n<!-- b -->",
+        "<!-- a -->\n\n<!-- b -->",
+        "<!DOCTYPE html>",
+        "<?a?>",
+        "<script>a</script>",
+        "<style>a</style>",
+        "</b>",
+        "</div>",
+        "<!-- a --> ",
+        "<!-- a -->\n\n%%\nb\n%%",
+        "[x]: y\n\n<!-- a -->",
+        "<!-- a -->\n\n[x]: y",
+        "<!-- a -->\n\n^id",
+        "<!---->",
+        "<!-->",
+        "<!--->",
+        "</p>",
+        "<link href=\"a\">",
+        "<meta name=\"a\">",
+        "<title>a</title>",
+        "<html>",
+        "<head></head>",
+        "<base href=\"a\">",
+        "<![CDATA[a]]>",
+        "<!a>",
+    ] {
+        let page = page(before, "");
+        assert!(page.starts_with("<table>"), "{page}");
+        assert!(page.contains("<th dir=\"ltr\">a</th>"), "{page}");
+        assert!(page.contains("<td dir=\"rtl\">\u{5d1}</td>"), "{page}");
+        assert_eq!(page, self::page("|a|\n|-|\n|\u{5d1}|", false), "{before:?}");
+    }
+    for before in [
+        "<b></b>",
+        "<!-- a -->&nbsp;",
+        "<!-- a -->b",
+        "%%b%%\n<!-- a -->",
+        "<!-- a -->\n%%b%%",
+        "<form></form>",
+        "<form>",
+        "</br>",
+        "<x></x>",
+        "<x>",
+        "<body>",
+        "<template>a</template>",
+        "<noscript>a</noscript>",
+        "<object></object>",
+        "<select></select>",
+        "<wbr>",
+        "<span></span>",
+        "<iframe></iframe>",
+        "<tr>",
+        "<td>",
+        "<!-- a -->\n\n<!-- c --> <b></b>",
+        " <!-- a -->",
+    ] {
+        let page = page(before, "");
+        assert!(page.contains("<th>a</th>"), "{before:?}: {page}");
+    }
+    for after in ["\n<!-- b -->", "\n\nb", "\n\n%%b%%", "[^1]\n\n[^1]: b"] {
+        let page = page("<!-- a -->", after);
+        assert!(page.contains("<th>a</th>"), "{after:?}: {page}");
+    }
+}
+
+/// The buttons in a code with a language go again, so they do not make the page too long.
+#[test]
+fn buttons_count_only_where_they_stay() {
+    let write = |note: &str| {
+        let options = Options {
+            most_html: 20_000,
+            ..Options::default()
+        };
+        write(&parse(note).unwrap(), "a.md", &options, &NoFiles)
+    };
+    let code = "<pre><code>a</code></pre>".repeat(100);
+    assert_eq!(write(&code), Err(Refusal::TooMuchHtml));
+    let page = write(&format!("<div><code class=language-js>{code}</code></div>"));
+    let expected = format!(
+        "<code class=\"language-js is-loaded\">{}</code>",
+        "a".repeat(100)
+    );
+    assert_eq!(page.unwrap(), format!("<div>{expected}</div>"));
+}
+
+/// The start of the paragraph is in the comment. Its end does nothing before the body, and later it makes an empty one.
+#[test]
+fn comments_that_end_in_a_paragraph() {
+    let empty = "<p dir=\"auto\"></p>";
+    for (note, expected) in [
+        (
+            "<!-- a --> <!-- b\n\n-->\n\nc",
+            "<p dir=\"auto\">c</p>".to_owned(),
+        ),
+        (
+            "<!-- a --><!-- b\n\n*c* -->\n\ne",
+            "<p dir=\"auto\">e</p>".to_owned(),
+        ),
+        ("<!-- a --> <!-- b\n\n--> c", format!("c{empty}")),
+        (
+            "<!-- a --> <!-- b\n\nc --> d\n\ne",
+            format!("d{empty}\n<p dir=\"auto\">e</p>"),
+        ),
+        ("<!-- a --> <!-- b\n\nc", String::new()),
+    ] {
+        assert_eq!(page(note, false), expected, "{note:?}");
+    }
+}
+
+/// Obsidian colours the text of the code, and puts that there instead of all that the note has in it.
+#[test]
+fn code_with_a_language_has_only_text() {
+    for (text, page) in [
+        (
+            "<pre><code class=\"language-js\"><b>a</b></code></pre>",
+            "<pre class=\"language-js\"><code class=\"language-js is-loaded\">a</code>COPY</pre>",
+        ),
+        (
+            "<pre><code class=\"language-js\">a<br>b<!-- c --></code></pre>",
+            "<pre class=\"language-js\"><code class=\"language-js is-loaded\">ab</code>COPY</pre>",
+        ),
+        (
+            "<pre><code class=\"language-js\">&lt;b&gt; <i>c</i></code></pre>",
+            "<pre class=\"language-js\"><code class=\"language-js is-loaded\">&lt;b&gt; c</code>COPY</pre>",
+        ),
+        (
+            "<pre><code class=\"language-js\">&nbsp;&amp;nbsp;<b>a</b></code></pre>",
+            "<pre class=\"language-js\"><code class=\"language-js is-loaded\"> &amp;nbsp;a</code>COPY</pre>",
+        ),
+        (
+            "<pre><code class=\"language-js\">&nbsp;a</code></pre>",
+            "<pre class=\"language-js\"><code class=\"language-js is-loaded\"> a</code>COPY</pre>",
+        ),
+        (
+            "<pre><code class=\"language-js\"><b></b></code></pre>",
+            "<pre class=\"language-js\"><code class=\"language-js is-loaded\"><b></b></code>COPY</pre>",
+        ),
+        (
+            "a <code class=\"language-js\"><b> </b></code>",
+            "<p dir=\"auto\">a <code class=\"language-js is-loaded\"> </code></p>",
+        ),
+        (
+            "a <code class=\"language-js\">*b* [[c]] `d`</code> *e*",
+            "<p dir=\"auto\">a <code class=\"language-js is-loaded\">b c d</code> <em>e</em></p>",
+        ),
+        (
+            "<pre><code class=\"language-js\"><table><tr><td>a</td></tr></table></code></pre>",
+            "<pre class=\"language-js\"><code class=\"language-js is-loaded\" style=\"overflow-x: auto;\" dir=\"ltr\">a</code>COPY</pre>",
+        ),
+        (
+            "<pre><code class=\"language-js\">a</code></pre>\n<pre><code><b>a</b></code></pre>",
+            "<pre class=\"language-js\"><code class=\"language-js is-loaded\">a</code>COPY</pre>\n<pre><code><b>a</b></code>COPY</pre>",
+        ),
+        (
+            "<code class=\"language-js\">a<code class=\"language-js\"><b>b</b></code></code><b>c</b>",
+            "<p dir=\"auto\"><code class=\"language-js is-loaded\">ab</code><b>c</b></p>",
+        ),
+        (
+            "<pre class=\"language-js\"><code><b>a</b></code></pre>",
+            "<pre class=\"language-js\"><code><b>a</b></code>COPY</pre>",
+        ),
+        (
+            "<samp class=\"language-js\"><b>a</b></samp>",
+            "<p dir=\"auto\"><samp class=\"language-js\"><b>a</b></samp></p>",
+        ),
+    ] {
+        assert_eq!(page_with_button(text), page, "{text:?}");
+    }
+}
+
 /// Captured, but not in the corpus yet.
 #[test]
 fn languages_of_code_in_html() {
@@ -3853,6 +4030,8 @@ fn attributes_that_do_something() {
         "sandbox=a",
         "src=a",
         "srcset=a",
+        "tabindex=1",
+        "tabindex=2",
         "tabindex=5",
         "poster='data:image/png,a'",
         "tabindex=+0",

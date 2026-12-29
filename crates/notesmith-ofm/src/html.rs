@@ -8,7 +8,7 @@ use crate::address::{file_in_vault, in_vault, meaning, part, shows, trim};
 use crate::bare::{self, missing_scheme};
 use crate::callout;
 use crate::chars::is_white_space;
-use crate::clean::{Place, clean};
+use crate::clean::{Place, clean, leaves_nothing};
 use crate::entity::{self, Rules};
 use crate::footnote::{self, Footnotes, Number, lower_case};
 use crate::maths;
@@ -257,6 +257,8 @@ struct Table {
     has_body: bool,
     /// The page has nothing else. Then its cells have directions, and only then.
     is_alone: bool,
+    /// The same, if the HTML of the note before it leaves nothing on the page.
+    is_behind_html: bool,
     /// Where the page has `auto` for the open cell.
     direction: usize,
     /// From where on the page can say another one, and whether it is one from right to left, if that is known.
@@ -338,6 +340,7 @@ impl<'a> Writer<'a> {
             definitions: HashMap::new(),
             table: Table {
                 is_alone: is_alone(note) && footnotes.all.is_empty(),
+                is_behind_html: is_behind_html(note) && footnotes.all.is_empty(),
                 ..Table::default()
             },
         }
@@ -1374,6 +1377,13 @@ impl Writer<'_> {
     }
 
     fn open_table(&mut self, id: NodeId) {
+        // In an embedded note its elements are around it too, and it stays as if something was there.
+        if self.table.is_behind_html && !self.embeds.is_embedded() {
+            match leaves_nothing(&self.html.text, &self.html.notes, self.html.most) {
+                Ok(is_nothing) => self.table.is_alone = is_nothing,
+                Err(refusal) => self.html.refusal = Some(refusal),
+            }
+        }
         let table = &mut self.table;
         (table.is_head, table.has_body) = (true, false);
         table.columns.clear();
@@ -1861,6 +1871,14 @@ fn is_alone(note: &Document) -> bool {
     let blocks = note.children(note.root()).map(|id| note.kind(id));
     let mut shown = blocks.filter(|kind| is_shown(*kind));
     shown.next() == Some(Kind::Table) && shown.next().is_none()
+}
+
+/// The same with HTML before it, which can be only a comment for example. Behind it that counts, as there is a line ending before it.
+fn is_behind_html(note: &Document) -> bool {
+    let blocks = note.children(note.root()).map(|id| note.kind(id));
+    let shown = blocks.filter(|kind| is_shown(*kind));
+    let mut rest = shown.skip_while(|kind| *kind == Kind::Html);
+    note.has_html() && rest.next() == Some(Kind::Table) && rest.next().is_none()
 }
 
 /// Whether the text of a part of the page is written from right to left, by its first letter. None without any, by
