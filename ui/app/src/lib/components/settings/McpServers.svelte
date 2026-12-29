@@ -22,6 +22,8 @@
 	});
 	let saving = $state(false);
 	let error = $state<string | null>(null);
+	/** Why the settings are not known. What the page shows then must not be saved. */
+	let unreadable = $state<string | null>(null);
 	let connections = $state<ConnectionList>({ active_id: 'local', servers: [] });
 	let cachedVaults = $state<ConnectionCachedVaults[]>([]);
 	let refreshingVaults = $state(false);
@@ -41,12 +43,13 @@
 	async function reload() {
 		try {
 			config = await client.getMcpServers();
+			unreadable = null;
 		} catch (e) {
 			config = {
 				servers: [],
 				companionMemory: { enabled: false, serverId: null, vault: null, readOnly: true }
 			};
-			error = errorText(e);
+			unreadable = errorText(e);
 		}
 	}
 
@@ -234,6 +237,11 @@
 	{#if error}
 		<div class="error-banner" role="alert">{error}</div>
 	{/if}
+	{#if unreadable}
+		<div class="error-banner" role="alert">
+			{unreadable}. MCP servers can be changed here again when that is corrected.
+		</div>
+	{/if}
 
 	<!-- 1. Built-in vault tools (always present, non-removable) -->
 	<section class="config-section">
@@ -252,7 +260,7 @@
 	</section>
 
 	<!-- 2. Companion memory vault -->
-	<section class="config-section">
+	<section class="config-section" inert={unreadable !== null}>
 		<h3 class="section-title">Companion memory vault</h3>
 		<p class="section-hint">
 			Attach one saved server + vault beside the active work vault so embedded chat can recall
@@ -363,7 +371,7 @@
 	</section>
 
 	<!-- 3. External MCP servers -->
-	<section class="config-section">
+	<section class="config-section" inert={unreadable !== null}>
 		<h3 class="section-title">External MCP servers</h3>
 		<p class="section-hint">
 			Add MCP servers the agent can use alongside the vault tools. Saved to your global
@@ -581,6 +589,10 @@
 	.config-section {
 		padding: 1.25rem 0;
 		border-bottom: 1px solid var(--border-default);
+	}
+
+	.config-section[inert] {
+		opacity: 0.5;
 	}
 
 	.config-section:last-child {

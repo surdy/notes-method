@@ -101,6 +101,8 @@ Authorization = "Bearer $REMOTE_TOOLS_TOKEN"
 
 You can also edit this file by hand; changes are picked up the next time a session starts. See the [`[mcp]` section in Vault Configuration](vault-configuration.md#external-mcp-servers-mcp) for the full field reference. The server list is **global** — it applies to every vault.
 
+If the file has an error, for example after a change by hand, the MCP Servers and AI Agent screens tell its line. They save nothing until it is corrected, because they would write the file without the settings that could not be read. If the file is a link, for example into a folder of dotfiles, it stays one.
+
 Disabled entries (`enabled = false`) and entries with neither a `command` nor a `url` are silently skipped when the agent session is built.
 
 ---
