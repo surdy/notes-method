@@ -2429,28 +2429,26 @@ mod tests {
         let hooks = vault.path().join(".github/hooks");
         std::fs::create_dir_all(&hooks).unwrap();
         std::fs::write(hooks.join("a.json"), "{}").unwrap();
-        // For the two threads and the end of this test.
-        let hold = std::sync::Arc::new(std::sync::Barrier::new(3));
-        crate::vault_files::tests::HOLD.set(Some(hold.clone()));
+        let (has_begun, _go_on) = crate::vault_files::tests::hold_work();
         let slow = |mut session: AcpSession| {
             session.look_limit = Duration::from_millis(20);
             session.in_dir(Some(vault.path().to_path_buf()))
         };
-        // Far more than the limit, for a start that waits.
-        let at_once = Duration::from_secs(60);
-        let claude = slow(AcpSession::claude_code(None));
-        let meta = tokio::time::timeout(at_once, claude.session_meta()).await;
-        let meta = json!(meta.expect("the start does not wait"));
+        // A start that waits for them gets what they found.
+        let meta = json!(slow(AcpSession::claude_code(None)).session_meta().await);
         let text = meta["systemPrompt"]["append"].as_str().unwrap();
         assert!(text.contains("could not read"), "{text}");
         let options = json!({ "settingSources": ["user"] });
         assert_eq!(meta["claudeCode"]["options"], options);
-        let copilot = slow(AcpSession::copilot(None));
-        let found = tokio::time::timeout(at_once, copilot.folder_commands()).await;
-        let found = found.expect("the start does not wait");
-        assert!(found.is_incomplete && found.files.is_empty());
-        // They were under way, and nobody waited for them.
-        hold.wait();
+        let found = slow(AcpSession::copilot(None)).folder_commands().await;
+        assert!(
+            found.is_incomplete && found.files.is_empty(),
+            "the start waited"
+        );
+        for before in 0..2 {
+            let began = has_begun.recv_timeout(Duration::from_secs(30));
+            assert!(began.is_ok(), "only {before} of the two searches began");
+        }
     }
 
     /// Copilot goes up from the real folder, and not from the link to it.

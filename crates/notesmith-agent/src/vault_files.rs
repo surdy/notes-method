@@ -345,20 +345,37 @@ pub(crate) fn real_path(path: &Path) -> std::io::Result<PathBuf> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use std::sync::{Arc, Barrier};
+    use std::sync::{Arc, Mutex, mpsc};
+
+    /// So that a test ends also when somebody waits for the work after all.
+    const LONGEST_HOLD: Duration = Duration::from_secs(30);
+
+    #[derive(Clone)]
+    struct Hold {
+        began: mpsc::Sender<()>,
+        end: Arc<Mutex<mpsc::Receiver<()>>>,
+    }
 
     thread_local! {
-        /// Work that a test starts [`within`] a limit waits here, however fast it would be.
-        pub(crate) static HOLD: std::cell::RefCell<Option<Arc<Barrier>>> = const {
-            std::cell::RefCell::new(None)
-        };
+        static HOLD: std::cell::RefCell<Option<Hold>> = const { std::cell::RefCell::new(None) };
+    }
+
+    /// Holds back all work that this test starts [`within`] a limit, however fast it would be.
+    /// The first half hears of each work that began, and the work goes on without the second.
+    pub(crate) fn hold_work() -> (mpsc::Receiver<()>, mpsc::Sender<()>) {
+        let (began, has_begun) = mpsc::channel();
+        let (go_on, end) = mpsc::channel();
+        let end = Arc::new(Mutex::new(end));
+        HOLD.set(Some(Hold { began, end }));
+        (has_begun, go_on)
     }
 
     pub(super) fn held<T>(work: impl FnOnce() -> T) -> impl FnOnce() -> T {
         let hold = HOLD.with_borrow(Clone::clone);
         move || {
-            if let Some(hold) = hold {
-                hold.wait();
+            if let Some(Hold { began, end }) = hold {
+                let _ = began.send(());
+                let _ = end.lock().unwrap().recv_timeout(LONGEST_HOLD);
             }
             work()
         }
