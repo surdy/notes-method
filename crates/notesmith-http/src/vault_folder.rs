@@ -314,7 +314,7 @@ struct VaultProblem {
     message: String,
     /// The vault is loaded when this is over.
     folder: Option<FolderProblem>,
-    /// The only problem is that the daemon started a moment ago.
+    /// The only problem is that this takes a while.
     is_loading: bool,
 }
 
@@ -359,10 +359,16 @@ impl VaultProblems {
         lock(&self.problems).insert(vault_name.to_string(), problem);
     }
 
-    /// Whether the vault is one of those that the start of the daemon still loads.
+    /// Whether there is a task that loads the vault, wherever the configuration has it.
     pub(crate) fn is_loading(&self, vault_name: &str) -> bool {
         let problems = lock(&self.problems);
         problems.get(vault_name).is_some_and(|p| p.is_loading)
+    }
+
+    pub(crate) fn loading(&self) -> Vec<String> {
+        let problems = lock(&self.problems);
+        let loading = problems.iter().filter(|(_, p)| p.is_loading);
+        loading.map(|(name, _)| name.clone()).collect()
     }
 
     pub(crate) fn clear(&self, vault_name: &str) {

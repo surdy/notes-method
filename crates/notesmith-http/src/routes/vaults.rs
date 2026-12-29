@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 
 use crate::access::FromThisComputer;
 use crate::changed_folders::{Follower, in_place};
+use crate::config_watcher::{load_added, start_loading};
 use crate::events::{self, EventType, VaultEvent};
 use crate::server::{AppState, SharedAppState, vault_loading, vault_unavailable};
 
@@ -189,13 +190,12 @@ pub async fn add_vault(
         let state = state.read().await;
         state.vault_watchers.clone()
     };
-    crate::config_watcher::add_vault_live(&state, &vault_watchers, &body.name, &vault_path)
-        .await
-        .map_err(|error| {
-            let error = format!("{error:#}");
-            tracing::error!(vault = %body.name, %error, "failed to load newly registered vault");
-            internal_error(error)
-        })?;
+    let loaded = load_added(&state, &vault_watchers, &body.name, vault_path).await;
+    loaded.map_err(|error| {
+        let error = format!("{error:#}");
+        tracing::error!(vault = %body.name, %error, "failed to load newly registered vault");
+        internal_error(error)
+    })?;
 
     emit_vaults_changed(&state, &body.name).await;
 
@@ -242,8 +242,18 @@ pub async fn update_vault(
         config.default_vault = Some(new_name.clone());
     }
 
+    let vault_path = registration.path.clone();
     config.vaults.insert(new_name.clone(), registration);
     config.save_to(&config_path).map_err(internal_error)?;
+    if new_name != vault_name {
+        let (problems, watchers) = {
+            let state = state.read().await;
+            (state.vault_problems.clone(), state.vault_watchers.clone())
+        };
+        problems.clear(&vault_name);
+        // The old name goes when the configuration is looked at again.
+        start_loading(&state, &watchers, &new_name, vault_path).await;
+    }
 
     emit_vaults_changed(&state, &new_name).await;
 
@@ -298,6 +308,7 @@ pub async fn remove_vault(
     }
 
     config.save_to(&config_path).map_err(internal_error)?;
+    state.read().await.vault_problems.clear(&vault_name);
 
     if query.delete_files && vault_path.exists() {
         fs::remove_dir_all(&vault_path).map_err(|error| {
