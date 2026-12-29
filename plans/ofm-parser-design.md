@@ -583,7 +583,7 @@ The 24 captures `raw-html/boundary-tag-…` show more: `form`, `input`, `button`
 `template` stay; `embed`, `base`, `meta`, `link` and `noscript` go; of `object` its content stays; `srcdoc`, `formaction`, `ping`,
 `accesskey`, `contenteditable` and `autofocus` go; `srcset`, `popover`, `tabindex` and an address with `file:` stay; `javascript:`
 with entities in it goes. One that is easy to miss: `is="…"` removes the element and its text
-(`boundary-tag-is-attribute`). `<pre><code>` of a note gets the copy button (`2fe5212933`).
+(`boundary-tag-is-attribute`). `<pre><code>` of a note gets the copy button (`2fe5212933`). Known, and not as in Obsidian: if the note itself gives the `code` the class `is-loaded` too, as in `<code class="language-js is-loaded">`, Obsidian takes it for done and leaves the `pre` without the language (one capture, not in the corpus yet).
 
 ### How it is made safe
 

@@ -420,6 +420,89 @@ fn addresses_of_files_are_those_of_the_resolver() {
     }
 }
 
+/// A poster has the address that an image with the same `src` has, and so no other file and no proof that this one has not.
+#[test]
+fn posters_have_the_addresses_of_images() {
+    struct Proofs(Files);
+    impl Resolver for Proofs {
+        fn file(&self, note: &str, link: &str) -> Option<String> {
+            self.0.file(note, link)
+        }
+        fn address(&self, file: &str) -> Option<String> {
+            // Only what can be sent has one, as in the daemon.
+            let is_picture = file.ends_with(".png");
+            is_picture.then(|| format!("/file/{file}?k=1"))
+        }
+        fn text(&self, file: &str, _: usize) -> Option<std::borrow::Cow<'_, str>> {
+            (file == "sub/b.md").then(|| "<video poster=\"./q.png\"></video>".into())
+        }
+    }
+    let vault = Proofs(Files::new([
+        "p.png",
+        "q.png",
+        "sub/q.png",
+        "sub/b.md",
+        "sub/c.txt",
+    ]));
+    let parts = |source: &str, path: &str| {
+        let note = parse(source).unwrap();
+        write_parts(&note, path, &Options::default(), KEY, &vault)
+            .unwrap()
+            .parts
+    };
+    let address = |html: &str, name: &str| {
+        let (_, rest) = html.split_once(&format!(" {name}=\""))?;
+        Some(rest.split_once('"')?.0.to_string())
+    };
+    for (written, note, expected) in [
+        ("p.png", "a.md", Some("/file/p.png?k=1")),
+        ("q.png", "a.md", Some("/file/q.png?k=1")),
+        ("q.png", "sub/b.md", Some("/file/q.png?k=1")),
+        ("./q.png", "sub/b.md", Some("/file/sub/q.png?k=1")),
+        ("sub/q.png", "a.md", Some("/file/sub/q.png?k=1")),
+        // Never out of the vault.
+        ("../q.png", "sub/b.md", Some("/file/q.png?k=1")),
+        ("../../../gone.png", "sub/b.md", None),
+        ("../../etc/passwd", "sub/b.md", None),
+        // A folder, a note, and a file that is not sent.
+        ("sub", "a.md", None),
+        ("sub/", "a.md", None),
+        ("sub/b.md", "a.md", None),
+        ("sub/c.txt", "a.md", None),
+        // The addresses of the daemon, with this vault or another one.
+        ("/file/p.png", "a.md", None),
+        ("/file/p.png?k=2", "a.md", None),
+        ("/api/v/other/file/p.png", "a.md", None),
+        ("../other/p2.png", "a.md", None),
+        ("obsidian://open?vault=other&file=p.png", "a.md", None),
+        ("file:///p.png", "a.md", None),
+        ("app://local/p.png", "a.md", None),
+        ("javascript:p.png", "a.md", None),
+        ("data:image/png,p.png", "a.md", None),
+        ("https://example.com/p.png", "a.md", None),
+        ("//example.com/p.png", "a.md", None),
+    ] {
+        let video = parts(&format!("<video poster=\"{written}\"></video>"), note);
+        let poster = address(&video[0].html, "poster");
+        let proven = poster.as_deref().filter(|it| it.ends_with("?k=1"));
+        assert_eq!(proven, expected, "{written} in {note}: {poster:?}");
+        // But `data:` is only for images.
+        if !written.starts_with("data:") {
+            let image = parts(&format!("<img src=\"{written}\">"), note);
+            assert_eq!(
+                poster,
+                address(&image[0].html, "src"),
+                "{written} in {note}"
+            );
+        }
+    }
+    // In an embedded note it is the file that this note means.
+    let parts = parts("![[sub/b]]\n\n<video poster=\"./q.png\"></video>", "a.md");
+    let posters: Vec<_> = parts.iter().map(|it| address(&it.html, "poster")).collect();
+    let expected = ["/file/q.png?k=1", "/file/sub/q.png?k=1"];
+    assert_eq!(posters, expected.map(|it| Some(it.to_string())));
+}
+
 #[test]
 fn a_note_cannot_have_the_attributes() {
     let source = "<b data-ns-part=\"00000000000000ab 1\" DATA-NS-MARK='00000000000000ab 1' data-ns-at=1 data-nsx=2 data-ns->a</b>";
