@@ -71,6 +71,7 @@ function createCallbacks() {
 		toggleRightRail: 0,
 		openSettings: 0,
 		notesChanged: 0,
+		vaultChanges: [] as unknown[],
 		externalNoteChanges: [] as Array<{ path: string; hash?: string }>,
 		taskUpdated: 0,
 		sidebarConfigChanged: 0,
@@ -99,6 +100,9 @@ function createCallbacks() {
 			},
 			onNotesChanged: () => {
 				calls.notesChanged += 1;
+			},
+			onVaultChange: (change: unknown) => {
+				calls.vaultChanges.push(change);
 			},
 			onExternalNoteChange: (path: string, hash?: string) => {
 				calls.externalNoteChanges.push({ path, hash });
@@ -133,10 +137,9 @@ function createCallbacks() {
 	};
 }
 
-async function settleAsyncWork(turns = 4) {
-	for (let turn = 0; turn < turns; turn += 1) {
-		await Promise.resolve();
-	}
+/** Until everything that waits for no timer has run, however many steps it has. */
+async function settleAsyncWork() {
+	await new Promise((resolve) => setImmediate(resolve));
 }
 
 function okResponse(): Response {
@@ -259,6 +262,9 @@ test('createAppShell dispatches SSE events to the right page callbacks', { concu
 		assert.deepEqual(calls.externalNoteChanges, [
 			{ path: 'Inbox/Refactor.md', hash: 'cafebabe' }
 		]);
+		assert.deepEqual(calls.vaultChanges, [
+			{ paths: ['Inbox/Refactor.md'], hash: 'cafebabe', hasNewNames: false }
+		]);
 
 		onEvent?.({
 			vault: 'work',
@@ -308,6 +314,7 @@ test('createAppShell dispatches SSE events to the right page callbacks', { concu
 		onReconnect?.();
 		await settleAsyncWork();
 		assert.deepEqual(fetchCalls, ['/api/status']);
+		assert.equal(calls.vaultChanges.at(-1), 'any');
 		assert.equal(vaultStore.loadNotesCalls, 3);
 		assert.equal(calls.notesChanged, 2);
 		assert.equal(calls.taskUpdated, 2);
