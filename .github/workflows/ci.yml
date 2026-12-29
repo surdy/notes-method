@@ -224,6 +224,8 @@ jobs:
     # The pinned Playwright cannot install Chromium on Ubuntu 26.04, which
     # ubuntu-latest now is. Upgrade Playwright before moving this forward.
     runs-on: ubuntu-24.04
+    # Usually about 15. The Rust job takes longer, so nobody waits for the second browser.
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
 
@@ -248,9 +250,14 @@ jobs:
 
       # The config's `webServer` block starts `vite dev` on :5173 and, because
       # CI is set, will not reuse a pre-existing server.
-      - name: Run e2e tests
+      - name: Run e2e tests in Chromium
         working-directory: ui/app
-        run: pnpm test:e2e
+        run: pnpm test:e2e --project=chromium
+
+      # By itself, as two at once take both processors from each other. In the same job, so that the required check fails with it.
+      - name: Run e2e tests of notes in WebKit
+        working-directory: ui/app
+        run: pnpm test:e2e --project=webkit
 
       # `trace: 'on-first-retry'` writes traces here; keep them when the suite
       # fails so a red run can be debugged without reproducing locally.

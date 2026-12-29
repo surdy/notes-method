@@ -22,6 +22,8 @@ export default defineConfig({
 			// The desktop app shows notes in the WebKit of the system, on Linux and macOS.
 			name: 'webkit',
 			testMatch: /(?:hostile-notes|note-page|read-only-note|reading-view)\.spec\.ts$/,
+			// Its largest pages need a processor for the page and one for the window.
+			workers: 1,
 			use: { ...devices['Desktop Safari'] }
 		}
 	],
