@@ -3152,8 +3152,8 @@ fn code_with_a_language_has_only_text() {
             "<p dir=\"auto\"><samp class=\"language-js\"><b>a</b></samp></p>",
         ),
         (
-            "<samp class=\"language-js is-loaded\"><b>a</b></samp>",
-            "<p dir=\"auto\"><samp class=\"language-js is-loaded\"><b>a</b></samp></p>",
+            "<samp class=\"language-js is-loaded\"><b>a</b></samp><code>b</code>",
+            "<p dir=\"auto\"><samp class=\"language-js is-loaded\"><b>a</b></samp><code>b</code></p>",
         ),
         (
             "<pre><code class=\"language-js\">&<b>amp;</b></code></pre>",
@@ -3194,6 +3194,22 @@ fn code_with_a_language_has_only_text() {
         (
             "<pre><code class=\"language-js\">\u{a0}a</code></pre>",
             "<pre class=\"language-js\"><code class=\"language-js is-loaded\"> a</code>COPY</pre>",
+        ),
+        (
+            "<div><code class=language-js>a&#13;b&#0;c</code></div>",
+            "<div><code class=\"language-js is-loaded\">a\nb\u{fffd}c</code></div>",
+        ),
+        (
+            "<div><code class=language-js>&#13;&#10;</code></div>",
+            "<div><code class=\"language-js is-loaded\">\n</code></div>",
+        ),
+        (
+            "<div><code class=language-js>a&#xD;&#xA;&#13;b&#0;</code></div>",
+            "<div><code class=\"language-js is-loaded\">a\n\nb\u{fffd}</code></div>",
+        ),
+        (
+            "<div><code class=language-js>&#13;<b>&#10;</b>a&#13;<b>b</b>\nc</code></div>",
+            "<div><code class=\"language-js is-loaded\">\na\nb\nc</code></div>",
         ),
     ] {
         assert_eq!(page_with_button(text), page, "{text:?}");

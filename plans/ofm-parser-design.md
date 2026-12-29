@@ -650,7 +650,7 @@ a browser does and writes a new one:
   `form` and `dialog` are not on our page, so what they hold counts as what is in the element around them.
   A table in a paragraph, also in a `span` or `b` there, has none of this, see below.
 - **Of a `code` with a language only the text stays** (#323, captures), also in a line and without a `pre`: `<code class="language-js"><b>a</b><br>c</code>` shows `ac`. Obsidian colours the text and puts that there
-  instead of the elements, so an image or a list in it goes, and a U+00A0 is a space. Code without any text has no colours, so an image alone stays. The same pass does it.
+  instead of the elements, so an image or a list in it goes, a U+00A0 is a space, and a `&#13;` a line feed, with a `&#10;` behind it a single one. Code without any text has no colours, so an image alone stays. The same pass does it.
   A `code` for which the note itself says `is-loaded` is left as it is, and its `pre` gets no language. The page has `is-loade&#100;` for it, so that the pass can tell it from one of the cleaner.
 - **Where a tag or a comment goes, the texts around it do not become an entity** (#323): of `&<x>lt;</x>` the page has `&amp;lt;`. So each text ends with a whole entity or none, see `push_plain`.
 - **A `p` and an `li` have it if the element right around them has no `dir`**, be they of Markdown or of HTML (#323, about 1,000 such tags in captures). If that has one, they have only what the note

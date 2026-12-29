@@ -918,8 +918,18 @@ fn with_what_is_inside(page: String, most: usize, is_table: bool) -> Result<Stri
                 with_language(tag, language, &mut html);
             }
             New::Text => {
+                // The colours are HTML that is read again, so a carriage return is a line feed, and with one behind it a single one.
+                let mut is_after_return = false;
                 for text in texts(&page, change.tag) {
-                    html.push_coloured(&decoded(text, Rules::Text)?);
+                    for (index, part) in decoded(text, Rules::Text)?.split('\r').enumerate() {
+                        if index > 0 {
+                            html.push("\n");
+                            is_after_return = true;
+                        }
+                        let rest = part.strip_prefix('\n').filter(|_| is_after_return);
+                        is_after_return &= part.is_empty();
+                        html.push_coloured(rest.unwrap_or(part));
+                    }
                 }
             }
         }

@@ -2095,7 +2095,11 @@ fn random_notes_are_safe() {
 /// that is all there is, with a space for a U+00A0.
 #[test]
 fn texts_stay_the_same() {
-    const PIECES: [&str; 32] = [
+    const PIECES: [&str; 36] = [
+        "&#13;",
+        "&#10;",
+        "&#0;",
+        "\ra",
         "&",
         "&#",
         "&#x",
@@ -2152,9 +2156,12 @@ fn texts_stay_the_same() {
         let without = source.replace("<!-- c -->", "<x></x>");
         let mut expected = text(&without.replace("<!-- & -->", "<x></x>"));
         if is_code {
+            // Of a carriage return too the colours leave a line feed.
             expected = expected.replace('\u{a0}', " ");
+            expected = expected.replace("\r\n", "\n").replace('\r', "\n");
         }
         assert_eq!(text(&page), expected, "{source:?}\n{page}");
+        assert!(!page.contains('\r'), "{source:?}");
         check_safe(&page);
     }
 }
