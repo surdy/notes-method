@@ -19,6 +19,8 @@ pub const MOST_PARTS: usize = 5_000;
 pub struct Page {
     /// The first is the note itself. A part comes after the one that it is in.
     pub parts: Vec<Part>,
+    /// Where the place of [`write_parts_at`] starts, in bytes from the start of the note. Also if no element on the page has it.
+    pub at: Option<usize>,
 }
 
 /// One note on a page, or the card of a file. **Each of the two texts is read alone**, as a fragment, and never joined with another one: what is good in
@@ -76,13 +78,14 @@ pub fn write_parts_at(
         Some(Err(Refusal::OutOfMemory)) => return Err(Refusal::OutOfMemory),
         found => found.and_then(Result::ok).flatten(),
     };
+    let at = parts.at.map(|id| note.span(id).start);
     let (html, parts) = write_with(note, path, options, resolver, Some(parts))?;
     let mut parts = parts.map(|it| it.all).unwrap_or_default();
     if let Some(first) = parts.first_mut() {
         first.html = html;
     }
     let parts = without_lost(parts)?;
-    Ok(Page { parts })
+    Ok(Page { parts, at })
 }
 
 /// What is there beside the page that is written now. All embedded notes hand it on.

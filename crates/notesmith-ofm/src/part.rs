@@ -68,13 +68,10 @@ fn section(note: &Document, names: &str) -> Result<Option<Part>, Refusal> {
 
 /// And the heading itself.
 fn heading(note: &Document, names: &str) -> Result<Option<(NodeId, Range<usize>)>, Refusal> {
-    let mut names = names
-        .split('#')
-        .filter(|name| words(name).next().is_some())
-        .peekable();
-    if names.peek().is_none() {
+    let mut names = names.split('#');
+    let Some(mut name) = next_name(&mut names)? else {
         return Ok(None);
-    }
+    };
     let headings = note.children(note.root());
     let mut headings = headings.filter_map(|id| match note.kind(id) {
         Kind::Heading(level) => Some((id, level)),
@@ -86,19 +83,31 @@ fn heading(note: &Document, names: &str) -> Result<Option<(NodeId, Range<usize>)
             continue;
         }
         let heading = wikilink::normal(note.content(id))?;
-        if names
-            .next_if(|name| words(name).eq(words(&heading)))
-            .is_none()
-        {
+        if !name.chars().eq(words(&heading)) {
             continue;
         }
         above = level;
-        if names.peek().is_some() {
+        if let Some(next) = next_name(&mut names)? {
+            name = next;
             continue;
         }
         let next = headings.find(|(_, next)| *next <= level);
         let end = next.map_or(note.span(note.root()).end, |(id, _)| note.span(id).start);
         return Ok(Some((id, note.span(id).start..end)));
+    }
+    Ok(None)
+}
+
+/// The [`words`] of the next one that has any. In a text of their own, because each heading is compared with them, and they can be long.
+fn next_name<'a>(names: &mut impl Iterator<Item = &'a str>) -> Result<Option<String>, Refusal> {
+    for name in names {
+        let mut all = String::new();
+        for letter in words(name) {
+            wikilink::push(&mut all, letter.encode_utf8(&mut [0; 4]))?;
+        }
+        if !all.is_empty() {
+            return Ok(Some(all));
+        }
     }
     Ok(None)
 }

@@ -863,6 +863,18 @@ fn the_place_of_a_link_is_marked() {
     assert!(at(two, "B#X").contains("~<p dir=\"auto\">two"));
 }
 
+/// It was looked at again for each heading, which took minutes here.
+#[test]
+fn a_long_name_is_read_once() {
+    let note: String = (0..20_000).map(|it| format!("# a {it}\n")).collect();
+    let start = std::time::Instant::now();
+    assert_eq!(at(&note, &"a".repeat(1 << 20)), "");
+    assert_eq!(at(&note, &format!("a 9#{}", "b ".repeat(1 << 19))), "");
+    assert!(!at(&note, "A  19999").is_empty());
+    let seconds = start.elapsed().as_secs();
+    assert!(seconds < 60, "{seconds}");
+}
+
 /// Of each kind of block.
 #[test]
 fn the_place_of_a_block_is_marked() {
