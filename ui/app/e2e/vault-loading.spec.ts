@@ -53,7 +53,7 @@ async function serve(page: Page) {
 }
 
 const editor = (page: Page) => page.locator('.cm-content');
-const tree = (page: Page) => page.locator('#left-sidebar').getByText('Second', { exact: true });
+const tree = (page: Page) => page.locator('aside.sidebar').getByText('Second', { exact: true });
 const banner = (page: Page) => page.getByRole('status').filter({ hasText: REASON });
 
 test('a window that opens before its vault is loaded shows all of it afterwards', async ({ page }) => {

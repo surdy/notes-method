@@ -27,7 +27,8 @@
 		}
 		if (target.startsWith('#')) {
 			const id = CSS.escape(target.slice(1));
-			if (id) note?.querySelector(`#${id}`)?.scrollIntoView();
+			// `<a name="…">` is the old way to write a place.
+			if (id) (note?.querySelector(`#${id}`) ?? note?.querySelector(`a[name="${id}"]`))?.scrollIntoView();
 			return;
 		}
 		const name = target.replace(/^\.?\//, '').replace(/\.md(?=#|$)/i, '');

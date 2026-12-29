@@ -118,6 +118,34 @@ test('what is on the page can be folded, copied and opened, also with the keyboa
 	await expect.poll(() => asked.some((path) => path.endsWith('/notes/Other.md'))).toBe(true);
 });
 
+test('a link goes to any id of the note, and an id of the app is not one of the note', async ({ page }) => {
+	const ids = ['left-sidebar', 'right-dock'].map((id) => `<p id="${id}">x</p>`).join('');
+	const html = `${ids}<p><a href="#title">to the title</a></p>${'<p>line</p>'.repeat(200)}<h2 id="title">the title</h2>`;
+	await open(page, { page: (route) => route.fulfill({ json: { ...PAGE, parts: [{ file: 'Note.md', frame: '', html }], tasks: [] } }) });
+	const title = page.locator('.note-html h2');
+	await expect(title).not.toBeInViewport();
+	await page.getByText('to the title').click();
+	await expect(title).toBeInViewport();
+	const controlled = await page.evaluate(() =>
+		[...document.querySelectorAll('[aria-controls]')].map((it) => document.getElementById(it.getAttribute('aria-controls')!)?.localName)
+	);
+	expect(controlled.length).toBeGreaterThan(1);
+	expect(new Set(controlled)).toEqual(new Set(['aside']));
+});
+
+test('a link goes to a place with a name, also from an embedded note and into one', async ({ page }) => {
+	const lines = '<p>line</p>'.repeat(200);
+	const html = `<p><a href="#part">into the other</a></p>${EMBED}${lines}<p><a name="title"></a>the title</p>${lines}`;
+	const other = `<p><a href="#title">to the title</a></p>${lines}<p><a name="part">the part</a></p>`;
+	const parts = [{ file: 'Note.md', frame: '', html }, { file: 'Other.md', frame: FRAME, html: other }];
+	await open(page, { page: (route) => route.fulfill({ json: { ...PAGE, parts, tasks: [] } }) });
+	for (const [link, place] of [['to the title', 'the title'], ['into the other', 'the part']]) {
+		await expect(page.getByText(place, { exact: true })).not.toBeInViewport();
+		await page.getByText(link).click();
+		await expect(page.getByText(place, { exact: true })).toBeInViewport();
+	}
+});
+
 test('the setting brings the old page back, and nobody asks for the new one', async ({ page }) => {
 	const asked = await open(page, { isNew: false });
 	await expect(page.locator('.note-html')).toHaveText('Old');

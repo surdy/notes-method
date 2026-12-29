@@ -10,6 +10,7 @@
 		type VaultInfo,
 		type Capabilities
 	} from '$lib/api';
+	import { appId } from '$lib/app-id';
 	import { API_BASE } from '$lib/api/core';
 	import { toastStore } from '$lib/toast-store.svelte';
 	import { onMount, onDestroy } from 'svelte';
@@ -509,10 +510,10 @@
 			class="modal"
 			role="dialog"
 			aria-modal="true"
-			aria-labelledby="confirm-remove-title"
+			aria-labelledby={appId('confirm-remove-title')}
 			tabindex="-1"
 		>
-			<h3 id="confirm-remove-title" class="modal-title">Remove vault?</h3>
+			<h3 id={appId('confirm-remove-title')} class="modal-title">Remove vault?</h3>
 			<p class="modal-body">
 				Remove vault <strong>"{confirmRemove.name}"</strong>?
 				{#if confirmRemove.deleteFiles}
