@@ -118,7 +118,7 @@ Reading View shows fully rendered HTML generated server-side by the Notesmith da
 - No direct text editing
 - Support for Obsidian Flavored Markdown constructs such as wikilinks, callouts, tags, and inline fields
 
-For now, **Settings → Editor → Previous reading view** brings the reading view and the task boxes of earlier versions back, for all vaults on this device; a later version takes that setting out.
+For now, **Settings → Editor → Previous reading view** brings the reading view and the task boxes of earlier versions back, for all vaults on this device; a later version takes that setting out. In the desktop app, open the settings with `⌘K` → **Settings** in the window of the vault, as the menu opens those of the default server.
 
 ### HTML in notes
 

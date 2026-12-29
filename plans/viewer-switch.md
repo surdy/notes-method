@@ -373,8 +373,9 @@ At the top, not in a list of small things:
 > - **Gone:** what only looked like a task: in comments, in HTML, in formulas, in text that is indented as code, and with an emoji in the box.
 > - **If you have SQL of your own:** each task has a new `id`, once. `line_number` counts from the start of the file; before, the properties did not count.
 > - Your notes are not changed. The index is made anew at the first start, in a file with another name: `cache-v7.sqlite`, no longer `cache.sqlite`. An older command line beside the new daemon keeps its own index, so its `vault reindex` has no effect until you update it, too.
-> - The reading view is a new one, and the boxes of the editor look like its boxes. If something is wrong with it, please tell us. The old one can be had back for now: Settings → Editor → **Previous reading view**. It counts for all vaults on
->   that device. The desktop app keeps it once for vaults of this computer and once for those of other servers. An editor that is open in another window meanwhile keeps its boxes until it is opened again. In the old view, only tasks of the old kind can be clicked. A later version takes this setting out.
+> - The reading view is a new one, and the boxes of the editor look like its boxes.
+> - **If something is wrong with the new view**, turn on **Settings → Editor → Previous reading view**, and please tell us. In the desktop app, open the settings with ⌘K → **Settings** in the window of the vault: the menu always opens those of the default server,
+>   and vaults of this computer and those of other servers keep this setting apart. An editor that is open in another window meanwhile keeps its boxes until it is opened again. In the old view, only tasks of the old kind can be clicked. A later version takes this setting out.
 >
 > The whole list is in [Differences from Obsidian](../docs/obsidian-differences.md#tasks).
 
