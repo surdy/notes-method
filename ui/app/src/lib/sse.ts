@@ -1,5 +1,6 @@
 import { writable } from 'svelte/store';
-import { API_BASE } from './api/core.ts';
+import { API_BASE, CLIENT_VERSION } from './api/core.ts';
+import { readEventStream, type StreamMessage } from './event-stream.ts';
 
 export type VaultEventHandler = (event: VaultEvent) => void;
 export type ConnectionState = 'connected' | 'reconnecting' | 'disconnected';
@@ -28,7 +29,8 @@ export interface VaultEvent {
 	from?: string;
 }
 
-const NAMED_EVENT_TYPES = [
+const EVENT_TYPES: readonly string[] = [
+	'message',
 	'note.created',
 	'note.updated',
 	'note.moved',
@@ -43,7 +45,7 @@ const NAMED_EVENT_TYPES = [
 	'config.error',
 	'vaults.changed',
 	'shutting_down'
-] as const;
+];
 
 const INITIAL_RETRY_MS = 1000;
 const MAX_RETRY_MS = 30000;
@@ -61,14 +63,17 @@ export function connectSSE(
 	onEvent: VaultEventHandler,
 	onReconnect?: () => void
 ): SSEConnection {
-	let source: EventSource | null = null;
+	let current: AbortController | null = null;
 	let retryMs = INITIAL_RETRY_MS;
 	let retryTimer: ReturnType<typeof setTimeout> | null = null;
 	let closed = false;
 	let lastEventId: string | undefined;
 	let isFirstOpen = true;
 
-	const handleMessage = (e: MessageEvent<string>) => {
+	const handleMessage = (e: StreamMessage) => {
+		if (!EVENT_TYPES.includes(e.type)) {
+			return;
+		}
 		try {
 			const event: VaultEvent = JSON.parse(e.data);
 			if (e.lastEventId) {
@@ -91,43 +96,59 @@ export function connectSSE(
 
 		const url = `${API_BASE}/api/v/${encodeURIComponent(vault)}/events`;
 		const sourceUrl = lastEventId ? `${url}?last_event_id=${encodeURIComponent(lastEventId)}` : url;
-		source = new EventSource(sourceUrl);
-		source.onmessage = handleMessage;
-		for (const eventType of NAMED_EVENT_TYPES) {
-			source.addEventListener(eventType, handleMessage as EventListener);
+		const connection = new AbortController();
+		current = connection;
+		const isCurrent = () => current === connection;
+
+		listen(sourceUrl, connection.signal, {
+			onOpen() {
+				if (isCurrent()) handleOpen();
+			},
+			onMessage(message) {
+				if (isCurrent()) handleMessage(message);
+			},
+			onLoading() {
+				// The daemon is there, so do not wait longer and longer.
+				if (isCurrent()) retryMs = INITIAL_RETRY_MS;
+			}
+		})
+			// The daemon ends the stream when it stops.
+			.catch(() => {})
+			.then(() => {
+				if (isCurrent()) handleEnd();
+			});
+	}
+
+	function handleOpen() {
+		retryMs = INITIAL_RETRY_MS;
+		connectionState.set('connected');
+		daemonShuttingDown.set(false);
+
+		if (isFirstOpen) {
+			isFirstOpen = false;
+		} else if (onReconnect) {
+			void Promise.resolve(onReconnect());
+		}
+	}
+
+	function handleEnd() {
+		current?.abort();
+		current = null;
+		// Whatever was loaded before the connection opens may have failed too.
+		isFirstOpen = false;
+
+		if (closed || retryTimer) {
+			return;
 		}
 
-		source.onopen = () => {
-			retryMs = INITIAL_RETRY_MS;
-			connectionState.set('connected');
-			daemonShuttingDown.set(false);
-
-			if (isFirstOpen) {
-				isFirstOpen = false;
-			} else if (onReconnect) {
-				void Promise.resolve(onReconnect());
-			}
-		};
-
-		source.onerror = () => {
-			source?.close();
-			source = null;
-			// Whatever was loaded before the connection opens may have failed too.
-			isFirstOpen = false;
-
-			if (closed || retryTimer) {
-				return;
-			}
-
-			connectionState.set('reconnecting');
-			retryTimer = setTimeout(() => {
-				retryTimer = null;
-				retryMs = Math.min(retryMs * BACKOFF_FACTOR, MAX_RETRY_MS);
-				connect();
-			}, retryMs);
-		};
+		connectionState.set('reconnecting');
+		retryTimer = setTimeout(() => {
+			retryTimer = null;
+			retryMs = Math.min(retryMs * BACKOFF_FACTOR, MAX_RETRY_MS);
+			connect();
+		}, retryMs);
 	}
- 
+
 	connect();
 
 	return {
@@ -137,9 +158,41 @@ export function connectSSE(
 				clearTimeout(retryTimer);
 				retryTimer = null;
 			}
-			source?.close();
-			source = null;
+			const connection = current;
+			current = null;
+			connection?.abort();
 			connectionState.set('disconnected');
 		}
 	};
+}
+
+interface StreamListener {
+	onOpen: () => void;
+	onMessage: (message: StreamMessage) => void;
+	/** The daemon asks to try again soon, as it does while it loads the vault. */
+	onLoading: () => void;
+}
+
+/** Until the stream ends, or `signal` ends it. */
+async function listen(
+	url: string,
+	signal: AbortSignal,
+	{ onOpen, onMessage, onLoading }: StreamListener
+): Promise<void> {
+	const response = await fetch(url, {
+		headers: {
+			Accept: 'text/event-stream',
+			'X-Notesmith-Client-Version': CLIENT_VERSION
+		},
+		cache: 'no-store',
+		signal
+	});
+	const isStream = response.headers.get('Content-Type')?.startsWith('text/event-stream');
+	if (!response.ok || !isStream || !response.body) {
+		if (response.headers.has('Retry-After')) onLoading();
+		await response.body?.cancel();
+		throw new Error(`no events (${response.status})`);
+	}
+	onOpen();
+	await readEventStream(response.body, onMessage);
 }

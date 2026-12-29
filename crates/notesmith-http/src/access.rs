@@ -13,8 +13,11 @@
 //!   that carry no `Origin`, such as images, frames and links. Browsers send it to loopback
 //!   and HTTPS addresses only.
 //!
-//! Command-line tools and local programs send neither `Origin` nor `Sec-Fetch-Site` and are
-//! not affected.
+//! Command-line tools and local programs send neither `Origin` nor `Sec-Fetch-Site`. On this
+//! computer nothing more is asked of them.
+//!
+//! Requests from other computers without an `Origin` need [`notesmith_config::CLIENT_HEADER`],
+//! with any value. `may_go_without_origin` has the exceptions.
 
 use std::{
     collections::HashSet,
@@ -37,6 +40,7 @@ use tower::Service;
 use tower_http::trace::TraceLayer;
 
 use crate::page_policy;
+use crate::server::SERVER_VERSION;
 
 /// Origins of the frontend that the desktop shell embeds and uses with remote daemons. Some
 /// webviews expose the custom protocol as a host below `localhost`.
@@ -45,6 +49,9 @@ const EMBEDDED_APP_ORIGINS: [&str; 3] = [
     "http://notesmith-app.localhost",
     "https://notesmith-app.localhost",
 ];
+
+const CLIENT_HEADER: HeaderName = HeaderName::from_static(notesmith_config::CLIENT_HEADER);
+const MCP_SESSION: HeaderName = HeaderName::from_static("mcp-session-id");
 
 const SEC_FETCH_SITE: HeaderName = HeaderName::from_static("sec-fetch-site");
 const SEC_FETCH_MODE: HeaderName = HeaderName::from_static("sec-fetch-mode");
@@ -62,7 +69,9 @@ pub struct GuardedRouter(Router);
 impl GuardedRouter {
     pub fn new(routes: Router, policy: Arc<AccessPolicy>) -> Self {
         Self(
-            routes
+            // The check comes before the route.
+            Router::new()
+                .fallback_service(routes)
                 .layer(middleware::from_fn_with_state(policy, guard))
                 .layer(TraceLayer::new_for_http().make_span_with(span)),
         )
@@ -150,6 +159,9 @@ impl AccessPolicy {
                 Err(refusal) => Verdict::Refused(refusal, None),
                 Ok(_) if started_by_other_site(request) => {
                     Verdict::Refused(Refusal::OtherSite(referring_site(headers)), None)
+                }
+                Ok(_) if !may_go_without_origin(request) => {
+                    Verdict::Refused(Refusal::NoClientHeader, None)
                 }
                 Ok(_) => Verdict::Allowed(None),
             };
@@ -276,6 +288,8 @@ enum Refusal {
     /// `null`, which any page can send, or no origin at all. It cannot be listed.
     OpaqueOrigin(String),
     OtherSite(String),
+    /// From another computer.
+    NoClientHeader,
 }
 
 impl Refusal {
@@ -283,6 +297,7 @@ impl Refusal {
         match self {
             Self::Host(_) => "host_not_allowed",
             Self::Origin(_) | Self::OpaqueOrigin(_) | Self::OtherSite(_) => "origin_not_allowed",
+            Self::NoClientHeader => "client_header_missing",
         }
     }
 
@@ -301,6 +316,7 @@ impl Refusal {
             Self::OtherSite(site) => format!(
                 "Another site ({site}) may not embed or load this. Only Notesmith's own app, and scripts of the origins listed as allowed_origins {WHERE}, may use this daemon."
             ),
+            Self::NoClientHeader => "Requests from other computers must have the header X-Notesmith-Client-Version, with any value. For curl, add: -H 'X-Notesmith-Client-Version: 1'. An older Notesmith app, command line or web clipper needs an update.".to_string(),
         }
     }
 
@@ -330,7 +346,14 @@ async fn guard(State(policy): State<Arc<AccessPolicy>>, request: Request, next: 
                 "error": refusal.code(),
                 "message": refusal.message(),
             });
-            (StatusCode::FORBIDDEN, Json(body)).into_response()
+            let mut response = (StatusCode::FORBIDDEN, Json(body)).into_response();
+            if matches!(refusal, Refusal::NoClientHeader) {
+                // Without it, an older command line says that this is no daemon, and not what is
+                // missing.
+                let version = HeaderValue::from_static(env!("CARGO_PKG_VERSION"));
+                response.headers_mut().insert(SERVER_VERSION, version);
+            }
+            response
         }
     };
 
@@ -553,6 +576,55 @@ fn authority(uri: &Uri, headers: &HeaderMap) -> Option<Authority> {
     }
 }
 
+/// Whether a request without an `Origin` may be answered. `Host` and `Sec-Fetch-Site` were fine.
+fn may_go_without_origin(request: &Request) -> bool {
+    let peer = request.extensions().get::<ConnectInfo<SocketAddr>>();
+    // Every connection has an address. Without one, the request was made in this process.
+    peer.is_none_or(|ConnectInfo(peer)| is_this_computer(peer.ip()))
+        || request.headers().contains_key(CLIENT_HEADER)
+        || needs_no_client_header(request)
+        || has_what_mcp_clients_send(request)
+}
+
+/// Whether a connection from this address counts as one from the same computer. The address of
+/// this computer in the network does not.
+fn is_this_computer(peer: IpAddr) -> bool {
+    // An IPv6 socket shows IPv4 peers as `::ffff:127.0.0.1`.
+    peer.to_canonical().is_loopback()
+}
+
+/// For what a browser loads by itself, and for what says no more than that there is a daemon.
+fn needs_no_client_header(request: &Request) -> bool {
+    let is_read = matches!(*request.method(), Method::GET | Method::HEAD);
+    // The files of the app are the same for everybody.
+    is_read
+        && (is_app_path(request)
+            || request.uri().path() == "/ping"
+            || is_file_path(request.uri().path()))
+}
+
+/// `/api/v/{vault}/file/{path}`, which has a proof in its query.
+fn is_file_path(path: &str) -> bool {
+    let vault_and_rest = path.strip_prefix("/api/v/").and_then(|p| p.split_once('/'));
+    vault_and_rest.is_some_and(|(_, rest)| rest.starts_with("file/"))
+}
+
+/// MCP clients cannot always be told to send a header. At their addresses, a `POST` with JSON or
+/// the id of a session is enough.
+fn has_what_mcp_clients_send(request: &Request) -> bool {
+    let path = request.uri().path();
+    if !path.starts_with("/mcp/") && !path.starts_with("/mcp-ro/") {
+        return false;
+    }
+    let headers = request.headers();
+    let mut types = headers.get_all(header::CONTENT_TYPE).iter();
+    let content_type = types.next().and_then(|value| value.to_str().ok());
+    let essence = content_type.and_then(|value| value.split(';').next());
+    let is_json = essence.is_some_and(|it| it.trim().eq_ignore_ascii_case("application/json"));
+    headers.contains_key(MCP_SESSION)
+        || request.method() == Method::POST && is_json && types.next().is_none()
+}
+
 /// Whether the browser says that something other than the app, or the user, started this.
 fn names_other_site(headers: &HeaderMap) -> bool {
     headers
@@ -739,6 +811,241 @@ mod tests {
         request.body(Body::empty()).unwrap()
     }
 
+    const FAR: &str = "192.168.1.5:5000";
+    const HOST_HEADER: (&str, &str) = ("host", "192.168.1.9:27183");
+
+    fn from(peer: &str, method: &str, path: &str, headers: &[(&str, &str)]) -> &'static str {
+        let mut request = request(method, path, headers);
+        let peer: SocketAddr = peer.parse().unwrap();
+        request.extensions_mut().insert(ConnectInfo(peer));
+        outcome(&local(), &request)
+    }
+
+    const METHODS: [&str; 7] = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"];
+
+    #[test]
+    fn requests_from_other_computers_need_the_client_header() {
+        for peer in [
+            FAR,
+            "10.88.0.1:5000",
+            "[fe80::1]:5000",
+            "[fd7a:115c:a1e0::1]:5000",
+            "[::ffff:192.168.1.5]:5000",
+            "0.0.0.0:5000",
+            "[::]:5000",
+        ] {
+            for method in METHODS {
+                for path in ["/api/status", "/api/v/work/notes", "/unknown", "/"] {
+                    let bare = from(peer, method, path, &[HOST_HEADER]);
+                    assert_eq!(bare, CLIENT, "{peer} {method} {path}");
+                    // What Host and proxies say does not count.
+                    for more in [
+                        ("x-forwarded-for", "127.0.0.1"),
+                        ("sec-fetch-site", "none"),
+                        ("sec-fetch-site", "same-origin"),
+                        ("content-type", "application/json"),
+                        ("mcp-session-id", "a"),
+                    ] {
+                        let headers = [("host", "localhost:27183"), more];
+                        let answer = from(peer, method, path, &headers);
+                        assert_eq!(answer, CLIENT, "{peer} {method} {path} {more:?}");
+                    }
+                    for value in ["0.1.0", "1", ""] {
+                        let headers = [HOST_HEADER, ("X-Notesmith-Client-Version", value)];
+                        let answer = from(peer, method, path, &headers);
+                        assert_eq!(answer, "ok", "{peer} {method} {path}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_same_computer_needs_no_header() {
+        for peer in [
+            "127.0.0.1:5000",
+            "127.8.9.1:5000",
+            "[::1]:5000",
+            "[::ffff:127.0.0.1]:5000",
+        ] {
+            for method in METHODS {
+                for host in ["localhost:27183", "127.0.0.1:27183", "192.168.1.9:27183"] {
+                    let headers = [("host", host)];
+                    let answer = from(peer, method, "/api/v/work/notes", &headers);
+                    assert_eq!(answer, "ok", "{peer} {method} {host}");
+                }
+            }
+        }
+    }
+
+    /// The header does not open what the other checks refuse, and an origin that passed them is
+    /// as good as the header.
+    #[test]
+    fn the_client_header_does_not_replace_the_other_checks() {
+        let client = ("x-notesmith-client-version", "1");
+        let check = |headers: &[(&str, &str)]| from(FAR, "GET", "/api/status", headers);
+        assert_eq!(check(&[("host", "foreign.example"), client]), HOST);
+        let foreign = ("origin", "http://foreign.example");
+        assert_eq!(check(&[HOST_HEADER, foreign, client]), ORIGIN);
+        assert_eq!(check(&[HOST_HEADER, foreign]), ORIGIN);
+        assert_eq!(check(&[HOST_HEADER, ("origin", "null"), client]), ORIGIN);
+        let other_site = ("sec-fetch-site", "cross-site");
+        assert_eq!(check(&[HOST_HEADER, other_site, client]), ORIGIN);
+        for origin in ["http://192.168.1.9:27183", "notesmith-app://localhost"] {
+            assert_eq!(check(&[HOST_HEADER, ("origin", origin)]), "ok", "{origin}");
+        }
+    }
+
+    #[test]
+    fn what_a_browser_loads_by_itself_needs_no_client_header() {
+        for path in [
+            "/ping",
+            "/app",
+            "/app/",
+            "/app/settings",
+            "/app/_app/immutable/a.js",
+            "/api/v/work/file/a.png",
+            "/api/v/work/file/b/a.png",
+        ] {
+            for method in METHODS {
+                let expected = match method {
+                    "GET" | "HEAD" => "ok",
+                    _ => CLIENT,
+                };
+                let answer = from(FAR, method, path, &[HOST_HEADER]);
+                assert_eq!(answer, expected, "{method} {path}");
+            }
+        }
+        for path in [
+            "/ping/",
+            "/pings",
+            "/application",
+            "//app/",
+            "/api/v/work/files",
+            "/api/v/work/file",
+            "/api/v/work/notes/file/a.md",
+            "/api/v/file/notes",
+            "/api/v/work/%66ile/a.png",
+            "/api/v/work/events",
+        ] {
+            let answer = from(FAR, "GET", path, &[HOST_HEADER]);
+            assert_eq!(answer, CLIENT, "{path}");
+        }
+    }
+
+    #[test]
+    fn mcp_clients_need_nothing_new() {
+        for path in ["/mcp/work", "/mcp-ro/work"] {
+            let check = |method, more: &[(&str, &str)]| {
+                from(FAR, method, path, &[&[HOST_HEADER][..], more].concat())
+            };
+            for json in [
+                "application/json",
+                "Application/JSON",
+                "application/json; charset=utf-8",
+                "application/json;charset=utf-8",
+                " application/json ; a=b",
+            ] {
+                assert_eq!(check("POST", &[("content-type", json)]), "ok", "{json}");
+                assert_eq!(check("GET", &[("content-type", json)]), CLIENT, "{json}");
+            }
+            for other in [
+                "text/plain",
+                "application/x-www-form-urlencoded",
+                "multipart/form-data; boundary=application/json",
+                "text/plain; application/json",
+                "text/plain;application/json",
+                "text/plain, application/json",
+                "application/json, text/plain",
+                "application/jsonp",
+                "application/json-rpc",
+                "",
+            ] {
+                let answer = check("POST", &[("content-type", other)]);
+                assert_eq!(answer, CLIENT, "{other}");
+            }
+            let two = ["text/plain", "application/json"].map(|value| ("content-type", value));
+            assert_eq!(check("POST", &two), CLIENT);
+            assert_eq!(check("POST", &[two[1], two[0]]), CLIENT);
+            assert_eq!(check("POST", &[]), CLIENT);
+            let accept = ("accept", "application/json, text/event-stream");
+            assert_eq!(check("GET", &[accept]), CLIENT);
+            for method in ["GET", "POST", "DELETE"] {
+                assert_eq!(check(method, &[("mcp-session-id", "a")]), "ok", "{method}");
+            }
+        }
+        let session = [HOST_HEADER, ("mcp-session-id", "a")];
+        for path in ["/mcp", "/mcpx/work", "/api/v/mcp/notes"] {
+            assert_eq!(from(FAR, "POST", path, &session), CLIENT, "{path}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_request_without_the_client_header_is_refused_before_the_route() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let handled = Arc::new(AtomicUsize::new(0));
+        let count = handled.clone();
+        let handler = move || {
+            count.fetch_add(1, Ordering::Relaxed);
+            async { "a" }
+        };
+        let routes = Router::new().route("/api/there", axum::routing::any(handler));
+        let mut router = GuardedRouter::new(routes, Arc::new(local()));
+        let mut answers = Vec::new();
+        for path in ["/api/there", "/api/there?q=a", "/api/nothing"] {
+            let mut asked = request("GET", path, &[HOST_HEADER]);
+            let peer: SocketAddr = FAR.parse().unwrap();
+            asked.extensions_mut().insert(ConnectInfo(peer));
+            let (parts, body) = router.call(asked).await.unwrap().into_parts();
+            let body = axum::body::to_bytes(body, usize::MAX).await.unwrap();
+            assert_eq!(parts.status, 403);
+            assert!(!parts.headers.contains_key("access-control-allow-origin"));
+            assert!(parts.headers.contains_key("x-notesmith-server-version"));
+            answers.push((format!("{:?}", parts.headers), body));
+        }
+        for answer in &answers {
+            assert_eq!(answer, &answers[0]);
+        }
+        assert_eq!(handled.load(Ordering::Relaxed), 0);
+        let body: serde_json::Value = serde_json::from_slice(&answers[0].1).unwrap();
+        assert_eq!(body["error"], CLIENT);
+        let message = body["message"].as_str().unwrap();
+        assert!(message.contains("X-Notesmith-Client-Version"), "{message}");
+    }
+
+    #[tokio::test]
+    async fn only_an_allowed_origin_is_told_that_it_may_send_the_client_header() {
+        let mut router = GuardedRouter::new(Router::new(), Arc::new(local()));
+        for (origin, allowed) in [
+            ("http://foreign.example", false),
+            ("null", false),
+            ("notesmith-app://localhost", true),
+        ] {
+            let mut asked = request(
+                "OPTIONS",
+                "/api/status",
+                &[
+                    HOST_HEADER,
+                    ("origin", origin),
+                    ("access-control-request-method", "GET"),
+                    (
+                        "access-control-request-headers",
+                        "x-notesmith-client-version",
+                    ),
+                ],
+            );
+            let peer: SocketAddr = FAR.parse().unwrap();
+            asked.extensions_mut().insert(ConnectInfo(peer));
+            let answer = router.call(asked).await.unwrap();
+            let headers = answer.headers();
+            assert_eq!(answer.status(), if allowed { 204 } else { 403 }, "{origin}");
+            let named = headers.contains_key("access-control-allow-headers");
+            assert_eq!(named, allowed, "{origin}");
+            let named = headers.contains_key("access-control-allow-origin");
+            assert_eq!(named, allowed, "{origin}");
+        }
+    }
+
     /// `ok`, or the code of the refusal.
     fn outcome(policy: &AccessPolicy, request: &Request) -> &'static str {
         match policy.check(request) {
@@ -788,6 +1095,7 @@ mod tests {
 
     const HOST: &str = "host_not_allowed";
     const ORIGIN: &str = "origin_not_allowed";
+    const CLIENT: &str = "client_header_missing";
 
     #[test]
     fn hosts_of_a_local_daemon() {
