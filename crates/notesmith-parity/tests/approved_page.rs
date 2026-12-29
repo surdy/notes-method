@@ -428,6 +428,7 @@ fn attributes_that_go() {
         ("<b class=\"x internal-links\">", false),
         ("<b title=\">\"\nCLASS = 'internal&#45;link x'>", true),
         ("> <b\n> class=internal-link>", true),
+        ("<b class=\"internal-link\"\n>", true),
     ] {
         let found = compared(note, link, "<b class=\"x\">");
         assert_eq!(found.1.is_none(), is_approved, "{note}");
@@ -1488,6 +1489,40 @@ fn what_was_to_go_and_stays_counts() {
         let found = compared(role, &with(fine), &without(fine));
         assert_eq!(found, (vec!["attribute that acts by itself".into()], None));
     }
+}
+
+#[test]
+fn a_cause_is_the_same_value() {
+    for (note, obsidian, candidate) in [
+        (
+            "<b class=\"tag\">",
+            "<b class=\"tag math\">a</b>",
+            "<b>a</b>",
+        ),
+        ("<b id=\"__b\">", "<b id=\"__a\">a</b>", "<b>a</b>"),
+        (
+            "<b data-path=\"b\">",
+            "<b data-path=\"a\">a</b>",
+            "<b>a</b>",
+        ),
+        (
+            "- [ ] `<input role=\"status\">`",
+            "<input class=\"task-list-item-checkbox\" role=\"status\">",
+            "<input class=\"task-list-item-checkbox\">",
+        ),
+    ] {
+        assert_counts(note, obsidian, candidate);
+    }
+    let page = "<li data-footnote-id=\"fn-1\">a</li>";
+    assert_eq!(
+        compared("<li data-footnote-id=\"fn-2\">", page, page).1,
+        None
+    );
+    assert!(
+        compared("<li data-footnote-id=\"fn-1\">", page, page)
+            .1
+            .is_some()
+    );
 }
 
 /// Obsidian lets what is around a table scroll, and with that a browser writes the style anew.
