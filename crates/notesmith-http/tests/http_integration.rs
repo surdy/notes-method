@@ -1460,8 +1460,8 @@ async fn get_note_html_says_which_task_a_checkbox_is() {
             task("- [x] c", "todo"),
             task("- [X] d", "todo"),
             task("- [-] e", "todo"),
-            // The index has no such tasks.
-            None,
+            task("- [ ] `f`", "done"),
+            // This page only marks those with `-`. The page in parts marks all.
             None,
         ],
         "body was: {body}"

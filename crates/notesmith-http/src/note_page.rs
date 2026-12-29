@@ -193,11 +193,15 @@ fn open(root: &Path, on_disk: &Path) -> io::Result<Opened> {
 /// The path that the list of files, the index and the watcher have for a note, if there is one. They do not go into folders that are
 /// links, so for `link/n.md` it is the one in the folder where that leads. A note that is a link itself is in the list where the
 /// link is.
+///
+/// None also if that folder belongs to Notesmith, Obsidian or git, because no request may name it.
 fn path_in_vault(opened: &Opened, on_disk: &Path) -> Option<String> {
     let folder = opened.folder.strip_prefix(&opened.root).ok()?;
     let path = folder.join(on_disk.file_name()?);
     let names: Option<Vec<_>> = path.iter().map(OsStr::to_str).collect();
-    Some(names?.join("/"))
+    let names = names?;
+    let is_allowed = !names.iter().any(|name| is_reserved_folder(name));
+    is_allowed.then(|| names.join("/"))
 }
 
 /// None if it is longer than `most` bytes.
