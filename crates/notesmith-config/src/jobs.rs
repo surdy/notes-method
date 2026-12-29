@@ -182,10 +182,15 @@ pub(crate) enum RawJob {
 
 impl RawJob {
     fn read(&self) -> Result<JobConfig, String> {
+        let from_json = |entry: &serde_json::Value| {
+            JobConfig::deserialize(entry).map_err(|error| error.to_string())
+        };
         let entry = match self {
             Self::Toml(entry) => entry,
-            Self::Json(entry) => return JobConfig::deserialize(entry).map_err(|e| e.to_string()),
+            Self::Json(entry) => return from_json(entry),
         };
+        // It has to fit as both: as TOML a time counts as text, and as JSON `nan` is nothing.
+        from_json(&serde_json::to_value(entry).map_err(|error| error.to_string())?)?;
         let job = JobConfig::deserialize(entry.clone()).map_err(|error| error.to_string())?;
         // A wrong `agent` is kept as JSON.
         if let Some(JobAgentField::Malformed(_)) = job.agent

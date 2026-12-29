@@ -1473,6 +1473,9 @@ filename = ""
             "enabled = 2026-01-02",
             "weekdays_only = inf",
             "timeout = 07:30:00",
+            "timeout = nan",
+            "at = 07:30:00",
+            "after = [\"first\", 2026-01-02]",
             "timeout = 2026-01-02T07:30:00Z",
             "after = [1, 2.5, true, nan, inf, 2026-01-02]",
             "enabled = 9223372036854775807",
@@ -1488,7 +1491,7 @@ filename = ""
             let temp_dir = tempfile::TempDir::new().unwrap();
             let path = temp_dir.path().join("vault.toml");
             std::fs::write(&path, text).unwrap();
-            let entry: toml::Table = toml::from_str(&entry).unwrap();
+            let entry = toml::Value::Table(toml::from_str(&entry).unwrap());
             for _ in 0..3 {
                 let config = VaultConfig::load_from(&path).unwrap();
                 let running: Vec<_> = config.jobs.iter().map(|job| &*job.name).collect();
