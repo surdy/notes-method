@@ -26,7 +26,7 @@ const PAGE = {
 	tasks: [task(6), task(20, 'done')]
 };
 
-type Answers = { html?: string; page?: (route: Route, count: number) => Promise<void>; toggle?: (route: Route) => Promise<void> };
+type Answers = { html?: string; body?: (path: string) => string; page?: (route: Route, count: number) => Promise<void>; toggle?: (route: Route) => Promise<void> };
 
 /** The app with an answer for each question, as the daemon gives it (`plans/viewer-switch.md`). */
 async function open(page: Page, { notePage = 1, isNew = true, isShown = true, ...answers }: Answers & { notePage?: number; isNew?: boolean; isShown?: boolean } = {}) {
@@ -54,7 +54,7 @@ async function open(page: Page, { notePage = 1, isNew = true, isShown = true, ..
 			return answers.toggle?.(route) ?? route.fulfill({ json: { path: 'Note.md', hash: 'file 2' } });
 		}
 		if (/\/notes\/.+/.test(path)) {
-			const json = { path: 'Note.md', body: 'the source', frontmatter: null, tasks: [], hash: 'h' };
+			const json = { path: 'Note.md', body: answers.body?.(path) ?? 'the source', frontmatter: null, tasks: [], hash: 'h' };
 			return route.fulfill({ json });
 		}
 		if (path.endsWith('/sidebar-config')) return route.fulfill({ json: { views: [] } });
@@ -875,4 +875,64 @@ test('a link to the end of a large page does not block the window for long', asy
 	expect(gap).toBeLessThan(LONGEST_GAP);
 	await expect(page.locator('.note-html .callout:not(.is-collapsed)')).toHaveCount(1);
 	await expect(page.getByText('the end', { exact: true })).toBeInViewport();
+});
+
+test('a link to a diagram goes to its source', async ({ page }) => {
+	const lines = '<p>line</p>'.repeat(200);
+	await openWithEvents(page, {
+		page: (route) => {
+			const at = new URL(route.request().url()).searchParams.has('at') ? ` data-ns-at="${KEY}"` : '';
+			const link = '<p><a data-href="#^chart" href="#^chart" class="internal-link">to the chart</a></p>';
+			const html = `${link}${lines}<div${at} class="mermaid node-insert-event">graph TD; A--&gt;B</div>${lines}`;
+			return route.fulfill({ json: { ...PAGE, parts: [{ file: 'Note.md', frame: '', html }], tasks: [] } });
+		}
+	});
+	await page.locator('.note-html').getByText('to the chart').click();
+	await expect(page.locator('.note-html pre')).toBeInViewport();
+});
+
+test('a link to a place of a note that is not open leads there in the editor, but only once', async ({ page }) => {
+	const text = `${'line\n'.repeat(200)}## Far\n${'line\n'.repeat(200)}`;
+	const asked: string[] = [];
+	let answered = Promise.resolve();
+	await openWithEvents(page, {
+		body: (path) => (path.endsWith('/Third.md') ? text : 'the source'),
+		page: async (route) => {
+			const url = new URL(route.request().url());
+			if (!url.pathname.endsWith('/Third.md')) {
+				const html = '<p><a data-href="Third#Far" href="Third#Far" class="internal-link">to Far</a></p>';
+				return route.fulfill({ json: { ...PAGE, parts: [{ file: 'Note.md', frame: '', html }], tasks: [] } });
+			}
+			asked.push(url.search);
+			await answered;
+			return route.fulfill({ json: { ...PAGE, hash: 'h', tasks: [], lines_below: 201 } });
+		}
+	});
+	await page.locator('.note-html').getByText('to Far').click();
+	const heading = page.locator('.cm-line', { hasText: 'Far' });
+	await expect(heading).toBeInViewport();
+	await expect(page.getByText(/Ln 201, Col 1/)).toBeVisible();
+	expect(asked).toEqual(['?at=Far']);
+
+	// Opened again without a link.
+	await page.locator('.tab', { hasText: 'Other' }).click();
+	await expect(page.locator('.cm-editor')).toHaveCount(0);
+	await page.locator('.tab', { hasText: 'Third' }).click();
+	await expect(page.locator('.cm-line').first()).toHaveText('line');
+	await expect(heading).toHaveCount(0);
+	expect(asked).toHaveLength(1);
+
+	// Whoever is somewhere else by then stays there.
+	let answer = () => {};
+	answered = new Promise((resolve) => (answer = resolve));
+	await page.locator('.tab', { hasText: 'Note' }).click();
+	await page.locator('.note-html').getByText('to Far').click();
+	await expect.poll(() => asked.length).toBe(2);
+	await page.locator('.cm-line').nth(2).click();
+	const response = page.waitForResponse(/Third\.md\?at=/);
+	answer();
+	await (await response).finished();
+	await page.waitForTimeout(300);
+	await expect(page.getByText(/Ln 3, /)).toBeVisible();
+	await expect(heading).toHaveCount(0);
 });

@@ -31,7 +31,7 @@ tabs = $state<Tab[]>([]);
 activeTabIndex = $state(-1);
 selectedPath = $state<string | null>(null);
 
-/** Where in a note the reader wants to be, as the link said it after the first `#`. Until the reading view has it. */
+/** Where in a note the reader wants to be, as the link said it after the first `#`. Until the view of that note has it. */
 place = $state<{ path: string; at: string } | null>(null);
 
 private _recentlyClosed: string[] = [];
@@ -45,8 +45,8 @@ return this.activeTab?.viewMode ?? 'source';
 }
 
 selectNote(path: string, at: string | null = null) {
-this.place = at ? { path, at } : null;
 this._applyTabState(openTab(this._tabState(), path, vaultStore.notes));
+this.place = at ? { path, at } : null;
 this._persistTabs();
 const note = vaultStore.notes.find((candidate) => candidate.path === path);
 if (note && vaultStore.currentVault) {
@@ -134,6 +134,7 @@ title: displayTitleFor({ path })
 });
 this.tabs = tabs;
 this.selectedPath = this.selectedPath ? mapPath(this.selectedPath) : null;
+if (this.place) this.place = { ...this.place, path: mapPath(this.place.path) };
 this._persistTabs();
 }
 
@@ -149,6 +150,7 @@ return;
 this.tabs = restored.tabs;
 this.activeTabIndex = restored.activeTabIndex;
 this.selectedPath = restored.selectedPath;
+this.place = null;
 this._recentlyClosed = [];
 } catch {
 // Ignore unavailable or invalid browser storage.
@@ -165,6 +167,9 @@ recentlyClosed: this._recentlyClosed
 }
 
 private _applyTabState(state: TabState) {
+// A place that no view has taken is of the opening before.
+const mode = state.tabs[state.activeTabIndex]?.viewMode ?? 'source';
+if (state.selectedPath !== this.selectedPath || mode !== this.activeViewMode) this.place = null;
 this.tabs = state.tabs;
 this.activeTabIndex = state.activeTabIndex;
 this.selectedPath = state.selectedPath;

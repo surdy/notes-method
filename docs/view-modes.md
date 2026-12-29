@@ -141,7 +141,7 @@ A note can come from anywhere: a web clip, a shared vault, another server. So Re
 
 ### Links to headings and blocks
 
-A link such as `[[Note#Heading]]`, `[[#Heading]]` or `[[Note#^block-id]]` goes to that place of the note, by the same rules as an embed. If the place is in something that is folded, such as a callout, that is opened. If there is no such place, the note is only opened.
+A link such as `[[Note#Heading]]`, `[[#Heading]]` or `[[Note#^block-id]]` goes to that place of the note, by the same rules as an embed. If the place is in something that is folded, such as a callout, that is opened. If there is no such place, the note is only opened. A note that is open in Source mode or Live Preview, or was not open yet, is shown there from the line of that place on. The previous reading view only opens the note.
 
 ### Interactive task checkboxes
 

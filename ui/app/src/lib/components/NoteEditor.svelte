@@ -16,6 +16,7 @@ import { highlightSelectionMatches, searchKeymap } from '@codemirror/search';
 import { onMount, tick, untrack } from 'svelte';
 import {
 createNote,
+getLinesBelow,
 getNote,
 toggleTaskStatus,
 type NoteDetail,
@@ -41,7 +42,7 @@ import WikilinkResolvePopup from '$lib/components/WikilinkResolvePopup.svelte';
 import { createOFMDecorations, refreshTaskBoxes, type UnresolvedWikilink } from '$lib/editor/ofm-decorations';
 import { buildTaskGroups, buildTaskHashes } from '$lib/editor/task-hashes';
 import { splitWikilinkTarget } from '$lib/editor/wikilink-resolver';
-import { wantsNewPage } from '$lib/new-page';
+import { daemonHasNewPage, wantsNewPage } from '$lib/new-page';
 import { toastStore } from '$lib/toast-store.svelte';
 import { createSqlBlockPlugin, refreshSqlBlockResults } from '$lib/editor/sql-blocks';
 import { headingHighlightOverride, notesmithTheme } from '$lib/editor/theme';
@@ -430,6 +431,7 @@ async function loadNote(path: string, discard = false) {
 const token = Symbol(path);
 const vault = vaultStore.currentVault;
 const opened = openNote?.path === path && openNote.vault === vault ? openNote : null;
+const at = tabStore.takePlace(path);
 const openedHash = opened?.hash;
 activeLoadToken = token;
 loadingPath = path;
@@ -488,6 +490,7 @@ if (kept && view) {
 	openNote.keep();
 }
 diskChanges.opened();
+if (at !== null) void goToPlace(vault, path, at);
 } catch (cause) {
 if (activeLoadToken !== token) {
 return;
@@ -505,6 +508,26 @@ loadingPath = null;
 activeLoadToken = null;
 }
 }
+}
+
+/** Goes where a link leads to in the note that was just opened, unless the reader has done something by then. */
+async function goToPlace(vault: string, path: string, at: string) {
+	const editor = view;
+	const before = editor?.state;
+	const hash = openNote?.hash;
+	if (!editor || !before) return;
+	try {
+		if (!(await daemonHasNewPage())) return;
+		const below = await getLinesBelow(vault, path, at);
+		if (!below || below.hash !== hash) return;
+		const { doc, selection } = editor.state;
+		const isSame = view === editor && doc === before.doc && selection.eq(before.selection) && editor.scrollDOM.scrollTop === 0;
+		// From the end, as the properties can have fewer lines here than in the file.
+		const line = doc.lines - below.lines;
+		if (isSame && line >= 1) scrollTo(doc.line(line).from);
+	} catch (cause) {
+		console.error('The place of a link could not be found', cause);
+	}
 }
 
 async function handleTaskToggle(taskHash: string, status: TaskMutationStatus) {
@@ -629,12 +652,11 @@ async function copyText() {
 }
 
 function handleScrollTo(event: CustomEvent<{ from: number }>) {
-	if (!view) {
-		return;
-	}
+	scrollTo(event.detail.from);
+}
 
-	const { from } = event.detail;
-	view.dispatch({
+function scrollTo(from: number) {
+	view?.dispatch({
 		selection: { anchor: from },
 		scrollIntoView: true,
 		effects: EditorView.scrollIntoView(from, { y: 'start' })

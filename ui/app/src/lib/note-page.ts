@@ -48,8 +48,6 @@ export type PageAnswer =
 			/** Of the whole file. */
 			hash: string;
 			tasks: PageTask[];
-			/** How many lines the file has below the one where the place starts that was asked for, if it is there. */
-			linesBelow?: number;
 	  }
 	| { refused: string };
 
@@ -267,7 +265,7 @@ class AnswerCount {
 function pageAnswer(value: unknown, limits: typeof LIMITS): PageAnswer {
 	const answer = Object(value) as Record<string, unknown>;
 	if (typeof answer.refused === 'string') return { refused: answer.refused.slice(0, 200) };
-	const { parts, key, hash, tasks, lines_below: below } = answer;
+	const { parts, key, hash, tasks } = answer;
 	const isPart = (it: unknown) => {
 		const { file, frame, html } = Object(it) as Record<string, unknown>;
 		return [file, frame, html].every((text) => typeof text === 'string');
@@ -291,7 +289,7 @@ function pageAnswer(value: unknown, limits: typeof LIMITS): PageAnswer {
 	if (!isAnswer) throw new Error('The daemon sent no page.');
 	if (parts.length > limits.parts) throw new TooMuch('it has too many embedded notes');
 	if (tasks.length > limits.tasks) throw new TooMuch('it has too many tasks');
-	return { parts, key, hash, tasks, ...(Number.isSafeInteger(below) && { linesBelow: below as number }) };
+	return { parts, key, hash, tasks };
 }
 
 /** Whether both show the same, wherever the reader wants to be. The key is another one in each answer. */

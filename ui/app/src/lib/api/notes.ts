@@ -124,6 +124,12 @@ export async function getNotePage(vault: string, path: string, signal?: AbortSig
 	}
 }
 
+/** How many lines a note has below the one where a place starts, and the hash of what was counted. Null if there is no such place. */
+export async function getLinesBelow(vault: string, path: string, at: string): Promise<{ lines: number; hash: string } | null> {
+	const { lines_below: lines, hash } = await (await getNotePage(vault, path, undefined, at)).json();
+	return Number.isSafeInteger(lines) && lines >= 0 ? { lines, hash } : null;
+}
+
 function pause(ms: number, signal?: AbortSignal): Promise<void> {
 	return new Promise((done, fail) => {
 		const stop = () => {
