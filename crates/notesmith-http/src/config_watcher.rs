@@ -394,25 +394,20 @@ pub(crate) async fn load_added(
         vault_name.to_string(),
     );
     // A task of its own, because changes of the configuration are left to it from now on, also
-    // when the client that asks for this goes away.
-    let load = tokio::spawn(async move {
-        let loaded = add_vault_live(&state, &watchers, &name, &vault_path).await?;
-        if loaded == Loaded::Outdated {
-            load_first(&state, &watchers, &name, vault_path).await;
-        }
-        anyhow::Ok(())
-    });
-    load.await?
+    // when the client that asks for this goes away. What waits for the event needs it then too.
+    let load = async move { load_first(&state, &watchers, &name, vault_path).await };
+    tokio::spawn(load).await?
 }
 
 /// Goes on until the vault is loaded from where the configuration has it, or cannot be, or is
-/// not in the configuration. The caller recorded that it is being loaded.
+/// not in the configuration. The caller recorded that it is being loaded. Everybody hears of it
+/// here, and the error is in the log, so the caller only has to tell its client.
 async fn load_first(
     state: &SharedAppState,
     vault_watchers: &SharedVaultWatchers,
     vault_name: &str,
     mut vault_path: PathBuf,
-) {
+) -> anyhow::Result<()> {
     let (problems, config_path) = {
         let state = state.read().await;
         (
@@ -424,9 +419,9 @@ async fn load_first(
         let error = match add_vault_live(state, vault_watchers, vault_name, &vault_path).await {
             Ok(Loaded::Added) => {
                 emit_vaults_changed(state, vault_name).await;
-                return;
+                return Ok(());
             }
-            Ok(Loaded::AlreadyLive) => return,
+            Ok(Loaded::AlreadyLive) => return Ok(()),
             Ok(Loaded::Outdated) => None,
             Err(error) => Some(error),
         };
@@ -448,7 +443,13 @@ async fn load_first(
             }
             Ok(None) => {
                 problems.clear(vault_name);
-                return;
+                // It may have been added again just before that.
+                let Ok(Some(path)) = path_in_config(&config_path, vault_name).await else {
+                    return Ok(());
+                };
+                problems.record_loading(vault_name);
+                vault_path = path;
+                continue;
             }
             Ok(Some(_)) | Err(_) => {}
         }
@@ -475,7 +476,7 @@ async fn load_first(
         }
         // Why it is not there is known now.
         emit_vaults_changed(state, vault_name).await;
-        return;
+        return Err(error);
     }
 }
 
@@ -856,7 +857,7 @@ async fn reconcile_vaults(
 
     for (vault_name, vault_path) in &plan.to_add {
         tracing::info!("adding vault: {vault_name}");
-        load_first(state, vault_watchers, vault_name, vault_path.clone()).await;
+        let _ = load_first(state, vault_watchers, vault_name, vault_path.clone()).await;
     }
 
     Ok(())
@@ -1337,7 +1338,7 @@ mod tests {
         tokio::spawn(async move {
             let problems = state.read().await.vault_problems.clone();
             problems.record_loading("work");
-            load_first(&state, &watchers, "work", path).await;
+            let _ = load_first(&state, &watchers, "work", path).await;
         })
     }
 
@@ -1440,6 +1441,48 @@ mod tests {
         let config_path = state.read().await.global_config_path.clone();
         config.save_to(&config_path).unwrap();
         assert_eq!(add().await.unwrap(), Loaded::Outdated);
+    }
+
+    /// The tasks of a vault, such as its hooks, begin when they hear of it.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_added_vault_is_heard_of_once_also_when_the_client_goes_away() {
+        use crate::{access::FromThisComputer, routes::vaults};
+
+        for (stays, fails) in [(true, false), (false, false), (true, true), (false, true)] {
+            let what = format!("stays {stays}, fails {fails}");
+            let temp_dir = tempfile::tempdir().unwrap();
+            let (config, state, _) = unserved_vault(temp_dir.path());
+            let path = config.vaults["work"].path.clone();
+            let config_path = state.read().await.global_config_path.clone();
+            GlobalConfig::default().save_to(&config_path).unwrap();
+            let held = HeldLoad::of(&path);
+            let mut events = state.read().await.event_tx.subscribe();
+            let body = serde_json::json!({ "name": "work", "path": path });
+            let body = axum::Json(serde_json::from_value(body).unwrap());
+            let request =
+                vaults::add_vault(FromThisComputer::assumed(), State(state.clone()), body);
+            let request = tokio::spawn(async move { request.await.is_ok() });
+            let end = held.reached().await;
+            if fails {
+                fs::remove_dir_all(&path).unwrap();
+            }
+            if stays {
+                drop(end);
+                assert_eq!(request.await.unwrap(), !fails, "{what}");
+            } else {
+                request.abort();
+                let _ = request.await;
+                assert!(events.try_recv().is_err(), "{what}");
+                drop(end);
+            }
+            assert_eq!(next_changed_vault(&mut events).await, "work", "{what}");
+            assert_eq!(state.read().await.vaults.contains_key("work"), !fails);
+            let problems = state.read().await.vault_problems.clone();
+            assert_eq!(problems.message("work").is_some(), fails, "{what}");
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            assert!(events.try_recv().is_err(), "{what}");
+        }
     }
 
     #[cfg(unix)]

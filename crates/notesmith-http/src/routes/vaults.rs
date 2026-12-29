@@ -191,13 +191,7 @@ pub async fn add_vault(
         state.vault_watchers.clone()
     };
     let loaded = load_added(&state, &vault_watchers, &body.name, vault_path).await;
-    loaded.map_err(|error| {
-        let error = format!("{error:#}");
-        tracing::error!(vault = %body.name, %error, "failed to load newly registered vault");
-        internal_error(error)
-    })?;
-
-    emit_vaults_changed(&state, &body.name).await;
+    loaded.map_err(|error| internal_error(format!("{error:#}")))?;
 
     let mut response = json!({ "name": body.name, "status": "registered" });
     if let Some(kit) = kit_report {
