@@ -47,6 +47,12 @@ describe('toggleViewMode', () => {
 		expect(state.tabs[0].viewMode).toBe('source');
 	});
 
+	it('leaves other tabs unchanged', () => {
+		const state = switchToTab(stateWith('a.md', 'b.md'), 1);
+		const modes = toggleViewMode(state).tabs.map((tab) => tab.viewMode);
+		expect(modes).toEqual(['source', 'live-preview']);
+	});
+
 	it('is a no-op when there is no active tab', () => {
 		const state = emptyState();
 		expect(toggleViewMode(state)).toBe(state);
