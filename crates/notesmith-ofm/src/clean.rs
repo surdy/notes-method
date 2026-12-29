@@ -604,7 +604,7 @@ struct InEmbed {
 struct Cell {
     tag: (usize, usize),
     is_from_right: Option<bool>,
-    /// It is in no other cell, and has a direction. If the table is one of the writer, that is by the writer.
+    /// The writer has given it a direction, and not the note.
     has_direction: bool,
     /// For how many lone tables, or elements with one, it is the first one.
     lone: usize,
@@ -783,8 +783,8 @@ fn with_what_is_inside(page: String, most: usize, all: All) -> Result<String, Re
     // The open cells that have no letter yet.
     let mut waiting: Vec<usize> = Vec::new();
     let mut changes: Vec<Change> = Vec::new();
-    // Which of these is the first that is in the same embed as this place, and how many cells are open.
-    let (mut in_embed, mut open_cells) = (0, 0);
+    // Which of these is the first that is in the same embed as this place.
+    let mut in_embed = 0;
     // Behind the last embed, or the title of one.
     let mut title_end = usize::MAX;
     // How many are open, also of the code with a language.
@@ -815,7 +815,8 @@ fn with_what_is_inside(page: String, most: usize, all: All) -> Result<String, Re
             break;
         };
         at = start + length + 1;
-        let tag = (start, at - 1);
+        let own_cell = rest.get(..length).and_then(|it| it.strip_suffix(OWN_CELL));
+        let tag = (start, start + own_cell.map_or(length, str::len));
         let is_end = rest.starts_with("</");
         let name = rest
             .get(1 + usize::from(is_end)..length)
@@ -831,7 +832,6 @@ fn with_what_is_inside(page: String, most: usize, all: All) -> Result<String, Re
             if last.element.is_cell() && waiting.last().is_some_and(|it| *it + 1 == last.cells) {
                 waiting.pop();
             }
-            open_cells -= usize::from(last.element.is_cell());
             if let Some(embed) = last.embed {
                 // It was read alone before. What is around it says nothing of its cells.
                 in_embed = embed.in_embed;
@@ -921,14 +921,13 @@ fn with_what_is_inside(page: String, most: usize, all: All) -> Result<String, Re
             cells.try_reserve(1).map_err(|_| Refusal::OutOfMemory)?;
             waiting.try_reserve(1).map_err(|_| Refusal::OutOfMemory)?;
             waiting.push(cells.len());
-            let own = page.get(start..at - 1).unwrap_or_default();
+            let text = page.get(tag.0..tag.1).unwrap_or_default();
             cells.push(Cell {
                 tag,
                 is_from_right: None,
-                has_direction: open_cells == 0 && value_of(own, "dir").is_some(),
+                has_direction: own_cell.is_none() && value_of(text, "dir").is_some(),
                 lone: 0,
             });
-            open_cells += 1;
         }
         let is_part_of_embed = rest.starts_with(TITLE_OF_EMBED)
             || rest.starts_with(CARD_OF_EMBED)
@@ -968,10 +967,9 @@ fn with_what_is_inside(page: String, most: usize, all: All) -> Result<String, Re
             embed,
         });
     }
-    // If there is a table that the writer took for a lone one, it is the first. It is none if HTML in a cell ends it or puts something
-    // before it. In a table of the note, a cell can have the same tag, and there that stays.
-    let is_no_table =
-        all == All::OwnTableAndOthers && cells.first().is_some_and(|it| it.has_direction);
+    // A table that the writer took for a lone one is none if HTML in a cell ends it or puts something before it. What the note says of a
+    // cell stays.
+    let is_no_table = all == All::OwnTableAndOthers;
     let is_table = match all {
         All::Table => true,
         // Its cells have no direction if the writer has seen something else.
@@ -1092,7 +1090,9 @@ fn with_directions_by_parents(page: String) -> Result<String, Refusal> {
         let is_in_one = open.last().copied().unwrap_or_default();
         let text = std::str::from_utf8(tag).unwrap_or_default();
         let mut has_one = value_of(text, "dir").is_some();
-        let mark = if element.name == "table" && (text.ends_with(FIRST) || text.ends_with(LONE)) {
+        let mark = if element.is_cell() && text.ends_with(OWN_CELL) {
+            Some(at - 1 - OWN_CELL.len())
+        } else if element.name == "table" && (text.ends_with(FIRST) || text.ends_with(LONE)) {
             Some(at - 1 - LONE.len())
         } else {
             embed(text).map(|_| start + "<span ".len())
@@ -1227,6 +1227,9 @@ struct InParagraph {
 /// paragraph has.
 const FIRST: &str = " ";
 const LONE: &str = "\t";
+
+/// At the end of the tag of a cell for which the note says the direction, until then too. Those of the writer have none.
+const OWN_CELL: &str = " ";
 
 /// Behind the `<span ` of an embed, if the page will be cleaned: the direction of the text that a link in its place would show. For
 /// the direction of a cell only that counts, and not what is in the embed. It goes with [`LONE`].
@@ -1949,6 +1952,8 @@ impl<'p> Cleaner<'p> {
             _ => {
                 if let Some(own) = own {
                     self.html.push_attribute("dir", own);
+                    self.html
+                        .push(if element.is_cell() { OWN_CELL } else { "" });
                 }
             }
         }

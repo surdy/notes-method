@@ -5083,3 +5083,210 @@ fn cells_in_cells_of_markdown() {
         );
     }
 }
+
+/// What a note says of a cell stays, wherever it is, but in a table that is alone. Captured, but not in the corpus yet.
+#[test]
+fn own_directions_of_cells() {
+    for (source, expected) in [
+        (
+            "<table><tr><td dir=\"rtl\">\u{5d0}</td><td>b</td></tr></table>\n\n| x | y |\n|---|---|\n| a | b |",
+            "rtl - - - - -",
+        ),
+        (
+            "| x | y |\n|---|---|\n| a | b |\n\n<table><tr><td dir=\"rtl\">\u{5d0}</td><td>b</td></tr></table>",
+            "- - - - rtl -",
+        ),
+        (
+            "<table><tr><td dir=\"rtl\">\u{5d0}</td><td>b</td></tr></table>",
+            "rtl ltr",
+        ),
+        (
+            "<table><tr><td dir=\"rtl\">\u{5d0}</td><td>b</td></tr></table>\n\n<table><tr><td dir=\"rtl\">\u{5d0}</td><td>b</td></tr></table>",
+            "rtl - rtl -",
+        ),
+        (
+            "a\n\n<table><tr><td dir=\"rtl\">\u{5d0}</td><td>b</td></tr></table>\n\n| x | y |\n|---|---|\n| a | b |",
+            "rtl - - - - -",
+        ),
+        (
+            "<div><table><tr><td dir=\"rtl\">\u{5d0}</td><td>b</td></tr></table></div>\n\n| x | y |\n|---|---|\n| a | b |",
+            "rtl ltr - - - -",
+        ),
+        (
+            "<table><tr><td dir=\"auto\">\u{5d0}</td><td>b</td></tr></table>\n\n| x | y |\n|---|---|\n| a | b |",
+            "auto - - - - -",
+        ),
+        (
+            "| x | y |\n|---|---|\n| a | b |\n\n<table><tr><td dir=\"auto\">\u{5d0}</td><td>b</td></tr></table>",
+            "- - - - auto -",
+        ),
+        (
+            "<table><tr><td dir=\"auto\">\u{5d0}</td><td>b</td></tr></table>",
+            "rtl ltr",
+        ),
+        (
+            "<table><tr><td dir=\"auto\">\u{5d0}</td><td>b</td></tr></table>\n\n<table><tr><td dir=\"auto\">\u{5d0}</td><td>b</td></tr></table>",
+            "auto - auto -",
+        ),
+        (
+            "a\n\n<table><tr><td dir=\"auto\">\u{5d0}</td><td>b</td></tr></table>\n\n| x | y |\n|---|---|\n| a | b |",
+            "auto - - - - -",
+        ),
+        (
+            "<div><table><tr><td dir=\"auto\">\u{5d0}</td><td>b</td></tr></table></div>\n\n| x | y |\n|---|---|\n| a | b |",
+            "rtl ltr - - - -",
+        ),
+        (
+            "<table><tr><th dir=\"rtl\">\u{5d0}</th><td>b</td></tr></table>\n\n| x | y |\n|---|---|\n| a | b |",
+            "rtl - - - - -",
+        ),
+        (
+            "| x | y |\n|---|---|\n| a | b |\n\n<table><tr><th dir=\"rtl\">\u{5d0}</th><td>b</td></tr></table>",
+            "- - - - rtl -",
+        ),
+        (
+            "<table><tr><th dir=\"rtl\">\u{5d0}</th><td>b</td></tr></table>",
+            "rtl ltr",
+        ),
+        (
+            "<table><tr><th dir=\"rtl\">\u{5d0}</th><td>b</td></tr></table>\n\n<table><tr><th dir=\"rtl\">\u{5d0}</th><td>b</td></tr></table>",
+            "rtl - rtl -",
+        ),
+        (
+            "a\n\n<table><tr><th dir=\"rtl\">\u{5d0}</th><td>b</td></tr></table>\n\n| x | y |\n|---|---|\n| a | b |",
+            "rtl - - - - -",
+        ),
+        (
+            "<div><table><tr><th dir=\"rtl\">\u{5d0}</th><td>b</td></tr></table></div>\n\n| x | y |\n|---|---|\n| a | b |",
+            "rtl ltr - - - -",
+        ),
+        (
+            "<table><tr><td>\u{5d0}</td><td>b</td></tr></table>\n\n| x | y |\n|---|---|\n| a | b |",
+            "- - - - - -",
+        ),
+        (
+            "| x | y |\n|---|---|\n| a | b |\n\n<table><tr><td>\u{5d0}</td><td>b</td></tr></table>",
+            "- - - - - -",
+        ),
+        (
+            "<table><tr><td>\u{5d0}</td><td>b</td></tr></table>",
+            "rtl ltr",
+        ),
+        (
+            "<table><tr><td>\u{5d0}</td><td>b</td></tr></table>\n\n<table><tr><td>\u{5d0}</td><td>b</td></tr></table>",
+            "- - - -",
+        ),
+        (
+            "a\n\n<table><tr><td>\u{5d0}</td><td>b</td></tr></table>\n\n| x | y |\n|---|---|\n| a | b |",
+            "- - - - - -",
+        ),
+        (
+            "<div><table><tr><td>\u{5d0}</td><td>b</td></tr></table></div>\n\n| x | y |\n|---|---|\n| a | b |",
+            "rtl ltr - - - -",
+        ),
+        (
+            "<table><tr dir=\"rtl\"><td>a</td></tr></table>\n\n| x | y |\n|---|---|\n| a | b |",
+            "- - - - -",
+        ),
+        (
+            "| x | y |\n|---|---|\n| a | b |\n\n<table><tr dir=\"rtl\"><td>a</td></tr></table>",
+            "- - - - -",
+        ),
+        ("<table><tr dir=\"rtl\"><td>a</td></tr></table>", "ltr"),
+        (
+            "<table dir=\"rtl\"><tr><td>a</td></tr></table>\n\n| x | y |\n|---|---|\n| a | b |",
+            "- - - - -",
+        ),
+        (
+            "| x | y |\n|---|---|\n| a | b |\n\n<table dir=\"rtl\"><tr><td>a</td></tr></table>",
+            "- - - - -",
+        ),
+        ("<table dir=\"rtl\"><tr><td>a</td></tr></table>", "ltr"),
+        (
+            "<table><tr><td>a</td><td dir=\"rtl\">b</td></tr></table>\n\n| x | y |\n|---|---|\n| a | b |",
+            "- rtl - - - -",
+        ),
+        (
+            "| x | y |\n|---|---|\n| a | b |\n\n<table><tr><td>a</td><td dir=\"rtl\">b</td></tr></table>",
+            "- - - - - rtl",
+        ),
+        (
+            "<table><tr><td>a</td><td dir=\"rtl\">b</td></tr></table>",
+            "ltr ltr",
+        ),
+        (
+            "<table><thead><tr><th dir=\"rtl\">a</th></tr></thead><tr><td dir=\"ltr\">b</td></tr></table>\n\n| x | y |\n|---|---|\n| a | b |",
+            "rtl ltr - - - -",
+        ),
+        (
+            "| x | y |\n|---|---|\n| a | b |\n\n<table><thead><tr><th dir=\"rtl\">a</th></tr></thead><tr><td dir=\"ltr\">b</td></tr></table>",
+            "- - - - rtl ltr",
+        ),
+        (
+            "<table><thead><tr><th dir=\"rtl\">a</th></tr></thead><tr><td dir=\"ltr\">b</td></tr></table>",
+            "ltr ltr",
+        ),
+        ("| x | y |\n|---|---|\n| a </table> b | c |", "- - -"),
+        ("| a </table> b | y |\n|---|---|\n| b | c |", "-"),
+        (
+            "| x | y |\n|---|---|\n| <td dir=\"rtl\">b | c |",
+            "ltr ltr auto ltr ltr",
+        ),
+        (
+            "| <td dir=\"rtl\">b | y |\n|---|---|\n| b | c |",
+            "auto ltr ltr ltr ltr",
+        ),
+        (
+            "| x | y |\n|---|---|\n| </td><td dir=\"rtl\">q</td> b | c |",
+            "- - - rtl -",
+        ),
+        (
+            "| </td><td dir=\"rtl\">q</td> b | y |\n|---|---|\n| b | c |",
+            "- rtl - - -",
+        ),
+        (
+            "| x | y |\n|---|---|\n| <tr><td dir=\"rtl\">q</td></tr> b | c |",
+            "- - - rtl -",
+        ),
+        (
+            "| <tr><td dir=\"rtl\">q</td></tr> b | y |\n|---|---|\n| b | c |",
+            "- rtl - - -",
+        ),
+        (
+            "| x | y |\n|---|---|\n| a </table><table><tr><td dir=\"rtl\">q</td></tr></table> b | c |",
+            "- - - rtl",
+        ),
+        (
+            "| a </table><table><tr><td dir=\"rtl\">q</td></tr></table> b | y |\n|---|---|\n| b | c |",
+            "- rtl",
+        ),
+        (
+            "| x | y |\n|---|---|\n| <td dir=\"rtl\">b</td></table> c | c |",
+            "- - - rtl",
+        ),
+        (
+            "| <td dir=\"rtl\">b</td></table> c | y |\n|---|---|\n| b | c |",
+            "- rtl",
+        ),
+        (
+            "| x | y |\n|---|---|\n| <table><tr><td dir=\"rtl\">q</td></tr></table></table> b | c |",
+            "- - ltr ltr",
+        ),
+        (
+            "| <table><tr><td dir=\"rtl\">q</td></tr></table></table> b | y |\n|---|---|\n| b | c |",
+            "ltr ltr",
+        ),
+        (
+            "| x | y |\n|---|---|\n| <td dir=\"ltr\">b</td></table> c | c |",
+            "- - - ltr",
+        ),
+        (
+            "| <td dir=\"ltr\">b</td></table> c | y |\n|---|---|\n| b | c |",
+            "- ltr",
+        ),
+    ] {
+        let page = page(source, false);
+        assert_eq!(directions(&page), expected, "{source:?}: {page}");
+        assert!(!page.contains(" >"), "{page}");
+    }
+}
