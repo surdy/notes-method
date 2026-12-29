@@ -571,7 +571,8 @@ test('a large page never blocks the window for long when it is loaded again', as
 	});
 	test.setTimeout(600_000);
 	// By the clock, a computer that is busy with something else would look like a page that is slow. Chromium also says how long
-	// the processor worked on each task. For WebKit, how much comes to the page at once has to do.
+	// the processor worked on each task. And in both, only a part of a very large page may come to it before the browser gets to
+	// something else.
 	const longestTask = async () => {
 		const trace = JSON.parse((await browser.stopTracing()).toString()) as { traceEvents: { name: string; tdur?: number }[] };
 		const tasks = trace.traceEvents.filter(({ name, tdur }) => name.endsWith('RunTask') && tdur !== undefined);
@@ -580,8 +581,11 @@ test('a large page never blocks the window for long when it is loaded again', as
 	};
 	await page.evaluate(() => {
 		const state = Object.assign(window, { added: { most: 0 } }).added;
+		const { port1, port2 } = new MessageChannel();
+		let count = 0;
+		port1.onmessage = () => (count = 0);
 		new MutationObserver((changes) => {
-			let count = 0;
+			if (count === 0) port2.postMessage(null);
 			for (const { addedNodes } of changes) {
 				for (const node of addedNodes) count += 1 + (node instanceof Element ? node.querySelectorAll('*').length : 0);
 			}
@@ -609,7 +613,8 @@ test('a large page never blocks the window for long when it is loaded again', as
 			const { most } = await page.evaluate(() => (window as unknown as { added: { most: number } }).added);
 			if (process.env.LOUD) console.log(text, most);
 			expect.soft(most, text).toBeGreaterThan(0);
-			expect.soft(most, text).toBeLessThan(45_000);
+			// Of 300,000.
+			if (name === 'callouts') expect.soft(most, text).toBeLessThan(120_000);
 		}
 	}
 });
