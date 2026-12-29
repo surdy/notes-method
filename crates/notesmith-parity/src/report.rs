@@ -1,7 +1,8 @@
 //! Scores candidates and reports how they differ from Obsidian.
 
-use crate::approved::{self, behind_comment};
-use crate::approved_page;
+use crate::approved;
+use crate::approved::behind_comment::{self, Forgotten};
+use crate::approved_page::{self, Notes};
 use crate::candidates::{Candidate, Renderer};
 use crate::compare::{self, Difference};
 use crate::corpus::{Document, PAGES, Page, Vault};
@@ -14,6 +15,7 @@ use crate::pdf;
 use crate::rules::{self, Counts, Recorded, normalize_html};
 use crate::waived::{self, Waiver};
 use anyhow::{Context, anyhow};
+use std::borrow::Cow;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -262,15 +264,17 @@ impl<'a> Single<'a> {
         };
         let theirs = obsidian_page(&live, &mut Counts::default()).ok()?;
         if approved_page::is_too_deep(&theirs) {
-            return Some((None, vec![approved_page::TOO_DEEP.into()]));
+            let left = approved_page::lost_below_limit(&theirs, &ours);
+            return Some((left, vec![approved_page::TOO_DEEP.into()]));
         }
-        let note = String::from_utf8_lossy(document.file.as_ref().ok()?);
-        let mut left = approved_page::reconcile(&note, &written, theirs, ours);
+        document.file.as_ref().ok()?;
+        let notes = notes(self.vault, document, &theirs);
+        let mut left = approved_page::reconcile(&notes, &written, theirs, ours);
         if left.difference.is_none()
             && let Some(both) = in_the_app(&answer, &live.html, recorded(&live))
         {
             let (theirs, ours) = both.ok()?;
-            left = approved_page::reconcile(&note, &written, theirs, ours);
+            left = approved_page::reconcile(&notes, &written, theirs, ours);
         }
         Some((left.difference, left.approved.into_iter().collect()))
     }
@@ -299,8 +303,12 @@ impl<'a> Single<'a> {
         };
         let found = approved::corrected(&theirs, file, &approved::callouts(&page), field, ours);
         let theirs = take(found, theirs, approved::WHY);
-        let found = behind_comment::corrected(&theirs, file, field, ours);
-        let theirs = take(found, theirs, behind_comment::WHY);
+        let theirs = Forgotten::ALL
+            .into_iter()
+            .fold(theirs, |theirs, forgotten| {
+                let found = behind_comment::corrected(forgotten, &theirs, file, field, ours);
+                take(found, theirs, forgotten.why())
+            });
         if approved.is_empty() {
             return None;
         }
@@ -309,6 +317,21 @@ impl<'a> Single<'a> {
         // If something else is wrong with it, nothing says which of the two it was.
         let is_all = compare::metadata(field, theirs, Some(ours)).is_none();
         is_all.then_some((None, approved))
+    }
+}
+
+/// The texts that this page of a note can be made of.
+fn notes<'a>(vault: &'a Vault, document: &'a Document, page: &Tree) -> Notes<'a> {
+    // To read all of a vault for each of its notes would take long.
+    let has_embed = page.iter().any(|node| node.has_class("internal-embed"));
+    let text = |document: &'a Document| Some(String::from_utf8_lossy(document.file.as_ref().ok()?));
+    let files = vault.documents.iter().filter(|_| has_embed);
+    let files = files.filter_map(|other| Some((&*other.path, text(other)?)));
+    let made = vault.made.iter();
+    let made = made.map(|(path, text)| (path.as_str(), Cow::from(text)));
+    Notes {
+        note: text(document).unwrap_or_default(),
+        others: files.chain(made).collect(),
     }
 }
 
@@ -339,7 +362,7 @@ impl Results {
         used: &BTreeSet<String>,
     ) {
         for (index, (kind, _)) in PAGES.iter().enumerate() {
-            let (outcome, answer) = compare_page(renderer, document, index, self);
+            let (outcome, answer) = compare_page(renderer, vault, document, index, self);
             self.push(vault, document, kind, outcome, answer);
         }
         match obsidian {
@@ -483,6 +506,7 @@ fn candidate_page(answer: &parts::Answer, counts: &mut Counts) -> Result<Tree, S
 /// The answer is there also if the capture cannot be used, as what is decided does not need it.
 fn compare_page(
     renderer: &Opened,
+    vault: &Vault,
     document: &Document,
     index: usize,
     results: &mut Results,
@@ -507,7 +531,9 @@ fn compare_page(
         (Err(difference), _) => Outcome::Fail(difference.clone()),
         (Ok((obsidian, page)), Ok((answer, ours))) => {
             let difference = compare::html(obsidian, ours);
-            let difference = difference.or_else(|| misplaced(answer, &page.html, recorded(page)));
+            let difference = difference
+                .or_else(|| misplaced(answer, &page.html, recorded(page)))
+                .or_else(|| approved_page::kept(&notes(vault, document, ours), ours));
             Outcome::new(obsidian.is_empty(), difference)
         }
         (Ok((obsidian, _)), Err(difference)) => {
@@ -930,7 +956,10 @@ pub fn diff(
                     format!("{MISPLACED}:\n{}", compare::html_diff(&expected, &ours))
                 }
                 Some(Err(error)) => format!("{error}\n"),
-                _ => String::new(),
+                _ => approved_page::kept(&notes(vault, document, &ours), &ours)
+                    .map_or(String::new(), |found| {
+                        format!("{}: {}\n", found.path, found.group)
+                    }),
             }
         };
         if is_waived {
