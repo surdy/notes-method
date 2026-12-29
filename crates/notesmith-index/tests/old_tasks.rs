@@ -172,15 +172,39 @@ fn a_locked_older_version_is_waited_for_and_a_damaged_one_is_not() {
     // It is told once, and not at each start. What is beside it goes, too, but for the lock.
     std::fs::write(dir.path().join("cache.sqlite-wal"), "a log").unwrap();
     versions::remove_older(&cache);
+    assert_only_the_lock_is_left(dir.path());
+}
+
+fn assert_only_the_lock_is_left(folder: &Path) {
     for (suffix, is_there) in [
         ("", false),
         ("-wal", false),
         ("-shm", false),
         (".lock", true),
     ] {
-        let path = dir.path().join(format!("cache.sqlite{suffix}"));
+        let path = folder.join(format!("cache.sqlite{suffix}"));
         assert_eq!(path.exists(), is_there, "{suffix}");
     }
+}
+
+#[test]
+fn the_log_of_a_file_that_was_cut_off_is_deleted_too() {
+    let (dir, cache, older) = beside_older();
+    drop(start(&cache, dir.path()));
+    let log = dir.path().join("cache.sqlite-wal");
+    let conn = Connection::open(&older).unwrap();
+    conn.execute_batch(
+        "PRAGMA journal_mode = WAL; CREATE TABLE large (it); INSERT INTO large VALUES (zeroblob(2000000));
+         PRAGMA wal_checkpoint(TRUNCATE); CREATE TABLE small (it);",
+    )
+    .unwrap();
+    let (file, whole_log) = (std::fs::read(&older).unwrap(), std::fs::read(&log).unwrap());
+    drop(conn);
+    // SQLite does not write such a log into the file, and so leaves it there.
+    std::fs::write(&older, &file[..4096]).unwrap();
+    std::fs::write(&log, whole_log).unwrap();
+    versions::remove_older(&cache);
+    assert_only_the_lock_is_left(dir.path());
 }
 
 #[test]
