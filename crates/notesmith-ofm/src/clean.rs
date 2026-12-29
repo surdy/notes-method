@@ -492,8 +492,8 @@ pub(crate) fn leaves_nothing(
 /// How an empty `span` with the mark of [`clean`] starts.
 const MARK: &str = "<span data-ns-at=";
 
-/// How long that `span` is, if this starts with one, or 0. Nothing here counts it, so the rest of the page is the same as
-/// without it.
+/// How long that `span` is, if this starts with one, or 0. The rest of the page is the same as without it.
+/// [`with_what_is_inside`] need not know it: within an element there is always a line ending before it, which counts as something too.
 fn length_of_mark(page: &str) -> usize {
     const END: &str = "></span>";
     if !page.starts_with(MARK) {
@@ -777,11 +777,6 @@ fn with_what_is_inside(page: String, most: usize, is_table: bool) -> Result<Stri
             add_child(&mut open, None, text.chars().all(is_space));
         }
         let rest = page.get(start..).unwrap_or_default();
-        let mark = length_of_mark(rest);
-        if mark > 0 {
-            at = start + mark;
-            continue;
-        }
         if rest.starts_with("<svg") {
             add_child(&mut open, None, false);
             at = rest
