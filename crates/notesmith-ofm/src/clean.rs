@@ -13,7 +13,7 @@
 //! program.
 
 use crate::chars::is_white_space;
-use crate::entity::{Rules, decoded};
+use crate::entity::{Rules, decoded, open_end};
 use crate::html::{COPY_BUTTON, Html, is_from_right, is_program, move_back, without_blanks};
 use crate::open::{self, Element, Elements, End, Insertion};
 use crate::source::offset;
@@ -489,6 +489,9 @@ pub(crate) fn leaves_nothing(
 /// How the class of a language starts.
 const LANGUAGE: &str = "language-";
 
+/// The class of code that has its colours.
+const IS_LOADED: &str = "is-loaded";
+
 /// One that only the writer can give.
 fn is_own_class(name: &str) -> bool {
     let start = name.get(..CLASS.len());
@@ -533,9 +536,6 @@ fn language(tag: &str) -> Option<&str> {
         .filter(|it| it.starts_with(LANGUAGE))
 }
 
-/// As the page has U+00A0. As in code of Markdown, the colours have cost it.
-const NO_BREAK_SPACE: &str = "&nbsp;";
-
 /// What is between the tags there.
 fn texts(page: &str, (start, end): (usize, usize)) -> impl Iterator<Item = &str> {
     let pieces = page.get(start..end).unwrap_or_default().split('<');
@@ -550,7 +550,8 @@ fn texts(page: &str, (start, end): (usize, usize)) -> impl Iterator<Item = &str>
 /// Whether colours leave something else of it.
 fn is_changed_by_colours(page: &str, content: (usize, usize)) -> bool {
     let text = page.get(content.0..content.1).unwrap_or_default();
-    (text.contains('<') || text.contains(NO_BREAK_SPACE)) && texts(page, content).next().is_some()
+    // An entity can be a U+00A0.
+    text.contains(['<', '&', '\u{a0}']) && texts(page, content).next().is_some()
 }
 
 /// The tag of a `pre` with the language of the code in it instead of its own one.
@@ -918,10 +919,7 @@ fn with_what_is_inside(page: String, most: usize, is_table: bool) -> Result<Stri
             }
             New::Text => {
                 for text in texts(&page, change.tag) {
-                    for (index, part) in text.split(NO_BREAK_SPACE).enumerate() {
-                        html.push(if index > 0 { " " } else { "" });
-                        html.push(part);
-                    }
+                    html.push_coloured(&decoded(text, Rules::Text)?);
                 }
             }
         }
@@ -1237,10 +1235,18 @@ impl<'p> Cleaner<'p> {
         self.open.depth() == 0 || self.open.is_before_cells()
     }
 
-    /// Text of a page, which has no NUL.
+    /// Text of a page, which has no NUL. What is between this text and the next one can go, such as a comment. So an entity without
+    /// a `;` at the end gets one, and an `&` that starts none is one: of `&<x>lt;</x>` the page has `&amp;lt;`, and not `&lt;`.
     fn push_plain(&mut self, text: &str) {
         for part in text.split('\0') {
-            self.html.push(part);
+            let Some((end, is_entity)) = open_end(part) else {
+                self.html.push(part);
+                continue;
+            };
+            let (before, after) = part.split_at_checked(end).unwrap_or((part, ""));
+            self.html.push(before);
+            self.html.push(if is_entity { ";" } else { "amp;" });
+            self.html.push(after);
         }
     }
 
@@ -1700,8 +1706,7 @@ impl<'p> Cleaner<'p> {
         };
         let names = || value.split(is_space).filter(|it| !it.is_empty());
         self.html.push(" class=\"");
-        for name in names().filter(|it| !is_language(it) && !is_own_class(it) && *it != "is-loaded")
-        {
+        for name in names().filter(|it| !is_language(it) && !is_own_class(it)) {
             self.html.push_value(name);
             self.html.push(" ");
         }
@@ -1795,7 +1800,12 @@ impl<'p> Cleaner<'p> {
                 let is_part = |it: char| it.is_ascii_alphanumeric() || " ()-:,.<>=/".contains(it);
                 value.chars().all(is_part)
             }
-            Value::Class if element.name == "code" && value.contains(LANGUAGE) => {
+            // Obsidian leaves one alone that says that it is loaded.
+            Value::Class
+                if element.name == "code"
+                    && value.contains(LANGUAGE)
+                    && !value.split(is_space).any(|it| it == IS_LOADED) =>
+            {
                 self.push_language(value);
                 return false;
             }
@@ -1805,6 +1815,12 @@ impl<'p> Cleaner<'p> {
                     self.push_parts(name, names().filter(|it| !is_own_class(it)), " ");
                 } else {
                     self.html.push_attribute(name, value);
+                }
+                // So that [`language`] does not take it for one of the cleaner. For a browser it is the same.
+                let length = self.html.text.len();
+                if element.name == "code" && self.html.text.ends_with(" is-loaded\"") {
+                    self.html.text.truncate(length - "d\"".len());
+                    self.html.push("&#100;\"");
                 }
                 return names().any(|it| it == "callout");
             }

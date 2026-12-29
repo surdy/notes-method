@@ -586,7 +586,7 @@ The 24 captures `raw-html/boundary-tag-…` show more: `form`, `input`, `button`
 `template` stay; `embed`, `base`, `meta`, `link` and `noscript` go; of `object` its content stays; `srcdoc`, `formaction`, `ping`,
 `accesskey`, `contenteditable` and `autofocus` go; `srcset`, `popover`, `tabindex` and an address with `file:` stay; `javascript:`
 with entities in it goes. One that is easy to miss: `is="…"` removes the element and its text
-(`boundary-tag-is-attribute`). `<pre><code>` of a note gets the copy button (`2fe5212933`). Known, and not as in Obsidian: if the note itself gives the `code` the class `is-loaded` too, as in `<code class="language-js is-loaded">`, Obsidian takes it for done and leaves the `pre` without the language (one capture, not in the corpus yet).
+(`boundary-tag-is-attribute`). `<pre><code>` of a note gets the copy button (`2fe5212933`).
 
 ### How it is made safe
 
@@ -651,6 +651,8 @@ a browser does and writes a new one:
   A table in a paragraph, also in a `span` or `b` there, has none of this, see below.
 - **Of a `code` with a language only the text stays** (#323, captures), also in a line and without a `pre`: `<code class="language-js"><b>a</b><br>c</code>` shows `ac`. Obsidian colours the text and puts that there
   instead of the elements, so an image or a list in it goes, and a U+00A0 is a space. Code without any text has no colours, so an image alone stays. The same pass does it.
+  A `code` for which the note itself says `is-loaded` is left as it is, and its `pre` gets no language. The page has `is-loade&#100;` for it, so that the pass can tell it from one of the cleaner.
+- **Where a tag or a comment goes, the texts around it do not become an entity** (#323): of `&<x>lt;</x>` the page has `&amp;lt;`. So each text ends with a whole entity or none, see `push_plain`.
 - **A `p` and an `li` have it if the element right around them has no `dir`**, be they of Markdown or of HTML (#323, about 1,000 such tags in captures). If that has one, they have only what the note
   gives them. So `> <div>`, blank, `a` has it on the `p`, and `<h2>`, blank, `a` does not. What is around them is that of the finished tree, so the last pass of `clean`
   says it, over the page as it will be. It only takes a `dir` off or changes its value. A `form` and a `dialog` are not on our page, but count as what is around; an embedded note with one of these, in a note with HTML, is an exception.

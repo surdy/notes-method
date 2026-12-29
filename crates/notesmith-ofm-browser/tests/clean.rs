@@ -2091,6 +2091,74 @@ fn random_notes_are_safe() {
     }
 }
 
+/// What the browser has as text in the note is the text of the page, also where the tag between two texts goes. In code with a language
+/// that is all there is, with a space for a U+00A0.
+#[test]
+fn texts_stay_the_same() {
+    const PIECES: [&str; 32] = [
+        "&",
+        "&#",
+        "&#x",
+        "&#6",
+        "&lt",
+        "&not",
+        "&hellip",
+        "&amp;",
+        "&nbsp;",
+        "\u{a0}",
+        "amp;",
+        "lt;",
+        "lt",
+        "#",
+        "x41;",
+        "65;",
+        "5",
+        "in;",
+        "it",
+        ";",
+        "a",
+        "<",
+        ">",
+        " ",
+        "<b>",
+        "</b>",
+        "<x>",
+        "</x>",
+        "<!-- c -->",
+        "<!-- & -->",
+        "</u>",
+        "<i>",
+    ];
+    let text = |page: &str| -> String {
+        let texts = tree(page).into_iter().filter_map(|node| match node {
+            Node::Text(_, text) => Some(text),
+            Node::Element(..) => None,
+        });
+        texts.collect()
+    };
+    let mut next = random(0x1234_5678_9ABC_DEF1);
+    for round in 0..if cfg!(debug_assertions) {
+        30_000
+    } else {
+        1_000_000
+    } {
+        let is_code = round % 2 == 0;
+        let start = ["<div>", "<div><code class=language-js>"][usize::from(is_code)];
+        let source = (0..=next(10)).fold(start.to_owned(), |source, _| {
+            source + PIECES[next(PIECES.len())]
+        });
+        let page = page(&source);
+        // `tree` has no comments. An element with nothing in it is as good.
+        let without = source.replace("<!-- c -->", "<x></x>");
+        let mut expected = text(&without.replace("<!-- & -->", "<x></x>"));
+        if is_code {
+            expected = expected.replace('\u{a0}', " ");
+        }
+        assert_eq!(text(&page), expected, "{source:?}\n{page}");
+        check_safe(&page);
+    }
+}
+
 /// Where no more elements can be in one another, or start again.
 #[test]
 fn random_notes_at_the_bounds_are_safe() {

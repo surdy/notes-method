@@ -2191,7 +2191,7 @@ impl Html {
     /// The colours have cost code each U+00A0, by `code-blocks/unicode-nbsp-in-coloured-code` and
     /// `frontmatter/unicode-nbsp-before-value`. Plain code keeps it (`unicode-nbsp-in-plain-code`). That a
     /// language that Obsidian does not know is like one that it knows is a guess.
-    fn push_coloured(&mut self, text: &str) {
+    pub(crate) fn push_coloured(&mut self, text: &str) {
         for (index, part) in text.split('\u{a0}').enumerate() {
             if index > 0 {
                 self.push(" ");

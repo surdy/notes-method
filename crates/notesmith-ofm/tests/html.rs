@@ -3075,6 +3075,26 @@ fn comments_that_end_in_a_paragraph() {
     }
 }
 
+/// Two texts that come together stay what they were, also if they would be an entity then.
+#[test]
+fn texts_around_what_goes_are_no_entities() {
+    for (text, expected) in [
+        ("<div>&<x>lt;</x></div>", "<div>&amp;lt;</div>"),
+        ("<div><<x>b></x></div>", "<div>&lt;b></div>"),
+        ("<div>&<!-- c -->lt;</div>", "<div>&amp;lt;</div>"),
+        ("<div>&lt<!-- c -->;</div>", "<div>&lt;;</div>"),
+        ("<div>&notit<x>;</x></div>", "<div>&not;it;</div>"),
+        (
+            "<div>&#<x>65;</x> &#6<x>5;</x> &hellip<x>;</x> &notin<x>;</x></div>",
+            "<div>&amp;#65; &#6;5; &amp;hellip; &not;in;</div>",
+        ),
+        ("<div>&<b>lt;</b></div>", "<div>&amp;<b>lt;</b></div>"),
+        ("<div>a&b & c</div>", "<div>a&b & c</div>"),
+    ] {
+        assert_eq!(page(text, false), expected, "{text:?}");
+    }
+}
+
 /// Obsidian colours the text of the code, and puts that there instead of all that the note has in it.
 #[test]
 fn code_with_a_language_has_only_text() {
@@ -3130,6 +3150,50 @@ fn code_with_a_language_has_only_text() {
         (
             "<samp class=\"language-js\"><b>a</b></samp>",
             "<p dir=\"auto\"><samp class=\"language-js\"><b>a</b></samp></p>",
+        ),
+        (
+            "<samp class=\"language-js is-loaded\"><b>a</b></samp>",
+            "<p dir=\"auto\"><samp class=\"language-js is-loaded\"><b>a</b></samp></p>",
+        ),
+        (
+            "<pre><code class=\"language-js\">&<b>amp;</b></code></pre>",
+            "<pre class=\"language-js\"><code class=\"language-js is-loaded\">&amp;amp;</code>COPY</pre>",
+        ),
+        (
+            "<pre><code class=\"language-js\">&#<b>65;</b></code></pre>",
+            "<pre class=\"language-js\"><code class=\"language-js is-loaded\">&amp;#65;</code>COPY</pre>",
+        ),
+        (
+            "<pre><code class=\"language-js\">&#160;a&nbsp</code></pre>",
+            "<pre class=\"language-js\"><code class=\"language-js is-loaded\"> a </code>COPY</pre>",
+        ),
+        (
+            "<pre><code class=\"language-js is-loaded\"><b>a</b></code></pre>",
+            "<pre><code class=\"language-js is-loade&#100;\"><b>a</b></code>COPY</pre>",
+        ),
+        (
+            "a <code class=\"language-js is-loaded\"><b>a</b>&nbsp;b</code>",
+            "<p dir=\"auto\">a <code class=\"language-js is-loade&#100;\"><b>a</b>&nbsp;b</code></p>",
+        ),
+        (
+            "<pre><code class=\"is-loaded language-JS\"><b>a</b></code></pre>",
+            "<pre><code class=\"is-loaded language-JS\"><b>a</b></code>COPY</pre>",
+        ),
+        (
+            "<pre class=\"language-css\"><code class=\"language-js is-loaded\">a</code></pre>",
+            "<pre class=\"language-css\"><code class=\"language-js is-loade&#100;\">a</code>COPY</pre>",
+        ),
+        (
+            "<pre><code class=\"language-js Is-Loaded\"><b>a</b></code></pre>",
+            "<pre class=\"language-js\"><code class=\"Is-Loaded language-js is-loaded\">a</code>COPY</pre>",
+        ),
+        (
+            "a <code class=\"language-js\">\u{a0}b</code>",
+            "<p dir=\"auto\">a <code class=\"language-js is-loaded\"> b</code></p>",
+        ),
+        (
+            "<pre><code class=\"language-js\">\u{a0}a</code></pre>",
+            "<pre class=\"language-js\"><code class=\"language-js is-loaded\"> a</code>COPY</pre>",
         ),
     ] {
         assert_eq!(page_with_button(text), page, "{text:?}");
