@@ -153,6 +153,12 @@
 	background: transparent;
 }
 
+/* The lines of code are as high as those of the `pre`. In blocks of its own they would go by the smaller letters. */
+.note-page pre > code > div,
+.note-page pre > code > :not(div) div {
+	line-height: calc(1lh / 0.9);
+}
+
 .note-page .code-box {
 	position: relative;
 	margin: 1em 0;

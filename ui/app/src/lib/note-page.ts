@@ -19,7 +19,7 @@
 import createDOMPurify, { type Config, type DOMPurify } from 'dompurify';
 import { API_BASE } from './api/core';
 import { BLOCKS, directionOfText, HEAVY, LayoutCost, LETTERS, WHOLE } from './layout-cost';
-import { partLongLines, stretches } from './long-lines';
+import { partLongLines, stretches, type Line } from './long-lines';
 import { pauses } from './pauses';
 import { localLink } from './safe-html';
 
@@ -443,6 +443,8 @@ class PageBuilder {
 	/** How much more is laid out at once. */
 	private room = POUR;
 	private readonly cost: LayoutCost;
+	/** The one that is in no element, at the end of what is shown. */
+	private readonly line: Line = { isOpen: false, last: null };
 	/** What its count says about some of the nodes. */
 	private readonly works = new Map<Node, number>();
 
@@ -505,7 +507,7 @@ class PageBuilder {
 		const nodes = document.createDocumentFragment();
 		while (holder.firstChild && holder.firstChild !== end) nodes.append(holder.firstChild);
 		await this.dress?.(nodes, this.shown.files, this.pause);
-		await partLongLines(nodes, this.pause);
+		await partLongLines(nodes, this.pause, this.line);
 		for (const [node, work] of await this.cost.count(nodes, this.pause)) this.works.set(node, work);
 		// Backwards, as those that are in others are skipped there.
 		for (const element of this.autos.reverse()) {
