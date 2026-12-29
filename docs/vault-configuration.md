@@ -113,6 +113,19 @@ The same holds for whatever forwards plain connections to `127.0.0.1`, such as `
 `tailscale serve --tcp`, and for HAProxy without `option forwardfor`: its clients count as
 local when they ask for `localhost`.
 
+### When a vault takes long to load
+
+The daemon reads and indexes all notes of a vault when it starts, each vault on its own. It
+answers after five seconds at the latest. A vault that needs longer, because it has very many or
+very large notes, opens by itself when it is done. Until then, the app and the web clipper say
+so and go on when it is there, the command line waits for up to ten minutes, and jobs begin
+afterwards. Your own scripts get the status 503 with the code
+[`vault_loading`](http-api.md#get-apiappvaults) and can try again.
+
+Only two vaults with more than 8 MB of notes are loaded at the same time, because each needs
+much memory for a moment. Smaller ones do not wait for them. If you remove a vault while it is
+loaded, or give it another folder, that load ends and its notes do not appear.
+
 ### When the folder of a vault is missing
 
 The daemon starts and runs without a vault whose folder is missing, cannot be read, does not

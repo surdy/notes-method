@@ -1,6 +1,7 @@
 import { LanguageDescription } from '@codemirror/language';
 import { languages } from '@codemirror/language-data';
 import { classHighlighter, highlightTree } from '@lezer/highlight';
+import { pauses } from '../pauses';
 import { codeHtml } from '../safe-html';
 
 type HighlightRange = {
@@ -65,13 +66,24 @@ export async function highlightCodeElement(
 	codeElement.innerHTML = codeHtml(await highlightCodeToHtml(code, language));
 }
 
-export async function applySyntaxHighlighting(root: ParentNode): Promise<void> {
-	const codeBlocks = Array.from(root.querySelectorAll<HTMLElement>('pre > code'));
-	await Promise.all(
-		codeBlocks.map((codeElement) =>
-			highlightCodeElement(codeElement, codeElement.textContent ?? '', languageFromClassName(codeElement.className))
-		)
-	);
+/** For pages that must not stop the window. The browser works on a block of this length for about half a second. */
+export const MOST_CODE = 40_000;
+
+/** Block by block, so the browser can do other things in between. One that is longer than `most` has no colours. `signal` stops it. */
+export async function applySyntaxHighlighting(
+	root: ParentNode,
+	{ signal, most = Infinity }: { signal?: AbortSignal; most?: number } = {}
+): Promise<void> {
+	const pause = pauses(signal);
+	for (const codeElement of root.querySelectorAll<HTMLElement>('pre > code')) {
+		const code = codeElement.textContent ?? '';
+		if (code.length > most) {
+			codeElement.classList.add('ns-highlighted-code');
+			continue;
+		}
+		await highlightCodeElement(codeElement, code, languageFromClassName(codeElement.className));
+		await pause();
+	}
 }
 
 function highlightedRangesToHtml(code: string, ranges: HighlightRange[]): string {

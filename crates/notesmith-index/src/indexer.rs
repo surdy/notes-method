@@ -6,12 +6,13 @@ use serde_yaml::Value;
 use std::{collections::HashSet, ops::Range, sync::OnceLock};
 use tracing::warn;
 
-use crate::stop::check_not_stopping;
+use crate::stop::{IsWanted, check_not_stopping};
 
 pub struct CacheIndexer<'a> {
     conn: &'a Connection,
     periodic_config: Option<&'a PeriodicConfig>,
     statuses: Option<&'a TaskStatusMap>,
+    is_wanted: Option<IsWanted<'a>>,
 }
 
 impl<'a> CacheIndexer<'a> {
@@ -20,6 +21,7 @@ impl<'a> CacheIndexer<'a> {
             conn,
             periodic_config: None,
             statuses: None,
+            is_wanted: None,
         }
     }
 
@@ -28,6 +30,7 @@ impl<'a> CacheIndexer<'a> {
             conn,
             periodic_config: Some(periodic_config),
             statuses: None,
+            is_wanted: None,
         }
     }
 
@@ -37,6 +40,18 @@ impl<'a> CacheIndexer<'a> {
             statuses: Some(statuses),
             ..self
         }
+    }
+
+    pub(crate) fn while_wanted(self, is_wanted: IsWanted<'a>) -> Self {
+        Self {
+            is_wanted: Some(is_wanted),
+            ..self
+        }
+    }
+
+    fn check_wanted(&self) -> anyhow::Result<()> {
+        check_not_stopping()?;
+        self.is_wanted.map_or(Ok(()), |is_wanted| is_wanted())
     }
 
     pub fn index_all(&self, vault_name: &str, notes: &[Note]) -> anyhow::Result<()> {
@@ -51,6 +66,7 @@ impl<'a> CacheIndexer<'a> {
         notes: &[Note],
     ) -> anyhow::Result<()> {
         self.commit(|| {
+            self.check_wanted()?;
             self.clear_vault(vault_name)?;
             self.index_each(vault_name, notes)?;
             self.fit_groups(vault_name)?;
@@ -119,7 +135,7 @@ impl<'a> CacheIndexer<'a> {
     /// Indexes notes, and leaves out one that fails.
     fn index_each(&self, vault_name: &str, notes: &[Note]) -> anyhow::Result<()> {
         for (index, note) in notes.iter().enumerate() {
-            check_not_stopping()?;
+            self.check_wanted()?;
             let savepoint = format!("note_{index}");
             self.conn
                 .execute_batch(&format!("SAVEPOINT {savepoint};"))?;
@@ -223,12 +239,19 @@ impl<'a> CacheIndexer<'a> {
         Ok(())
     }
 
+    /// Runs a statement that is needed for many rows. SQLite then reads its text only once,
+    /// which takes longer than to add a row.
+    fn insert(&self, sql: &str, row: impl rusqlite::Params) -> anyhow::Result<()> {
+        self.conn.prepare_cached(sql)?.execute(row)?;
+        Ok(())
+    }
+
     fn index_note_inner(&self, vault_name: &str, note: &Note) -> anyhow::Result<()> {
         let (note_type, title, created_at, updated_at) = extract_note_metadata(note);
         let body_excerpt = note.body.chars().take(500).collect::<String>();
         let word_count = note.body.split_whitespace().count() as i64;
 
-        self.conn.execute(
+        self.insert(
             "INSERT OR REPLACE INTO notes (vault_name, path, title, created_at, updated_at, word_count, mtime_unix, content_hash, body_excerpt)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
             params![
@@ -258,7 +281,7 @@ impl<'a> CacheIndexer<'a> {
 
     fn index_suffixes(&self, vault_name: &str, path: &str) -> anyhow::Result<()> {
         for (slash, _) in path.match_indices('/') {
-            self.conn.execute(
+            self.insert(
                 "INSERT OR IGNORE INTO note_suffixes (vault_name, suffix, note_path)
                  VALUES (?1, ?2, ?3)",
                 params![vault_name, &path[slash + 1..], path],
@@ -273,7 +296,7 @@ impl<'a> CacheIndexer<'a> {
         };
 
         for (key, value) in &frontmatter.fields {
-            self.conn.execute(
+            self.insert(
                 "INSERT INTO fields (vault_name, note_path, key, value, value_type, source)
                  VALUES (?1, ?2, ?3, ?4, ?5, 'frontmatter')",
                 params![
@@ -329,7 +352,7 @@ impl<'a> CacheIndexer<'a> {
         value_type: &str,
         source: &str,
     ) -> anyhow::Result<()> {
-        self.conn.execute(
+        self.insert(
             "INSERT INTO field_values (vault_name, note_path, key, ordinal, value, value_type, source)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             params![vault_name, note_path, key, ordinal, value, value_type, source],
@@ -339,7 +362,7 @@ impl<'a> CacheIndexer<'a> {
 
     fn index_inline_fields(&self, vault_name: &str, note: &Note) -> anyhow::Result<()> {
         for field in &note.inline_fields {
-            self.conn.execute(
+            self.insert(
                 "INSERT INTO fields (vault_name, note_path, key, value, value_type, source)
                  VALUES (?1, ?2, ?3, ?4, ?5, 'inline')",
                 params![
@@ -373,7 +396,7 @@ impl<'a> CacheIndexer<'a> {
         tags.extend(extract_inline_tags(&note.body));
 
         for tag in tags {
-            self.conn.execute(
+            self.insert(
                 "INSERT OR IGNORE INTO tags (vault_name, note_path, tag) VALUES (?1, ?2, ?3)",
                 params![vault_name, note.path.as_str(), tag],
             )?;
@@ -401,7 +424,7 @@ impl<'a> CacheIndexer<'a> {
                 LinkType::Anchor | LinkType::MarkdownLink | LinkType::ExternalLink => None,
             };
 
-            self.conn.execute(
+            self.insert(
                 "INSERT INTO links (vault_name, source_path, target_path, raw_target, link_text, kind, line_number)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
                 params![
@@ -434,7 +457,7 @@ impl<'a> CacheIndexer<'a> {
         }
 
         for (target, alias) in targets {
-            self.conn.execute(
+            self.insert(
                 "INSERT INTO links (vault_name, source_path, target_path, raw_target, link_text, kind, line_number, source)
                  VALUES (?1, ?2, ?3, ?4, ?5, 'wikilink', NULL, 'frontmatter')",
                 params![
@@ -455,7 +478,7 @@ impl<'a> CacheIndexer<'a> {
             let task_id = task_id(note.path.as_str(), task);
             let statuses = self.statuses;
             let group = statuses.map_or(task.status_group, |it| it.resolve_group(task.status_char));
-            self.conn.execute(
+            self.insert(
                 "INSERT OR REPLACE INTO tasks (vault_name, id, note_path, line_number, text, status_char, status_group, content_hash, raw_markdown)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
                 params![
@@ -472,7 +495,7 @@ impl<'a> CacheIndexer<'a> {
             )?;
 
             for (key, value) in &task.inline_fields {
-                self.conn.execute(
+                self.insert(
                     "INSERT OR REPLACE INTO task_fields (vault_name, task_id, key, value)
                      VALUES (?1, ?2, ?3, ?4)",
                     params![vault_name, task_id, key, value],
@@ -495,7 +518,7 @@ impl<'a> CacheIndexer<'a> {
             return Ok(());
         };
 
-        self.conn.execute(
+        self.insert(
             "INSERT OR REPLACE INTO periodic_notes (vault_name, note_path, period_kind, period_key, period_start, period_end)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             params![
@@ -626,9 +649,11 @@ fn extract_inline_tags(body: &str) -> Vec<String> {
         let Some(full) = captures.get(0) else {
             continue;
         };
+        // They are sorted and do not overlap.
+        let next = excluded.partition_point(|range| range.end <= full.start());
         if excluded
-            .iter()
-            .any(|range| full.start() < range.end && full.end() > range.start)
+            .get(next)
+            .is_some_and(|range| range.start < full.end())
         {
             continue;
         }
@@ -695,15 +720,18 @@ fn is_fence_delimiter(line: &str, marker: char, len: usize) -> bool {
     run >= len && line[run..].trim().is_empty()
 }
 
-fn find_inline_code_ranges(body: &str, excluded: &[Range<usize>]) -> Vec<Range<usize>> {
+/// `excluded` is sorted.
+fn find_inline_code_ranges(body: &str, mut excluded: &[Range<usize>]) -> Vec<Range<usize>> {
     let mut ranges = Vec::new();
     let mut active: Option<(usize, usize)> = None;
     let mut index = 0;
 
     while index < body.len() {
-        if let Some(range) = excluded
-            .iter()
-            .find(|range| range.start <= index && index < range.end)
+        while excluded.first().is_some_and(|range| range.end <= index) {
+            excluded = &excluded[1..];
+        }
+        if let Some(range) = excluded.first()
+            && range.start <= index
         {
             index = range.end;
             continue;
@@ -1803,5 +1831,30 @@ mod tests {
             .unwrap()
             .collect::<Result<Vec<_>, _>>()
             .unwrap()
+    }
+
+    /// See the test of the same name in the parser of notesmith-vault.
+    #[test]
+    fn the_time_for_a_note_grows_with_its_size_and_not_faster() {
+        for part in ["`a` #b\n", "```\na\n```\n\n#b\n"] {
+            let time = |count: usize| {
+                let body = part.repeat(count);
+                let times = (0..5).map(|_| {
+                    let started = std::time::Instant::now();
+                    assert_eq!(extract_inline_tags(&body).len(), count);
+                    started.elapsed()
+                });
+                times.min().unwrap().as_secs_f64()
+            };
+            let growth = time(16_000) / time(2_000);
+            assert!(growth < 25.0, "{part:?}: {growth}");
+        }
+    }
+
+    #[test]
+    fn a_tag_can_end_where_code_begins() {
+        assert_eq!(extract_inline_tags("a #one`code` b"), ["one"]);
+        assert_eq!(extract_inline_tags("a `code #two` b"), Vec::<String>::new());
+        assert_eq!(extract_inline_tags("a `code` #three"), ["three"]);
     }
 }

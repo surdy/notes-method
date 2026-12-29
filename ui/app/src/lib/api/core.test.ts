@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { get } from 'svelte/store';
 
@@ -11,6 +11,7 @@ import {
 	NO_ANSWER,
 	reasonOr,
 	resolveApiBase,
+	vaultLoading,
 	versionMismatch
 } from './core.ts';
 import { commitCheckpoint } from './git.ts';
@@ -18,6 +19,7 @@ import {
 	createNote,
 	ensureDaily,
 	getNote,
+	listNotes,
 	putNote,
 	renameFolder,
 	renameNote,
@@ -117,6 +119,77 @@ describe('a request whose answer is lost', () => {
 		const { requests, cause } = await lostAnswers()(request);
 		expect(requests).toBe(4);
 		expect(reasonOr('Failed.', cause)).toBe('Failed.');
+	});
+});
+
+describe('a vault that is still being loaded', () => {
+	const loading = () =>
+		Response.json(
+			{ error: 'vault_loading', message: 'It is still being loaded.' },
+			{ status: 503, headers: { 'Retry-After': '2' } }
+		);
+	/** The requests, whose first `count` answers come while the vault is loaded. */
+	function load(count: number) {
+		const bodies: unknown[] = [];
+		const answer: typeof fetch = async (_input, init) => {
+			bodies.push(init?.body);
+			return bodies.length > count ? Response.json({ hash: 'v1' }) : loading();
+		};
+		vi.stubGlobal('fetch', vi.fn(answer));
+		return bodies;
+	}
+
+	beforeEach(() => void vi.useFakeTimers());
+	afterEach(() => void vi.useRealTimers());
+
+	it.each([
+		['a list', () => listNotes('v')],
+		['a new note', () => createNote('v', 'A', 'text')],
+		['a save without a version', () => putNote('v', 'A.md', 'text')]
+	])('is waited for: %s', async (_name, request) => {
+		const bodies = load(10);
+		const answer = request();
+		await vi.advanceTimersByTimeAsync(19_999);
+		expect(bodies).toHaveLength(10);
+		expect(get(vaultLoading)).toBe('It is still being loaded.');
+		await vi.advanceTimersByTimeAsync(1);
+		expect(await answer).toEqual({ hash: 'v1' });
+		expect(bodies).toHaveLength(11);
+		expect(new Set(bodies).size).toBe(1);
+		expect(get(vaultLoading)).toBeNull();
+	});
+
+	it('is named until the last request has its answer', async () => {
+		load(3);
+		const answers = [listNotes('v'), listNotes('v')];
+		await vi.advanceTimersByTimeAsync(2000);
+		await Promise.race(answers);
+		expect(get(vaultLoading)).not.toBeNull();
+		await vi.advanceTimersByTimeAsync(2000);
+		await Promise.all(answers);
+		expect(get(vaultLoading)).toBeNull();
+	});
+
+	it('gives the answer of the daemon to a caller that stops waiting', async () => {
+		const bodies = load(Infinity);
+		const stop = new AbortController();
+		const answer = apiFetch('/api/v/v/notes/A.md', { method: 'PUT', signal: stop.signal });
+		await vi.advanceTimersByTimeAsync(3000);
+		stop.abort();
+		const response = await answer;
+		expect(response.status).toBe(503);
+		expect((await response.json()).error).toBe('vault_loading');
+		expect(bodies).toHaveLength(2);
+		expect(get(vaultLoading)).toBeNull();
+	});
+
+	it('is not waited for if it does not open', async () => {
+		const answer = () => Response.json({ error: 'vault_unavailable' }, { status: 503 });
+		const asked = vi.fn<typeof fetch>().mockImplementation(async () => answer());
+		vi.stubGlobal('fetch', asked);
+		const response = await apiFetch('/api/v/v/notes');
+		expect((await response.json()).error).toBe('vault_unavailable');
+		expect(asked).toHaveBeenCalledTimes(1);
 	});
 });
 

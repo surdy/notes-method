@@ -58,8 +58,23 @@ export async function fetchVaults(baseUrl) {
   return Array.isArray(vaults) ? vaults : [];
 }
 
-export async function clipUrl(baseUrl, vault, url, tags) {
-  const res = await fetch(
+// Calls `onWait` with the reason while the daemon still loads the vault. It does nothing with
+// the clip until then, so the clip can be sent again.
+export async function clipUrl(baseUrl, vault, url, tags, onWait) {
+  for (;;) {
+    const res = await sendClip(baseUrl, vault, url, tags);
+    if (res.ok) return res.json();
+    const body = await res.clone().json().catch(() => ({}));
+    if (res.status !== 503 || body.error !== "vault_loading") {
+      throw await daemonError(res, "clip failed");
+    }
+    onWait(body.message);
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+  }
+}
+
+function sendClip(baseUrl, vault, url, tags) {
+  return fetch(
     `${baseUrl}/api/v/${encodeURIComponent(vault)}/clip`,
     {
       method: "POST",
@@ -67,8 +82,4 @@ export async function clipUrl(baseUrl, vault, url, tags) {
       body: JSON.stringify({ url, tags }),
     },
   );
-  if (!res.ok) {
-    throw await daemonError(res, "clip failed");
-  }
-  return res.json();
 }

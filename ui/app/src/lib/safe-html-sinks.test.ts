@@ -31,6 +31,19 @@ describe('HTML in the page', () => {
 		]);
 	});
 
+	it('is filtered in two files, each with its own rules', () => {
+		const files = (pattern: RegExp) => sources().flatMap(({ file, text }) => (pattern.test(text) ? [file] : []));
+		expect(files(/dompurify|DOMParser/i).sort()).toEqual(['lib/note-page.ts', 'lib/safe-html.ts']);
+		// The page in parts is elements from there on, and only one component shows it.
+		expect(files(/\b(?:showPage|cleanPart)\(/).sort()).toEqual(['lib/components/NotePageView.svelte', 'lib/note-page.ts']);
+		expect(files(/\bgetNotePage\(/).sort()).toEqual(['lib/api/notes.ts', 'lib/components/NotePageView.svelte']);
+	});
+
+	it('is not found by the ids that a note can have', () => {
+		const found = sources().flatMap(({ file, text }) => (/\bgetElementById\(/.test(text) ? [file] : []));
+		expect(found).toEqual([]);
+	});
+
 	it('is filtered as the last step', () => {
 		const read = (file: string) => readFileSync(join(SOURCE, file), 'utf8').replace(/\s+/g, ' ');
 
@@ -39,7 +52,7 @@ describe('HTML in the page', () => {
 			sources().flatMap(({ file, text }) => (/\bgetNoteHtml\(/.test(text) ? [file] : [])).sort()
 		).toEqual(['lib/api/notes.ts', 'lib/components/NoteViewer.svelte']);
 		expect(read('lib/components/NoteViewer.svelte')).toContain(
-			'showNote(element, { html: shownHtml, source, taskKey })'
+			"showNote(element, { html: shownHtml, source, taskKey: isOutdated ? '' : taskKey })"
 		);
 		expect(read('lib/components/agent/ChatMessage.svelte')).toContain(
 			"let html = $derived(isAgent && item.text ? chatHtml(renderMarkdown(item.text)) : '');"

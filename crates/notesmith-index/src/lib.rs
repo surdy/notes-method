@@ -17,5 +17,5 @@ pub use field_registry::{FieldDefinition, FieldRegistry, FieldType};
 pub use indexer::CacheIndexer;
 pub use memory::{prepare_sqlite, with_budget};
 pub use search::{SearchIndex, SearchResult};
-pub use stop::stop_indexing;
+pub use stop::{IsWanted, stop_indexing};
 pub use wait::{InUse, WaitBudget, with_advice};

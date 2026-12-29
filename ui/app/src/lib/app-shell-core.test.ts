@@ -24,6 +24,7 @@ function makeCallbacks(): AppShellCallbacks {
 		onOpenSettings: vi.fn(),
 		onNotesChanged: vi.fn(),
 		onExternalNoteChange: vi.fn(),
+		onVaultChange: vi.fn(),
 		onTaskUpdated: vi.fn(),
 		onSidebarConfigChanged: vi.fn(),
 		onVaultConfigChanged: vi.fn(),
@@ -183,5 +184,19 @@ describe('classifyAppShellEvent', () => {
 		expect(pathOf('note.moved', 'old.md')).toBe('old.md');
 		// The list of notes tells then.
 		expect(pathOf('note.moved')).toBeNull();
+	});
+
+	it('says what is new for a page that shows notes', () => {
+		const changeOf = (type: string, more = {}) =>
+			classifyAppShellEvent({ vault: 'v', path: 'new.md', timestamp: '', type, ...more }).change;
+		expect(changeOf('note.updated', { hash: 'h' })).toEqual({ paths: ['new.md'], hash: 'h', hasNewNames: false });
+		expect(changeOf('task.updated')).toEqual({ paths: ['new.md'], hasNewNames: false });
+		for (const type of ['note.created', 'note.deleted', 'note.captured', 'daily.created']) {
+			expect(changeOf(type), type).toEqual({ paths: ['new.md'], hasNewNames: true });
+		}
+		expect(changeOf('note.moved', { from: 'old.md' })).toEqual({ paths: ['new.md', 'old.md'], hasNewNames: true });
+		expect(changeOf('note.moved')).toBe('any');
+		expect(changeOf('cache.rebuilt')).toBe('any');
+		for (const type of ['job.started', 'search.reindexed', 'config.changed', 'shutting_down']) expect(changeOf(type)).toBeNull();
 	});
 });

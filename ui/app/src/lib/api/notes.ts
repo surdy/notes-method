@@ -100,6 +100,41 @@ export async function getNoteHtml(
 	return { html: await res.text(), taskKey: res.headers.get('X-Notesmith-Task-Key') ?? '' };
 }
 
+/** So often a page is asked for again if the daemon has too many to make. */
+const PAGE_TRIES = 4;
+/** As the daemon says, but nobody waits longer for one of them. */
+const MOST_PAUSE_MS = 5_000;
+
+/** The answer with the page of a note, which `readPage` reads. */
+export async function getNotePage(vault: string, path: string, signal?: AbortSignal): Promise<Response> {
+	for (let tries = 1; ; tries += 1) {
+		const res = await apiFetch(
+			`${API_BASE}/api/v/${encodeURIComponent(vault)}/page/${encodePath(path)}`,
+			{ signal }
+		);
+		if (res.ok) return res;
+		const error = await refusal(res, 'Failed to load note');
+		if (error.code !== 'too_many_pages' || tries === PAGE_TRIES) throw error;
+		const seconds = Number(res.headers.get('Retry-After')) || 1;
+		await pause(Math.min(seconds * 1000, MOST_PAUSE_MS), signal);
+	}
+}
+
+function pause(ms: number, signal?: AbortSignal): Promise<void> {
+	return new Promise((done, fail) => {
+		const stop = () => {
+			clearTimeout(timer);
+			fail(signal?.reason);
+		};
+		const timer = setTimeout(() => {
+			signal?.removeEventListener('abort', stop);
+			done();
+		}, ms);
+		if (signal?.aborted) stop();
+		else signal?.addEventListener('abort', stop, { once: true });
+	});
+}
+
 export async function getNoteHtmlInline(vault: string, path: string): Promise<string> {
 	const res = await apiFetch(
 		`${API_BASE}/api/v/${encodeURIComponent(vault)}/html/${encodePath(path)}?inline_styles=true`
@@ -206,6 +241,29 @@ export async function toggleTaskStatus(
 			task_hash: taskHash,
 			status
 		})
+	});
+	if (!res.ok) throw await refusal(res, 'Failed to toggle task');
+	return res.json();
+}
+
+/** A task as the page of a note names it, which has to be of the same state of the file. */
+export interface PlacedTask {
+	mark: number;
+	hash: string;
+	alike: number;
+	note_hash: string;
+}
+
+export async function togglePlacedTask(
+	vault: string,
+	notePath: string,
+	{ mark, hash, alike, note_hash }: PlacedTask,
+	status: 'todo' | 'done'
+): Promise<WriteNoteResponse> {
+	const res = await apiFetch(`${API_BASE}/api/v/${encodeURIComponent(vault)}/tasks/toggle`, {
+		method: 'POST',
+		headers: { 'Content-Type': 'application/json' },
+		body: JSON.stringify({ note_path: notePath, task: { mark, hash, alike, note_hash }, status })
 	});
 	if (!res.ok) throw await refusal(res, 'Failed to toggle task');
 	return res.json();

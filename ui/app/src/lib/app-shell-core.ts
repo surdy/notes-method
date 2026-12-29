@@ -1,5 +1,6 @@
 import { API_BASE, apiFetch } from './api/core.ts';
 import type { Hotkey } from './hotkeys.ts';
+import type { VaultChange } from './note-reload.ts';
 import type { VaultEvent } from './sse.ts';
 
 const RESYNC_DEBOUNCE_MS = 5000;
@@ -18,6 +19,8 @@ export interface AppShellCallbacks {
 	onOpenSettings: () => void;
 	onNotesChanged: () => void;
 	onExternalNoteChange: (path: string, hash?: string) => void;
+	/** For what is shown of files. After a new start of the daemon, too. */
+	onVaultChange: (change: VaultChange) => void;
 	onTaskUpdated: () => void;
 	onSidebarConfigChanged: () => void;
 	onVaultConfigChanged: () => void;
@@ -29,6 +32,7 @@ export interface AppShellEvent {
 	refreshNotes: boolean;
 	externalNotePath: string | null;
 	externalNoteHash: string | null;
+	change: VaultChange | null;
 	taskUpdated: boolean;
 	sidebarConfigChanged: boolean;
 	vaultConfigChanged: boolean;
@@ -100,6 +104,14 @@ export interface AppShellDependencies {
 	logger?: Pick<Console, 'error'>;
 }
 
+function changeOf({ type, path, from, hash }: VaultEvent): VaultChange | null {
+	// Without `from` nobody knows which note is gone.
+	if (type === 'cache.rebuilt' || (type === 'note.moved' && !from)) return 'any';
+	if (type === 'note.updated' || type === 'task.updated') return { paths: [path], hash, hasNewNames: false };
+	const isOther = !type.startsWith('note.') && type !== 'daily.created';
+	return isOther ? null : { paths: from ? [path, from] : [path], hash, hasNewNames: true };
+}
+
 export function classifyAppShellEvent(event: VaultEvent): AppShellEvent {
 	const refreshNotes =
 		event.type.startsWith('note.') ||
@@ -139,6 +151,7 @@ export function classifyAppShellEvent(event: VaultEvent): AppShellEvent {
 		refreshNotes,
 		externalNotePath: isExternalNoteEvent ? event.path : movedFrom,
 		externalNoteHash: isExternalNoteEvent ? (event.hash ?? null) : null,
+		change: changeOf(event),
 		taskUpdated: event.type === 'task.updated',
 		sidebarConfigChanged,
 		vaultConfigChanged,
@@ -210,6 +223,7 @@ export function createAppShell(callbacks: AppShellCallbacks, dependencies: AppSh
 			}
 
 			await Promise.resolve(dependencies.vaultStore.loadNotes());
+			callbacks.onVaultChange('any');
 			callbacks.onNotesChanged();
 			callbacks.onTaskUpdated();
 			callbacks.onSidebarConfigChanged();
@@ -239,6 +253,10 @@ export function createAppShell(callbacks: AppShellCallbacks, dependencies: AppSh
 			void Promise.resolve(dependencies.vaultStore.loadNotes()).finally(() => {
 				callbacks.onNotesChanged();
 			});
+		}
+
+		if (appEvent.change) {
+			callbacks.onVaultChange(appEvent.change);
 		}
 
 		if (appEvent.externalNotePath) {
@@ -281,6 +299,7 @@ export function createAppShell(callbacks: AppShellCallbacks, dependencies: AppSh
 			if (current !== vaultProblem) {
 				vaultProblem = current;
 				await Promise.resolve(dependencies.vaultStore.loadNotes());
+				callbacks.onVaultChange('any');
 				callbacks.onNotesChanged();
 			}
 			return;

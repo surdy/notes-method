@@ -18,17 +18,20 @@ export {
 	getNote,
 	getNoteHtml,
 	getNoteHtmlInline,
+	getNotePage,
 	listNotes,
 	putNote,
 	renameFolder,
 	renameNote,
 	searchNotes,
+	togglePlacedTask,
 	toggleTaskStatus
 } from './notes.ts';
 export type {
 	NoteDetail,
 	NoteSummary,
 	NoteTask,
+	PlacedTask,
 	RenameFolderResponse,
 	RenameNoteResponse,
 	SourcePosition,

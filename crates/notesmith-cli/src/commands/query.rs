@@ -23,7 +23,7 @@ impl QueryCommand {
         cwd: &Path,
         format: OutputFormat,
     ) -> anyhow::Result<()> {
-        crate::daemon_client::ensure_daemon(global_config).await?;
+        crate::daemon_client::ensure_daemon_and_vault(global_config, explicit_vault, cwd).await?;
         match self {
             QueryCommand::Sql { sql } => {
                 cmd_sql(global_config, explicit_vault, cwd, sql, format).await

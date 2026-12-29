@@ -2,8 +2,8 @@
 //! and it can go with that.
 
 use crate::parser::{
-    InlineFieldScanner, find_code_block_ranges, line_starts, normalize_whitespace,
-    overlaps_excluded, source_position, trim_line_ending,
+    InlineFieldScanner, Positions, find_code_block_ranges, normalize_whitespace, overlaps_excluded,
+    trim_line_ending,
 };
 use notesmith_core::{Task, TaskStatusMap};
 use regex::Regex;
@@ -18,7 +18,7 @@ struct TaskMetadata {
 /// Those of a text without its properties, and their places count from its start.
 pub fn parse_tasks(body: &str, statuses: &TaskStatusMap) -> Vec<Task> {
     let excluded = find_code_block_ranges(body);
-    let line_starts = line_starts(body);
+    let mut positions = Positions::new(body);
     let mut tasks = Vec::new();
     let mut offset = 0;
 
@@ -51,12 +51,7 @@ pub fn parse_tasks(body: &str, statuses: &TaskStatusMap) -> Vec<Task> {
                 status_char,
                 status_group: statuses.resolve_group(status_char),
                 content: metadata.cleaned_content,
-                position: source_position(
-                    body,
-                    &line_starts,
-                    offset + full.start(),
-                    full.end() - full.start(),
-                ),
+                position: positions.at(offset + full.start(), full.end() - full.start()),
                 inline_fields: metadata.inline_fields,
                 content_hash: Some(blake3::hash(line.as_bytes()).to_hex().to_string()),
                 mark: offset + captures.name("marker").map_or(0, |marker| marker.start()),

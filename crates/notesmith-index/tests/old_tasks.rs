@@ -25,6 +25,7 @@ fn start(cache: &Path, vault: &Path) -> VaultCache {
             &[note("a.md"), note("b.md")],
             &PeriodicConfig::default(),
             budget,
+            &|| Ok(()),
         )
         .unwrap();
     opened
