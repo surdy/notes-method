@@ -203,6 +203,22 @@ jobs:
         working-directory: ui/app
         run: pnpm build
 
+      - name: Types
+        working-directory: ui/app
+        run: pnpm check
+
+      - name: Colors come from the theme
+        working-directory: ui/app
+        run: pnpm lint:tokens
+
+      - name: Tests in src
+        working-directory: ui/app
+        run: pnpm test
+
+      - name: Tests in tests
+        working-directory: ui/app
+        run: pnpm test:node
+
   e2e:
     name: Playwright e2e
     # The pinned Playwright cannot install Chromium on Ubuntu 26.04, which

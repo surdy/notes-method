@@ -160,7 +160,9 @@ describe('a page in parts', () => {
 		for (const piece of pieces.slice(1)) expect(piece.startsWith('<div class="callout" dir="rtl">')).toBe(true);
 	});
 
-	it('is the same with any borders of its pieces', async () => {
+	/** Always the same ones. Some mistakes show in one or two of them, so these are not too many. */
+	const PAGES = 3000;
+	const anyPages = () => {
 		let seed = 1;
 		const random = (below: number) => {
 			seed = Math.imul(seed ^ (seed >>> 15), 0x2c1b3c6d) + 0x9e3779b9;
@@ -189,16 +191,22 @@ describe('a page in parts', () => {
 			const parts = depth > 5 ? [] : Array.from({ length: random(4) }, () => part(depth + 1, name));
 			return `<${tag}>${parts.join('')}</${name}>`;
 		};
-		let borders = 0;
-		for (let count = 0; count < 3000; count += 1) {
+		return Array.from({ length: PAGES }, () => {
 			const text = Array.from({ length: 1 + random(5) }, () => part(0, '')).join('');
-			const piece = 1 + random(12);
+			return { text, piece: 1 + random(12) };
+		});
+	};
+
+	// In parts, each with a limit of its own: together they take half a minute, and minutes on a busy computer.
+	it.each([1, 2, 3, 4, 5, 6])('is the same with any borders of its pieces, part %i of 6', async (number) => {
+		let borders = 0;
+		for (const { text, piece } of anyPages().slice(((number - 1) * PAGES) / 6, (number * PAGES) / 6)) {
 			borders += piecesOf(text, { ...LIMITS, piece }).length - 1;
 			const element = document.createElement('div');
 			await showPage(element, answer(text), { vault: 'v 1', source: '', limits: { ...LIMITS, piece } });
 			expect(plain(element), `${piece} ${text}`).toBe(plain(cleaned(text)));
 		}
-		expect(borders).toBeGreaterThan(5000);
+		expect(borders).toBeGreaterThan(1000);
 	}, 120_000);
 
 	it('is the same in pieces for the pages of the corpus', async () => {
