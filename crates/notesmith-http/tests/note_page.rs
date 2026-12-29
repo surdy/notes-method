@@ -266,12 +266,13 @@ async fn a_page_has_the_addresses_of_the_files_that_it_shows_and_no_others() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_page_has_the_place_that_is_asked_for() {
-    let note = "# One\n\n## A & B\n\ntext ^id\n";
+    let note = "---\n---\n# One\r\n\r## A & B\n\ntext ^id\n";
     let server = Server::start(&[("n.md", note)]).await;
     for (query, start) in [
-        ("?at=A%20%26%20B", Some("<h2")),
-        ("?at=One%23A%20%26%20B", Some("<h2")),
-        ("?at=%5Eid", Some("<p")),
+        ("?at=A%20%26%20B", Some(("<h2", 3))),
+        ("?at=One%23A%20%26%20B", Some(("<h2", 3))),
+        ("?at=One", Some(("<h1", 5))),
+        ("?at=%5Eid", Some(("<p", 1))),
         ("?at=Two", None),
         ("?at=", None),
         ("?other=One", None),
@@ -286,7 +287,9 @@ async fn a_page_has_the_place_that_is_asked_for() {
         let found = html
             .find(&mark)
             .map(|at| &html[html[..at].rfind('<').unwrap()..at]);
-        assert_eq!(found, start, "{query}: {html}");
+        assert_eq!(found, start.map(|(tag, _)| tag), "{query}: {html}");
+        let below = page.get("lines_below").map(|it| it.as_u64().unwrap());
+        assert_eq!(below, start.map(|(_, below)| below), "{query}");
     }
 }
 

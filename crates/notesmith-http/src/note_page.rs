@@ -67,6 +67,9 @@ struct Answer<'a> {
     key: String,
     hash: String,
     tasks: Vec<Task>,
+    /// How many lines are below the one where the place starts that was asked for.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    lines_below: Option<usize>,
 }
 
 #[derive(Serialize)]
@@ -145,6 +148,7 @@ impl NotePage {
                 html: &part.html,
             }
         };
+        let below = page.at.and_then(|at| text.get(at..));
         let answer = Answer {
             parts: page.parts.iter().enumerate().map(part).collect(),
             key: format!("{key:016x}"),
@@ -159,6 +163,7 @@ impl NotePage {
                     group: it.task.status_group,
                 })
                 .collect(),
+            lines_below: below.map(line_endings),
         };
         let json = json(&answer).map_err(|error| error.to_string())?;
         if json.len() > MOST_ANSWER {
@@ -166,6 +171,12 @@ impl NotePage {
         }
         Ok(json)
     }
+}
+
+/// As editors count them: of a line feed, a carriage return, or both together.
+fn line_endings(text: &str) -> usize {
+    let returns = text.matches('\r').count() - text.matches("\r\n").count();
+    text.matches('\n').count() + returns
 }
 
 fn json(answer: &impl Serialize) -> Result<Vec<u8>, NotesmithError> {
