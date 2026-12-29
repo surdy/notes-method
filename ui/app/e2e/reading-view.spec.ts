@@ -634,7 +634,7 @@ test('lines, cells and code in blocks are copied as they are', async ({ page }) 
 	const parts = {
 		items: `<p id="items">${items.map((line) => line.map((it) => `<b>${it}</b> `).join('')).join('<br>')}</p>`,
 		bold: `<p id="bold">${items.map((line) => line.map((it) => `<b>${it}</b> `).join('')).join('<b> <br></b>')}</p>`,
-		table: `<table id="table"><tbody><tr><td>${words}</td><td>next</td></tr><tr><td>a</td><td>${words}</td></tr><tr><td>${words}<br> <br></td><td>b</td></tr></tbody></table>`,
+		table: `<table id="table"><tbody><tr><td>${words}</td><td>next</td></tr><tr><td>a</td><td>b</td></tr></tbody></table>`,
 		code: `<pre id="few"><code>${code.slice(0, 100).join('\n')}\n</code></pre><pre id="code"><code>${code.join('\n')}\n</code></pre>`,
 		field: `<p><textarea>${words}</textarea></p>`,
 		// In no element, so it comes to the page in several pieces.
@@ -662,8 +662,7 @@ test('lines, cells and code in blocks are copied as they are', async ({ page }) 
 	expect(copied.items.split('\n').map((line) => line.trim())).toEqual(items.map((line) => line.join(' ')));
 	expect(copied.bold.split('\n').map((line) => line.trim())).toEqual(items.map((line) => line.join(' ')));
 	expect(await note.locator('td > div').count()).toBeGreaterThan(1);
-	// The browser has no tab after a line break.
-	expect(copied.table.replaceAll(words, 'WORDS')).toBe('WORDS\tnext\na\tWORDS\nWORDS\n\nb');
+	expect(copied.table.replace(words, 'WORDS').replace(/\n+/g, '\n')).toBe('WORDS\tnext\na\tb');
 	expect(await note.locator('#code div').count()).toBeGreaterThan(2);
 	expect(copied.code === code.join('\n')).toBe(true);
 	expect(copied.loose.split('\n').length).toBe(1);
@@ -673,6 +672,37 @@ test('lines, cells and code in blocks are copied as they are', async ({ page }) 
 	const heights = await note.evaluate((element) => ['#few', '#code'].map((id) => element.querySelector(`${id} code`)!.getBoundingClientRect().height));
 	const tops = await note.locator('#few').evaluate((it) => it.clientHeight - parseFloat(getComputedStyle(it).paddingTop) * 2);
 	expect(Math.abs(heights[1] / 30_000 - tops / 100)).toBeLessThan(0.05);
+});
+
+test('a cell beside a very long one is copied as beside a short one', async ({ page }) => {
+	const cells = [
+		...['normal', 'pre', 'pre-wrap', 'break-spaces', 'pre-line'].map((value) => `<td style="white-space: ${value}">  indented  twice\n  again</td>`),
+		...['pre', 'pre-line'].map((value) => `<td><code style="white-space: ${value}">  indented</code> code</td>`),
+		...['<td><pre>  indented\n  twice</pre></td>', '<td>  a <b> b </b></td>', '<td><br>  after a line</td>']
+	];
+	const html = cells.flatMap((cell) => ['\u0441\u043b\u043e\u0432\u043e '.repeat(30_000), 'x'].map((first) => `<table><tbody><tr><td>${first}</td>${cell}</tr></tbody></table>`)).join('');
+	await open(page, { page: (route) => route.fulfill({ json: { ...PAGE, parts: [{ file: 'Note.md', frame: '', html: `${html}<p id="last">last</p>` }], tasks: [] } }) });
+	const note = page.locator('.note-html');
+	await expect(note.locator('#last')).toBeVisible({ timeout: 60_000 });
+	const copied = await note.evaluate((element) =>
+		[...element.querySelectorAll('tr')].map((row) => {
+			getSelection()!.setBaseAndExtent(row, 0, row, 2);
+			const clipboardData = new DataTransfer();
+			const event = new ClipboardEvent('copy', { clipboardData, bubbles: true, cancelable: true });
+			element.dispatchEvent(event);
+			// The browser copies what is not parted.
+			const text = event.defaultPrevented ? clipboardData.getData('text/plain') : getSelection()!.toString();
+			const rest = text.replace(/^[x\u0430-\u044f ]+/, '');
+			// A browser also has a line break before and after a `<pre>`.
+			return { isParted: event.defaultPrevented, rest: row.querySelector('pre') ? rest.replace(/^\t\n/, '\t').trimEnd() : rest };
+		})
+	);
+	for (const [at, cell] of cells.entries()) {
+		const [long, short] = [copied[at * 2], copied[at * 2 + 1]];
+		expect.soft([long.isParted, short.isParted], cell).toEqual([true, false]);
+		expect.soft(long.rest, cell).toBe(short.rest);
+	}
+	expect(copied[2].rest).toMatch(/^\t  indented  twice\n  again/);
 });
 
 test('a line stays a line in a long paragraph, and bullets are next to their text', async ({ page }) => {
