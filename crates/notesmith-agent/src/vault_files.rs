@@ -275,6 +275,8 @@ pub(crate) async fn within<T: Send + 'static>(
     limit: Duration,
     work: impl FnOnce() -> T + Send + 'static,
 ) -> Option<T> {
+    #[cfg(test)]
+    let work = tests::held(work);
     let (done, result) = tokio::sync::oneshot::channel();
     let thread = std::thread::Builder::new().name("vault-files".to_string());
     let started = thread.spawn(move || {
@@ -341,8 +343,43 @@ pub(crate) fn real_path(path: &Path) -> std::io::Result<PathBuf> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+    use std::sync::{Arc, Mutex, mpsc};
+
+    /// So that a test ends also when somebody waits for the work after all.
+    const LONGEST_HOLD: Duration = Duration::from_secs(30);
+
+    #[derive(Clone)]
+    struct Hold {
+        began: mpsc::Sender<()>,
+        end: Arc<Mutex<mpsc::Receiver<()>>>,
+    }
+
+    thread_local! {
+        static HOLD: std::cell::RefCell<Option<Hold>> = const { std::cell::RefCell::new(None) };
+    }
+
+    /// Holds back all work that this test starts [`within`] a limit, however fast it would be.
+    /// The first half hears of each work that began, and the work goes on without the second.
+    pub(crate) fn hold_work() -> (mpsc::Receiver<()>, mpsc::Sender<()>) {
+        let (began, has_begun) = mpsc::channel();
+        let (go_on, end) = mpsc::channel();
+        let end = Arc::new(Mutex::new(end));
+        HOLD.set(Some(Hold { began, end }));
+        (has_begun, go_on)
+    }
+
+    pub(super) fn held<T>(work: impl FnOnce() -> T) -> impl FnOnce() -> T {
+        let hold = HOLD.with_borrow(Clone::clone);
+        move || {
+            if let Some(Hold { began, end }) = hold {
+                let _ = began.send(());
+                let _ = end.lock().unwrap().recv_timeout(LONGEST_HOLD);
+            }
+            work()
+        }
+    }
 
     #[tokio::test]
     async fn work_with_files_does_not_hold_up_the_rest() {

@@ -2421,27 +2421,34 @@ mod tests {
         assert!(found(AcpSession::new("agent", vec![])).await.is_empty());
     }
 
-    /// Both take far longer than the limit here, so the session starts without them.
+    /// Both are held back until the end, so the session starts without them.
     #[tokio::test]
     async fn a_slow_vault_folder_does_not_hold_up_the_start() {
         let vault = tempfile::tempdir().unwrap();
-        std::fs::write(vault.path().join("CLAUDE.md"), "@x ".repeat(20_000)).unwrap();
+        std::fs::write(vault.path().join("CLAUDE.md"), "Be brief.").unwrap();
         let hooks = vault.path().join(".github/hooks");
         std::fs::create_dir_all(&hooks).unwrap();
-        for i in 0..900 {
-            std::fs::write(hooks.join(format!("{i}.json")), "{}").unwrap();
-        }
+        std::fs::write(hooks.join("a.json"), "{}").unwrap();
+        let (has_begun, _go_on) = crate::vault_files::tests::hold_work();
         let slow = |mut session: AcpSession| {
-            session.look_limit = Duration::ZERO;
+            session.look_limit = Duration::from_millis(20);
             session.in_dir(Some(vault.path().to_path_buf()))
         };
+        // A start that waits for them gets what they found.
         let meta = json!(slow(AcpSession::claude_code(None)).session_meta().await);
         let text = meta["systemPrompt"]["append"].as_str().unwrap();
         assert!(text.contains("could not read"), "{text}");
         let options = json!({ "settingSources": ["user"] });
         assert_eq!(meta["claudeCode"]["options"], options);
         let found = slow(AcpSession::copilot(None)).folder_commands().await;
-        assert!(found.is_incomplete && found.files.is_empty());
+        assert!(
+            found.is_incomplete && found.files.is_empty(),
+            "the start waited"
+        );
+        for before in 0..2 {
+            let began = has_begun.recv_timeout(Duration::from_secs(30));
+            assert!(began.is_ok(), "only {before} of the two searches began");
+        }
     }
 
     /// Copilot goes up from the real folder, and not from the link to it.
