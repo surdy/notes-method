@@ -22,8 +22,11 @@ impl ReindexCommand {
         explicit_vault: Option<&str>,
         format: OutputFormat,
     ) -> anyhow::Result<()> {
-        crate::daemon_client::ensure_daemon(global_config).await?;
+        let base = crate::daemon_client::ensure_daemon(global_config).await?;
         let vault_names = resolve_vault_names(global_config, explicit_vault)?;
+        for vault_name in &vault_names {
+            crate::daemon_client::wait_for_vault(&base, vault_name).await?;
+        }
         let client = reqwest::Client::new();
         let mut responses = Vec::with_capacity(vault_names.len());
 

@@ -86,7 +86,7 @@ fn parse_links(body: &str) -> Vec<Link> {
 }
 
 fn parse_links_excluding(body: &str, excluded: &[Range<usize>]) -> Vec<Link> {
-    let line_starts = line_starts(body);
+    let mut positions = Positions::new(body);
     let mut comments = Comments::new(body, excluded);
     wikilink_regex()
         .captures_iter(body)
@@ -114,12 +114,7 @@ fn parse_links_excluding(body: &str, excluded: &[Range<usize>]) -> Vec<Link> {
                 link_type,
                 target: parsed_target,
                 display_text,
-                position: source_position(
-                    body,
-                    &line_starts,
-                    full.start(),
-                    full.end() - full.start(),
-                ),
+                position: positions.at(full.start(), full.end() - full.start()),
             })
         })
         .collect()
@@ -195,7 +190,7 @@ impl<'a> Comments<'a> {
 
 fn parse_embeds(body: &str) -> Vec<Link> {
     let excluded = find_code_block_ranges(body);
-    let line_starts = line_starts(body);
+    let mut positions = Positions::new(body);
 
     embed_regex()
         .captures_iter(body)
@@ -216,12 +211,7 @@ fn parse_embeds(body: &str) -> Vec<Link> {
                 link_type: LinkType::Embed,
                 target,
                 display_text,
-                position: source_position(
-                    body,
-                    &line_starts,
-                    full.start(),
-                    full.end() - full.start(),
-                ),
+                position: positions.at(full.start(), full.end() - full.start()),
             })
         })
         .collect()
@@ -229,15 +219,18 @@ fn parse_embeds(body: &str) -> Vec<Link> {
 
 fn parse_inline_fields(body: &str) -> Vec<InlineField> {
     let excluded = find_code_block_ranges(body);
-    let line_starts = line_starts(body);
+    let mut excluded = excluded.as_slice();
+    let mut positions = Positions::new(body);
     let mut fields = Vec::new();
     let mut scanner = InlineFieldScanner::new(body);
     let mut index = 0;
 
     while index < body.len() {
-        if let Some(range) = excluded
-            .iter()
-            .find(|range| range.start <= index && index < range.end)
+        while excluded.first().is_some_and(|range| range.end <= index) {
+            excluded = &excluded[1..];
+        }
+        if let Some(range) = excluded.first()
+            && range.start <= index
         {
             index = range.end;
             continue;
@@ -252,7 +245,7 @@ fn parse_inline_fields(body: &str) -> Vec<InlineField> {
                 fields.push(InlineField {
                     key,
                     value,
-                    position: source_position(body, &line_starts, index, end - index),
+                    position: positions.at(index, end - index),
                 });
                 index = end;
                 continue;
@@ -267,7 +260,7 @@ fn parse_inline_fields(body: &str) -> Vec<InlineField> {
 
 pub(crate) fn parse_tasks(body: &str, statuses: &TaskStatusMap) -> Vec<Task> {
     let excluded = find_code_block_ranges(body);
-    let line_starts = line_starts(body);
+    let mut positions = Positions::new(body);
     let mut tasks = Vec::new();
     let mut offset = 0;
 
@@ -300,12 +293,7 @@ pub(crate) fn parse_tasks(body: &str, statuses: &TaskStatusMap) -> Vec<Task> {
                 status_char,
                 status_group: statuses.resolve_group(status_char),
                 content: metadata.cleaned_content,
-                position: source_position(
-                    body,
-                    &line_starts,
-                    offset + full.start(),
-                    full.end() - full.start(),
-                ),
+                position: positions.at(offset + full.start(), full.end() - full.start()),
                 inline_fields: metadata.inline_fields,
                 content_hash: Some(blake3::hash(line.as_bytes()).to_hex().to_string()),
             });
@@ -348,7 +336,7 @@ fn parse_task_metadata(content: &str) -> TaskMetadata {
 
 fn parse_blocks(body: &str) -> Vec<Block> {
     let excluded = find_code_block_ranges(body);
-    let line_starts = line_starts(body);
+    let mut positions = Positions::new(body);
     let mut blocks = Vec::new();
     let mut offset = 0;
 
@@ -378,7 +366,7 @@ fn parse_blocks(body: &str) -> Vec<Block> {
         blocks.push(Block {
             content,
             block_id,
-            position: source_position(body, &line_starts, offset, line.len()),
+            position: positions.at(offset, line.len()),
         });
 
         offset = line_end;
@@ -389,7 +377,7 @@ fn parse_blocks(body: &str) -> Vec<Block> {
 
 fn parse_markdown_links(body: &str) -> Vec<Link> {
     let excluded = find_code_block_ranges(body);
-    let line_starts = line_starts(body);
+    let mut positions = Positions::new(body);
 
     markdown_link_regex()
         .captures_iter(body)
@@ -414,12 +402,7 @@ fn parse_markdown_links(body: &str) -> Vec<Link> {
                 link_type,
                 target,
                 display_text: Some(text),
-                position: source_position(
-                    body,
-                    &line_starts,
-                    full.start(),
-                    full.end() - full.start(),
-                ),
+                position: positions.at(full.start(), full.end() - full.start()),
             })
         })
         .collect()
@@ -541,16 +524,36 @@ fn classify_wikilink(target: &str) -> (LinkType, String) {
     (LinkType::WikiLink, target.to_string())
 }
 
-fn source_position(
-    body: &str,
-    line_starts: &[usize],
-    offset: usize,
-    length: usize,
-) -> SourcePosition {
-    let line_index = line_starts.partition_point(|line_start| *line_start <= offset) - 1;
-    let line_start = line_starts[line_index];
-    let column = body[line_start..offset].chars().count() + 1;
-    SourcePosition::new(line_index + 1, column, offset, length)
+/// Finds the lines and columns of offsets.
+struct Positions<'a> {
+    body: &'a str,
+    line_starts: Vec<usize>,
+    /// The offset that was asked for last, and its column. The next one is mostly behind it, and
+    /// a line can be as long as the note, so its characters are not counted again.
+    last: (usize, usize),
+}
+
+impl<'a> Positions<'a> {
+    fn new(body: &'a str) -> Self {
+        Self {
+            body,
+            line_starts: line_starts(body),
+            last: (0, 1),
+        }
+    }
+
+    fn at(&mut self, offset: usize, length: usize) -> SourcePosition {
+        let line = self.line_starts.partition_point(|start| *start <= offset);
+        let line_start = self.line_starts[line - 1];
+        let (from, column) = if (line_start..=offset).contains(&self.last.0) {
+            self.last
+        } else {
+            (line_start, 1)
+        };
+        let column = column + self.body[from..offset].chars().count();
+        self.last = (offset, column);
+        SourcePosition::new(line, column, offset, length)
+    }
 }
 
 fn line_starts(body: &str) -> Vec<usize> {
@@ -576,15 +579,18 @@ fn is_fence_delimiter(line: &str, marker: char, len: usize) -> bool {
     run >= len && line[run..].trim().is_empty()
 }
 
-fn find_inline_code_ranges(body: &str, excluded: &[Range<usize>]) -> Vec<Range<usize>> {
+/// `excluded` is sorted.
+fn find_inline_code_ranges(body: &str, mut excluded: &[Range<usize>]) -> Vec<Range<usize>> {
     let mut ranges = Vec::new();
     let mut active: Option<(usize, usize)> = None;
     let mut index = 0;
 
     while index < body.len() {
-        if let Some(range) = excluded
-            .iter()
-            .find(|range| range.start <= index && index < range.end)
+        while excluded.first().is_some_and(|range| range.end <= index) {
+            excluded = &excluded[1..];
+        }
+        if let Some(range) = excluded.first()
+            && range.start <= index
         {
             index = range.end;
             continue;
@@ -627,10 +633,10 @@ fn merge_ranges(ranges: &[Range<usize>]) -> Vec<Range<usize>> {
     merged
 }
 
+/// `excluded` is sorted, and its ranges do not overlap.
 fn overlaps_excluded(start: usize, end: usize, excluded: &[Range<usize>]) -> bool {
-    excluded
-        .iter()
-        .any(|range| start < range.end && end > range.start)
+    let next = excluded.partition_point(|range| range.end <= start);
+    excluded.get(next).is_some_and(|range| range.start < end)
 }
 
 fn trim_line_ending(line: &str) -> &str {
@@ -922,5 +928,63 @@ mod tests {
             }
         }
         assert!(started.elapsed().as_secs() < 30);
+    }
+
+    /// How many times as long `work` takes for eight times as many of `part`: about 8 if it
+    /// reads each a fixed number of times, and about 64 if it reads all of them for each.
+    fn growth(part: &str, work: impl Fn(&str)) -> f64 {
+        let time = |count: usize| {
+            let body = part.repeat(count);
+            // The machine may be busy with something else during one of them.
+            let times = (0..5).map(|_| {
+                let started = std::time::Instant::now();
+                work(&body);
+                started.elapsed()
+            });
+            times.min().unwrap().as_secs_f64()
+        };
+        time(16_000) / time(2_000)
+    }
+
+    #[test]
+    fn the_time_for_a_note_grows_with_its_size_and_not_faster() {
+        for part in [
+            "[a:: b] ",
+            "[[a]] ![[b]] [c](d) ",
+            "`a` ",
+            "`a` [b:: c] [[d]] ![[e]] [f](g)\n",
+            "- [ ] a `b`\n",
+            "```\na\n```\nb\n",
+        ] {
+            let growth = growth(part, |body| {
+                parse_note(&VaultName::new("v"), &VaultPath::new("a.md"), body);
+            });
+            assert!(growth < 25.0, "{part:?}: {growth}");
+        }
+        // To count characters is so fast that the rest of the parser hides it here.
+        let growth = growth("[a:: b] ", |body| {
+            let mut positions = Positions::new(body);
+            for offset in (0..body.len()).step_by(8) {
+                std::hint::black_box(positions.at(offset, 7));
+            }
+        });
+        assert!(growth < 25.0, "positions: {growth}");
+    }
+
+    #[test]
+    fn many_items_on_a_line_have_their_own_columns() {
+        let part = "\u{e9}[a:: b]`[x:: y]`[[c]]![[d]] [e](f)\n";
+        let body = [part.trim_end(), part, "\n", part].concat();
+        let note = parse_note(&VaultName::new("v"), &VaultPath::new("a.md"), &body);
+        let links = note.links.iter().map(|link| link.position);
+        let fields = note.inline_fields.iter().map(|field| field.position);
+        let positions: Vec<_> = links.chain(fields).collect();
+        assert_eq!(positions.len(), 9 + 3);
+        for position in positions {
+            let before = &body[..position.offset];
+            let line_start = before.rfind('\n').map_or(0, |end| end + 1);
+            assert_eq!(position.line, before.matches('\n').count() + 1);
+            assert_eq!(position.column, before[line_start..].chars().count() + 1);
+        }
     }
 }

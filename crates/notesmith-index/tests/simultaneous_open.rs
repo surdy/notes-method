@@ -68,12 +68,18 @@ fn opener() {
         VaultCache::open_or_repair(&cache_path(&folder), &folder.join("vault"), &mut budget)
             .unwrap();
     cache
-        .first_reindex("work", &notes, &PeriodicConfig::default(), &mut budget)
+        .first_reindex(
+            "work",
+            &notes,
+            &PeriodicConfig::default(),
+            &mut budget,
+            &|| Ok(()),
+        )
         .unwrap();
 
     let search_index = SearchIndex::open(&folder.join("cache/tantivy")).unwrap();
     search_index
-        .first_reindex("work", &notes, &mut budget)
+        .first_reindex("work", &notes, &mut budget, &|| Ok(()))
         .unwrap();
 
     // Stay until everyone is done, and only then write: this is lost if another opener

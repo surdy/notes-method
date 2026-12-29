@@ -92,6 +92,7 @@ clipBtn.addEventListener("click", async () => {
       vault,
       currentUrl,
       parseTags(tagsInput.value),
+      (reason) => setStatus(`${reason} Keep this window open.`, null),
     );
     // Remember the last vault used as the default.
     await saveConfig({ baseUrl: config.baseUrl, defaultVault: vault });
