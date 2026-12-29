@@ -1,6 +1,6 @@
 //! The page of a note in parts. `notesmith-ofm-browser` puts them together, as the app does.
 
-use notesmith_ofm::html::{MOST_PARTS, Options, Page, Part, write, write_parts};
+use notesmith_ofm::html::{MOST_PARTS, Options, Page, Part, write, write_parts, write_parts_at};
 use notesmith_ofm::{Files, Refusal, Resolver, parse};
 use std::borrow::Cow;
 use std::cell::RefCell;
@@ -716,4 +716,104 @@ fn the_parts_make_the_page() {
         );
     }
     assert!(count > 1_000, "{count}");
+}
+
+/// The page with the place, and what is there without it.
+fn at(source: &str, name: &str) -> String {
+    let vault = Vault::new(&[("b.md", "# One\n\ntext ^id\n")]);
+    let note = parse(source).unwrap();
+    let options = Options::default();
+    let page = write_parts_at(&note, "a.md", &options, KEY, &vault, Some(name)).unwrap();
+    let mark = " data-ns-at=\"00000000000000ab\"";
+    let plain = vault.page(source);
+    for (number, (part, plain)) in page.parts.iter().zip(&plain).enumerate() {
+        let html = part
+            .html
+            .replace("<span data-ns-at=\"00000000000000ab\"></span>", "");
+        assert_eq!(html.replace(mark, ""), plain.html);
+        assert!(number == 0 || !part.html.contains("data-ns-at"));
+    }
+    assert_eq!(page.parts.len(), plain.len());
+    let html = &page.parts[0].html;
+    assert!(html.matches(mark).count() < 2, "{html}");
+    let Some(place) = html.find(mark) else {
+        return String::new();
+    };
+    let start = html[..place].rfind('<').unwrap();
+    let text = &html[start..];
+    // The tag without the place, and the start of what is in it.
+    let text = text.replacen(mark, "", 1);
+    text.chars().take(60).collect::<String>().replace('\n', "~")
+}
+
+#[test]
+fn the_place_of_a_link_is_marked() {
+    let note = "# One\n\ntext\n\n## Two\n\n### Deep\n\n## two?\n\n### Deep\n\n> # In a quote\n";
+    for (name, starts) in [
+        ("One", "<h1 data-heading=\"One\""),
+        ("one", "<h1 data-heading=\"One\""),
+        ("Two", "<h2 data-heading=\"Two\""),
+        ("One#Two", "<h2 data-heading=\"Two\""),
+        ("Deep", "<h3 data-heading=\"Deep\""),
+        ("In a quote", ""),
+        ("Three", ""),
+        ("", ""),
+        ("#", ""),
+        ("^one", ""),
+    ] {
+        let found = at(note, name);
+        assert!(found.starts_with(starts), "{name}: {found}");
+        assert_eq!(found.is_empty(), starts.is_empty(), "{name}: {found}");
+    }
+    // The first of two, and the second behind another one.
+    let two = "# A\n\n## X\n\none\n\n# B\n\n## X\n\ntwo\n";
+    assert!(
+        at(two, "X").contains("~<p dir=\"auto\">one"),
+        "{}",
+        at(two, "X")
+    );
+    assert!(at(two, "B#X").contains("~<p dir=\"auto\">two"));
+}
+
+/// Of each kind of block.
+#[test]
+fn the_place_of_a_block_is_marked() {
+    for (block, starts) in [
+        ("text ^id", "<p dir=\"auto\">text"),
+        ("- a\n- b ^id\n- c", "<li dir=\"auto\">b"),
+        ("- a\n\n- b ^id\n\n- c", "<li dir=\"auto\">"),
+        ("- [ ] a ^id", "<li class=\"task-list-item\""),
+        ("- a\n- b\n\n^id", "<ul>"),
+        ("3. a\n4. b\n\n^id", "<ol start=\"3\""),
+        ("> a\n\n^id", "<blockquote dir=\"auto\">"),
+        ("> [!note] a\n> b\n\n^id", "<div class=\"callout\""),
+        ("|a|\n|-|\n|b|\n\n^id", "<table>"),
+        ("```\na\n```\n\n^id", "<pre><code>"),
+        ("```js\na\n```\n\n^id", "<pre class=\"language-js\">"),
+        ("```c++\na\n```\n\n^id", "<pre class=\"language-none\">"),
+        ("```mermaid\na\n```\n\n^id", "<div class=\"mermaid"),
+        ("$$\na\n$$\n\n^id", "<div class=\"math math-block"),
+        ("---\n\n^id", "<hr>"),
+        ("<div>a</div>\n\n^id", "<span></span>"),
+        // Its text is an embedded note, whose own place does not count.
+        ("![[b]] ^id", "<p dir=\"auto\"><span class=\"internal-embed"),
+        ("a\n\n![[b]]", ""),
+        ("%%a%%\n\n^id", "<p dir=\"auto\"></p>"),
+        ("a[^1]\n\n[^1]: b ^id", ""),
+    ] {
+        let source = format!("before\n\n{block}\n\nafter\n");
+        let found = at(&source, "^id");
+        assert!(found.starts_with(starts), "{block}: {found}");
+        assert_eq!(found.is_empty(), starts.is_empty(), "{block}: {found}");
+        assert_eq!(at(&source, "^ID"), found);
+    }
+}
+
+#[test]
+fn a_note_cannot_have_the_mark_of_a_place() {
+    let vault = Vault::new(&[]);
+    let source = "<p data-ns-at=\"00000000000000ab\" data-x=\"1\">a</p>\n\n# One\n";
+    let page = vault.page(source);
+    assert!(page[0].html.contains("data-x"), "{}", page[0].html);
+    assert!(!page[0].html.contains("data-ns-at"));
 }

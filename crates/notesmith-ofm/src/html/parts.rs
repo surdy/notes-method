@@ -7,7 +7,7 @@ use super::{Html, Options, is_from_right, write_with};
 use std::ops::Range;
 
 use crate::footnote::Number;
-use crate::{Document, Refusal, Resolver, wikilink};
+use crate::{Document, NodeId, Refusal, Resolver, part, wikilink};
 
 /// How many parts a page can have, with the first. A note or a card that would be one more has only its icon and its name, which can be
 /// where text can be. The app has to clean each,
@@ -55,7 +55,23 @@ pub fn write_parts(
     key: u64,
     resolver: &dyn Resolver,
 ) -> Result<Page, Refusal> {
-    let parts = Parts::new(path, key)?;
+    write_parts_at(note, path, options, key, resolver, None)
+}
+
+/// The same for a reader who wants to be `at` a place of the note: what a link says after its first `#`. The element that starts there
+/// has `data-ns-at="{key}"`. An item of a footnote can be on the page twice. None has it if there is no such place, or if
+/// what is there is not on the page. An embedded note that has such a place too does not count.
+pub fn write_parts_at(
+    note: &Document,
+    path: &str,
+    options: &Options,
+    key: u64,
+    resolver: &dyn Resolver,
+    at: Option<&str>,
+) -> Result<Page, Refusal> {
+    let mut parts = Parts::new(path, key)?;
+    // A page without the place is better than none, if there is too much in the note to look for it.
+    parts.at = at.and_then(|name| part::place(note, name).ok().flatten());
     let (html, parts) = write_with(note, path, options, resolver, Some(parts))?;
     let mut parts = parts.map(|it| it.all).unwrap_or_default();
     if let Some(first) = parts.first_mut() {
@@ -68,6 +84,8 @@ pub fn write_parts(
 /// What is there beside the page that is written now. All embedded notes hand it on.
 pub(super) struct Parts {
     key: Number,
+    /// Where the reader wants to be, in the first part.
+    pub(super) at: Option<NodeId>,
     /// Each is there from its start on, so one in another has a higher number.
     all: Vec<Part>,
     /// The pages that go on after the embedded note in them, the innermost last.
@@ -88,6 +106,7 @@ impl Parts {
     pub(super) fn new(path: &str, key: u64) -> Result<Self, Refusal> {
         let mut parts = Self {
             key: Number::hexadecimal(key),
+            at: None,
             all: Vec::new(),
             waiting: Vec::new(),
             others: 0,
@@ -133,6 +152,13 @@ impl Parts {
         html.push(self.key.text().trim_start_matches('-'));
         html.push(" ");
         html.push(Number::decimal(crate::source::offset(number)).text());
+        html.push("\"");
+    }
+
+    /// In the tag of the node `at`.
+    pub(super) fn push_place(&self, html: &mut Html) {
+        html.push(" data-ns-at=\"");
+        html.push(self.key.text().trim_start_matches('-'));
         html.push("\"");
     }
 
