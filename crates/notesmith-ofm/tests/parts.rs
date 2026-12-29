@@ -398,12 +398,17 @@ fn addresses_of_files_are_those_of_the_resolver() {
             assert!(page.contains(&good(file, end)), "{source}: {page}");
             assert_eq!(page.matches("k=").count(), 1, "{page}");
         }
+        // The reader sees that picture too.
+        let video = page(&format!("<video poster=\"p.png\"></video>{html}"));
+        let poster = good("p.png", "").replace("src", "poster");
+        assert!(video.contains(&poster), "{video}");
+        assert_eq!(video.matches("k=").count(), 1, "{video}");
         // What a note writes as an address itself gets no proof.
         for source in [
             "![x](/file/p.png)",
             "<img src=\"/file/p.png\">",
             "<img srcset=\"p.png 2x, /file/p.png 3x\">",
-            "<video poster=\"p.png\"></video>",
+            "<video poster=\"/file/p.png\"></video>",
             "<img data-src=\"p.png\" title=\"p.png\">",
             "[x](p.png) [[p.png]] <a href=\"p.png\">x</a>",
             "![[gone.png]]",
