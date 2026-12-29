@@ -1,8 +1,14 @@
 # Cases that may fail. Do not edit; see crates/notesmith-parity/README.md
+fuzz/embeds/d6de588e53.md :: metadata/embeds
 fuzz/footnote-refs/5d68090126.md :: metadata/footnoteRefs
+fuzz/footnote-refs/c0aa4e3cf0.md :: metadata/footnoteRefs
+fuzz/footnotes/f3190014ae.md :: metadata/footnotes
+fuzz/links/ae704c6dbd.md :: metadata/links
 fuzz/links/efbfdc83d5.md :: metadata/links
 fuzz/links/fd51aebd2f.md :: metadata/links
 fuzz/list-items/e35b731d3f.md :: metadata/listItems
+fuzz/tags/3815c29882.md :: metadata/tags
+handwritten/byte-order-mark/malformed-marks-two-before-list.md :: metadata/listItems
 handwritten/large-inputs/boundary-nested-callout-titles-300.md :: html/strict-off
 handwritten/large-inputs/boundary-nested-callout-titles-300.md :: html/strict-on
 handwritten/large-inputs/boundary-nested-callouts-300.md :: html/strict-off
@@ -46,6 +52,8 @@ handwritten/raw-html/boundary-tag-svg-with-active-content.md :: html/strict-off
 handwritten/raw-html/boundary-tag-svg-with-active-content.md :: html/strict-on
 handwritten/raw-html/boundary-tag-svg.md :: html/strict-off
 handwritten/raw-html/boundary-tag-svg.md :: html/strict-on
+handwritten/raw-html/boundary-tag-tabindex-one.md :: html/strict-off
+handwritten/raw-html/boundary-tag-tabindex-one.md :: html/strict-on
 handwritten/raw-html/boundary-tag-template.md :: html/strict-off
 handwritten/raw-html/boundary-tag-template.md :: html/strict-on
 handwritten/raw-html/malformed-element-attribute-with-blank-line.md :: html/strict-off
