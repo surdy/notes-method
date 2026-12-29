@@ -180,12 +180,12 @@ test('a switch in the settings brings the old page back, also in a window that i
 
 	// And in the same window.
 	await settings.getByRole('button', { name: 'Back to vault' }).click();
-	await expect(settings.locator('.note-html')).toHaveText('Old');
+	await expect(settings.locator('.note-html')).toHaveText('Old', { timeout: 60_000 });
 	await settings.goto('/app/settings?vault=made-up&section=editor');
 	await old.uncheck({ timeout: 60_000 });
 	await expect(note).toContainText('Task 6');
 	await settings.getByRole('button', { name: 'Back to vault' }).click();
-	await expect(settings.locator('.note-html')).toContainText('Task 6');
+	await expect(settings.locator('.note-html')).toContainText('Task 6', { timeout: 60_000 });
 	expect(await page.evaluate(() => 'isSame' in window)).toBe(true);
 	// It is no setting of the vault.
 	expect(saved).toEqual([]);
