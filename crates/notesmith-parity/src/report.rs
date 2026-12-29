@@ -1,6 +1,7 @@
 //! Scores candidates and reports how they differ from Obsidian.
 
-use crate::approved::{self, behind_comment};
+use crate::approved;
+use crate::approved::behind_comment::{self, Forgotten};
 use crate::approved_page;
 use crate::candidates::{Candidate, Renderer};
 use crate::compare::{self, Difference};
@@ -299,8 +300,12 @@ impl<'a> Single<'a> {
         };
         let found = approved::corrected(&theirs, file, &approved::callouts(&page), field, ours);
         let theirs = take(found, theirs, approved::WHY);
-        let found = behind_comment::corrected(&theirs, file, field, ours);
-        let theirs = take(found, theirs, behind_comment::WHY);
+        let theirs = Forgotten::ALL
+            .into_iter()
+            .fold(theirs, |theirs, forgotten| {
+                let found = behind_comment::corrected(forgotten, &theirs, file, field, ours);
+                take(found, theirs, forgotten.why())
+            });
         if approved.is_empty() {
             return None;
         }

@@ -891,3 +891,219 @@ fn a_name_that_the_browser_has() {
         assert_counts(note, obsidian, ours);
     }
 }
+
+#[test]
+fn an_attribute_that_acts_by_itself() {
+    const WHY: &str = "attribute that acts by itself";
+    let page = |attribute: &str| format!("<p>a <b class=\"x\"{attribute}>c</b></p>");
+    let note = |attribute: &str| format!("a <b class=\"x\"{attribute}>c</b>");
+    for attribute in [
+        " autoplay=\"\"",
+        " popovertarget=\"d\"",
+        " popovertargetaction=\"show\"",
+        " command=\"close\"",
+        " commandfor=\"d\"",
+        " usemap=\"#d\"",
+        " ismap=\"\"",
+        " pattern=\"d+\"",
+        " for=\"d\"",
+        " tabindex=\"1\"",
+        " tabindex=\"-2\"",
+        " tabindex=\"10\"",
+        " tabindex=\"d\"",
+        " tabindex=\"\"",
+        " aria-live=\"polite\"",
+        " aria-modal=\"true\"",
+        " aria-owns=\"d\"",
+        " role=\"alert\"",
+        " role=\"log\"",
+        " role=\"status\"",
+        " role=\"timer\"",
+        " role=\"marquee\"",
+        " role=\"dialog\"",
+        " role=\"alertdialog\"",
+        " role=\"Application\"",
+    ] {
+        let (note, theirs) = (note(attribute), page(attribute));
+        assert_approved(&note, &theirs, &page(""), WHY);
+        // With another value it is no approved change, nor if more is gone, or if only Obsidian has it not.
+        let other = page(" for=\"other\" role=\"other\" tabindex=\"5\"");
+        assert!(compared(&note, &theirs, &other).1.is_some(), "{attribute}");
+        assert_counts(&note, &page(""), &theirs);
+        let (name, _) = attribute.split_once('=').unwrap();
+        assert_counts(&note, &theirs, &page(&format!("{name}=\"7\"")));
+        for wrong in [
+            "<p>a <b>c</b></p>",
+            "<p>a c</p>",
+            "<p>a <b class=\"x\">d</b></p>",
+        ] {
+            assert!(
+                compared(&note, &theirs, wrong).1.is_some(),
+                "{attribute}: {wrong}"
+            );
+        }
+        // The note does not have it.
+        assert_counts("a **c**", &theirs, &page(""));
+    }
+    for attribute in [
+        " tabindex=\"0\"",
+        " tabindex=\"-1\"",
+        " tabindex=\" +0\"",
+        " tabindex=\"-01x\"",
+        " role=\"note\"",
+        " role=\"note alert\"",
+        " aria-label=\"d\"",
+        " aria-hidden=\"true\"",
+        " title=\"for\"",
+        " autofocus=\"\"",
+        " lang=\"de\"",
+        " width=\"1\"",
+        " method=\"get\"",
+        " src=\"d\"",
+    ] {
+        assert_counts(&note(attribute), &page(attribute), &page(""));
+    }
+    // An element that Obsidian could have made itself.
+    let task =
+        |more: &str| format!("<input class=\"task-list-item-checkbox\"{more} type=\"checkbox\">");
+    assert_counts(
+        "- [ ] <i role=\"status\">",
+        &task(" role=\"status\""),
+        &task(""),
+    );
+}
+
+#[test]
+fn a_table_in_a_paragraph() {
+    const WHY: &str = "table in a paragraph";
+    let table = "<table><tbody><tr><td>b</td></tr></tbody></table>";
+    let scrolls = "<p dir=\"auto\" style=\"overflow-x: auto;\">";
+    for (obsidian, candidate) in [
+        (
+            format!("{scrolls}{table}</p>"),
+            format!("<p dir=\"auto\"></p>{table}<p dir=\"auto\"></p>"),
+        ),
+        (
+            format!("<p style=\"color: red; overflow-x: auto;\" dir=\"auto\">{table}</p>"),
+            format!("<p dir=\"auto\" style=\"color:red\"></p>{table}<p dir=\"auto\"></p>"),
+        ),
+        (
+            format!("<p dir=\"auto\">\n{table}\n</p>"),
+            format!("<p dir=\"auto\">\n</p>{table}\n<p dir=\"auto\"></p>"),
+        ),
+        (
+            format!("<p dir=\"auto\">a{table}c <b>d</b></p>"),
+            format!("<p dir=\"auto\">a</p>{table}c <b>d</b><p dir=\"auto\"></p>"),
+        ),
+        (
+            format!(
+                "<ul><li><p dir=\"auto\" id=\"x\" style=\"overflow-x: auto;\">{table}</p></li></ul>"
+            ),
+            format!("<ul><li><p id=\"x\"></p>{table}<p></p></li></ul>"),
+        ),
+        (
+            format!("<ul><li><p dir=\"ltr\" style=\"overflow-x: auto;\">{table}</p></li></ul>"),
+            format!("<ul><li><p></p>{table}<p></p></li></ul>"),
+        ),
+        (
+            format!("<ul><li><p dir=\"rtl\">a{table}</p></li></ul>"),
+            format!("<ul><li><p dir=\"rtl\">a</p>{table}<p></p></li></ul>"),
+        ),
+        (
+            format!("{scrolls}<table><tbody><tr><td>b</td><td><ul><li>a</li></ul></td></tr></tbody></table></p>"),
+            "<p></p><table><tbody><tr><td>b</td><td><ul><li>a</li></ul></td></tr></tbody></table><p></p>".to_string(),
+        ),
+        (
+            format!("<p dir=\"rtl\" style=\"overflow-x: auto;\">{table}</p>"),
+            format!("<p dir=\"rtl\"></p>{table}<p></p>"),
+        ),
+        // Of Markdown.
+        (
+            format!("<p dir=\"auto\">a {table} c</p>"),
+            format!("<p dir=\"auto\">a </p>{table} c<p></p>"),
+        ),
+        (
+            format!("<p>{table}{table}</p>"),
+            format!("<p></p>{table}{table}<p></p>"),
+        ),
+        (
+            format!("<ul><li><p>a</p><p align=\"center\">{table}</p></li></ul>"),
+            format!("<ul><li><p>a</p><p align=\"center\"></p>{table}<p></p></li></ul>"),
+        ),
+        (
+            format!("{scrolls}<table><tbody><tr><td><p>a{table}</p></td></tr></tbody></table></p>"),
+            format!(
+                "<p dir=\"auto\"></p><table><tbody><tr><td><p>a</p>{table}<p></p></td></tr></tbody></table><p dir=\"auto\"></p>"
+            ),
+        ),
+    ] {
+        assert_approved("<p>a <table>", &obsidian, &candidate, WHY);
+        for (right, wrong) in [
+            ("<td>b</td>", "<td>c</td>"),
+            ("<td>b</td>", "<td dir=\"ltr\">b</td>"),
+            ("<table>", "<table class=\"x\">"),
+        ] {
+            let wrong = candidate.replacen(right, wrong, 1);
+            assert_ne!(wrong, candidate);
+            assert!(
+                compared("<p>a <table>", &obsidian, &wrong).1.is_some(),
+                "{wrong}"
+            );
+        }
+        // The last paragraph has to be there, to be empty and to have nothing else.
+        let (rest, last) = candidate.rsplit_once("<p").unwrap();
+        let (_, behind) = last.split_once("></p>").unwrap();
+        for wrong in ["<p id=\"x\"></p>", "<p dir=\"rtl\"></p>", "<p>x</p>"] {
+            let wrong = format!("{rest}{wrong}{behind}");
+            assert!(
+                compared("<p>a <table>", &obsidian, &wrong).1.is_some(),
+                "{wrong}"
+            );
+        }
+        let gone = format!("{rest}{behind}");
+        assert!(
+            compared("<p>a <table>", &obsidian, &gone).1.is_some(),
+            "{gone}"
+        );
+    }
+    let empty = "<p dir=\"auto\"></p>";
+    for (obsidian, candidate) in [
+        // Something else ends the paragraph.
+        (
+            format!("<p dir=\"auto\"><pre>a</pre>{table}</p>"),
+            format!("{empty}<pre>a</pre><p></p>{table}{empty}"),
+        ),
+        // A direction that the table has nothing to do with.
+        (
+            format!("<p dir=\"ltr\">a{table}</p>"),
+            format!("<p>a</p>{table}<p></p>"),
+        ),
+        // The table is in something else in the paragraph, or in none.
+        (
+            format!("<p dir=\"auto\"><b>a{table}</b></p>"),
+            format!("<p dir=\"auto\"><b>a</b></p>{table}{empty}"),
+        ),
+        (
+            format!("<div>a{table}</div>"),
+            format!("<div>a<p></p>{table}<p></p></div>"),
+        ),
+        (
+            format!("<div>{table}</div>"),
+            format!("<div>{table}{empty}</div>"),
+        ),
+        // It does not scroll for a table that is not all there is, and the rest of the style counts.
+        (
+            format!("{scrolls}a{table}</p>"),
+            format!("<p dir=\"auto\">a</p>{table}{empty}"),
+        ),
+        (
+            format!("<p dir=\"auto\" style=\"color: red; overflow-x: auto;\">{table}</p>"),
+            format!("{empty}{table}{empty}"),
+        ),
+    ] {
+        assert!(
+            compared("<p>a <table>", &obsidian, &candidate).1.is_some(),
+            "{obsidian}"
+        );
+    }
+}

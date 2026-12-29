@@ -114,6 +114,11 @@ The rules are in `src/approved_page.rs` of the crate for pages and in `src/appro
 - **`id` and `name` that the browser has itself**, such as `title` or `links`: Obsidian takes them away, because a page could hide something of the
   browser with them. The candidate may keep them on the element that has them in the note. This is only told for elements that Markdown does not make, and if
   the note has as many tags of this name as Obsidian's page. The list is what Obsidian 1.16.2 took away when it was asked for 640 words.
+- **An attribute that acts by itself or on the app**, such as `autoplay`, `for` or `role="alert"`, may be missing, and `tabindex` with any other value
+  than 0 and -1. Only those that are in [the list](../../docs/obsidian-differences.md) as 23, only on an element that Obsidian cannot have made itself, and
+  only if the element is otherwise the same. A `role` with several words counts.
+- **A table right inside a `<p>`** is taken out of it, as a browser does with a standard page, with all behind it. The style with which Obsidian lets
+  such a paragraph scroll goes too, and it and the empty paragraph behind the table may have `dir="auto"` or not. A table that is in a `<b>` in the `<p>` counts.
 - **An embedded base** is compared as the card of a file, and **a block with a base** as the code of any other
   language, with exactly the text that it has in the note. That only if its fence begins a line outside of any
   quote, item or callout, and if the note has no other fence and nothing that could hide this one, such as HTML or a comment.
@@ -123,6 +128,8 @@ The rules are in `src/approved_page.rs` of the crate for pages and in `src/appro
 - **Positions** on the line on which a comment of several lines ends, if a list, a quote, a callout or a footnote begins right behind its `%%`.
   Obsidian's are two places too early there, in `original` too. Again only if the candidate has the very position. If the comment is in
   an item or a quote, or if Obsidian is wrong by more or less than two, the difference counts, and `data-heading` always does.
+- **Positions** on the first line of a comment that is a block, such as `%%[[a]]`, which are too early by the `%%` and the spaces in front of it, and on
+  the first line of a list, a quote, a callout or a footnote behind two byte order marks, which are one place too early. The same conditions.
 
 Some approved cases are reported all the same, because Obsidian's page does not say enough to tell them from a mistake, and
 that the note has such a thing somewhere is not enough either: a heading in

@@ -16,6 +16,7 @@ use crate::compare::{self, Difference};
 use crate::html::{Data, Node, Tree, parse, subtree_ends};
 use crate::pdf::{Tag, next_tag};
 use std::collections::BTreeSet;
+use std::ops::Range;
 
 pub struct Reconciled {
     /// The rules that were needed, in the order of their names.
@@ -99,6 +100,7 @@ const ELEMENTS: usize = 400;
 ///
 /// A frame with a web address becomes an `iframe` again. An embedded base becomes the
 /// card of any other file, which is how it is approved to look. Of a block with a base only the element stays.
+/// A paragraph ends before a table in it.
 pub fn without_live_parts(html: &str) -> Written {
     let mut written = Written::default();
     let result = &mut written.html;
@@ -137,7 +139,163 @@ pub fn without_live_parts(html: &str) -> Written {
         }
     }
     result.push_str(&html[copied..]);
+    if let Some(new) = without_tables_in_paragraphs(&written.html) {
+        written.html = new;
+        written
+            .approved
+            .insert("approved: table in a paragraph".to_string());
+    }
     written
+}
+
+/// As a browser reads it from a standard page: a `<table>` ends the `<p>` that it is right inside of, all behind it
+/// comes behind the `<p>`, and the `</p>` makes an empty one. If the table is all there is, Obsidian lets the
+/// paragraph scroll, which goes too, and gives it a direction also where others have none. `None` if there is no such table, or if no browser wrote the text.
+///
+/// A table that is in something else in the `<p>` stays, so it counts, and so does one in a `<p>` with another element
+/// that ends it.
+fn without_tables_in_paragraphs(html: &str) -> Option<String> {
+    const SCROLLS: &str = "overflow-x: auto;";
+    struct Open<'a> {
+        tag: Tag<'a>,
+        /// Where the first table in it starts, and where the last one ends.
+        tables: Option<Range<usize>>,
+        is_other_block_in_it: bool,
+    }
+    let mut open: Vec<Open> = Vec::new();
+    let mut changes: Vec<(Range<usize>, String)> = Vec::new();
+    let mut at = 0;
+    while let Some(tag) = next_tag(html, at) {
+        at = tag.next;
+        if !tag.is_end {
+            if ENDS_PARAGRAPH.contains(&tag.name) {
+                let around = open.iter_mut().rev();
+                for around in around.take_while(|around| around.tag.name != "table") {
+                    around.is_other_block_in_it = true;
+                }
+            }
+            if !tag.is_void() {
+                open.push(Open {
+                    tag,
+                    tables: None,
+                    is_other_block_in_it: false,
+                });
+            }
+            continue;
+        }
+        let ended = open.pop().filter(|open| open.tag.name == tag.name)?;
+        if tag.name == "table" {
+            if let Some(around) = open.last_mut().filter(|around| around.tag.name == "p") {
+                let start = ended.tag.text.start;
+                let start = around.tables.as_ref().map_or(start, |tables| tables.start);
+                around.tables = Some(start..tag.text.end);
+            }
+        }
+        let Some(tables) = ended.tables.filter(|_| !ended.is_other_block_in_it) else {
+            continue;
+        };
+        let start = ended.tag.text;
+        if (start.end..tag.text.start) == tables {
+            let all = format!(" style=\"{SCROLLS}\"");
+            let behind_others = format!("; {SCROLLS}\"");
+            let text = &html[start.clone()];
+            let name = start.start + "<p".len();
+            changes.push((name..name, format!(" {ONLY_A_TABLE}=\"\"")));
+            if let Some(at) = text.find(&all) {
+                let at = start.start + at;
+                changes.push((at..at + all.len(), String::new()));
+            } else if let Some(at) = text.find(&behind_others) {
+                let at = start.start + at;
+                changes.push((at..at + behind_others.len() - 1, ";".to_string()));
+            }
+        }
+        changes.push((tables.start..tables.start, "</p>".to_string()));
+        changes.push((tag.text, format!("<p {BEHIND_TABLE}=\"\"></p>")));
+    }
+    if changes.is_empty() || !open.is_empty() {
+        return None;
+    }
+    changes.sort_by_key(|(place, _)| place.start);
+    let mut new = String::with_capacity(html.len() + 32 * changes.len());
+    let mut copied = 0;
+    for (place, text) in changes {
+        new.push_str(&html[copied..place.start]);
+        new.push_str(&text);
+        copied = place.end;
+    }
+    new.push_str(&html[copied..]);
+    Some(new)
+}
+
+/// The elements before which a browser ends a `<p>`, without `<table>`.
+const ENDS_PARAGRAPH: &[&str] = &[
+    "address",
+    "article",
+    "aside",
+    "blockquote",
+    "center",
+    "dd",
+    "details",
+    "dialog",
+    "dir",
+    "div",
+    "dl",
+    "dt",
+    "fieldset",
+    "figcaption",
+    "figure",
+    "footer",
+    "form",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "header",
+    "hgroup",
+    "hr",
+    "li",
+    "listing",
+    "main",
+    "menu",
+    "nav",
+    "ol",
+    "p",
+    "plaintext",
+    "pre",
+    "search",
+    "section",
+    "summary",
+    "ul",
+    "xmp",
+];
+
+/// Marks the empty paragraph that a `</p>` makes behind a table. No note has this attribute on Obsidian's page.
+const BEHIND_TABLE: &str = "behind-table";
+/// Marks the paragraph around a table that is all there is in it.
+const ONLY_A_TABLE: &str = "only-a-table";
+
+/// Whether the candidate has such a paragraph, which may have the direction of any other or not. Obsidian's may have
+/// the one of the table in it, and says nothing for the candidate's, which is empty.
+fn is_around_table(theirs: &Node, ours: &Node) -> bool {
+    let is_marked = theirs.attr(BEHIND_TABLE).is_some() || theirs.attr(ONLY_A_TABLE).is_some();
+    let plain = |node: &Node, directions: &[&str]| {
+        let mut node = without(&without(node, BEHIND_TABLE), ONLY_A_TABLE);
+        if let Data::Element { attrs, .. } = &mut node.data
+            && let Some(style) = attrs.get_mut("style")
+        {
+            // Obsidian writes all of it anew.
+            *style = format!("{:?}", declarations(style));
+        }
+        match node.attr("dir") {
+            Some(dir) if directions.contains(&dir) => without(&node, "dir"),
+            _ => node,
+        }
+    };
+    let all = &["auto", "ltr", "rtl"];
+    is_marked
+        && (plain(theirs, all) == plain(ours, &["auto"]) || plain(theirs, &[]) == plain(ours, &[]))
 }
 
 const BASE_BLOCK: &str = "block-language-base";
@@ -193,6 +351,10 @@ fn at_place(note: &str, obsidian: &mut Tree, candidate: &mut Tree, at: usize) ->
     }
     let theirs = obsidian.get(at)?;
     if let Some(ours) = candidate.get(at) {
+        if is_around_table(theirs, ours) {
+            obsidian[at] = ours.clone();
+            return why("table in a paragraph");
+        }
         if let Some(found) = attributes(note, theirs, ours) {
             let (name, new) = found;
             obsidian[at] = new;
@@ -528,6 +690,9 @@ fn attributes(note: &str, theirs: &Node, ours: &Node) -> Option<(&'static str, N
                 "id or name of the app"
             }
             "name" if name == "img" && is_gone => "name of an image",
+            acting if is_free && is_gone && is_acting(acting, value) => {
+                "attribute that acts by itself"
+            }
             data if is_free
                 && is_gone
                 && data
@@ -566,6 +731,55 @@ fn attributes(note: &str, theirs: &Node, ours: &Node) -> Option<(&'static str, N
     }
     None
 }
+
+/// Whether the attribute does something by itself or to something else in the app. Of `tabindex`, 0 and -1 stay, however
+/// they are written, and of `role` this is only told if it is a single one.
+fn is_acting(name: &str, value: &str) -> bool {
+    match name {
+        "tabindex" => !matches!(integer_of(value), Some(0 | -1)),
+        "role" => ROLES
+            .iter()
+            .any(|role| role.eq_ignore_ascii_case(value.trim_ascii())),
+        _ => ACTING.contains(&name),
+    }
+}
+
+/// As a browser reads a number in an attribute: what is behind the digits does not matter.
+fn integer_of(value: &str) -> Option<i64> {
+    let value = value.trim_ascii_start();
+    let (sign, digits) = match value.strip_prefix('-') {
+        Some(rest) => (-1, rest),
+        None => (1, value.strip_prefix('+').unwrap_or(value)),
+    };
+    let end = digits.find(|char: char| !char.is_ascii_digit());
+    let number: i64 = digits[..end.unwrap_or(digits.len())].parse().ok()?;
+    Some(sign * number)
+}
+
+const ACTING: &[&str] = &[
+    "autoplay",
+    "popovertarget",
+    "popovertargetaction",
+    "command",
+    "commandfor",
+    "usemap",
+    "ismap",
+    "pattern",
+    "for",
+    "aria-live",
+    "aria-modal",
+    "aria-owns",
+];
+const ROLES: &[&str] = &[
+    "alert",
+    "log",
+    "status",
+    "timer",
+    "marquee",
+    "dialog",
+    "alertdialog",
+    "application",
+];
 
 /// Obsidian's element with the `id` or `name` that it takes away because an object of the browser has a property of
 /// this name. Only if this very element has it in the note.
