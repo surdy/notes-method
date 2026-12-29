@@ -98,6 +98,21 @@ fn check_frame(frame: &str) {
     assert!(classes.len() == 3 && classes[2].0 == 1, "{frame}");
 }
 
+/// One box, and no place for a content, so the reader does not look for any.
+fn check_card(part: &Part) {
+    assert_eq!(part.html, "", "{part:?}");
+    check_safe(&part.frame);
+    let found = tree(&part.frame);
+    let outermost = found
+        .iter()
+        .filter(|it| matches!(it, Node::Element(0, ..) | Node::Text(0, _)));
+    assert_eq!(outermost.count(), 1, "{part:?}");
+    assert!(
+        matches!(&found[0], Node::Element(0, name, _) if name == "div"),
+        "{part:?}"
+    );
+}
+
 fn check_parts(page: &Page) {
     for (number, part) in page.parts.iter().enumerate() {
         check_safe(&part.html);
@@ -105,7 +120,12 @@ fn check_parts(page: &Page) {
         let marks = marks.iter().filter_map(|it| mark(it, "data-ns-mark"));
         assert!(number == 0 || marks.count() == 0, "{page:?}");
         if number > 0 {
-            check_frame(&part.frame);
+            // The card of a file, or of a note that is too deep, is all in its frame.
+            if part.frame.contains("\"markdown-preview-view") {
+                check_frame(&part.frame);
+            } else {
+                check_card(part);
+            }
         } else {
             assert_eq!(part.frame, "");
         }
@@ -264,6 +284,33 @@ fn parts_do_not_change_one_another() {
         assert!(checked.is_ok(), "{source:?} {notes:?}");
     }
     assert!(count > 1_000, "{count}");
+}
+
+/// The deepest ones are cards.
+#[test]
+fn parts_of_notes_that_embed_themselves() {
+    let mut next = random(0x9E37_79B9_7F4A_7C15);
+    let mut cards = 0;
+    for _ in 0..if cfg!(debug_assertions) {
+        2_000
+    } else {
+        60_000
+    } {
+        let mut text = || -> String {
+            let embeds = [" ![[n0]] ", "![[n1]]", "\n\n![[n0]]\n\n", "![[n1#a]]"];
+            let pieces = (0..next(5)).map(|_| match next(3) {
+                0 => PIECES[next(PIECES.len())],
+                _ => embeds[next(embeds.len())],
+            });
+            pieces.collect()
+        };
+        let (source, notes) = (text(), [text(), text()]);
+        let page = parts(&source, "a.md", &notes);
+        check_parts(&page);
+        let is_card = |part: &&Part| !part.frame.contains("\"markdown-preview-view");
+        cards += page.parts[1..].iter().filter(is_card).count();
+    }
+    assert!(cards > 100, "{cards}");
 }
 
 /// The elements that a text says, each with how deep it is: what is between a start tag and its end tag is in it. None if the tags

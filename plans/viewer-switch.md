@@ -290,7 +290,7 @@ the library finds the place, and the element that starts there gets `data-ns-at`
 
 | Layer | After the switch, it guarantees |
 |---|---|
-| **The library** (`clean.rs`, `open.rs`, `style.rs`) | The first and complete one. Only listed elements, attributes and schemes (`LINKS`, `MEDIA`). No script, frame, form, `svg`, `math`, `<style>`. `style` only for text, colour, size, space. No name of the app. Each part closed in itself. Bounds: 400 deep, 64 attributes, the length |
+| **The library** (`clean.rs`, `open.rs`, `style.rs`) | The first and complete one. Only listed elements, attributes and schemes of images, sounds and videos (`MEDIA`); a link leads anywhere but to a program. No script, frame, form, `svg`, `math`, `<style>`. `style` only for text, colour, size, space. No name of the app. Each part closed in itself. Bounds: 400 deep, 64 attributes, the length |
 | **`safe-html.ts`** | The second, and it does not rely on the first: a remote daemon can be old or bad. DOMPurify stays. **For the new page it is narrower**: out go frames, MathML, `<style>` (`noteStyles`) and all SVG but the shapes of icons, because the new page has none from a note. The old viewer keeps its own rules as long as it is there |
 | — its key | Marks and parts count only with the key of the answer |
 | — its `WeakMap` | Which box is which task is known to no element, so nothing on the page can change it |

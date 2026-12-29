@@ -4,7 +4,7 @@ Notesmith is getting a new parser, `notesmith-ofm`, which is to show and index n
 
 [Tasks](#tasks) go by the new parser. The rest of the app does not use it yet ([#325](https://github.com/surdy/notes-method/issues/325) to [#327](https://github.com/surdy/notes-method/issues/327)), so for that this describes what is to come. None of it changes a note on disk.
 
-The maintainer decided all of these on 2026-12-26 and 2026-12-27. A new one needs such a decision too. The numbers stay as they are, so new ones are at the end of a table.
+The maintainer decided all of these from 2026-12-26 to 2026-12-28. A new one needs such a decision too. The numbers stay as they are, so new ones are at the end of a table.
 
 ## Summary
 
@@ -12,18 +12,22 @@ The maintainer decided all of these on 2026-12-26 and 2026-12-27. A new one need
 
 | # | In the note | Obsidian | Notesmith |
 |---|---|---|---|
-| 1 | `<iframe>`, also a video from YouTube | shows the other page in the note | shows a link to it |
+| 1 | `<iframe>`, also a video from YouTube | shows the other page in the note | shows a link to it; nothing for a frame without a real address, such as `src=""`, `src="about:blank"` or only a `srcdoc` |
 | 2 | `style="…"` | all of it counts | only text, colour, size and space count, and sizes only up to about 1,000 pixels |
 | 3 | names that the app itself acts on, such as the class `internal-link`, `data-href`, or those of task checkboxes | stay | go |
 | 4 | an image with an address that starts with `file:`, in Markdown too | tries to show it | no image, only its text |
 | 5 | `<form>` | stays | goes; its fields and text stay |
 | 6 | `<dialog>` | stays | goes; its text stays |
 | 7 | `rel` of a link | can be set by the note | is always `noopener nofollow` |
-| 8 | an `id` or a `name` that starts with `__`, and `name` on an image | stay | go |
+| 8 | an `id` or a `name` that starts with `__`, `notesmithCaptures` or `requestIdleCallback`, which are names that the app itself looks for, and `name` on an image | stay | go |
 | 9 | `<svg>`, `<math>`, `<template>`, `<noscript>`, `<xmp>`, `<plaintext>` | some are shown | go, with all that is in them |
 | 10 | broken HTML, wherever it would otherwise affect something outside of its place; [the cases](#broken-html) | as a browser repairs it | tidied up in another way, so it can look different |
 | 11 | a value in quotes that goes on over a blank line, `<div title="a`, blank line, `b">c</div>` | shows `c` | shows `b">c` |
 | 15 | anything but choices in a dropdown, `<select>`, such as bold text or an image | nearly all of it stays | only `<option>`, `<optgroup>` and `<hr>` stay; of the rest only the text |
+| 21 | a comment, `<!-- … -->`, and a `<` right before a letter, a digit, `_`, `/` or `!` that starts no tag, in the same paragraph, heading, item or cell, with no other element there, such as `I <3 this <!-- c -->` | hides all of it, the text too | shows the text |
+| 22 | an `id` or a `name` that browsers also use for something of their own, such as `title`, `name`, `links`, `images` or `part` | goes | stays, so a link to that place works |
+| 23 | attributes that do something by themselves or to something else in the app: `autoplay`, `popovertarget`, `popovertargetaction`, `command`, `commandfor`, `usemap`, `ismap`, `pattern`, `for`, any `tabindex` but 0 and -1, `aria-live`, `aria-modal`, `aria-owns`, and the values `alert`, `log`, `status`, `timer`, `marquee`, `dialog`, `alertdialog` and `application` of `role` | stay | go; the element and its text stay |
+| 24 | the name of an element of a drawing as a tag outside of `<svg>`, such as `copy <path> to` or `a <text>b</text> c` | drops the element with all that is in it, which can be the rest of the paragraph | drops only the tag; the text stays |
 
 Image files with the ending `.svg`, formulas in `$…$` and Mermaid diagrams are not affected by 9.
 
@@ -36,7 +40,10 @@ These are the cases of 10 that are known:
 - a heading that starts inside another heading
 - a link that starts inside another link, in a table but outside of its cells, or after a `<marquee>` that was not closed and that something around it has ended: only the outer link stays. In a cell, and in a `<marquee>` that is closed, both links stay.
 - a link that is not closed around more than eight blocks
-- text in a table but outside of its cells, where the table starts inside a paragraph, such as `a <table>b</table>`: Obsidian shows `b` in the same line as `a`, Notesmith in a line of its own, between `a` and the table. The order is the same.
+- a table in HTML that starts inside a paragraph, such as `a <table>…</table>`: Notesmith ends the paragraph before the table, as any browser does with a standard page, and Obsidian has the table inside it. Text that is in the table but outside of its cells is in the same line as `a` in Obsidian, and in a line of its own in Notesmith, between `a` and the table. The order is the same.
+- an unknown tag, or an `<object>`, that ends while formatting inside it is still open, such as `<x><b>a</x>b`: what looks the same can be in one element here and in two there.
+- a comment, a `<style>` or a `<title>` that starts in the title of a callout that can be folded, and is not closed: the callout has nothing below its title in both, but here it still counts as folded.
+- a value in quotes that is never closed, in a block of HTML, such as `<div title="a`, a blank line and more text: Obsidian shows nothing of what is behind it, Notesmith shows it.
 - an embedded note that has HTML, or that is within HTML of the note around it, such as a `<b>` that is never closed: some tags at the border between the two go or change, such as those of list items without a list. This is to end in the app when it puts embedded notes into the page as parts of their own, and stay only for copying as HTML.
 
 ### Other notes
@@ -45,7 +52,7 @@ These are the cases of 10 that are known:
 |---|---|---|---|
 | 12 | an embedded base, `![[a.base]]` | a table that can be used | a card with the name of the file |
 | 13 | very deep nesting: more than 400 quotes, 200 lists, 199 callouts or 133 callouts in titles in one another. A link inside of 100 others is still a link, a deeper one is not | goes on much further | what is deeper is shown as text |
-| 14 | the line right below the title of a callout that is inside something else, such as a quote or a task. Also the first line of a list, quote, callout or footnote that starts right after a closed comment, on the line with the `%%` that closes it | what is seen is right, but the position in the file that is recorded for a link, tag or item there can be wrong, and so can the text that the page keeps for a heading there (`data-heading`) | records the right position and the right text |
+| 14 | what is found in some places, such as a link, a tag or an item: on the line right below the title of a callout that is inside something else, such as a quote or a task; on the first line of a list, quote, callout or footnote that starts right after a closed comment, on the line with the `%%` that closes it; on the first line of a `%%` comment that is a block of its own, such as `%%[[a]]`; and on the first line of a list, quote, callout or footnote at the start of a file with two byte order marks | what is seen is right, but the position in the file that is recorded can be wrong, and so can the text that the page keeps for a heading there (`data-heading`) | records the right position and the right text, always |
 | 16 | a block of code with the language `base` or `query` | a live table, or a live list of what a search finds | the text of the block, as code |
 | 17 | only with strict line breaks on: a web address in capitals that begins a line below another one, which does not end with two spaces or a `\`, with formatting, a link or another address right behind it, such as `HTTP://EXAMPLE.COM[[Note]]` | no link for the address; what is behind it works | all of it is plain text |
 | 18 | half of a character in the properties, written as a code, such as `"\ud83d"`, which is the first half of an emoji | keeps the half, which cannot be shown | has the sign `�` in its place |
@@ -72,20 +79,20 @@ Three questions decided. Can a note from somebody else do harm? Does copying Obs
 
 Notes come from many places: shared vaults, clipped web pages, agents. Notesmith shows them inside an app that can read and change all notes, so a note must not be able to run something, to imitate the app, or to reach out of its own page. Where Obsidian lets more through than that, safety comes first.
 
-1. **Frames.** A frame runs the scripts of another site while the note is open, can send requests into the user's network, and can draw what it likes inside the note. A link leaves the choice to the reader. Sites that the user allows could come later.
+1. **Frames.** A frame runs the scripts of another site while the note is open, can send requests into the user's network, and can draw what it likes inside the note. A link leaves the choice to the reader. Sites that the user allows could come later. A frame without a real address is empty until a script fills it, or has its page in the note itself, so there is nothing that a link could lead to.
 2. **Styles.** With all of CSS a note can lay an invisible or faked element over the app's own buttons, or load something from the web unseen. Colour, size and space are what people use in notes.
 3. **Names of the app.** The app recognizes its own links and checkboxes by such names. A note that has them could make a link that shows one note and opens another, or a checkbox that changes another task.
 4. **Images from `file:`.** A page has no business with files of the computer outside of the vault. Images in the vault work as always.
 5. **Forms.** A form can send a request with the rights of the app, or take the window to another page.
 6. **Dialogs.** Browsers lay an open dialog over the text around it.
 7. **`rel`.** With another value, the page that a link opens could steer the window that it came from. One value for all links is simple to rely on. It also means that a note cannot ask for `noreferrer`.
-8. **`__` and `name`.** Browsers make such names variables of the page. The app looks for one of them, `__TAURI__`, to know where it runs.
+8. **`__` and `name`.** Browsers make such names variables of the page. The app and the libraries in it look for some of them: for `__TAURI__` to know where it runs, for `notesmithCaptures` to take texts from links, and for `requestIdleCallback` to colour the text in the editor. A note that has such a name could break that.
 9. **`svg`, `math` and the like.** Browsers read the content of these elements by other rules, and most known ways around filters for HTML use that. What is lost are drawings pasted into a note as code; there are three other ways to have a drawing or a formula.
 10. **Broken HTML.** Notesmith writes the HTML of a note anew, so that a browser has nothing left to repair. Otherwise a note could change what is behind it on the page, for example turn the app's own text into a link. Some cases cannot be written that way and still look the same. The rule is for broken HTML only: what is valid, and notes without HTML, look as in Obsidian unless this page says otherwise.
 11. **A value over a blank line.** It does no harm, is very rare and nearly always a typing mistake. It would take a special rule for this one text.
 12. **Bases.** The table is a feature of its own with filters, formulas and views, not a matter of reading Markdown. A card says that something is there and what it is.
 13. **Depth.** The limit keeps a small hostile note from using up memory and time. Browsers also stop nesting elements at 512, so a page of so many quotes or callouts comes apart in Obsidian too. No normal note comes near it.
-14. **Wrong positions.** Notesmith will use positions to update links when a note is renamed. With wrong ones it could change the wrong text. Here the mistake is Obsidian's, below the title of a callout and right after a closed comment alike, and copying it would put notes at risk.
+14. **Wrong positions.** Notesmith will use positions to update links when a note is renamed. With wrong ones it could change the wrong text. In these places the mistake is Obsidian's, and copying it would put notes at risk. So this is the rule for all of them, also for those that are found later: where Obsidian records a wrong position, Notesmith records the right one.
 15. **Dropdowns.** Only the newest browsers keep other elements in a dropdown; older ones drop them and read what follows in another way. HTML that two browsers read differently is a known way around filters. This can be looked at again when all of them agree.
 16. **Live blocks.** As with 12: a table or a search that is kept up to date is a feature of its own. The text of the block stays readable, and works again in Obsidian. The output of Obsidian that Notesmith is compared with has `query` as code, too, because the list is only added in its window.
 17. **Addresses in capitals.** Obsidian reads such a line in two ways. With strict line breaks off, which is how it comes, and in its own index, what is right behind the address belongs to it, and Notesmith does the same. Only with the setting on, and after an ordinary line ending, it reads the line in another way. To copy both, Notesmith would have to read such notes twice, for something that hardly ever occurs.
@@ -93,6 +100,10 @@ Notes come from many places: shared vaults, clipped web pages, agents. Notesmith
 18. **Half a character.** The language that Notesmith is written in keeps only text that is valid, and half a character is not. No program shows it as anything useful. Only the page and the index have the sign; the file keeps what was written.
 19. **Tasks in between.** A tick says "done", and a click on such a box is what makes it done. The editor has the dash already for the statuses that Notesmith knows, such as `[/]`.
 20. **`data:` addresses.** Such an address can hold a file of any kind, a web page with scripts too. In an image a browser does not run it, so this is for caution: nothing else that reads the page can take it for something to open. What is lost is an image whose address names another kind, or none, which a browser may still have shown. In HTML, `<img>`, `<audio>` and `<video>` keep all `data:` addresses, as sound and video need other kinds.
+21. **Text that disappears.** In Obsidian this looks like a precaution, against a comment that is read in two ways. Notesmith writes each tag anew and no comment at all, so nothing is left that could be read in two ways. And copying it would let text of the reader disappear without a word.
+22. **`id` and `name` of browsers.** Obsidian drops them because a page could take an element for something that belongs to the browser. An `id` never replaces a name that the browser has, and a `name` could only do so on a form, a frame, an embedded object or an image, where Notesmith leaves it out. So there is no harm in them, and without them a link to such a place, such as `[up](#title)`, leads nowhere.
+23. **Attributes that do something.** Opening a note must not start a sound, and a click on a word in it must not press a button of the app: `for`, `command` and `popovertarget` act on whatever has that `id`, and an `id` of a note can be the same as one of the app. `usemap` and `ismap` change where a click on an image leads. A `pattern` is run by the browser, and one that is made for it can stop the window for minutes. Another `tabindex` would put a note before the app for those who use the keyboard. With the `aria` names and the roles a note could talk over the app in a screen reader, or tell it that the app is not there. What people write to describe something, such as `aria-label`, `lang`, `width` or `align`, stays. A `<label>` around its field works without `for`. Attributes that have no effect where they stand, such as `method` or `src` on a `<div>`, go too.
+24. **Names from drawings.** Words such as `path`, `text`, `line`, `image`, `filter` and `view` in `<…>` are mostly placeholders that somebody wrote in a note. Obsidian drops what follows without a word. Outside of a drawing such a tag does nothing for a browser, so the text can stay without any risk.
 
 **Tasks** follow Obsidian because the page and the lists of tasks must agree. Before, a box could be visible that the lists did not know, and a hidden line could count as a task. With one rule for both, each box that can be clicked is a task, and each task can be seen. Whoever uses a vault in both apps finds the same tasks.
 

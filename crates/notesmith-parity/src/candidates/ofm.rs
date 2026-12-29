@@ -391,9 +391,7 @@ mod tests {
         };
         assert_eq!(
             tags("\u{feff}%%🙂🙂 #a\n%%").as_deref(),
-            Some(
-                r##"[{tag: "#a", position: {start: {line: 0, col: 5, offset: 5}, end: {line: 0, col: 7, offset: 7}}}]"##
-            )
+            Some(r##"[{tag: "#a", position: {start: 14, end: 16}}]"##)
         );
         assert_eq!(
             tags("é #b\n").as_deref(),
@@ -402,26 +400,22 @@ mod tests {
         assert_eq!(tags("#1\n"), None);
     }
 
-    /// By captures, as Obsidian counts the marks of a comment wrongly.
+    /// Obsidian counts the marks of a comment wrongly, and then has a place in the middle of a character. By difference 14 these are the
+    /// true ones, which are never there.
     #[test]
-    fn has_places_in_the_middle_of_a_character() {
+    fn has_true_places_beside_long_characters() {
         for (note, original, position) in [
-            (
-                "%%🙂 [[a]]",
-                r"\ude42 [[a",
-                "{start: {line: 0, col: 3, offset: 3}, end: {line: 0, col: 8, offset: 8}}",
-            ),
-            (
-                " %%[[a🙂]]",
-                r" %%[[a\ud83d",
-                "{start: {line: 0, col: 0, offset: 0}, end: {line: 0, col: 7, offset: 7}}",
-            ),
-            ("%%🙂[[a]]", "🙂[[a", "{start: 2, end: 9}"),
+            ("%%🙂 [[a]]", "[[a]]", "{start: 7, end: 12}"),
+            (" %%[[a🙂]]", "[[a🙂]]", "{start: 3, end: 12}"),
+            ("%%🙂[[a]]", "[[a]]", "{start: 6, end: 11}"),
         ] {
             let vault = vault(note.as_bytes(), "");
             let fields = Ofm.open(&vault).metadata(&vault.documents[0]).unwrap();
             let links = fields["links"].as_ref().unwrap().to_string();
-            assert!(links.contains(original), "{note:?}: {links}");
+            assert!(
+                links.contains(&format!("{original:?}")),
+                "{note:?}: {links}"
+            );
             assert!(links.contains(position), "{note:?}: {links}");
         }
     }

@@ -142,6 +142,9 @@ fn whole_notes() {
         let page = short(&vault.page("![[b]] \u{5d0}"));
         let expected = format!("]{{\" dir=\"{direction}\" style=\"overflow-x: auto;\"><table>");
         assert!(page.contains(&expected), "{page}");
+        // HTML in the note around it has the page read again, and it does not get these twice.
+        let page = short(&vault.page("![[b]] \u{5d0}\n\n<b>c</b>"));
+        assert!(page.contains(&expected), "{page}");
     }
 }
 
