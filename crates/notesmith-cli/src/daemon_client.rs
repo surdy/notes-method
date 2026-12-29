@@ -6,8 +6,11 @@ use std::{
 };
 
 use anyhow::{Context, Result, bail};
-use notesmith_config::{DaemonLockfile, GlobalConfig};
-use reqwest::Url;
+use notesmith_config::{CLIENT_HEADER, DaemonLockfile, GlobalConfig};
+use reqwest::{
+    Url,
+    header::{HeaderMap, HeaderName, HeaderValue},
+};
 
 const DAEMON_HEALTH_TIMEOUT: Duration = Duration::from_secs(2);
 const DAEMON_STARTUP_TIMEOUT: Duration = Duration::from_secs(10);
@@ -78,6 +81,16 @@ pub fn daemon_url(config: &GlobalConfig) -> Result<Url> {
         .with_context(|| format!("invalid daemon bind address: {}", config.daemon.bind))
 }
 
+/// For every request to the daemon. One on another computer wants to see the header.
+pub fn http_client() -> reqwest::Client {
+    let version = HeaderValue::from_static(env!("CARGO_PKG_VERSION"));
+    let headers = HeaderMap::from_iter([(HeaderName::from_static(CLIENT_HEADER), version)]);
+    reqwest::Client::builder()
+        .default_headers(headers)
+        .build()
+        .expect("a client with one header can be built")
+}
+
 /// What answers at the address of the daemon.
 #[derive(Debug, PartialEq, Eq)]
 enum Answer {
@@ -90,7 +103,7 @@ async fn ask(base: &Url) -> Answer {
     let Ok(status_url) = base.join("api/status") else {
         return Answer::Nothing;
     };
-    let response = reqwest::Client::new()
+    let response = http_client()
         .get(status_url)
         .timeout(DAEMON_HEALTH_TIMEOUT)
         .send()
@@ -193,7 +206,7 @@ async fn wait_for_vault_within(base: &Url, vault: &str, limit: Duration) -> Resu
 }
 
 async fn is_loading(url: &Url) -> bool {
-    let request = reqwest::Client::new().get(url.clone());
+    let request = http_client().get(url.clone());
     let Ok(response) = request.timeout(DAEMON_HEALTH_TIMEOUT).send().await else {
         return false;
     };
@@ -331,6 +344,56 @@ mod tests {
         let error = error.unwrap_err().to_string();
         assert!(error.contains("'work' is still being loaded"), "{error}");
         assert_eq!(asked.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn requests_have_the_client_header() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = Url::parse(&format!("http://{}/", listener.local_addr().unwrap())).unwrap();
+        let server = std::thread::spawn(move || {
+            [(); 2].map(|()| {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut request = Vec::new();
+                let mut buffer = [0; 1024];
+                while !request.ends_with(b"\r\n\r\n") {
+                    let read = stream.read(&mut buffer).unwrap();
+                    assert_ne!(read, 0, "the request has no end");
+                    request.extend_from_slice(&buffer[..read]);
+                }
+                let answer = b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                stream.write_all(answer).unwrap();
+                String::from_utf8(request).unwrap().to_lowercase()
+            })
+        });
+        http_client().get(url.clone()).send().await.unwrap();
+        assert!(!is_loading(&url).await);
+        for request in server.join().unwrap() {
+            assert!(
+                request.contains("\r\nx-notesmith-client-version: "),
+                "{request}"
+            );
+        }
+    }
+
+    /// A client made elsewhere would not send the header.
+    #[test]
+    fn commands_use_no_other_client() {
+        let commands = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/commands");
+        let mut files = 0;
+        for entry in std::fs::read_dir(commands).unwrap() {
+            let path = entry.unwrap().path();
+            let text = std::fs::read_to_string(&path).unwrap();
+            for other in [
+                "reqwest::get(",
+                "reqwest::Client",
+                "Client::new(",
+                "Client::builder(",
+            ] {
+                assert!(!text.contains(other), "{path:?} has {other}");
+            }
+            files += 1;
+        }
+        assert!(files > 10);
     }
 
     #[test]

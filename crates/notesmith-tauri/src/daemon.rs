@@ -1,4 +1,5 @@
 use notesmith_config::DaemonLockfile;
+use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use serde::Deserialize;
 use std::{future::Future, io, path::PathBuf, process::Stdio, time::Duration};
 use tokio::time::Instant;
@@ -610,8 +611,16 @@ pub fn resolve_daemon_url(settings: &DaemonSettings) -> String {
     resolve_daemon_settings(settings).daemon_url
 }
 
+/// What every request to a daemon has. One on another computer wants to see it.
+pub fn client_headers() -> HeaderMap {
+    let name = HeaderName::from_static(notesmith_config::CLIENT_HEADER);
+    let version = HeaderValue::from_static(env!("CARGO_PKG_VERSION"));
+    HeaderMap::from_iter([(name, version)])
+}
+
 async fn probe_daemon(settings: DaemonSettings) -> bool {
     let client = match reqwest::Client::builder()
+        .default_headers(client_headers())
         .timeout(settings.ping_timeout)
         .build()
     {
@@ -665,6 +674,7 @@ struct StatusResponse {
 
 async fn fetch_daemon_status(settings: DaemonSettings) -> Result<DaemonStatus, DynError> {
     let client = reqwest::Client::builder()
+        .default_headers(client_headers())
         .timeout(settings.ping_timeout)
         .build()?;
     let response = client
@@ -695,6 +705,7 @@ pub async fn wait_for_daemon_status(settings: &DaemonSettings) -> bool {
 
 async fn shutdown_daemon(settings: DaemonSettings) -> Result<(), DynError> {
     reqwest::Client::builder()
+        .default_headers(client_headers())
         .timeout(settings.ping_timeout)
         .build()?
         .post(format!(

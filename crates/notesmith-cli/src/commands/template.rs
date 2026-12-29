@@ -64,7 +64,9 @@ async fn cmd_list(
 ) -> anyhow::Result<()> {
     let detected = detect_vault(cwd, explicit_vault, global_config)?;
     let url = build_vault_url(global_config, &detected.name, &["templates"], None)?;
-    let response = reqwest::get(url)
+    let response = crate::daemon_client::http_client()
+        .get(url)
+        .send()
         .await
         .map_err(map_request_error(global_config))?;
 
@@ -104,7 +106,7 @@ async fn cmd_render(
         None,
     )?;
     let prompts_map: std::collections::HashMap<String, String> = prompts.iter().cloned().collect();
-    let response = reqwest::Client::new()
+    let response = crate::daemon_client::http_client()
         .post(url)
         .json(&serde_json::json!({ "prompts": prompts_map }))
         .send()
@@ -143,7 +145,7 @@ async fn cmd_instantiate(
         None,
     )?;
     let prompts_map: std::collections::HashMap<String, String> = prompts.iter().cloned().collect();
-    let response = reqwest::Client::new()
+    let response = crate::daemon_client::http_client()
         .post(url)
         .json(&serde_json::json!({ "prompts": prompts_map }))
         .send()
