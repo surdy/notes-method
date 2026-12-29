@@ -30,6 +30,7 @@ export async function readEventStream(
 
 function eventParser(onMessage: (message: StreamMessage) => void): (text: string) => void {
 	let rest = '';
+	let endedWithReturn = false;
 	let type = '';
 	let data: string[] = [];
 	let lastEventId = '';
@@ -52,14 +53,14 @@ function eventParser(onMessage: (message: StreamMessage) => void): (text: string
 	};
 
 	return (text) => {
-		// A line can come in many pieces, so only the new one is searched for its end.
-		let start = 0;
-		// The end of a line can be cut in two as well.
-		const ends = /\r\n|\n|\r(?!$)/g;
-		if (rest.endsWith('\r')) {
-			text = '\r' + text;
-			rest = rest.slice(0, -1);
-		}
+		if (text === '') return;
+		// The end of a line can be cut in two. It was one already without its second half.
+		let start = endedWithReturn && text[0] === '\n' ? 1 : 0;
+		endedWithReturn = text.endsWith('\r');
+		// A line can come in many pieces, so only the new one is looked at. To look at `rest` each
+		// time would take longer and longer.
+		const ends = /\r\n|\n|\r/g;
+		ends.lastIndex = start;
 		for (let end = ends.exec(text); end; end = ends.exec(text)) {
 			readLine(rest + text.slice(start, end.index));
 			rest = '';
