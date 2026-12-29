@@ -474,11 +474,31 @@ fn is_own_class(name: &str) -> bool {
         || CLASSES.iter().any(|own| own.eq_ignore_ascii_case(name))
 }
 
+/// Where the value of this attribute is in a tag that the cleaner wrote: a space is before each name, and each value is in double
+/// quotes, with none in it. One after the other, because a value can end with ` dir=` too.
+fn value_of(tag: &str, name: &str) -> Option<(usize, usize)> {
+    let mut at = tag.find(' ')?;
+    loop {
+        let rest = tag.get(at..)?.strip_prefix(' ')?;
+        at += 1;
+        let length = rest.find([' ', '='])?;
+        let is_it = rest.get(..length)? == name;
+        at += length;
+        let Some(value) = tag.get(at..)?.strip_prefix("=\"") else {
+            continue;
+        };
+        let from = at + "=\"".len();
+        let to = from + value.find('"')?;
+        if is_it {
+            return Some((from, to));
+        }
+        at = to + 1;
+    }
+}
+
 /// Where the value of `class` in this tag is.
 fn classes(tag: &str) -> Option<(usize, usize)> {
-    let start = " class=\"";
-    let from = tag.find(start)? + start.len();
-    Some((from, from + tag.get(from..)?.find('"')?))
+    value_of(tag, "class")
 }
 
 /// The language of a `code` that has colours, as the cleaner and the writer write it.
@@ -601,10 +621,8 @@ const SCROLLS: &str = r#" style="overflow-x: auto;""#;
 
 /// A tag with this style too, behind those that it has.
 fn scroll(tag: &str, html: &mut Html) {
-    let start = " style=\"";
-    let place = tag.find(start).map(|at| at + start.len());
-    let end = place.and_then(|at| Some(at + tag.get(at..)?.find('"')?));
-    let Some((before, after)) = end.and_then(|at| tag.split_at_checked(at)) else {
+    let style = value_of(tag, "style");
+    let Some((before, after)) = style.and_then(|(_, end)| tag.split_at_checked(end)) else {
         html.push(tag);
         html.push(SCROLLS);
         return;
@@ -863,7 +881,8 @@ fn with_directions_by_parents(page: String) -> Result<String, Refusal> {
             continue;
         }
         let is_in_one = open.last().copied().unwrap_or_default();
-        let mut has_one = find(tag, 0, b" dir=\"").is_some();
+        let text = std::str::from_utf8(tag).unwrap_or_default();
+        let mut has_one = value_of(text, "dir").is_some();
         if has_direction_by_parent(element.name) {
             let end = at - 1;
             let edit = if tag.ends_with(DIRECTION.as_bytes()) {
