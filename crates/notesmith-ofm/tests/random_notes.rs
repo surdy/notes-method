@@ -2513,3 +2513,673 @@ fn footnotes_that_look_like_images_and_links() {
         );
     }
 }
+
+/// Any scheme of letters that ends with `script` and has others before that is no address, like `javascript:`.
+#[test]
+fn addresses_with_schemes_that_end_with_script() {
+    for (source, expected) in [
+        (
+            "[a](ascript:b)",
+            "<p><a aria-label=\"ascript:b\" data-tooltip-position=\"top\">a</a></p>",
+        ),
+        (
+            "[a](ASCRIPT:b)",
+            "<p><a aria-label=\"ASCRIPT:b\" data-tooltip-position=\"top\">a</a></p>",
+        ),
+        (
+            "[a](ascript:)",
+            "<p><a aria-label=\"ascript:\" data-tooltip-position=\"top\">a</a></p>",
+        ),
+        (
+            "[a](script:b)",
+            "<p><a href=\"script:b\" aria-label=\"script:b\" data-tooltip-position=\"top\">a</a></p>",
+        ),
+        (
+            "[a](xyzscript:)",
+            "<p><a aria-label=\"xyzscript:\" data-tooltip-position=\"top\">a</a></p>",
+        ),
+        (
+            "[a](ascripts:b)",
+            "<p><a href=\"ascripts:b\" aria-label=\"ascripts:b\" data-tooltip-position=\"top\">a</a></p>",
+        ),
+        (
+            "[a](a1script:b)",
+            "<p><a href=\"a1script:b\" aria-label=\"a1script:b\" data-tooltip-position=\"top\">a</a></p>",
+        ),
+        (
+            "[a](1ascript:b)",
+            "<p><a href=\"1ascript:b\" aria-label=\"1ascript:b\" data-tooltip-position=\"top\">a</a></p>",
+        ),
+        (
+            "[a](a-script:b)",
+            "<p><a href=\"a-script:b\" aria-label=\"a-script:b\" data-tooltip-position=\"top\">a</a></p>",
+        ),
+        (
+            "[a](a.script:b)",
+            "<p><a href=\"a.script:b\" aria-label=\"a.script:b\" data-tooltip-position=\"top\">a</a></p>",
+        ),
+        (
+            "[a](a_script:b)",
+            "<p><a href=\"a_script:b\" aria-label=\"a_script:b\" data-tooltip-position=\"top\">a</a></p>",
+        ),
+        (
+            "[a](éscript:b)",
+            "<p><a href=\"%C3%A9script:b\" aria-label=\"%C3%A9script:b\" data-tooltip-position=\"top\">a</a></p>",
+        ),
+        (
+            "[a](a:script:b)",
+            "<p><a href=\"a:script:b\" aria-label=\"a:script:b\" data-tooltip-position=\"top\">a</a></p>",
+        ),
+        (
+            "[a](ascript:script:b)",
+            "<p><a aria-label=\"ascript:script:b\" data-tooltip-position=\"top\">a</a></p>",
+        ),
+        (
+            "[a](#ascript:b)",
+            "<p><a href=\"#ascript:b\" aria-label=\"#ascript:b\" data-tooltip-position=\"top\">a</a></p>",
+        ),
+        (
+            "[a](ascript&colon;b)",
+            "<p><a aria-label=\"ascript:b\" data-tooltip-position=\"top\">a</a></p>",
+        ),
+        (
+            "[a](ascript%3Ab)",
+            "<p><a href=\"ascript%3Ab\" data-href=\"ascript%3Ab\" class=\"internal-link\">a</a></p>",
+        ),
+        (
+            "[a](&Tab;ascript:b)",
+            "<p><a href=\"%09ascript:b\" aria-label=\"%09ascript:b\" data-tooltip-position=\"top\">a</a></p>",
+        ),
+        (
+            "[a](ascript&#1;:b)",
+            "<p><a href=\"ascript%01:b\" aria-label=\"ascript%01:b\" data-tooltip-position=\"top\">a</a></p>",
+        ),
+        (
+            "[a](data:b)",
+            "<p><a aria-label=\"data:b\" data-tooltip-position=\"top\">a</a></p>",
+        ),
+        (
+            "[a](Data:b)",
+            "<p><a aria-label=\"Data:b\" data-tooltip-position=\"top\">a</a></p>",
+        ),
+        (
+            "[a](datas:b)",
+            "<p><a href=\"datas:b\" aria-label=\"datas:b\" data-tooltip-position=\"top\">a</a></p>",
+        ),
+        (
+            "[a](ascript:b.md)",
+            "<p><a aria-label=\"ascript:b.md\" data-tooltip-position=\"top\">a</a></p>",
+        ),
+        (
+            "![a](ascript:b)",
+            "<p><img alt=\"a\" referrerpolicy=\"no-referrer\"></p>",
+        ),
+        (
+            "![a](script:b)",
+            "<p><img src=\"script:b\" alt=\"a\" referrerpolicy=\"no-referrer\"></p>",
+        ),
+        (
+            "![a](ascripts:b)",
+            "<p><img src=\"ascripts:b\" alt=\"a\" referrerpolicy=\"no-referrer\"></p>",
+        ),
+        (
+            "![a](a1script:b)",
+            "<p><img src=\"a1script:b\" alt=\"a\" referrerpolicy=\"no-referrer\"></p>",
+        ),
+        (
+            "![a](ASCRIPT:b)",
+            "<p><img alt=\"a\" referrerpolicy=\"no-referrer\"></p>",
+        ),
+        (
+            "[a]\n\n[a]:ascript:b",
+            "<p><a aria-label=\"ascript:b\" data-tooltip-position=\"top\">a</a></p>",
+        ),
+        (
+            "![a]\n\n[a]:ascript:b",
+            "<p><img alt=\"a\" referrerpolicy=\"no-referrer\"></p>",
+        ),
+        ("<ascript://b>", "<p><a>ascript://b</a></p>"),
+        (
+            "<ASCRIPT://example.com>",
+            "<p><a>ASCRIPT://example.com</a></p>",
+        ),
+        (
+            "<ascripts://example.com>",
+            "<p><a href=\"ascripts://example.com\">ascripts://example.com</a></p>",
+        ),
+        (
+            "<script://example.com>",
+            "<p><a href=\"script://example.com\">script://example.com</a></p>",
+        ),
+        ("<a href=\"ascript:b\">a</a>", "<p><a>a</a></p>"),
+        (
+            "<img src=\"ascript:b\">",
+            "<img referrerpolicy=\"no-referrer\">",
+        ),
+    ] {
+        assert_eq!(page(source, false), expected, "{source:?}");
+    }
+}
+
+/// In the vault, more characters do not count in a scheme than white space.
+#[test]
+fn blanks_in_schemes_of_wikilinks() {
+    for (source, expected) in [
+        (
+            "[[ascript:b]]",
+            "<p><a class=\"internal-link\" data-href=\"ascript:b\">ascript:b</a></p>",
+        ),
+        (
+            "[[ascript :b]]",
+            "<p><a class=\"internal-link\" data-href=\"ascript :b\">ascript :b</a></p>",
+        ),
+        (
+            "[[as\u{1}cript:b]]",
+            "<p><a class=\"internal-link\" data-href=\"as\u{1}cript:b\">as\u{1}cript:b</a></p>",
+        ),
+        (
+            "[[a script:b]]",
+            "<p><a class=\"internal-link\" data-href=\"a script:b\">a script:b</a></p>",
+        ),
+        (
+            "[[a1ascript:b]]",
+            "<p><a class=\"internal-link\" href=\"a1ascript:b\" data-href=\"a1ascript:b\">a1ascript:b</a></p>",
+        ),
+        (
+            "[[a\\script:b]]",
+            "<p><a class=\"internal-link\" href=\"a\\script:b\" data-href=\"a\\script:b\">a\\script:b</a></p>",
+        ),
+        (
+            "[[as\u{a0}cript:b]]",
+            "<p><a class=\"internal-link\" data-href=\"as cript:b\">as&nbsp;cript:b</a></p>",
+        ),
+        (
+            "[[as\u{200b}cript:b]]",
+            "<p><a class=\"internal-link\" data-href=\"as\u{200b}cript:b\">as\u{200b}cript:b</a></p>",
+        ),
+        (
+            "[[as\u{3000}cript:b]]",
+            "<p><a class=\"internal-link\" data-href=\"as\u{3000}cript:b\">as\u{3000}cript:b</a></p>",
+        ),
+        (
+            "[[as\u{2003}cript:b]]",
+            "<p><a class=\"internal-link\" data-href=\"as\u{2003}cript:b\">as\u{2003}cript:b</a></p>",
+        ),
+        (
+            "[[as\u{7f}cript:b]]",
+            "<p><a class=\"internal-link\" href=\"as\u{7f}cript:b\" data-href=\"as\u{7f}cript:b\">as\u{7f}cript:b</a></p>",
+        ),
+        (
+            "[[as\u{feff}cript:b]]",
+            "<p><a class=\"internal-link\" href=\"as\u{feff}cript:b\" data-href=\"as\u{feff}cript:b\">as\u{feff}cript:b</a></p>",
+        ),
+        (
+            "[[as\u{180e}cript:b]]",
+            "<p><a class=\"internal-link\" data-href=\"as\u{180e}cript:b\">as\u{180e}cript:b</a></p>",
+        ),
+        (
+            "[[as\u{1680}cript:b]]",
+            "<p><a class=\"internal-link\" data-href=\"as\u{1680}cript:b\">as\u{1680}cript:b</a></p>",
+        ),
+        (
+            "[[as\u{ad}cript:b]]",
+            "<p><a class=\"internal-link\" href=\"as\u{ad}cript:b\" data-href=\"as\u{ad}cript:b\">as\u{ad}cript:b</a></p>",
+        ),
+        (
+            "[[as\u{1f}cript:b]]",
+            "<p><a class=\"internal-link\" data-href=\"as\u{1f}cript:b\">as\u{1f}cript:b</a></p>",
+        ),
+        (
+            "[[as\u{202f}cript:b]]",
+            "<p><a class=\"internal-link\" href=\"as\u{202f}cript:b\" data-href=\"as\u{202f}cript:b\">as\u{202f}cript:b</a></p>",
+        ),
+        (
+            "[[as\u{205f}cript:b]]",
+            "<p><a class=\"internal-link\" data-href=\"as\u{205f}cript:b\">as\u{205f}cript:b</a></p>",
+        ),
+        (
+            "[[as\u{200d}cript:b]]",
+            "<p><a class=\"internal-link\" data-href=\"as\u{200d}cript:b\">as\u{200d}cript:b</a></p>",
+        ),
+        (
+            "[[as\u{2060}cript:b]]",
+            "<p><a class=\"internal-link\" href=\"as\u{2060}cript:b\" data-href=\"as\u{2060}cript:b\">as\u{2060}cript:b</a></p>",
+        ),
+        (
+            "[[as\u{200e}cript:b]]",
+            "<p><a class=\"internal-link\" data-href=\"as\u{200e}cript:b\">as\u{200e}cript:b</a></p>",
+        ),
+        (
+            "[[as\u{202e}cript:b]]",
+            "<p><a class=\"internal-link\" href=\"as\u{202e}cript:b\" data-href=\"as\u{202e}cript:b\">as\u{202e}cript:b</a></p>",
+        ),
+    ] {
+        assert_eq!(page(source, false), expected, "{source:?}");
+    }
+}
+
+/// One that runs a program has no label either if its text says the same.
+#[test]
+fn texts_of_links_that_are_programs() {
+    for (source, expected) in [
+        ("[javascript:b](javascript:b)", "<p><a>javascript:b</a></p>"),
+        (
+            "[javascript:b b](javascript:b)",
+            "<p><a aria-label=\"javascript:b\" data-tooltip-position=\"top\">javascript:b b</a></p>",
+        ),
+        (
+            "[*javascript:b*](javascript:b)",
+            "<p><a aria-label=\"javascript:b\" data-tooltip-position=\"top\"><em>javascript:b</em></a></p>",
+        ),
+        (
+            "[javascript:b][a] [b][a] [javascript:b][a] [c][a]\n\n[a]: javascript:b",
+            "<p><a>javascript:b</a> <a aria-label=\"javascript:b\" data-tooltip-position=\"top\">b</a> <a>javascript:b</a> <a aria-label=\"javascript:b\" data-tooltip-position=\"top\">c</a></p>",
+        ),
+        (
+            "[b][a] [javascript:b][a]\n\n[a]: javascript:b 'c'",
+            "<p><a title=\"c\" aria-label=\"javascript:b\" data-tooltip-position=\"top\">b</a> <a title=\"c\">javascript:b</a></p>",
+        ),
+        (
+            "[javascript:b\nb](javascript:b)",
+            "<p><a>javascript:b<br>\nb</a></p>",
+        ),
+        (
+            "[\njavascript:b](javascript:b)",
+            "<p><a aria-label=\"javascript:b\" data-tooltip-position=\"top\"><br>\njavascript:b</a></p>",
+        ),
+        (
+            "[](javascript:b)",
+            "<p><a aria-label=\"javascript:b\" data-tooltip-position=\"top\"></a></p>",
+        ),
+        (
+            "[javascript:bé](javascript:bé)",
+            "<p><a aria-label=\"javascript:b%C3%A9\" data-tooltip-position=\"top\">javascript:bé</a></p>",
+        ),
+        ("[ascript:b](ascript:b)", "<p><a>ascript:b</a></p>"),
+        (
+            "[ascript:b b](ascript:b)",
+            "<p><a aria-label=\"ascript:b\" data-tooltip-position=\"top\">ascript:b b</a></p>",
+        ),
+        (
+            "[*ascript:b*](ascript:b)",
+            "<p><a aria-label=\"ascript:b\" data-tooltip-position=\"top\"><em>ascript:b</em></a></p>",
+        ),
+        (
+            "[ascript:b][a] [b][a] [ascript:b][a] [c][a]\n\n[a]: ascript:b",
+            "<p><a>ascript:b</a> <a aria-label=\"ascript:b\" data-tooltip-position=\"top\">b</a> <a>ascript:b</a> <a aria-label=\"ascript:b\" data-tooltip-position=\"top\">c</a></p>",
+        ),
+        (
+            "[b][a] [ascript:b][a]\n\n[a]: ascript:b 'c'",
+            "<p><a title=\"c\" aria-label=\"ascript:b\" data-tooltip-position=\"top\">b</a> <a title=\"c\">ascript:b</a></p>",
+        ),
+        (
+            "[ascript:b\nb](ascript:b)",
+            "<p><a>ascript:b<br>\nb</a></p>",
+        ),
+        (
+            "[\nascript:b](ascript:b)",
+            "<p><a aria-label=\"ascript:b\" data-tooltip-position=\"top\"><br>\nascript:b</a></p>",
+        ),
+        (
+            "[](ascript:b)",
+            "<p><a aria-label=\"ascript:b\" data-tooltip-position=\"top\"></a></p>",
+        ),
+        (
+            "[ascript:bé](ascript:bé)",
+            "<p><a aria-label=\"ascript:b%C3%A9\" data-tooltip-position=\"top\">ascript:bé</a></p>",
+        ),
+    ] {
+        assert_eq!(page(source, false), expected, "{source:?}");
+    }
+}
+
+/// A line ending at the start of the text is something, so the empty address is not the same.
+#[test]
+fn links_without_an_address_that_start_with_a_line_ending() {
+    for (source, expected) in [
+        (
+            "[\n]()",
+            "<p><a href=\"\" aria-label=\"\" data-tooltip-position=\"top\"><br>\n</a></p>",
+        ),
+        ("[]()", "<p><a href=\"\"></a></p>"),
+        (
+            "[ ]()",
+            "<p><a href=\"\" aria-label=\"\" data-tooltip-position=\"top\"> </a></p>",
+        ),
+        (
+            "[\n](<>)",
+            "<p><a href=\"\" aria-label=\"\" data-tooltip-position=\"top\"><br>\n</a></p>",
+        ),
+        (
+            "[\na]()",
+            "<p><a href=\"\" aria-label=\"\" data-tooltip-position=\"top\"><br>\na</a></p>",
+        ),
+        (
+            "[\n%%a%%]()",
+            "<p><a href=\"\" aria-label=\"\" data-tooltip-position=\"top\"><br>\n</a></p>",
+        ),
+        (
+            "[%%a%%\n]()",
+            "<p><a href=\"\" aria-label=\"\" data-tooltip-position=\"top\"><br>\n</a></p>",
+        ),
+        ("[%%a%%]()", "<p><a href=\"\"></a></p>"),
+        (
+            "[a]()",
+            "<p><a href=\"\" aria-label=\"\" data-tooltip-position=\"top\">a</a></p>",
+        ),
+        (
+            "[\r\n]()",
+            "<p><a href=\"\" aria-label=\"\" data-tooltip-position=\"top\"><br>\n</a></p>",
+        ),
+        (
+            "x[\n]()y",
+            "<p>x<a href=\"\" aria-label=\"\" data-tooltip-position=\"top\"><br>\n</a>y</p>",
+        ),
+        (
+            "- [\n  ]()",
+            "<ul>\n<li><a href=\"\" aria-label=\"\" data-tooltip-position=\"top\"><br>\n</a></li>\n</ul>",
+        ),
+        (
+            "[\n](https://example.com)",
+            "<p><a href=\"https://example.com\" aria-label=\"https://example.com\" data-tooltip-position=\"top\"><br>\n</a></p>",
+        ),
+    ] {
+        assert_eq!(page(source, false), expected, "{source:?}");
+    }
+}
+
+/// Only `data:` in small letters is an image.
+#[test]
+fn images_with_their_data_in_the_address() {
+    for (source, expected) in [
+        (
+            "![a](Data:Image/png;base64,AA==)",
+            "<p><img alt=\"a\" referrerpolicy=\"no-referrer\"></p>",
+        ),
+        (
+            "![a](data:image/png;base64,AA==)",
+            "<p><img src=\"data:image/png;base64,AA==\" alt=\"a\" referrerpolicy=\"no-referrer\"></p>",
+        ),
+        (
+            "![a](data:Image/png;base64,AA==)",
+            "<p><img src=\"data:Image/png;base64,AA==\" alt=\"a\" referrerpolicy=\"no-referrer\"></p>",
+        ),
+        (
+            "![a](DATA:IMAGE/PNG;base64,AA==)",
+            "<p><img alt=\"a\" referrerpolicy=\"no-referrer\"></p>",
+        ),
+        (
+            "![a](data&colon;image/png,a)",
+            "<p><img src=\"data:image/png,a\" alt=\"a\" referrerpolicy=\"no-referrer\"></p>",
+        ),
+        (
+            "![a]\n\n[a]: Data:Image/png;base64,AA==",
+            "<p><img alt=\"a\" referrerpolicy=\"no-referrer\"></p>",
+        ),
+        (
+            "![a]\n\n[a]: data:image/png;base64,AA==",
+            "<p><img src=\"data:image/png;base64,AA==\" alt=\"a\" referrerpolicy=\"no-referrer\"></p>",
+        ),
+        (
+            "<img src=\"Data:Image/png;base64,AA==\">",
+            "<img referrerpolicy=\"no-referrer\">",
+        ),
+        (
+            "<img src=\"data:image/png;base64,AA==\">",
+            "<img src=\"data:image/png;base64,AA==\" referrerpolicy=\"no-referrer\">",
+        ),
+        (
+            "<img src=\"data:Image/png;base64,AA==\">",
+            "<img src=\"data:Image/png;base64,AA==\" referrerpolicy=\"no-referrer\">",
+        ),
+        (
+            "<img src=\"DATA:IMAGE/PNG;base64,AA==\">",
+            "<img referrerpolicy=\"no-referrer\">",
+        ),
+        (
+            "<img src=\"data:text/html,a\">",
+            "<img src=\"data:text/html,a\" referrerpolicy=\"no-referrer\">",
+        ),
+        (
+            "<img src=\"data:\">",
+            "<img src=\"data:\" referrerpolicy=\"no-referrer\">",
+        ),
+        (
+            "<img src=\"\u{200b}data:image/png,a\">",
+            "<img referrerpolicy=\"no-referrer\">",
+        ),
+        (
+            "<img src=\"da\tta:image/png,a\">",
+            "<img referrerpolicy=\"no-referrer\">",
+        ),
+        (
+            "<audio src=\"Data:audio/mp3,a\"></audio>",
+            "<p><audio></audio></p>",
+        ),
+        (
+            "<audio src=\"data:audio/mp3,a\"></audio>",
+            "<p><audio src=\"data:audio/mp3,a\"></audio></p>",
+        ),
+        (
+            "<video><source src=\"Data:video/mp4,a\"></video>",
+            "<p><video><source></video></p>",
+        ),
+        (
+            "<img srcset=\"data:image/png,a 1x\">",
+            "<img referrerpolicy=\"no-referrer\">",
+        ),
+        (
+            "<img srcset=\"b.png 1x, data:image/png,a 2x\">",
+            "<img srcset=\"b.png 1x, data:image/png,a 2x\" referrerpolicy=\"no-referrer\">",
+        ),
+        (
+            "<img srcset=\"https://example.com/data:a 1x\">",
+            "<img srcset=\"https://example.com/data:a 1x\" referrerpolicy=\"no-referrer\">",
+        ),
+    ] {
+        assert_eq!(page(source, false), expected, "{source:?}");
+    }
+}
+
+/// White space around a value of HTML goes, but not in `value`.
+#[test]
+fn white_space_around_values() {
+    for (source, expected) in [
+        ("<b title=\" a b \">x</b>", "<p><b title=\"a b\">x</b></p>"),
+        (
+            "<b title=\"\u{a0}a\u{a0}b\u{a0}\">x</b>",
+            "<p><b title=\"a&nbsp;b\">x</b></p>",
+        ),
+        (
+            "<b data-a=\"\u{200b}a\">x</b>",
+            "<p><b data-a=\"\u{200b}a\">x</b></p>",
+        ),
+        (
+            "<b title=\"\u{202f}a\u{202f}b\u{202f}\">x</b>",
+            "<p><b title=\"a\u{202f}b\">x</b></p>",
+        ),
+        (
+            "<b data-a=\"\u{1f}a\">x</b>",
+            "<p><b data-a=\"\u{1f}a\">x</b></p>",
+        ),
+        (
+            "<b data-a=\"\u{3000}a\">x</b>",
+            "<p><b data-a=\"a\">x</b></p>",
+        ),
+        ("<b id=\"\u{feff}a\">x</b>", "<p><b id=\"a\">x</b></p>"),
+        (
+            "<img src=\" b.png\">",
+            "<img src=\"b.png\" referrerpolicy=\"no-referrer\">",
+        ),
+        (
+            "<img src=\" data:image/png,a\">",
+            "<img src=\"data:image/png,a\" referrerpolicy=\"no-referrer\">",
+        ),
+        (
+            "<a href=\" https://example.com \">a</a>",
+            "<p><a href=\"https://example.com\">a</a></p>",
+        ),
+        ("<input value=\" a \">", "<input value=\" a \">"),
+        ("<b title=\" \">a</b>", "<p><b title=\"\">a</b></p>"),
+        (
+            "<b title=\"&#32;a&nbsp;\">a</b>",
+            "<p><b title=\"a\">a</b></p>",
+        ),
+        (
+            "<img srcset=\" b.png 1x, c.png 2x \">",
+            "<img srcset=\"b.png 1x, c.png 2x\" referrerpolicy=\"no-referrer\">",
+        ),
+        ("<div dir=\" rtl \">a</div>", "<div dir=\"rtl\">a</div>"),
+        ("<b class=\"a  b\">a</b>", "<p><b class=\"a  b\">a</b></p>"),
+    ] {
+        assert_eq!(page(source, false), expected, "{source:?}");
+    }
+}
+
+/// White space around an address in the vault goes, however it is written, but that of others stays.
+#[test]
+fn white_space_around_addresses_in_the_vault() {
+    for (source, expected, links) in [
+        (
+            "[a](%20b)",
+            "<p><a href=\"b\" data-href=\"b\" class=\"internal-link\">a</a></p>",
+            "links=b",
+        ),
+        (
+            "[a](b%20)",
+            "<p><a href=\"b\" data-href=\"b\" class=\"internal-link\">a</a></p>",
+            "links=b",
+        ),
+        (
+            "[a](%20)",
+            "<p><a href=\"\" data-href=\"\" class=\"internal-link\">a</a></p>",
+            "links=",
+        ),
+        (
+            "[a](%0Ab)",
+            "<p><a href=\"b\" data-href=\"b\" class=\"internal-link\">a</a></p>",
+            "links=b",
+        ),
+        (
+            "[a](&nbsp;%20b)",
+            "<p><a href=\"b\" data-href=\"b\" class=\"internal-link\">a</a></p>",
+            "links=b",
+        ),
+        (
+            "[a](&nbsp;b#c&nbsp;)",
+            "<p><a href=\"b#c\" data-href=\"b#c\" class=\"internal-link\">a</a></p>",
+            "links=b#c",
+        ),
+        (
+            "[a](b#&nbsp;c)",
+            "<p><a href=\"b# c\" data-href=\"b# c\" class=\"internal-link\">a</a></p>",
+            "links=b# c",
+        ),
+        (
+            "[a](b&nbsp;#c)",
+            "<p><a href=\"b #c\" data-href=\"b #c\" class=\"internal-link\">a</a></p>",
+            "links=b #c",
+        ),
+        (
+            "[a](&nbsp;b:c)",
+            "<p><a href=\"%C2%A0b:c\" aria-label=\"%C2%A0b:c\" data-tooltip-position=\"top\">a</a></p>",
+            "",
+        ),
+        (
+            "[a](&nbsp;./b:c)",
+            "<p><a href=\"%C2%A0./b:c\" aria-label=\"%C2%A0./b:c\" data-tooltip-position=\"top\">a</a></p>",
+            "",
+        ),
+        (
+            "[a](&nbsp;%zz)",
+            "<p><a href=\"%C2%A0%25zz\" aria-label=\"%C2%A0%25zz\" data-tooltip-position=\"top\">a</a></p>",
+            "",
+        ),
+        (
+            "[a](<\u{a0}>)",
+            "<p><a href=\"\" data-href=\"\" class=\"internal-link\">a</a></p>",
+            "links=",
+        ),
+        (
+            "[a](&#1;b)",
+            "<p><a href=\"\u{1}b\" data-href=\"\u{1}b\" class=\"internal-link\">a</a></p>",
+            "links=\u{1}b",
+        ),
+        (
+            "[a](&Tab;b&Tab;c)",
+            "<p><a href=\"b\tc\" data-href=\"b\tc\" class=\"internal-link\">a</a></p>",
+            "links=b\tc",
+        ),
+        (
+            "[a](&#8203;)",
+            "<p><a href=\"\u{200b}\" data-href=\"\u{200b}\" class=\"internal-link\">a</a></p>",
+            "links=\u{200b}",
+        ),
+        (
+            "![a](&nbsp;b:c)",
+            "<p><img src=\"%C2%A0b:c\" alt=\"a\" referrerpolicy=\"no-referrer\"></p>",
+            "",
+        ),
+        (
+            "[a]\n\n[a]: &nbsp;b",
+            "<p><a href=\"%C2%A0b\" aria-label=\"%C2%A0b\" data-tooltip-position=\"top\">a</a></p>",
+            "",
+        ),
+    ] {
+        assert_eq!(page(source, false), expected, "{source:?}");
+        assert_eq!(addresses(source), links, "{source:?}");
+    }
+}
+
+/// U+2028 and U+2029 cannot be in a wikilink, in a comment on a line or in the box of a task.
+#[test]
+fn lines_that_javascript_ends() {
+    for (source, expected, links) in [
+        ("[[a\u{2028}]]", "<p>[[a\u{2028}]]</p>", ""),
+        ("[[a|b\u{2028}c]]", "<p>[[a|b\u{2028}c]]</p>", ""),
+        ("[[a]\u{2028}]", "<p>[[a]\u{2028}]</p>", ""),
+        ("![[a\u{2029}b]]", "<p>![[a\u{2029}b]]</p>", ""),
+        (
+            "[[a\u{2028}b]] [[c]]",
+            "<p>[[a\u{2028}b]] <a class=\"internal-link\" href=\"c\" data-href=\"c\">c</a></p>",
+            "links=c",
+        ),
+        (
+            "[[a\u{2028}b [[c]] d]]",
+            "<p>[[a\u{2028}b <a class=\"internal-link\" href=\"c\" data-href=\"c\">c</a> d]]</p>",
+            "links=c",
+        ),
+        (
+            "[[a]]\u{2028}]]",
+            "<p><a class=\"internal-link\" href=\"a\" data-href=\"a\">a</a>\u{2028}]]</p>",
+            "links=a",
+        ),
+        (
+            "[[a\u{2028}#b]]",
+            "<p>[[a\u{2028}<a class=\"tag\" href=\"#b\">#b</a>]]</p>",
+            "",
+        ),
+        ("%%a\u{2028}b%%", "<p>%%a\u{2028}b%%</p>", ""),
+        ("%%[[a\u{2028}b]]%%", "<p>%%[[a\u{2028}b]]%%</p>", ""),
+        (
+            "[[a\u{85}b]]",
+            "<p><a class=\"internal-link\" href=\"a\u{85}b\" data-href=\"a\u{85}b\">a\u{85}b</a></p>",
+            "links=a\u{85}b",
+        ),
+        ("- [\u{2028}] a", "<ul>\n<li>[\u{2028}] a</li>\n</ul>", ""),
+    ] {
+        assert_eq!(page(source, false), expected, "{source:?}");
+        assert_eq!(addresses(source), links, "{source:?}");
+    }
+}
+
+/// Where the links and the embeds lead.
+fn addresses(source: &str) -> String {
+    let metadata = extract(&parse(source).unwrap(), "a.md", &NoFiles).unwrap();
+    let links = metadata.links.iter().map(|it| format!("links={}", it.link));
+    let embeds = metadata
+        .embeds
+        .iter()
+        .map(|it| format!("embeds={}", it.link));
+    links.chain(embeds).collect::<Vec<_>>().join(" ")
+}

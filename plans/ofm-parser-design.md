@@ -117,13 +117,15 @@ and those for finding files each of the 1,730 notes that have no other kind of l
 
 - `[[` ends at the first `]]` on its line that has something before it, be it a `]`, and is text if there is
   none, or another `[[` before that. So `[[]]]` leads to `]`, and `[[]]` alone is text (#323). Escapes, code and emphasis inside do not count.
+- **U+2028 and U+2029 end a line there, and nowhere else but in these** (#323): a wikilink, an embed, a comment `%%…%%` in a text and the box of a task have none in them. `==…==`, code, maths and emphasis may.
 - The first `|` that is not the first character starts the alias. Target and alias lose white space
   at their ends, and the target a backslash at its end, which a table needs before `|`. The white space before that backslash goes too, also U+00A0, but not in the text (#323): `[[a \]]` leads to `a`, and shows `a \`.
 - **`link`** is the target with its headings or its block, in Unicode's form C and with a space for
   each U+00A0. The page has it in `href` and `data-href`.
 - **The text** without an alias is the target as it stands, with ` > ` for each run of `#`. With an
   alias, `aria-label` has this text. The page does not say whether the file is there.
-- **Addresses that are programs**, `javascript:`, `vbscript:` and `data:`, get no `href`. Obsidian
+- **Addresses that are programs** get no `href`: `data:`, and any scheme of ASCII letters that ends with `script` and has others before that, in any case, so also `ascript:` and `typescript:`, but not `script:`, `ascripts:` or `a1script:` (#323).
+  In the vault, control characters, white space and some invisible characters in them, such as U+200B, do not count (`without_blanks`). Obsidian
   does this for other links (`raw-html/boundary-javascript-link`), and `data-href` still has them.
   **Open, for #325**: this is a list of what is forbidden, for addresses in `<…>` too. So `file://`,
   `blob://`, `view-source://` and `ms-msdt://` stay links, and with a click on one a browser or the system
@@ -180,10 +182,12 @@ The syntax is that of remark-parse 8, see "Inlines". From the captures:
   images and definitions (`is_program`). With `%` in the place of white space and control characters there is no
   scheme left: `java%09script:x` is the name of a file, and Obsidian has it in the same way
   (`links/boundary-link-javascript-written-otherwise`). For addresses of the vault, which stand as they are, all
-  characters up to the space are left out before it is asked. `aria-label` keeps such an address, as in Obsidian.
+  characters up to the space are left out before it is asked. `aria-label` keeps such an address, as in Obsidian, but is not there if the link starts with the address (#323), so `[javascript:b](javascript:b)` has it nowhere.
+  **An image may have `data:` only in these small letters** (#323): `Data:image/png,…` goes, in HTML too, and `data:Image/png,…` stays. The rest of difference 20 is as it was.
+- **White space around an address in the vault goes**, also that of an entity or of `%20` (#323): `[a](%20b)` leads to `b`, and `[a](&nbsp;)` to nothing, on the page and in the metadata. That of any other address stays, as `%C2%A0`. In the properties one of white space alone is no link.
 - **An external link that starts with its address has no `aria-label`** (#323): its first text has to be the same as the address on the page, and what else is in it does not count:
   `[a:b*c*](a:b)` and `[a:b^[]](a:b)` have none, and `[*a:b*](a:b)`, `[^[]a:b](a:b)` and `[a:b[c]](a:b)` have one. An entity, an escape or a comment ends that text, so `[a&#58;b](a:b)` has one, and `[a:b&amp;](a:b)` has none.
-  A comment before it does not count. Without strict line breaks a line ending is the end of a text too, so there `[a:b`, `c](a:b)` has none. `[]()` has none, and `[^[]]()` one. `[a][^1]` is text, and no
+  A comment before it does not count. Without strict line breaks a line ending is the end of a text too, so there `[a:b`, `c](a:b)` has none. `[]()` has none, and `[^[]]()` one, and so has one that starts with a line ending, such as `[`, `]()`, whatever comes behind it (#323). `[a][^1]` is text, and no
   reference, and its second bracket starts no link either: `[a][^1](b)` is all text. **It is a label that never leads anywhere** (#323), so the text before it is read like that of any reference, and a new text starts behind it: `[b][^a]#c` has a tag, and `![#c][^a]` none.
   An item starts with the first block that the page shows, so a definition before it leaves no line ending.
 - **Of two paths of the same length Obsidian takes one or the other**, as two captures of one note show. Here it is
@@ -564,6 +568,8 @@ The browser reads the whole page at once, and it is cleaned then. All from `raw-
 | `script` and `style`, with their content | go | `boundary-script`, `boundary-style-element` |
 | elements that HTML does not have, such as `my-tag` | go, their content stays | `boundary-custom-element` |
 | `onclick` | goes | `boundary-event-handler` |
+| white space around a value | goes, but not in the attribute `value` | not in the corpus yet (#323) |
+| `srcset` that starts with `data:` | goes, but one behind another image stays | not in the corpus yet (#323) |
 | `href` with `javascript:` or `data:` | goes, the link stays | `boundary-javascript-link`, `boundary-data-url-link` |
 | `src` of an image with `data:` | stays | `boundary-img-attributes` |
 | each `a` | gets `target="_blank" rel="noopener nofollow"` | `boundary-javascript-link` |
@@ -628,8 +634,16 @@ a browser does and writes a new one:
 - Ours: 400 of the note's elements can be in one another (`large-inputs/malformed-open-html` has 300), and tags beyond that go. After 10,000 that were
   started again, or in an element that is 400 deep, they end with their block. Tags that are there again are together at most 1 MiB, and the ones after
   that have no attributes. An element has 64 attributes. `clean` has no budget of steps: its time is that of the length times the depth.
-- `dir="auto"` is on `p`, `li`, `blockquote` and headings of a note too, and on what has the class `callout`; cells have a
+- `dir="auto"` is on each `blockquote` and heading of a note too, and on what has the class `callout`, whatever `dir` the note gives them; cells have a
   direction if the page is nothing but their table, as in those of Markdown.
+- **A `p` and an `li` have it if the element right around them has no `dir`**, be they of Markdown or of HTML (#323, about 1,000 such tags in captures). If that has one, they have only what the note
+  gives them. So `> <div>`, blank, `a` has it on the `p`, and `<h2>`, blank, `a` does not. What is around them is that of the finished tree, so the last pass of `clean`
+  says it, over the page as it will be. It only takes a `dir` off or changes its value. A `form` and a `dialog` are not on our page, but count as what is around; an embedded note with one of these, in a note with HTML, is an exception.
+  Obsidian also has a `dir` that means nothing, such as `dir="x"`, and does not count it. We do not have it.
+  What does not belong into a table is in what is around the table, as a browser moves it there.
+- **A table ends its paragraph**, as in a browser that reads the page in the standard way. In Obsidian it is in the paragraph, and so is text of the table that is outside of its cells: `a <table>b</table>` is `a b` there.
+  Here `b` is behind the paragraph and before the table. To have it in the paragraph, what is written already would have to change for a text that comes later. The empty `<p>` that the end tag of the paragraph
+  leaves has no `dir`.
 
 What the HTML standard says in 13.2.4.3 and 13.2.6 about elements that start again (`a`, `b`, `code`, `nobr` and so on, in the
 "list of active formatting elements"), and what becomes of it on a page:
@@ -1084,6 +1098,7 @@ of the package are there too, so they are rules here:
   - One behind an anchor or a tag without a value is behind that.
 - A key that is a list or a mapping is written out as `[ a, b ]`, with its anchors and tags, its numbers as they stand, and in lines if it is wider than 80, or has comments or blank lines, which it keeps.
   Its long texts are broken at spaces, and in double quotes also in a word, with a `\` at the end of the line. `title: {{…}}` with a long template is such a key.
+  A text in it with blank lines keeps them (#323), if it is not in double quotes: `{{a`, blank, `b}}` is `{`, `a`, blank, `b`, `}`. But a key in it that has a value, or comes after one that has, is `"a\nb"`.
 
 The package was run, and **its source was not read**. `tools/ofm-compare` compares it on the corpus and on random YAML, and allows no difference but these, by name:
 
@@ -1289,7 +1304,6 @@ then.
 |---|---|
 | By the order in the note | Which number has a footnote that is first referred to in a definition above the text? `[^1]: a[^2]`, a blank line, `[^2]: b`, a blank line, `c[^1]` |
 
-| As in Markdown: none for a `p` in a quote or an item, and one for each quote | Which elements of a note in others have `dir="auto"`? `> <p>a</p>`; `- <p>a</p>`; `<blockquote><p>a</p><blockquote>b</blockquote></blockquote>`; `<ul><li><p>a</p></li></ul>` |
 | `dir="auto"`, and nothing else that a callout has | `<div class="callout" data-callout="note"><div class="callout-title">a</div></div>` |
 | These stay | Elements that no capture has: `<h3>a</h3><h6>b</h6>`; `<em>a</em> <cite>b</cite> <time datetime="2026-01-01">c</time>`; `<fieldset disabled><legend>a</legend><label for="b">c</label></fieldset>`; `<table><caption>a</caption><colgroup><col span="2"></colgroup><tfoot><tr><td colspan="2">b</td></tr></tfoot></table>`; `<menu><li>a</li></menu><nav>b</nav>` |
 | These go | Attributes that no capture has: `<b role="note" aria-hidden="true" aria-label="a">b</b>`; `<video poster="https://example.com/a.png" autoplay playsinline></video>`; `<img src="https://example.com/a.png" loading="lazy" usemap="#b">`; `<td>` with `axis`; `<b itemprop="a" translate="no" spellcheck="false">c</b>` |

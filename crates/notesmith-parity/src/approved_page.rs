@@ -198,6 +198,10 @@ fn at_place(note: &str, obsidian: &mut Tree, candidate: &mut Tree, at: usize) ->
             obsidian[at] = new;
             return why(name);
         }
+        if let Some(new) = with_name_of_browser(note, obsidian, at, ours) {
+            obsidian[at] = new;
+            return why("id or name of the browser");
+        }
         if theirs.name() == "img" && is_from_file(note, theirs) && *ours == without(theirs, "src") {
             obsidian[at] = ours.clone();
             return why("image with a file: address");
@@ -230,6 +234,9 @@ fn at_place(note: &str, obsidian: &mut Tree, candidate: &mut Tree, at: usize) ->
         "svg:svg" if is_in(note, "<svg") && !obsidian[at].has_class("svg-icon") => "svg",
         "mathml:math" if is_in(note, "<math") => "math",
         "template" if is_in(note, "<template") => "template",
+        "iframe" if is_in(note, "<iframe") && is_without_address(&obsidian[at]) => {
+            "iframe without an address"
+        }
         name @ ("form" | "dialog") if is_in(note, &format!("<{name}")) => {
             let name = name.to_string();
             unwrap(obsidian, at);
@@ -363,7 +370,13 @@ fn is_from_file(note: &str, image: &Node) -> bool {
 }
 
 fn is_link_to(link: &[Node], frame: &Node) -> bool {
-    let Some(src) = frame.attr("src") else {
+    // Any other address, such as one with `javascript:`, may not become a link.
+    let is_web = |src: &&str| {
+        src.split_once("://").is_some_and(|(scheme, _)| {
+            scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https")
+        })
+    };
+    let Some(src) = frame.attr("src").filter(is_web) else {
         return false;
     };
     // Obsidian's page has a `/` behind a bare host.
@@ -392,6 +405,15 @@ fn is_link_to(link: &[Node], frame: &Node) -> bool {
         _ => false,
     };
     name == "a" && attrs.contains_key("href") && attrs.iter().all(is_right)
+}
+
+/// Whether a frame shows no other page: it has no address, which Obsidian also takes away if it is not allowed, or
+/// one that stands for an empty page.
+fn is_without_address(frame: &Node) -> bool {
+    frame.attr("src").is_none_or(|src| {
+        let src = src.trim().to_ascii_lowercase();
+        src.is_empty() || src.starts_with("about:")
+    })
 }
 
 /// As Obsidian's page has the address of a frame: spaces, and what is not in ASCII, as codes.
@@ -544,6 +566,153 @@ fn attributes(note: &str, theirs: &Node, ours: &Node) -> Option<(&'static str, N
     }
     None
 }
+
+/// Obsidian's element with the `id` or `name` that it takes away because an object of the browser has a property of
+/// this name. Only if this very element has it in the note.
+fn with_name_of_browser(note: &str, obsidian: &Tree, at: usize, ours: &Node) -> Option<Node> {
+    let theirs = &obsidian[at];
+    let missing = ["id", "name"].into_iter().find(|name| {
+        let is_known = |value: &str| BROWSER.split(' ').any(|known| known == value);
+        theirs.attr(name).is_none() && ours.attr(name).is_some_and(is_known)
+    })?;
+    let written = written_as(note, obsidian, at)?;
+    let value = ours
+        .attr(missing)
+        .filter(|value| written.attr(missing) == Some(value))?;
+    let mut new = theirs.clone();
+    if let Data::Element { attrs, .. } = &mut new.data {
+        attrs.insert(missing.to_string(), value.to_string());
+    }
+    (theirs.name() == ours.name()).then_some(new)
+}
+
+/// The element as HTML in the note has it. Nothing if it could be from Markdown, or if the note has more or fewer tags
+/// of this name than Obsidian's page, as nothing tells then which is which: one may be in code or in a comment.
+fn written_as(note: &str, obsidian: &Tree, at: usize) -> Option<Node> {
+    let name = obsidian[at].name();
+    if MARKDOWN.contains(&name) || is_made_by_the_app(&obsidian[at]) {
+        return None;
+    }
+    let is_one = |node: &&Node| node.name() == name;
+    let note = parse(note).ok()?;
+    let written: Vec<&Node> = note.iter().filter(is_one).collect();
+    let is_same = written.len() == obsidian.iter().filter(is_one).count();
+    let place = obsidian[..at].iter().filter(is_one).count();
+    is_same.then(|| written[place].clone())
+}
+
+/// Elements that Markdown makes without anything that `is_made_by_the_app` could tell.
+const MARKDOWN: &[&str] = &[
+    "p",
+    "em",
+    "strong",
+    "del",
+    "mark",
+    "code",
+    "pre",
+    "blockquote",
+    "ul",
+    "ol",
+    "li",
+    "hr",
+    "br",
+    "table",
+    "thead",
+    "tbody",
+    "tr",
+    "th",
+    "td",
+    "img",
+    "sup",
+];
+
+/// What Obsidian 1.16.2 took away of these: the properties of a page, of a form and of what they are made of.
+const BROWSER: &str = "\
+    ATTRIBUTE_NODE CDATA_SECTION_NODE COMMENT_NODE DOCUMENT_FRAGMENT_NODE DOCUMENT_NODE \
+    DOCUMENT_POSITION_CONTAINED_BY DOCUMENT_POSITION_CONTAINS DOCUMENT_POSITION_DISCONNECTED \
+    DOCUMENT_POSITION_FOLLOWING DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC \
+    DOCUMENT_POSITION_PRECEDING DOCUMENT_TYPE_NODE ELEMENT_NODE ENTITY_NODE \
+    ENTITY_REFERENCE_NODE NOTATION_NODE PROCESSING_INSTRUCTION_NODE TEXT_NODE URL \
+    __defineGetter__ __defineSetter__ __lookupGetter__ __lookupSetter__ __proto__ acceptCharset \
+    accessKey action activeElement activeViewTransition addClass addEventListener adoptNode \
+    adoptedStyleSheets after alinkColor all anchors animate append appendChild appendText \
+    applets ariaActiveDescendantElement ariaAtomic ariaAutoComplete ariaBrailleLabel \
+    ariaBrailleRoleDescription ariaBusy ariaChecked ariaColCount ariaColIndex ariaColIndexText \
+    ariaColSpan ariaControlsElements ariaCurrent ariaDescribedByElements ariaDescription \
+    ariaDetailsElements ariaDisabled ariaErrorMessageElements ariaExpanded ariaFlowToElements \
+    ariaHasPopup ariaHidden ariaInvalid ariaKeyShortcuts ariaLabel ariaLabelledByElements \
+    ariaLevel ariaLive ariaModal ariaMultiLine ariaMultiSelectable ariaNotify ariaOrientation \
+    ariaPlaceholder ariaPosInSet ariaPressed ariaReadOnly ariaRelevant ariaRequired \
+    ariaRoleDescription ariaRowCount ariaRowIndex ariaRowIndexText ariaRowSpan ariaSelected \
+    ariaSetSize ariaSort ariaValueMax ariaValueMin ariaValueNow ariaValueText assignedSlot \
+    attachInternals attachShadow attributeStyleMap attributes autocapitalize autocomplete \
+    autofocus baseURI before bgColor blur body browsingTopics captureEvents \
+    caretPositionFromPoint caretRangeFromPoint characterSet charset checkValidity \
+    checkVisibility childElementCount childNodes children classList className clear click \
+    clientHeight clientLeft clientTop clientWidth cloneNode close closest \
+    compareDocumentPosition compatMode computedStyleMap constructor constructorWin contains \
+    contentEditable contentType cookie createAttribute createAttributeNS createCDATASection \
+    createComment createDiv createDocumentFragment createEl createElement createElementNS \
+    createEvent createExpression createNSResolver createNodeIterator createProcessingInstruction \
+    createRange createSpan createSvg createTextNode createTreeWalker currentCSSZoom \
+    currentScript customElementRegistry dataset defaultView designMode detach dir dispatchEvent \
+    doc doctype documentElement documentURI domain draggable editContext elementFromPoint \
+    elementTiming elements elementsFromPoint embeds empty encoding enctype enterKeyHint evaluate \
+    execCommand exitFullscreen exitPictureInPicture exitPointerLock featurePolicy fgColor find \
+    findAll firstChild firstElementChild focus fonts forms fragmentDirective fullscreen \
+    fullscreenElement fullscreenEnabled getAnimations getAttr getAttribute getAttributeNS \
+    getAttributeNames getAttributeNode getAttributeNodeNS getBoundingClientRect getClientRects \
+    getCssPropertyValue getElementById getElementsByClassName getElementsByName \
+    getElementsByTagName getElementsByTagNameNS getHTML getRootNode getSelection hasAttribute \
+    hasAttributeNS hasAttributes hasChildNodes hasClass hasFocus hasOwnProperty \
+    hasPointerCapture hasPrivateToken hasRedemptionRecord hasStorageAccess \
+    hasUnpartitionedCookieAccess head hidden hide hidePopover id images implementation \
+    importNode indexOf inert innerHTML innerHeight innerText innerWidth inputEncoding inputMode \
+    insertAdjacentElement insertAdjacentHTML insertAdjacentText insertAfter insertBefore \
+    instanceOf isActiveElement isConnected isContentEditable isDefaultNamespace isEqualNode \
+    isPrototypeOf isSameNode isShown lang lastChild lastElementChild lastModified length \
+    linkColor links localName location lookupNamespaceURI lookupPrefix matchParent matches \
+    method moveBefore name namespaceURI nextElementSibling nextSibling noValidate nodeName \
+    nodeType nodeValue nonce normalize off offsetHeight offsetLeft offsetParent offsetTop \
+    offsetWidth on onClickEvent onNodeInserted onWindowMigrated onabort onanimationcancel \
+    onanimationend onanimationiteration onanimationstart onauxclick onbeforecopy onbeforecut \
+    onbeforeinput onbeforematch onbeforepaste onbeforetoggle onbeforexrselect onblur oncancel \
+    oncanplay oncanplaythrough onchange onclick onclose oncommand \
+    oncontentvisibilityautostatechange oncontextlost oncontextmenu oncontextrestored oncopy \
+    oncuechange oncut ondblclick ondrag ondragend ondragenter ondragleave ondragover ondragstart \
+    ondrop ondurationchange onemptied onended onerror onfocus onformdata onfreeze \
+    onfullscreenchange onfullscreenerror ongotpointercapture oninput oninvalid onkeydown \
+    onkeypress onkeyup onload onloadeddata onloadedmetadata onloadstart onlostpointercapture \
+    onmousedown onmouseenter onmouseleave onmousemove onmouseout onmouseover onmouseup \
+    onmousewheel onpaste onpause onplay onplaying onpointercancel onpointerdown onpointerenter \
+    onpointerleave onpointerlockchange onpointerlockerror onpointermove onpointerout \
+    onpointerover onpointerrawupdate onpointerup onprerenderingchange onprogress onratechange \
+    onreadystatechange onreset onresize onresume onscroll onscrollend onscrollsnapchange \
+    onscrollsnapchanging onsearch onsecuritypolicyviolation onseeked onseeking onselect \
+    onselectionchange onselectstart onslotchange onstalled onsubmit onsuspend ontimeupdate \
+    ontoggle ontransitioncancel ontransitionend ontransitionrun ontransitionstart \
+    onvisibilitychange onvolumechange onwaiting onwebkitanimationend onwebkitanimationiteration \
+    onwebkitanimationstart onwebkitfullscreenchange onwebkitfullscreenerror \
+    onwebkittransitionend onwheel open outerHTML outerText ownerDocument parentElement \
+    parentNode part pictureInPictureElement pictureInPictureEnabled plugins pointerLockElement \
+    popover prefix prepend prerendering previousElementSibling previousSibling \
+    propertyIsEnumerable queryCommandEnabled queryCommandIndeterm queryCommandState \
+    queryCommandSupported queryCommandValue querySelector querySelectorAll readyState referrer \
+    rel relList releaseEvents releasePointerCapture remove removeAttribute removeAttributeNS \
+    removeAttributeNode removeChild removeClass removeEventListener replaceChild replaceChildren \
+    replaceWith reportValidity requestFullscreen requestPointerLock requestStorageAccess \
+    requestSubmit reset role rootElement scripts scroll scrollBy scrollHeight scrollIntoView \
+    scrollIntoViewIfNeeded scrollLeft scrollTo scrollTop scrollWidth scrollingElement setAttr \
+    setAttribute setAttributeNS setAttributeNode setAttributeNodeNS setAttrs setChildrenInPlace \
+    setCssProps setCssStyles setHTML setHTMLUnsafe setPointerCapture setText shadowRoot show \
+    showPopover slot spellcheck startViewTransition style styleSheets submit tabIndex tagName \
+    target textContent timeline title toLocaleString toString toggle toggleAttribute toggleClass \
+    togglePopover toggleVisibility translate trigger valueOf virtualKeyboardPolicy \
+    visibilityState vlinkColor wasDiscarded webkitCancelFullScreen \
+    webkitCurrentFullScreenElement webkitExitFullscreen webkitFullscreenElement \
+    webkitFullscreenEnabled webkitHidden webkitIsFullScreen webkitMatchesSelector \
+    webkitRequestFullScreen webkitRequestFullscreen webkitVisibilityState when win write writeln \
+    writingSuggestions xmlEncoding xmlStandalone xmlVersion";
 
 /// Names that the app acts on, and that the library therefore takes out of raw HTML. This is its list
 /// as of issue #322, which may still change before that is merged. Only these, and in this case.
