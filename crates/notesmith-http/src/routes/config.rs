@@ -1,5 +1,3 @@
-use std::fs;
-
 use axum::{
     Json,
     extract::{Path, State},
@@ -191,9 +189,9 @@ pub async fn put_sidebar_config(
     }
 
     let config_dir = vault.root.join(".notesmith");
-    fs::create_dir_all(&config_dir).map_err(internal_error)?;
     let yaml = serde_yaml::to_string(&body).map_err(internal_error)?;
-    fs::write(config_dir.join("sidebar.yaml"), yaml).map_err(internal_error)?;
+    notesmith_vault::replace_file(&config_dir.join("sidebar.yaml"), yaml.as_bytes())
+        .map_err(internal_error)?;
 
     let (saved_config, new_hash) =
         load_sidebar_config_with_hash(&vault.root).map_err(internal_error)?;

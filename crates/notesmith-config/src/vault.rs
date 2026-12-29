@@ -779,13 +779,6 @@ impl VaultConfig {
     }
 
     pub fn save_to(&self, path: &Path) -> Result<(), ConfigError> {
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).map_err(|source| ConfigError::WriteError {
-                path: path.to_path_buf(),
-                source,
-            })?;
-        }
-
         let periodic = self.periodic_for_persistence();
         let content = toml::to_string_pretty(&PersistedVaultConfig {
             schema_version: self.schema_version,
@@ -808,9 +801,11 @@ impl VaultConfig {
             message: error.to_string(),
         })?;
 
-        std::fs::write(path, content).map_err(|source| ConfigError::WriteError {
-            path: path.to_path_buf(),
-            source,
+        notesmith_vault::replace_file(path, content.as_bytes()).map_err(|source| {
+            ConfigError::WriteError {
+                path: path.to_path_buf(),
+                source,
+            }
         })
     }
 

@@ -3366,6 +3366,7 @@ dependencies = [
  "insta",
  "libc",
  "notesmith-core",
+ "notesmith-vault",
  "serde",
  "serde_json",
  "serde_yaml",

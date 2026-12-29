@@ -1062,6 +1062,10 @@ async fn put_sidebar_config_succeeds_with_correct_if_match() {
         "views:\n  - id: work\n    name: Work\n    icon: \"💼\"\n",
     );
 
+    let file = server.root.join(".notesmith/sidebar.yaml");
+    let old = server.root.join("old-sidebar");
+    fs::hard_link(&file, &old).unwrap();
+
     let get_response = reqwest::get(server.url("/api/v/test-vault/sidebar-config"))
         .await
         .unwrap();
@@ -1112,8 +1116,10 @@ async fn put_sidebar_config_succeeds_with_correct_if_match() {
     assert!(body["warnings"].is_object());
     assert!(body["hash"].as_str().unwrap().len() > 10);
 
-    let saved = fs::read_to_string(server.root.join(".notesmith/sidebar.yaml")).unwrap();
+    let saved = fs::read_to_string(file).unwrap();
     assert!(saved.contains("id: customers"));
+    // It is replaced and not written over, so that nobody reads half of it.
+    assert!(fs::read_to_string(old).unwrap().contains("id: work"));
 
     server.server.abort();
 }
