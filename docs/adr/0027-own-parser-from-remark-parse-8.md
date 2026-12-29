@@ -185,7 +185,7 @@ tree comes from, so they would be kept.
 ## Consequences
 
 - One tree serves the viewer, the index, link rewriting and copy-as-HTML once #325 to #327 are done.
-  Until then the old and the new exist side by side, and only `notesmith-parity` uses the new one.
+  Until then the old and the new exist side by side: since #325 the reading view and the tasks use the new one.
 - remark-parse 8 can be asked about any text, without Obsidian. That makes it useful for finding
   candidates for new cases. Its answer is never the expected result of a test in CI.
 - The rule that the parser and its judge never change together applies from the adapter on (ADR
