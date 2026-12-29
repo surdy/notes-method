@@ -203,7 +203,19 @@ jobs:
         working-directory: ui/app
         run: pnpm build
 
-      - name: Test
+      - name: Types
+        working-directory: ui/app
+        run: pnpm check
+
+      - name: Colors come from the theme
+        working-directory: ui/app
+        run: pnpm lint:tokens
+
+      - name: Tests in src
+        working-directory: ui/app
+        run: pnpm test
+
+      - name: Tests in tests
         working-directory: ui/app
         run: pnpm test:node
 
