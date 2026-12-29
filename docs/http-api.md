@@ -2482,7 +2482,8 @@ the CLI — see [`notesmith kit apply`](cli.md#kit-apply).
   `available` ids and the vault is **not** registered
 - `422 path_not_directory` — path exists but is not a directory
 - `503 config_not_whole` — `config.toml` is missing, empty, or being changed by another
-  program, and nothing was saved; `message` says what to do
+  program, and the list of vaults was not changed; `message` says what to do. If that happens
+  only after the folder was made, the folder stays, and the same request adds it later
 
 ### `PUT /api/app/vaults/{name}`
 

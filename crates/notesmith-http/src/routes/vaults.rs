@@ -13,9 +13,7 @@ use serde_json::{Value, json};
 
 use crate::access::FromThisComputer;
 use crate::changed_folders::{Follower, in_place};
-use crate::config_watcher::{
-    OwnChange, SharedVaultWatchers, StartedLoads, apply_config, config_to_change,
-};
+use crate::config_watcher::{SharedVaultWatchers, StartedLoads, apply_config, config_to_change};
 use crate::events::{self, EventType, VaultEvent};
 use crate::server::{AppState, SharedAppState, vault_loading, vault_unavailable};
 use crate::vault_folder::ConfigTurn;
@@ -98,11 +96,9 @@ impl ConfigChange {
         names: &[&String],
     ) -> Result<StartedLoads, (StatusCode, Json<Value>)> {
         self.save()?;
-        let own = OwnChange {
-            config: self.config,
-            names: names.iter().map(|name| name.to_string()).collect(),
-        };
-        let applied = apply_config(state, &self.watchers, self.turn, Some(own)).await;
+        let own = names.iter().map(|name| name.to_string()).collect();
+        let (config, turn) = (self.config, self.turn);
+        let applied = apply_config(state, &self.watchers, turn, config, Some(own)).await;
         applied.map_err(internal_error)
     }
 }
@@ -150,12 +146,37 @@ pub async fn add_vault(
     State(state): State<SharedAppState>,
     Json(body): Json<AddVaultRequest>,
 ) -> Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)> {
+    add_vault_with(&state, body, || {}).await
+}
+
+/// [`add_vault`], which calls `between` when the folder is ready.
+pub(crate) async fn add_vault_with(
+    state: &SharedAppState,
+    body: AddVaultRequest,
+    between: impl FnOnce(),
+) -> Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)> {
     // Before a folder is made for a vault that cannot be added.
-    let config = ConfigChange::begin(&state).await?.config;
+    let config = ConfigChange::begin(state).await?.config;
     check_name_is_free(&config, &body.name)?;
 
+    let kit = body.kit.as_deref().map(|kit_id| {
+        notesmith_kit::Kit::builtin(kit_id).ok_or_else(|| {
+            let available: Vec<&str> = notesmith_kit::Kit::all().iter().map(|k| k.id()).collect();
+            (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                Json(json!({
+                    "error": "unknown_kit",
+                    "message": format!("Unknown kit '{kit_id}'"),
+                    "available": available,
+                })),
+            )
+        })
+    });
+    let kit = kit.transpose()?;
+
     let vault_path = std::path::PathBuf::from(&body.path);
-    if !vault_path.exists() {
+    let is_new = !vault_path.exists();
+    if is_new {
         if body.create {
             fs::create_dir_all(&vault_path).map_err(|error| {
                 (
@@ -190,20 +211,8 @@ pub async fn add_vault(
     // Optionally scaffold a kit before the vault goes live, so the first index
     // pass already sees its templates and dashboards. Non-destructive: an
     // existing file is reported, never overwritten.
-    let kit_report = match body.kit.as_deref() {
-        Some(kit_id) => {
-            let kit = notesmith_kit::Kit::builtin(kit_id).ok_or_else(|| {
-                let available: Vec<&str> =
-                    notesmith_kit::Kit::all().iter().map(|k| k.id()).collect();
-                (
-                    StatusCode::UNPROCESSABLE_ENTITY,
-                    Json(json!({
-                        "error": "unknown_kit",
-                        "message": format!("Unknown kit '{kit_id}'"),
-                        "available": available,
-                    })),
-                )
-            })?;
+    let kit_report = match &kit {
+        Some(kit) => {
             let report = kit
                 .apply(
                     &vault_path,
@@ -220,9 +229,23 @@ pub async fn add_vault(
         None => None,
     };
 
+    between();
+    // It stays, as something of the user may be in it already.
+    let folder_stays = |(status, mut error): (StatusCode, Json<Value>)| {
+        if is_new || kit.is_some() {
+            let reason = error["message"].as_str().or(error["error"].as_str());
+            let reason = reason.unwrap_or_default();
+            error["message"] = json!(format!(
+                "{reason} The folder '{}' is prepared and stays. Add it as a vault again when \
+                 that is solved; this keeps all that is in it.",
+                body.path
+            ));
+        }
+        (status, error)
+    };
     // Only now, because the folder can be on a slow drive. Another request may have been faster.
-    let mut change = ConfigChange::begin(&state).await?;
-    check_name_is_free(&change.config, &body.name)?;
+    let mut change = ConfigChange::begin(state).await.map_err(folder_stays)?;
+    check_name_is_free(&change.config, &body.name).map_err(folder_stays)?;
     change.config.vaults.insert(
         body.name.clone(),
         notesmith_config::VaultRegistration { path: vault_path },
@@ -232,7 +255,7 @@ pub async fn add_vault(
     // immediately, so `/api/v/{name}` routes work right away instead of 404ing
     // until the config watcher's debounce fires. The config watcher will still
     // fire from the on-disk change, but find the vault already live (a no-op).
-    let mut loads = change.save_and_apply(&state, &[&body.name]).await?;
+    let mut loads = change.save_and_apply(state, &[&body.name]).await?;
     if let Some(load) = loads.remove(&body.name) {
         let loaded = load.await.map_err(internal_error)?;
         loaded.map_err(|error| internal_error(format!("{error:#}")))?;
