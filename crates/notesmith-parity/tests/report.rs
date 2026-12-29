@@ -972,7 +972,7 @@ fn an_attribute_that_was_to_go_is_a_difference_also_if_obsidian_has_it() {
     for attribute in [" autoplay=\"\"", " tabindex=\"1\"", " role=\"alert\""] {
         let (left, text) = results(attribute);
         let name = attribute.trim().split('=').next().unwrap();
-        let group = format!("b: attribute {name} acts by itself and is still there");
+        let group = format!("b: attribute {name} is still there");
         assert_eq!(left.as_ref(), Some(&group));
         assert!(text.contains(&format!("p:1 > b:1: {group}")), "{text}");
     }

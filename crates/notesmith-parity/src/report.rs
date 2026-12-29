@@ -2,7 +2,7 @@
 
 use crate::approved;
 use crate::approved::behind_comment::{self, Forgotten};
-use crate::approved_page;
+use crate::approved_page::{self, Notes};
 use crate::candidates::{Candidate, Renderer};
 use crate::compare::{self, Difference};
 use crate::corpus::{Document, PAGES, Page, Vault};
@@ -15,6 +15,7 @@ use crate::pdf;
 use crate::rules::{self, Counts, Recorded, normalize_html};
 use crate::waived::{self, Waiver};
 use anyhow::{Context, anyhow};
+use std::borrow::Cow;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -266,12 +267,22 @@ impl<'a> Single<'a> {
             return Some((None, vec![approved_page::TOO_DEEP.into()]));
         }
         let note = String::from_utf8_lossy(document.file.as_ref().ok()?);
-        let mut left = approved_page::reconcile(&note, &written, theirs, ours);
+        let files = self.vault.documents.iter().filter_map(|other| {
+            let text = String::from_utf8_lossy(other.file.as_ref().ok()?);
+            Some((&*other.path, text))
+        });
+        let made = self.vault.made.iter();
+        let made = made.map(|(path, text)| (path.as_str(), Cow::from(text)));
+        let notes = Notes {
+            note: &note,
+            others: files.chain(made).collect(),
+        };
+        let mut left = approved_page::reconcile(&notes, &written, theirs, ours);
         if left.difference.is_none()
             && let Some(both) = in_the_app(&answer, &live.html, recorded(&live))
         {
             let (theirs, ours) = both.ok()?;
-            left = approved_page::reconcile(&note, &written, theirs, ours);
+            left = approved_page::reconcile(&notes, &written, theirs, ours);
         }
         Some((left.difference, left.approved.into_iter().collect()))
     }

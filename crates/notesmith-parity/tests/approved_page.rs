@@ -1,6 +1,6 @@
 //! What `failures` takes away of a page because it is approved, on pages as Obsidian 1.16.2 makes them.
 
-use notesmith_parity::approved_page::{is_too_deep, reconcile, without_live_parts};
+use notesmith_parity::approved_page::{Notes, is_too_deep, reconcile, without_live_parts};
 use notesmith_parity::html::{Tree, parse};
 use notesmith_parity::rules::{Counts, Recorded, normalize_html};
 
@@ -14,8 +14,23 @@ fn page(html: &str) -> Tree {
 
 /// The rules that were needed, and the group of what is left.
 fn compared(note: &str, obsidian: &str, candidate: &str) -> (Vec<String>, Option<String>) {
+    compared_with(&[], note, obsidian, candidate)
+}
+
+/// With path and text of other notes.
+fn compared_with(
+    others: &[(&str, &str)],
+    note: &str,
+    obsidian: &str,
+    candidate: &str,
+) -> (Vec<String>, Option<String>) {
     let written = without_live_parts(obsidian);
-    let left = reconcile(note, &written, page(&written.html), page(candidate));
+    let others = others.iter().map(|(path, text)| (*path, (*text).into()));
+    let notes = Notes {
+        note,
+        others: others.collect(),
+    };
+    let left = reconcile(&notes, &written, page(&written.html), page(candidate));
     let approved = left.approved.iter();
     let approved = approved.map(|why| why.strip_prefix("approved: ").unwrap().to_string());
     (approved.collect(), left.difference.map(|left| left.group))
@@ -87,6 +102,12 @@ fn elements_that_go() {
             "image with a file: address",
         ),
         (
+            "![](<file:///x/b c%20d.png>)",
+            "<p><img src=\"app://1a/x/b%20c%20d.png\"></p>",
+            "<p><img></p>",
+            "image with a file: address",
+        ),
+        (
             "![](FILE:///b.png)",
             "<p><img src=\"app://1a/b.png\"></p>",
             "<p><img></p>",
@@ -101,13 +122,13 @@ fn elements_that_go() {
         (
             "a <iframe..",
             "<p>a <div class=\"webview-frame\"><webview partition=\"p\" src=\"https://example.com/\"></webview></div> b</p>",
-            "<p>a <a href=\"https://example.com\" rel=\"noopener nofollow\">example.com</a> b</p>",
+            "<p>a <a href=\"https://example.com\" rel=\"noopener nofollow\" class=\"external-link\" target=\"_blank\">https://example.com</a> b</p>",
             "iframe",
         ),
         (
             "<iframe>",
             "<iframe src=\"https://example.com/a\"></iframe>",
-            "<a href=\"https://example.com/a\">b</a>",
+            "<a href=\"https://example.com/a\" rel=\"noopener nofollow\" class=\"external-link\" target=\"_blank\">https://example.com/a</a>",
             "iframe",
         ),
     ] {
@@ -154,28 +175,47 @@ fn elements_that_go() {
         ("file:", "data:"),
         ("file:", "b.png"),
         ("file:", "x-file:b"),
+        // Another one is of a file.
+        ("![](file:///c.png) ![a](/../b.png)", "app://1a/b.png"),
+        ("![a](/../b.png) ![](<file:///c d.png>)", "app://1a/b.png"),
         ("file:", ""),
     ] {
         let image = format!("<p><img src=\"{src}\" alt=\"a\"></p>");
         let (approved, left) = compared(note, &image, "<p><img alt=\"a\"></p>");
         assert_eq!((approved, left.is_some()), (vec![], true), "{src}");
     }
-    // More than a link, or one to another page.
+    // More than a link, one to another page, or one that is not like the others.
     let frame = "<iframe src=\"https://example.com/a\"></iframe>";
-    for wrong in [
-        "<a href=\"https://example.com/b\">b</a>",
-        "<a href=\"https://example.com/a\"></a>",
-        "<a href=\"https://example.com/a\"><b>b</b></a>",
-        "<a href=\"https://example.com/a\">b<b>b</b></a>",
-        "<a href=\"https://example.com/a\" class=\"tag\">b</a>",
-        "<a href=\"https://example.com/a\" id=\"b\">b</a>",
+    let right = "<a class=\"external-link\" href=\"https://example.com/a\" rel=\"noopener nofollow\" \
+                 target=\"_blank\">https://example.com/a</a>";
+    assert_eq!(compared("", frame, right), (vec!["iframe".into()], None));
+    for (part, wrong) in [
+        (
+            "href=\"https://example.com/a",
+            "href=\"https://example.com/b",
+        ),
+        (">https://example.com/a", ">https://example.com/b"),
+        (">https://example.com/a", ">"),
+        (">https://example.com/a", ">b"),
+        (">https://example.com/a<", "><b>https://example.com/a</b><"),
+        ("example.com/a</a>", "example.com/a<b>b</b></a>"),
+        ("external-link", "tag"),
+        ("external-link", ""),
+        (" class=\"external-link\"", ""),
+        (" rel=\"noopener nofollow\"", ""),
+        (" target=\"_blank\"", ""),
+        (" target", " id=\"b\" target"),
     ] {
-        assert_eq!(compared("", frame, wrong).0, [""; 0]);
+        let wrong = right.replacen(part, wrong, 1);
+        assert_ne!(wrong, right);
+        assert_eq!(compared("", frame, &wrong).0, [""; 0], "{wrong}");
     }
     let compare = |src: &str, href: &str| {
         let (frame, link) = (
             format!("<iframe src=\"{src}\"></iframe>"),
-            format!("<a href=\"{href}\">b</a>"),
+            format!(
+                "<a href=\"{href}\" rel=\"noopener nofollow\" class=\"external-link\" target=\"_blank\">{href}</a>"
+            ),
         );
         compared("", &frame, &link).1.is_none()
     };
@@ -209,6 +249,25 @@ fn attributes_that_go() {
         ),
         ("<b style=\"float:left\">", "<b>", style),
         ("<b style=\"width: 1001px\">", "<b>", style),
+        ("<b style=\"position: fixed !important\">", "<b>", style),
+        ("<b style=\"color: rgb(-1 2 3)\">", "<b>", style),
+        ("<b style=\"color: var(--x)\">", "<b>", style),
+        ("<b style=\"font-family: 'a;b'\">", "<b>", style),
+        (
+            "<b style=\"font-family: 'a\\'; top: 1px'; color: red; left: 1px\">",
+            "<b style=\"color: red\">",
+            style,
+        ),
+        (
+            "<b style=\"color: red; top: 1px; color:  blue; margin: 1px\">",
+            "<b style=\"color:red; color: blue; margin: 1px\">",
+            style,
+        ),
+        (
+            "<b style=\"font-family: 'a  b'; top: 1px\">",
+            "<b style=\"font-family: 'a  b'\">",
+            style,
+        ),
         (
             "<b style=\"margin: -1px; COLOR: red\">",
             "<b style=\"color: red;\">",
@@ -266,6 +325,53 @@ fn attributes_that_go() {
         ("<b style=\"font: 12px/1.5 'Old Font', serif\">", "<b>"),
         ("<b style=\"background-color: hsla(1 2% 3% / 0.5)\">", "<b>"),
         ("<img style=\"height: 1em\">", "<img>"),
+        ("<audio style=\"height: 1em\">", "<audio>"),
+        ("<b style=\"color: red !important\">", "<b>"),
+        ("<b style=\"color: red!IMPORTANT\">", "<b>"),
+        ("<b style=\"color: lab(50% 40 59.5)\">", "<b>"),
+        ("<b style=\"color: hsl(120deg 1% 2%)\">", "<b>"),
+        ("<b style=\"color: #1\">", "<b>"),
+        ("<b style=\"font-family: a1\">", "<b>"),
+        // Nothing is missing.
+        ("<b style=\"color: red\">", "<b style=\"color:red\">"),
+        // The order means something, and so does how often.
+        (
+            "<b style=\"color: red; color: blue; position: fixed;\">",
+            "<b style=\"color: blue; color: red;\">",
+        ),
+        (
+            "<b style=\"margin: 1px; top: 1px; margin-top: 2px\">",
+            "<b style=\"margin-top: 2px; margin: 1px\">",
+        ),
+        (
+            "<b style=\"color: red; color: blue; color: red; top: 1px\">",
+            "<b style=\"color: red; color: blue\">",
+        ),
+        (
+            "<b style=\"color: red; top: 1px\">",
+            "<b style=\"color: red; color: red\">",
+        ),
+        (
+            "<b style=\"color: red; top: 1px; left: 1px\">",
+            "<b style=\"color: red; color: blue\">",
+        ),
+        // So do spaces in a text, and a `;` there ends nothing.
+        (
+            "<b style=\"font-family: 'a  b'; top: 1px\">",
+            "<b style=\"font-family: 'a b'\">",
+        ),
+        (
+            "<b style=\"font-family: 'a\\'  b'; top: 1px\">",
+            "<b style=\"font-family: 'a\\' b'\">",
+        ),
+        (
+            "<b style=\"font-family: 'a\\62'; top: 1px\">",
+            "<b style=\"font-family: 'a\\72'\">",
+        ),
+        (
+            "<b style=\"font-family: 'a; top: 1px'; color: red\">",
+            "<b style=\"font-family: 'a; color: red\">",
+        ),
         ("<b class=\"x y\">", "<b class=\"x\">"),
         ("<b class=\"internal-link x\">", "<b>"),
         ("<b class=\"x tag\">", "<b class=\"tag y\">"),
@@ -633,7 +739,11 @@ fn a_frame_with_an_address_that_a_browser_changes() {
             "<div class=\"webview-frame\"><webview partition=\"p\" src=\"{src}\"></webview></div>"
         )
     };
-    let link = |href: &str| format!("<a href=\"{href}\" rel=\"noopener nofollow\">b</a>");
+    let link = |href: &str| {
+        format!(
+            "<a href=\"{href}\" rel=\"noopener nofollow\" class=\"external-link\" target=\"_blank\">{href}</a>"
+        )
+    };
     for (written, src) in [
         ("https://example.com/a b", "https://example.com/a%20b"),
         ("http://example.com/a b", "http://example.com/a%20b"),
@@ -1169,7 +1279,7 @@ fn a_direction_is_only_lost_if_there_are_only_tables() {
 
 #[test]
 fn an_attribute_that_acts_by_itself_and_stays_counts() {
-    const LEFT: &str = "acts by itself and is still there";
+    const LEFT: &str = "is still there";
     let video = |more: &str| {
         format!("<p>a <video{more} src=\"https://example.com/a.mp4\">clip</video></p>")
     };
@@ -1220,5 +1330,150 @@ fn an_attribute_that_acts_by_itself_and_stays_counts() {
             "attribute that acts by itself",
         );
         assert_eq!(compared("", &page(""), &page("")), (vec![], None));
+    }
+}
+
+/// What the note around it has says nothing about an embedded one.
+#[test]
+fn a_cause_in_an_embedded_note() {
+    let table = "<table><tbody><tr><td>b</td></tr></tbody></table>";
+    let embed = |src: &str, inside: &str| {
+        format!(
+            "<p>a</p><span class=\"internal-embed markdown-embed is-loaded\" src=\"{src}\">{inside}</span>"
+        )
+    };
+    let theirs = format!("<p dir=\"rtl\">{table}</p>");
+    let ours = format!("<p></p>{table}<p></p>");
+    let plain = "<p id=\"d\">\n\n| b |\n| - |\n\n</p>";
+    let named = "<p dir=\"rtl\">\n\n| b |\n| - |\n\n</p>";
+    let approved = (vec!["table in a paragraph".to_string()], None);
+    let is_approved = |others: &[(&str, &str)], note: &str, src: &str| {
+        let (theirs, ours) = (embed(src, &theirs), embed(src, &ours));
+        let found = compared_with(others, note, &theirs, &ours);
+        assert!(found == approved || found.1.is_some());
+        let right = ours.replacen("<p></p>", "<p dir=\"rtl\"></p>", 1);
+        assert_eq!(compared_with(others, note, &theirs, &right), approved);
+        found == approved
+    };
+    let folder = [("x/Child.md", plain), ("other.md", named)];
+    for src in ["Child", "child", "x/Child.md", "Child#b", "Child#a#b"] {
+        assert!(is_approved(&folder, "![[child]]", src), "{src}");
+        assert!(!is_approved(&folder, named, src), "{src}");
+        let lost = [("Child.md", plain), ("x/child.md", named)];
+        assert!(!is_approved(&lost, "![[child]]", src), "{src}");
+        assert!(!is_approved(&folder[1..], "![[child]]", src), "{src}");
+    }
+    assert!(is_approved(&[], "![[#b]]", "#b"));
+    assert!(!is_approved(&[], named, "#b"));
+    // A tag over several lines of a quote, and one that a parser does not see behind a `<title>` in code.
+    for note in [
+        "> <p\n> dir=rtl>",
+        "`<title>` <P Dir='rtl'>",
+        "<p title=\">\" dir=rtl>",
+        "<p/dir=rtl>",
+        "<p title='<b>' dir=rtl>",
+        "<p a<b dir=rtl>",
+        "<p>a</p> <p lang= \"<>\"\ndir=rtl>",
+    ] {
+        assert!(!is_approved(&[("child.md", note)], "", "child"), "{note}");
+    }
+    // On another element.
+    for note in [
+        "<p lang=\"de\"><table dir=\"rtl\">",
+        "<p title='>'>it's</p> <b dir=\"rtl\">",
+        "<pre dir=\"rtl\"> dir",
+        "a dir <p>dir</p>",
+    ] {
+        assert!(is_approved(&[("child.md", note)], "", "child"), "{note}");
+    }
+    // In one in another one, both count.
+    let deep = |inside: &str| embed("outer", &embed("inner", inside));
+    for (outer, inner, is_right) in [
+        (plain, plain, true),
+        (named, plain, false),
+        (plain, named, false),
+    ] {
+        let others = [("outer.md", outer), ("inner.md", inner)];
+        let found = compared_with(&others, "![[outer]]", &deep(&theirs), &deep(&ours));
+        assert_eq!(found == approved, is_right, "{outer} {inner}");
+    }
+    // One that is beside it.
+    let beside = |inside: &str| format!("{}<div>{inside}</div>", embed("child", "<b>c</b>"));
+    let others = [("child.md", named)];
+    assert_eq!(
+        compared_with(&others, "![[child]]", &beside(&theirs), &beside(&ours)),
+        approved
+    );
+    // The note has the name only in code.
+    let (theirs, ours) = ("<b>a</b>", "<b id=\"title\">a</b>");
+    let note = "`<b id=\"title\">` ![[child]]";
+    assert_counts(note, &embed("child", theirs), &embed("child", ours));
+}
+
+#[test]
+fn what_was_to_go_and_stays_counts() {
+    let role = "<i role=\"alert\">a</i>";
+    let (with, without) = (
+        |more: &str| format!("<p>{role}</p>{more}"),
+        |more: &str| format!("<p><i>a</i></p>{more}"),
+    );
+    for (stays, name) in [
+        (
+            "<iframe src=\"https://example.com/a\"></iframe>",
+            "iframe: the element",
+        ),
+        ("<svg><path></path></svg>", "svg:svg: the element"),
+        ("<math><mi>x</mi></math>", "mathml:math: the element"),
+        ("<template>a</template>", "template: the element"),
+        ("<form>a</form>", "form: the element"),
+        ("<dialog open=\"\">a</dialog>", "dialog: the element"),
+        ("<b class=\"x internal-link\">a</b>", "b: attribute class"),
+        (
+            "<b style=\"position: fixed; color: red\">a</b>",
+            "b: attribute style",
+        ),
+        (
+            "<b style=\"color: red; height: 1px\">a</b>",
+            "b: attribute style",
+        ),
+        (
+            "<div class=\"x\" style=\"overflow-x: hidden\">a</div>",
+            "div: attribute style",
+        ),
+        (
+            "<b data-callout-fold=\"-\">a</b>",
+            "b: attribute data-callout-fold",
+        ),
+        ("<b id=\"fn-1\">a</b>", "b: attribute id"),
+        (
+            "<b data-footnote-id=\"fn-2\" id=\"fn-1\">a</b>",
+            "b: attribute data-footnote-id",
+        ),
+        ("<i name=\"__a\">a</i>", "i: attribute name"),
+        ("<img name=\"a\">", "img: attribute name"),
+        ("<a href=\"b\" rel=\"next\">a</a>", "a: attribute rel"),
+        ("<img src=\"file:///a.png\">", "img: attribute src"),
+        ("<b data-path=\"a\">a</b>", "b: attribute data-path"),
+    ] {
+        let (approved, left) = compared(role, &with(stays), &without(stays));
+        assert_eq!(approved, ["attribute that acts by itself"], "{stays}");
+        assert_eq!(left, Some(format!("{name} is still there")));
+    }
+    for fine in [
+        "<svg class=\"svg-icon\"><path></path></svg>",
+        "<b class=\"x\" style=\"color: red\" id=\"a\" name=\"b\" data-x=\"c\">a</b>",
+        "<img style=\"height: 1px\" src=\"https://example.com/a.png\">",
+        "<a class=\"tag\" href=\"#a\" rel=\"noopener nofollow\">a</a>",
+        "<a class=\"internal-link\" data-href=\"a\" href=\"a\">a</a>",
+        "<li data-footnote-id=\"fn-1\" id=\"fn-1\">a</li>",
+        "<h1 data-heading=\"a\">a</h1>",
+        "<div class=\"x\" style=\"color: red; overflow-x: auto\">a</div>",
+        "<div class=\"callout is-collapsed\" data-callout=\"a\" data-callout-fold=\"-\">a</div>",
+        "<sup class=\"x\" data-footnote-id=\"fnref-1\" id=\"fnref-1\">a</sup>",
+        "<sup id=\"fnref-1\">a</sup>",
+        "<div class=\"mermaid\"><svg><path></path></svg></div>",
+    ] {
+        let found = compared(role, &with(fine), &without(fine));
+        assert_eq!(found, (vec!["attribute that acts by itself".into()], None));
     }
 }
