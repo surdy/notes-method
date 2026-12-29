@@ -55,8 +55,9 @@ Fields:
 
 The daemon has no login. So that not every website you visit can read and change your
 notes, it answers a web page only when that is Notesmith's own app, and it refuses requests
-for a host name it does not know. Command-line tools and other local programs are not
-affected. A refused request gets `403` with a message that names the missing setting; the
+for a host name it does not know. Command-line tools and other programs on the same computer
+are not affected. On other computers, your own scripts have to
+[send a header](http-api.md#requests-from-other-computers). A refused request gets `403` with a message that names the missing setting; the
 daemon log has it too. Changes of both lists take effect without a restart.
 
 You need to add something when you

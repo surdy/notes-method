@@ -131,7 +131,7 @@ async fn cmd_create(
 ) -> anyhow::Result<()> {
     let detected = detect_vault(cwd, explicit_vault, global_config)?;
     let url = build_vault_url(global_config, &detected.name, &["notes"], None)?;
-    let response = reqwest::Client::new()
+    let response = crate::daemon_client::http_client()
         .post(url)
         .json(&serde_json::json!({
             "title": title,
@@ -157,7 +157,7 @@ async fn cmd_get(
 ) -> anyhow::Result<()> {
     let detected = detect_vault(cwd, explicit_vault, global_config)?;
     let url = build_vault_url(global_config, &detected.name, &["notes"], Some(path))?;
-    let response = reqwest::Client::new()
+    let response = crate::daemon_client::http_client()
         .get(url)
         .send()
         .await
@@ -198,7 +198,7 @@ async fn cmd_put(
             .map(ToOwned::to_owned)
             .context("provide --content or --from-stdin")?
     };
-    let response = reqwest::Client::new()
+    let response = crate::daemon_client::http_client()
         .put(url)
         .json(&serde_json::json!({ "content": content, "expected_hash": expected_hash }))
         .send()
@@ -221,7 +221,7 @@ async fn cmd_append(
 ) -> anyhow::Result<()> {
     let detected = detect_vault(cwd, explicit_vault, global_config)?;
     let url = build_vault_url(global_config, &detected.name, &["notes-append"], Some(path))?;
-    let response = reqwest::Client::new()
+    let response = crate::daemon_client::http_client()
         .post(url)
         .json(&serde_json::json!({ "content": content }))
         .send()
@@ -243,7 +243,7 @@ async fn cmd_delete(
 ) -> anyhow::Result<()> {
     let detected = detect_vault(cwd, explicit_vault, global_config)?;
     let url = build_vault_url(global_config, &detected.name, &["notes"], Some(path))?;
-    let response = reqwest::Client::new()
+    let response = crate::daemon_client::http_client()
         .delete(url)
         .send()
         .await
@@ -278,7 +278,7 @@ async fn cmd_move(
 ) -> anyhow::Result<()> {
     let detected = detect_vault(cwd, explicit_vault, global_config)?;
     let url = build_vault_url(global_config, &detected.name, &["notes-move"], Some(src))?;
-    let response = reqwest::Client::new()
+    let response = crate::daemon_client::http_client()
         .post(url)
         .json(&serde_json::json!({ "destination": dst }))
         .send()
