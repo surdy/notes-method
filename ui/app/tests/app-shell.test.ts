@@ -42,7 +42,8 @@ function createVaultStoreStub() {
 		loadNotesCalls: 0,
 		async loadNotes() {
 			this.loadNotesCalls += 1;
-		}
+		},
+		clearError() {}
 	};
 }
 
@@ -501,8 +502,7 @@ test('createAppShell refreshes vault registrations after vaults.changed events w
 		path: '',
 		timestamp: new Date().toISOString()
 	});
-	await Promise.resolve();
-	await Promise.resolve();
+	await settleAsyncWork();
 
 	assert.equal(listVaultCalls, 2);
 	assert.deepEqual(vaults, ['home']);
@@ -512,7 +512,7 @@ test('createAppShell refreshes vault registrations after vaults.changed events w
 	assert.equal(closeCalls, 1);
 });
 
-test('createAppShell keeps URL-pinned vault sticky even when it disappears from the registry', { concurrency: false }, async () => {
+test('createAppShell keeps a URL-pinned vault until it is not registered any more', { concurrency: false }, async () => {
 	stubSvelteRunes();
 
 	const windowStub = createWindowStub();
@@ -549,7 +549,8 @@ test('createAppShell keeps URL-pinned vault sticky even when it disappears from 
 			if (listVaultCalls === 1) {
 				return [{ name: 'work', is_default: true }];
 			}
-			return [{ name: 'home', is_default: true }];
+			const home = { name: 'home', is_default: true };
+			return listVaultCalls === 2 ? [home, { name: 'work', is_default: false }] : [home];
 		},
 		registerHotkeys: () => () => {},
 		vaultStore,
@@ -558,24 +559,25 @@ test('createAppShell keeps URL-pinned vault sticky even when it disappears from 
 	});
 
 	const vaults: string[] = [];
-	// URL-pinned to 'work' → sticky.
 	await shell.init('work', vaults);
 	assert.equal(vaultStore.currentVault, 'work');
 
-	onEvent?.({
-		vault: 'work',
-		type: 'vaults.changed',
-		path: '',
-		timestamp: new Date().toISOString()
-	});
-	await Promise.resolve();
-	await Promise.resolve();
-
-	// Listed updated, but currentVault stays sticky.
-	assert.equal(listVaultCalls, 2);
+	const changed = { vault: 'work', type: 'vaults.changed', path: '', timestamp: '' };
+	onEvent?.(changed);
+	await settleAsyncWork();
+	// Another one is the default now.
+	assert.deepEqual(vaults, ['home', 'work']);
 	assert.equal(vaultStore.currentVault, 'work');
 	assert.equal(connectCalls, 1);
 	assert.equal(closeCalls, 0);
+
+	onEvent?.(changed);
+	await settleAsyncWork();
+	assert.deepEqual(vaults, ['home']);
+	assert.equal(vaultStore.currentVault, 'home');
+	assert.equal(vaultStore.loadNotesCalls, 2);
+	assert.equal(connectCalls, 2);
+	assert.equal(closeCalls, 1);
 });
 
 test('createAppShell flushes queued saves after SSE reconnects', { concurrency: false }, async () => {
