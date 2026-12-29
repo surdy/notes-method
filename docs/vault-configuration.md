@@ -464,7 +464,7 @@ category = "paper"
 
 ### Task statuses
 
-A task is `- [ ] text`, and the character in the box is its status. These are always there:
+A task is an item of a list with a box, `- [ ] text` or `1. [ ] text`, [as in Obsidian](obsidian-differences.md#tasks). The character in the box is its status. These are always there:
 
 | Box | Name | Label | Group |
 |---|---|---|---|
@@ -486,7 +486,7 @@ A task is `- [ ] text`, and the character in the box is its status. These are al
 ```
 
 - **The key** is the single character in the box. `[`, `]`, tabs and characters that cannot be seen are not
-  possible. Better do not use an emoji: Obsidian takes most of them for text, and Notesmith will do the same.
+  possible. Better do not use an emoji: Obsidian takes most of them for text, and so does Notesmith.
 - **`label`** has at most 64 characters. It also gives the status its name for `notesmith task`, the HTTP API
   and agents: small letters, with `_` between words, so `needs_review` here. If the name is taken, such as
   `done`, or would be a single letter, the status goes by its character.

@@ -1,9 +1,10 @@
 import { expect, test, type Page } from '@playwright/test';
 import { CALL, HOSTILE } from './hostile';
 
-type Mock = { html?: string; body?: string; text?: string; tasks?: object[]; toggled?: string[] };
+type Mock = { html?: string; body?: string; text?: string; tasks?: object[]; toggled?: string[]; isOld?: boolean };
 
-/** The real app with a made-up daemon that answers with hostile text everywhere. */
+/** The real app with a made-up daemon that answers with hostile text everywhere. Notes are read in the old viewer: `note-page.spec.ts` has
+ * those for the new one. The editor has the new boxes, if `isOld` does not say otherwise. */
 async function openApp(page: Page, mode: 'reading' | 'live-preview', mock: Mock) {
 	// The dev server compiles the whole app for the first page that needs it.
 	test.setTimeout(90_000);
@@ -39,13 +40,14 @@ async function openApp(page: Page, mode: 'reading' | 'live-preview', mock: Mock)
 		}
 		return route.fulfill({ json: /\/(?:notes|search)$/.test(path) ? [note] : [] });
 	});
-	await page.addInitScript((viewMode) => {
+	await page.addInitScript(({ viewMode, isOld }) => {
+		if (isOld) localStorage.setItem('notesmith.newPage', '0');
 		const tab = { path: 'Note.md', title: 'Note', viewMode };
 		localStorage.setItem(
 			'notesmith:tabs:made-up',
 			JSON.stringify({ tabs: [tab], activeIndex: 0 })
 		);
-	}, mode);
+	}, { viewMode: mode, isOld: mock.isOld ?? mode === 'reading' });
 	await page.goto('/app/?vault=made-up');
 	return outside;
 }
@@ -212,7 +214,7 @@ test('styles of a note do not see which task a checkbox is', async ({ page }) =>
 	expect(await page.evaluate(() => (window as unknown as { seen: string[] }).seen)).toEqual([]);
 });
 
-test('a click in the editor changes no other task, and none if it is not sure', async ({ page }) => {
+for (const isOld of [false, true]) test(`a click in the editor changes no other task, and none if it is not sure${isOld ? ', with the old boxes' : ''}`, async ({ page }) => {
 	const toggled: string[] = [];
 	await openApp(page, 'live-preview', {
 		body: '- [ ] run `x`\n* [ ] a\n- [ ] b\n',
@@ -223,6 +225,7 @@ test('a click in the editor changes no other task, and none if it is not sure', 
 				position: { line: 3, column: 1, offset: 22, length: 7 }
 			}
 		],
+		isOld,
 		toggled
 	});
 	const boxes = page.locator('.cm-ofm-task-toggle');
@@ -235,7 +238,7 @@ test('a click in the editor changes no other task, and none if it is not sure', 
 	await expect.poll(() => toggled).toEqual(['b done']);
 });
 
-test('a click in the editor does nothing if another line is the same', async ({ page }) => {
+for (const isOld of [false, true]) test(`a click in the editor does nothing if another line is the same${isOld ? ', with the old boxes' : ''}`, async ({ page }) => {
 	const toggled: string[] = [];
 	const task = (content: string, line: number) => ({
 		...{ content, status_char: ' ', status_group: 'open', content_hash: content },
@@ -244,6 +247,7 @@ test('a click in the editor does nothing if another line is the same', async ({ 
 	await openApp(page, 'live-preview', {
 		body: '- [ ] a\n- [ ] b\n\n<!--\n- [ ] a\n-->\n\nend',
 		tasks: [task('a', 1), task('b', 2), task('a', 5)],
+		isOld,
 		toggled
 	});
 	const boxes = page.locator('.cm-ofm-task-toggle');

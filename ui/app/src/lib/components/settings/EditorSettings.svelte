@@ -6,6 +6,7 @@ toggleField,
 type MarkDirtyFn,
 type SaveImmediateFn
 } from '$lib/settings-helpers';
+import { chooseNewPage, wantsNewPage } from '$lib/new-page';
 
 interface Props {
 cfg: VaultConfigData;
@@ -14,6 +15,7 @@ saveImmediate: SaveImmediateFn;
 }
 
 let { cfg, saveImmediate }: Props = $props();
+let hasOldView = $state(!wantsNewPage());
 </script>
 
 <section class="config-section">
@@ -74,6 +76,22 @@ cfg.editor.hide_duplicate_h1 = v;
 <span class="field-description">
 When a note's first heading duplicates the note title, hide it in reading view and
 live preview so the title isn't shown twice. The source file is not modified.
+</span>
+</label>
+<label class="field field-toggle field-toggle-stack">
+<span class="field-label">Previous reading view</span>
+<input
+type="checkbox"
+checked={hasOldView}
+onchange={(e) => {
+	chooseNewPage(!e.currentTarget.checked);
+	hasOldView = !wantsNewPage();
+	e.currentTarget.checked = hasOldView;
+}}
+/>
+<span class="field-description">
+Show notes and their task boxes as before, in all vaults on this device. This setting goes away
+in a later version.
 </span>
 </label>
 <label class="field field-stack">

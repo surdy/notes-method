@@ -2,8 +2,8 @@
 //!
 //! It has line endings, byte order marks, frontmatter with its properties, paragraphs, headings, lines across
 //! the page, code, quotes, callouts, lists, tasks, tables, emphasis, strikethrough, escapes, entities, wikilinks, tags, block ids, links,
-//! images, embeds, references with their definitions, HTML and addresses, in `<…>` or without. All other syntax is still text, and so is HTML
-//! on a page. Only `notesmith-parity` uses the crate yet. Its rules are in `docs/adr/0027-own-parser-from-remark-parse-8.md`, its design in
+//! images, embeds, references with their definitions, HTML and addresses, in `<…>` or without. All other syntax is still text. On a
+//! page, only the HTML stays that can do no harm there. The reading view and tasks go by it. Its rules are in `docs/adr/0027-own-parser-from-remark-parse-8.md`, its design in
 //! `plans/ofm-parser-design.md`.
 //!
 //! ```

@@ -2,6 +2,7 @@
 
 use notesmith_ofm::parse;
 use serde::Deserialize;
+use std::ops::Range;
 
 use crate::syntax::{is_mark, mark_of};
 
@@ -38,14 +39,16 @@ pub fn toggle_at(note: &str, task: &TaskPlace, status: char) -> Result<String, N
     drop(tree);
     // As for a task that is named by its hash alone.
     let status = if status == 'X' { 'x' } else { status };
+    replace_mark(note, mark, status).ok_or(NotToggled::NotInBox(status))
+}
+
+/// The note with another character in this box. None if it would be no task with that, as with a line ending or an emoji.
+pub fn replace_mark(note: &str, mark: Range<usize>, status: char) -> Option<String> {
     let mut changed = note.to_string();
-    changed.replace_range(mark.clone(), status.encode_utf8(&mut [0; 4]));
-    // A line ending or an emoji there would make it something else than a task.
-    if parse(&changed).is_ok_and(|tree| is_mark(&tree, mark.start)) {
-        Ok(changed)
-    } else {
-        Err(NotToggled::NotInBox(status))
-    }
+    let start = mark.start;
+    changed.replace_range(mark, status.encode_utf8(&mut [0; 4]));
+    let is_task = parse(&changed).is_ok_and(|tree| is_mark(&tree, start));
+    is_task.then_some(changed)
 }
 
 #[cfg(test)]

@@ -159,10 +159,11 @@ impl Renderer for Open {
             let links = note.links.iter().filter(|link| wanted(&link.link_type));
             links.map(|link| source.link(link)).collect()
         };
-        // Obsidian lists every item, Notesmith only tasks.
+        // Obsidian lists every item, Notesmith only tasks. Those count from the start of the file.
+        let whole = Source { body: 0, ..source };
         let items = note.tasks.iter().map(|task| {
             Json::object([
-                ("position", source.position(&task.position)),
+                ("position", whole.position(&task.position)),
                 ("task", Json::text(task.status_char.to_string())),
             ])
         });
