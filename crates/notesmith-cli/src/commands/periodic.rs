@@ -85,7 +85,7 @@ async fn cmd_open(
     url.query_pairs_mut()
         .append_pair("offset", &offset.to_string());
 
-    let response = reqwest::Client::new()
+    let response = crate::daemon_client::http_client()
         .post(url)
         .send()
         .await

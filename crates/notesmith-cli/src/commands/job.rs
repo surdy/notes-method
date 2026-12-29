@@ -70,7 +70,7 @@ async fn list_jobs(
     format: OutputFormat,
 ) -> anyhow::Result<()> {
     let url = jobs_url(global_config, vault)?;
-    let response = reqwest::Client::new()
+    let response = crate::daemon_client::http_client()
         .get(url)
         .send()
         .await
@@ -185,7 +185,7 @@ async fn run_job(
         .push(name)
         .push("run");
 
-    let response = reqwest::Client::new()
+    let response = crate::daemon_client::http_client()
         .post(url)
         .send()
         .await

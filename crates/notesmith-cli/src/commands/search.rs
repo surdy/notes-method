@@ -43,7 +43,7 @@ impl SearchCommand {
             }
         }
 
-        let response = reqwest::Client::new()
+        let response = crate::daemon_client::http_client()
             .get(url)
             .send()
             .await

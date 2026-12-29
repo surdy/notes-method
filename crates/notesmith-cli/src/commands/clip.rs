@@ -56,7 +56,7 @@ async fn cmd_clip(
     let endpoint = build_vault_url(global_config, &detected.name, &["clip"])?;
     let body = serde_json::json!({ "url": url, "tags": tags });
 
-    let response = reqwest::Client::new()
+    let response = crate::daemon_client::http_client()
         .post(endpoint)
         .json(&body)
         .send()

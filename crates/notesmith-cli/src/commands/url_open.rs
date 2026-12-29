@@ -154,7 +154,7 @@ async fn run_user_action(
                 url.set_path(&address.path);
                 url.set_query(address.query.as_deref());
 
-                let client = reqwest::Client::new();
+                let client = crate::daemon_client::http_client();
                 let request = match method.to_uppercase().as_str() {
                     "GET" => client.get(url),
                     "POST" => {
@@ -248,7 +248,7 @@ fn build_vault_url(
 }
 
 async fn daemon_get(global_config: &GlobalConfig, url: Url) -> anyhow::Result<reqwest::Response> {
-    reqwest::Client::new()
+    crate::daemon_client::http_client()
         .get(url)
         .send()
         .await
@@ -260,7 +260,7 @@ async fn daemon_post(
     url: Url,
     body: Option<serde_json::Value>,
 ) -> anyhow::Result<reqwest::Response> {
-    let mut req = reqwest::Client::new().post(url);
+    let mut req = crate::daemon_client::http_client().post(url);
     if let Some(body) = body {
         req = req.json(&body);
     }

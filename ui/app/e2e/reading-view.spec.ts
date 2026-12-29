@@ -1,5 +1,6 @@
 import { expect, test, type Page, type Route } from '@playwright/test';
 import { TASK_BOX_CASES } from '../src/lib/task-box-cases';
+import { fakeEvents } from './events';
 
 const KEY = '0123456789abcdef';
 const FRAME =
@@ -267,28 +268,15 @@ for (const [name, isLate] of [['answer comes late', true], ['page is long', fals
 
 /** The events of the daemon, as the test sends them. */
 async function openWithEvents(page: Page, answers: Answers) {
-	await page.addInitScript(() => {
-		class Source extends EventTarget {
-			onopen?: () => void;
-			onerror?: () => void;
-			onmessage = null;
-			constructor() {
-				super();
-				Object.assign(window, { source: this });
-				setTimeout(() => this.onopen?.());
-			}
-			close() {}
-		}
-		Object.assign(window, { EventSource: Source });
-	});
+	await fakeEvents(page);
 	return open(page, answers);
 }
 
 const tell = (page: Page, type: string, path: string, more: Record<string, unknown> = {}) =>
 	page.evaluate(
 		(event) => {
-			const { source } = window as unknown as { source: EventTarget };
-			source.dispatchEvent(new MessageEvent(event.type, { data: JSON.stringify(event) }));
+			const { tell } = window as unknown as { tell: (data: string) => void };
+			tell(JSON.stringify(event));
 		},
 		{ vault: 'made-up', timestamp: '', type, path, ...more }
 	);
@@ -350,13 +338,13 @@ test('a note that changes all the time is shown now and then', async ({ page }) 
 		page: (route, count) => route.fulfill({ json: { ...PAGE, hash: `file ${count}`, parts: [{ file: 'Note.md', frame: '', html: `<p>${count}</p>` }] } })
 	});
 	const seen = await page.evaluate(async () => {
-		const { source } = window as unknown as { source: EventTarget };
+		const { tell } = window as unknown as { tell: (data: string) => void };
 		const element = document.querySelector('.note-html')!;
 		const texts = new Set<string>();
 		new MutationObserver(() => texts.add(element.textContent!)).observe(element, { childList: true, subtree: true });
 		for (let i = 0; i < 60; i += 1) {
 			const event = { vault: 'made-up', type: 'note.updated', path: 'Note.md', hash: `${i}` };
-			source.dispatchEvent(new MessageEvent(event.type, { data: JSON.stringify(event) }));
+			tell(JSON.stringify(event));
 			await new Promise((done) => setTimeout(done, 100));
 		}
 		return [...texts];
@@ -420,10 +408,7 @@ test('sound goes on after a change, and after a new start of the daemon', async 
 
 	proof = 'two';
 	const loads = loadsOf(asked);
-	await page.evaluate(() => {
-		const { source } = window as unknown as { source: { onerror: () => void } };
-		source.onerror();
-	});
+	await page.evaluate(() => (window as unknown as { disconnect: () => void }).disconnect());
 	await expect.poll(() => loadsOf(asked), { timeout: 15_000 }).toBe(loads + 1);
 	await expect(player).toHaveAttribute('src', /k=two$/);
 	await expect.poll(state).toMatchObject(goesOn);

@@ -111,6 +111,8 @@ Use the stats endpoint for live health and capacity signals. Full reference: [HT
 
 ```bash
 curl http://127.0.0.1:27183/api/v/work/embeddings/stats
+# If the daemon runs in a container, or on another computer:
+curl -H 'X-Notesmith-Client-Version: 1' http://127.0.0.1:27183/api/v/work/embeddings/stats
 ```
 
 A vault that has never been embedded returns zeros and `null` fields, not an error. An unknown vault returns `404`.

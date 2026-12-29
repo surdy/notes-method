@@ -357,7 +357,8 @@ def _vault() -> str:
 def _http_json(method: str, url: str, payload=None) -> dict:
     """Issue a JSON request and return the parsed body (or {} on 204)."""
     data = None
-    headers = {"Accept": "application/json"}
+    # The daemon wants the last one if it listens only on an address of the network.
+    headers = {"Accept": "application/json", "X-Notesmith-Client-Version": "1"}
     if payload is not None:
         data = json.dumps(payload).encode("utf-8")
         headers["Content-Type"] = "application/json"
