@@ -193,7 +193,8 @@ test('createAppShell bootstraps the page shell and tears it down cleanly', { con
 	assert.equal(vaultStore.currentVault, 'work');
 	assert.equal(tabStore.restoreTabsCalls, 1);
 	assert.equal(vaultStore.loadNotesCalls, 1);
-	assert.equal(hotkeys.length, 13);
+	const keys = hotkeys.map(({ key, meta, shift }) => `${meta} ${shift} ${key}`);
+	assert.deepEqual(keys, [...new Set(keys)], 'no two have the same keys');
 
 	hotkeys.find((candidate) => candidate.key === 'p' && candidate.meta)?.action();
 	hotkeys.find((candidate) => candidate.key === 'n' && candidate.meta && !candidate.shift)?.action();
