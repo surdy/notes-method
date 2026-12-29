@@ -908,3 +908,14 @@ fn a_note_cannot_have_the_mark_of_a_place() {
     assert!(page[0].html.contains("data-x"), "{}", page[0].html);
     assert!(!page[0].html.contains("data-ns-at"));
 }
+
+/// With or without parts, in an embedded note a comment before a table is something beside it.
+#[test]
+fn a_table_behind_a_comment_in_an_embedded_note() {
+    let table = "|a|\n|-|\n|b|";
+    let vault = Vault::new(&[("b.md", &format!("<!-- c -->\n{table}"))]);
+    let page = vault.page("![[b]]");
+    assert!(page[1].html.contains("<td>b</td>"), "{page:?}");
+    let page = vault.text("![[b]]", Options::default());
+    assert!(page.contains("<td>b</td>"), "{page}");
+}
