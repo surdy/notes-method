@@ -17,7 +17,12 @@ use std::{
 use anyhow::{Context, ensure};
 use rusqlite::{Connection, OpenFlags};
 
-use crate::{InUse, VaultCache, WaitBudget, open_lock::OpenLock, schema::SCHEMA_VERSION};
+use crate::{
+    InUse, VaultCache, WaitBudget,
+    cache::{is_corruption, with_suffix},
+    open_lock::OpenLock,
+    schema::SCHEMA_VERSION,
+};
 
 /// The name that the file had up to version 6.
 const UNNUMBERED: &str = "cache.sqlite";
@@ -98,13 +103,24 @@ fn remove(path: &Path) -> anyhow::Result<()> {
     let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
     conn.busy_timeout(Duration::ZERO)?;
     // SQLite does this only if no other connection is open, in no process. The log is gone then.
-    let mode: String = conn
-        .query_row("PRAGMA journal_mode = DELETE", [], |row| row.get(0))
-        .context("it is in use")?;
-    ensure!(mode == "delete", "its journal is still {mode}");
+    let mode = conn.query_row("PRAGMA journal_mode = DELETE", [], |row| row.get::<_, String>(0));
     drop(conn);
+    match mode {
+        Ok(mode) => ensure!(mode == "delete", "its journal is still {mode}"),
+        // Nobody can read it, so nobody needs it. The log goes first, or a new file of that version could take it for its own.
+        Err(error) if is_corruption(&error) => {
+            for suffix in ["-wal", "-shm"] {
+                remove_if_there(&with_suffix(path, suffix))?;
+            }
+        }
+        Err(error) => return Err(error).context("it is in use"),
+    }
+    Ok(remove_if_there(path)?)
+}
+
+fn remove_if_there(path: &Path) -> io::Result<()> {
     match fs::remove_file(path) {
-        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error.into()),
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
         _ => Ok(()),
     }
 }

@@ -568,7 +568,7 @@ fn integrity_check(conn: &Connection) -> rusqlite::Result<bool> {
 
 /// Whether SQLite itself calls the file corrupt. A lock, a full disk, a missing
 /// permission or a failed read says nothing about the content.
-fn is_corruption(error: &rusqlite::Error) -> bool {
+pub(crate) fn is_corruption(error: &rusqlite::Error) -> bool {
     matches!(
         error.sqlite_error_code(),
         Some(ErrorCode::DatabaseCorrupt | ErrorCode::NotADatabase)
@@ -590,7 +590,7 @@ fn describe(error: rusqlite::Error, cache_path: &Path) -> anyhow::Error {
     }
 }
 
-fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
+pub(crate) fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
     let mut path = path.as_os_str().to_owned();
     path.push(suffix);
     path.into()

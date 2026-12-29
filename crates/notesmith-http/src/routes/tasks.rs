@@ -449,10 +449,6 @@ mod tests {
 
     const NOTE: &str = "- [ ] a\n";
 
-    fn click(root: &Path, waiting: &Waiting) -> Result<WriteNoteResponse, (u16, String)> {
-        click_with(root, waiting, || ())
-    }
-
     /// A click on the only task of `sub/n.md`. `between` runs when its text is read, but the new one is not saved.
     fn click_with(
         root: &Path,

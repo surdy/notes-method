@@ -168,6 +168,14 @@ fn a_locked_older_version_is_waited_for_and_a_damaged_one_is_not() {
     .unwrap();
     assert_eq!(known_before(&opened, "work"), None);
     drop(start(&cache, dir.path()));
+
+    // It is told once, and not at each start. What is beside it goes, too, but for the lock.
+    std::fs::write(dir.path().join("cache.sqlite-wal"), "a log").unwrap();
+    versions::remove_older(&cache);
+    for (suffix, is_there) in [("", false), ("-wal", false), ("-shm", false), (".lock", true)] {
+        let path = dir.path().join(format!("cache.sqlite{suffix}"));
+        assert_eq!(path.exists(), is_there, "{suffix}");
+    }
 }
 
 #[test]

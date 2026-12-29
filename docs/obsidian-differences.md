@@ -56,8 +56,8 @@ These are the cases of 10 that are known:
 
 What counts as a task is **as in Obsidian**: on the page, in the index, in lists and counts, in SQL, for agents and for the command line. Before, Notesmith took each line for one that begins with `- [ ] `. So there are:
 
-- **New:** tasks in numbered lists, with `*` or `+`, in quotes and callouts, with `` `code` `` in their line, and with a tab or several spaces where one is usual. Also several on one line, as in `- [ ] - [ ] text`. They can all be clicked.
-- **Gone:** tasks in comments, in HTML and in formulas; lines that are indented so far that they are code or go on with the text before; and those with most emoji in the box, such as `- [🎉]`. A few old signs such as `☀` still work there. Rarely also: those behind a special space such as a no-break space, and those in a note that is too large to be parsed, with about a million tasks or four million lines. The daemon names such a note in its warnings.
+- **New:** tasks in numbered lists, with `*` or `+`, in quotes and callouts, with `` `code` `` in their line, and with a tab or several spaces where one is usual. Also several on one line, as in `- [ ] - [ ] text`. In the reading view they can all be clicked.
+- **Gone:** tasks in comments, in HTML and in formulas; lines that are indented so far that they are code or go on with the text before; and those with most emoji in the box, such as `- [🎉]`. A few old signs such as `☀` still work there. Rarely also: those behind a special space such as a no-break space, and those in a note that is too large to be parsed, with about a million tasks or four million lines. The daemon names such a note in its warnings. A task inside of more than 200 lists is none either (difference 13), and nothing warns about that.
 - **Another number:** `line_number` counts from the start of the file. Before, the properties did not count. The `id` of each task in SQL is another one, once.
 
 To see what this changes in a vault, run [`notesmith vault task-changes`](cli.md#vault-task-changes). It only reads.
