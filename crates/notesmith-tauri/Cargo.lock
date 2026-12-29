@@ -2447,6 +2447,7 @@ dependencies = [
  "notesmith-agent",
  "notesmith-config",
  "notesmith-core",
+ "notesmith-vault",
  "reqwest 0.12.28",
  "rfd",
  "serde",

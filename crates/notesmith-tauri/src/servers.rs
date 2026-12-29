@@ -258,54 +258,50 @@ pub fn servers_file_path(config_dir: &Path) -> PathBuf {
 /// starts in a usable state. A warning is logged for corrupt content; this
 /// never panics or propagates a parse error.
 pub fn load(path: &Path) -> ServersFile {
-    let bytes = match fs::read(path) {
-        Ok(bytes) => bytes,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return ServersFile::default(),
-        Err(error) => {
-            tracing::warn!(?path, %error, "failed to read servers.json; using local-only default");
-            return ServersFile::default();
-        }
-    };
-    if bytes.is_empty() {
-        return ServersFile::default();
-    }
-    match serde_json::from_slice::<ServersFile>(&bytes) {
-        Ok(file) if file.version == SCHEMA_VERSION => file.normalized(),
-        Ok(_) => {
-            // Unknown/older version: no migrations yet — start fresh rather
-            // than risk acting on an incompatible shape.
-            tracing::warn!(
-                ?path,
-                "servers.json version mismatch; using local-only default"
-            );
-            ServersFile::default()
-        }
-        Err(error) => {
-            tracing::warn!(?path, %error, "failed to parse servers.json; using local-only default");
-            ServersFile::default()
-        }
-    }
+    read(path).unwrap_or_else(|error| {
+        tracing::warn!(?path, %error, "failed to read servers.json; using local-only default");
+        ServersFile::default()
+    })
 }
 
-/// Atomically write `servers.json` via a sibling `.tmp` file and rename.
-/// Creates the parent directory if needed.
-pub fn save(path: &Path, file: &ServersFile) -> io::Result<()> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    let tmp_path = match path.extension() {
-        Some(ext) => {
-            let mut new_ext = ext.to_os_string();
-            new_ext.push(".tmp");
-            path.with_extension(new_ext)
-        }
-        None => path.with_extension("tmp"),
+fn read(path: &Path) -> io::Result<ServersFile> {
+    let bytes = match fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(ServersFile::default()),
+        Err(error) => return Err(error),
     };
-    let bytes = serde_json::to_vec_pretty(file)
-        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
-    fs::write(&tmp_path, bytes)?;
-    fs::rename(&tmp_path, path)?;
-    Ok(())
+    if bytes.is_empty() {
+        return Ok(ServersFile::default());
+    }
+    let file: ServersFile = serde_json::from_slice(&bytes)?;
+    if file.version != SCHEMA_VERSION {
+        // Unknown/older version: no migrations yet — start fresh rather
+        // than risk acting on an incompatible shape.
+        return Err(io::Error::other("it has another version"));
+    }
+    Ok(file.normalized())
+}
+
+/// Write `servers.json` in one step, and create its folder if needed.
+///
+/// A file that [`load`] could not read has servers and tokens that are not in `file`. A copy of
+/// it is kept beside it.
+pub fn save(path: &Path, file: &ServersFile) -> io::Result<()> {
+    let bytes = serde_json::to_vec_pretty(file)?;
+    if let Err(error) = read(path) {
+        let copy = free_name(path);
+        fs::copy(path, &copy)?;
+        tracing::warn!(%error, "kept the servers.json that could not be read as {copy:?}");
+    }
+    notesmith_vault::replace_file(path, &bytes)
+}
+
+/// A name beside `path` for a copy that replaces no other one.
+fn free_name(path: &Path) -> PathBuf {
+    (1..)
+        .map(|number| path.with_extension(format!("json.broken-{number}")))
+        .find(|copy| fs::symlink_metadata(copy).is_err())
+        .expect("there is always another number")
 }
 
 impl ServersFile {
@@ -670,6 +666,25 @@ mod tests {
         fs::write(&path, b"{ this is not valid json").unwrap();
         let file = load(&path);
         assert_eq!(file, ServersFile::default());
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_is_kept_when_another_is_saved() {
+        let dir = tmp_dir();
+        let path = servers_file_path(&dir);
+        let mut file = ServersFile::default();
+        file.add(input("Home", "http://host:27183")).unwrap();
+        let broken = ["{ \"token\": \"secret\"", r#"{"version":999,"servers":[]}"#];
+        for (content, copy) in broken.iter().zip(["json.broken-1", "json.broken-2"]) {
+            fs::write(&path, content).unwrap();
+            // The second save has nothing to keep.
+            save(&path, &file).unwrap();
+            save(&path, &file).unwrap();
+            assert_eq!(load(&path), file);
+            let copy = path.with_extension(copy);
+            assert_eq!(fs::read_to_string(copy).unwrap(), *content);
+        }
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 3);
     }
 
     #[test]
