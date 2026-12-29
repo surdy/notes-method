@@ -29,7 +29,12 @@ const LARGE_LOADS: usize = 2;
 
 /// How many bytes of notes make a vault a large one. To load it takes some seconds, and several
 /// times as much memory.
-const LARGE_VAULT: u64 = 8 * 1024 * 1024;
+const LARGE_VAULT: u64 = 8 * MB;
+
+/// How much the smaller ones that are loaded at the same time have together.
+const SMALL_LOADS_MB: u32 = 16;
+
+const MB: u64 = 1024 * 1024;
 
 /// Why a folder cannot be used as a vault now, as text for the user.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -254,6 +259,8 @@ pub(crate) struct Loads {
     /// By the name, which the indexes belong to, whatever folder they are for.
     names: Arc<Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>>,
     large: Arc<Semaphore>,
+    /// One for each MB of notes.
+    small: Arc<Semaphore>,
 }
 
 impl Default for Loads {
@@ -261,6 +268,7 @@ impl Default for Loads {
         Self {
             names: Arc::default(),
             large: Arc::new(Semaphore::new(LARGE_LOADS)),
+            small: Arc::new(Semaphore::new(SMALL_LOADS_MB as usize)),
         }
     }
 }
@@ -272,13 +280,15 @@ pub(crate) struct Load {
 }
 
 impl Loads {
-    /// Large vaults wait for each other before their notes are read, because of the memory that
-    /// they need. Small ones do not wait for them.
+    /// Vaults wait for each other before their notes are read, because of the memory that they
+    /// need. Small ones never wait for large ones, and only if there are many of them.
     pub(crate) async fn memory(&self, size: u64) -> Option<OwnedSemaphorePermit> {
-        if size < LARGE_VAULT {
-            return None;
+        if size >= LARGE_VAULT {
+            return self.large.clone().acquire_owned().await.ok();
         }
-        self.large.clone().acquire_owned().await.ok()
+        let megabytes = (size / MB + 1) as u32;
+        let small = self.small.clone();
+        small.acquire_many_owned(megabytes).await.ok()
     }
 
     /// Waits until no other load changes the indexes of this name. Whoever has the name does not
@@ -916,5 +926,20 @@ mod tests {
         assert!(small.is_ok());
         drop(first);
         assert!(tokio::time::timeout(waits, third).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn many_small_vaults_wait_for_each_other_by_what_they_have_together() {
+        let loads = Loads::default();
+        let waits = Duration::from_millis(200);
+        let first = loads.memory(LARGE_VAULT - 1).await;
+        let _second = loads.memory(LARGE_VAULT - 1).await;
+        assert!(tokio::time::timeout(waits, loads.memory(1)).await.is_err());
+        drop(first);
+        for _ in 0..8 {
+            let tiny = tokio::time::timeout(waits, loads.memory(1)).await;
+            std::mem::forget(tiny.unwrap());
+        }
+        assert!(tokio::time::timeout(waits, loads.memory(1)).await.is_err());
     }
 }
