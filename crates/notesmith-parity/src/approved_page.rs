@@ -202,6 +202,13 @@ fn at_place(note: &str, obsidian: &mut Tree, candidate: &mut Tree, at: usize) ->
             obsidian[at] = ours.clone();
             return why("image with a file: address");
         }
+        if is_other_data(theirs)
+            && is_markdown_data(note, obsidian)
+            && *ours == without(theirs, "src")
+        {
+            obsidian[at] = ours.clone();
+            return why("Markdown image with a data: address that is no image");
+        }
         if theirs.has_class(BASE_BLOCK) && ours.name() == "pre" {
             let code = base_as_code(note, obsidian, at)?;
             let end = subtree_ends(obsidian)[at];
@@ -329,6 +336,20 @@ fn without(node: &Node, attribute: &str) -> Node {
     node
 }
 
+/// Whether the address of an image holds a file that does not say it is an image.
+fn is_other_data(image: &Node) -> bool {
+    let src = image.attr("src").unwrap_or_default().to_ascii_lowercase();
+    image.name() == "img" && src.starts_with("data:") && !src.starts_with("data:image/")
+}
+
+/// Whether such an address in the page is from Markdown. The image itself does not tell. HTML would have `<img`, or
+/// `<image`, of which browsers make the same, in the note or in an embedded one.
+fn is_markdown_data(note: &str, page: &[Node]) -> bool {
+    is_in(note, "data:")
+        && !is_in(note, "<im")
+        && !page.iter().any(|node| node.has_class("internal-embed"))
+}
+
 /// Obsidian writes such an address as one of its own, but none in the vault. It leaves one that names no file.
 fn is_from_file(note: &str, image: &Node) -> bool {
     let src = image.attr("src").unwrap_or_default();
@@ -364,13 +385,22 @@ fn is_link_to(link: &[Node], frame: &Node) -> bool {
         return false;
     };
     let is_right = |(name, value): (&String, &String)| match name.as_str() {
-        "href" => value == src || Some(value.as_str()) == host,
+        "href" => value == src || Some(value.as_str()) == host || in_ascii(value) == *src,
         "class" => value == "external-link",
         "rel" => value == "noopener nofollow",
         "target" => value == "_blank",
         _ => false,
     };
     name == "a" && attrs.contains_key("href") && attrs.iter().all(is_right)
+}
+
+/// As Obsidian's page has the address of a frame: spaces, and what is not in ASCII, as codes.
+fn in_ascii(address: &str) -> String {
+    let codes = address.bytes().map(|byte| match byte {
+        b' ' | 0x80.. => format!("%{byte:02X}"),
+        _ => char::from(byte).to_string(),
+    });
+    codes.collect()
 }
 
 /// How Obsidian would show this block with a base if it had another language.
@@ -626,6 +656,10 @@ fn is_made_by_the_app(node: &Node) -> bool {
     let has = |name: &str| node.attr(name).is_some();
     node.classes().all(is_ours)
         && match node.name() {
+            // Such a link of Markdown always has the name of the note twice.
+            "a" if node.has_class("internal-link") => {
+                node.attr("href").is_none() || node.attr("href") == node.attr("data-href")
+            }
             "a" => has("class"),
             "li" => has("class") || has("data-footnote-id"),
             "input" | "ul" | "ol" | "sup" | "section" | "pre" | "button" | "span" | "div"

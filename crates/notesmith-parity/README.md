@@ -55,6 +55,10 @@ A field that the candidate knows nothing about fails wherever Obsidian fills it.
 with the same key twice in an object. A page nested deeper than 512 levels, where Chrome
 stops, is not compared and fails.
 
+A capture is a page that a browser has written. It writes a line break at the start of a `pre` as it is, but does not read one there.
+So the judge keeps it when it reads a capture. The same goes for a page that is [waived](#waivers), also one that is written by
+hand: a line break at the start of its `pre`, `textarea` or `listing` is one that the page has, however it is spelled, such as `&#10;`.
+
 A candidate can also give a page [in parts](src/parts.rs), one for each embedded note, as the app
 gets it. Then these are compared and not its text. Each part is read alone, as HTML5, and put into the
 place that asks for it, without its `data-ns-part` and `data-ns-mark`. There are two comparisons, and both count:
@@ -99,7 +103,7 @@ each applied. Before adding one, consider making the output match instead.
 | `math-source` | what MathJax drew. Its input, in `data-latex`, becomes the text of the container | Typesetting is MathJax's work | how a formula looks |
 | `mermaid-source` | what Mermaid drew. Its input, which `capture.json` records for each diagram, becomes the text of the container. If the container has exactly `style="position: relative;"`, that goes, too | Drawing is Mermaid's work, and the HTML has only the drawing. The style is on some of the containers only, and nothing of the note asks for it. Applies only to Obsidian's side. An element that the note itself contains as HTML, `null` in `capture.json`, is not a drawing and stays as it is. If a page has more or fewer elements with the class `mermaid` than recorded, its capture is unusable and the case fails | how a diagram looks |
 | `pdf-viewer` | what is inside the viewer of an embedded PDF, and the `height` in `style` that the viewer gives the embed | The viewer is a program of Obsidian's, and what it draws comes from the PDF, not from the note. See below | how a PDF looks, how high its viewer is, and that a file is broken or locked |
-| `code-highlighting` | `span.token` in `code.language-*`, but not the text in it | Colouring is Prism's work. A span around an entity, such as `&amp;`, also has a `title` with what that stands for, `&`. With exactly that, and the class `entity`, it goes too, but only on Obsidian's side | the colours |
+| `code-highlighting` | `span.token` in `code.language-*`, but not the text in it | Colouring is Prism's work. A span around an entity, such as `&amp;`, also has a `title` with what that stands for, `&`, or with its text if it stands for nothing, as `#a;` in Mermaid. With exactly that, and the class `entity`, it goes too, but only on Obsidian's side | the colours |
 | `utf16-offsets` | nothing. Offsets become byte offsets into the file | Obsidian counts UTF-16 code units and does not count a byte order mark | |
 | `line-and-column` | `line` and `col` | They repeat the offset, which is checked each time; a line ends at LF, CR LF or a CR without LF. If they do not, the position stays as it is and cannot match | that Notesmith's own lines and columns are wrong. They count from the end of the frontmatter |
 | `footnote-sections` | `line` and `col` of two empty sections, `text` and `element`, at the end of `sections`, and of the block in `blocks` that `element` names | Obsidian adds them if a note has footnotes, and gives them the offset of one place and the line below it. See below | |

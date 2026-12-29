@@ -3,7 +3,7 @@ import { expect as expectSoon, test, type Page, type Route } from '@playwright/t
 // Pages are loaded again here, which takes a while when other tests run too.
 const expect = expectSoon.configure({ timeout: 20_000 });
 
-type Note = { body: string; hash: string; raw_frontmatter?: string; title?: string };
+type Note = { body: string; hash: string; raw_frontmatter?: string; title?: string; tasks?: object[] };
 
 /** A daemon with two vaults of two notes. It outlives the pages that a test opens. */
 class Daemon {
@@ -681,6 +681,57 @@ test.describe('a change of the open note that the page hears of', () => {
 		await expect.poll(() => daemon.texts.length).toBe(1);
 		daemon.answer = () => 200;
 	}
+
+	/** A note with a task whose status is one of the vault's own. */
+	async function openWithTask(page: Page) {
+		await page.addInitScript(() => localStorage.setItem('notesmith.newPage', '1'));
+		const { daemon } = await openWithEvents(page);
+		const position = { line: 1, column: 1, offset: 0, length: 7 };
+		const setGroup = (status_group: string) => {
+			daemon.notes[id].tasks = [{ status_char: 'd', status_group, content: 'a', content_hash: 'x', position }];
+		};
+		daemon.notes[id].body = '- [d] a';
+		setGroup('open');
+		const tellConfig = () =>
+			page.evaluate(() => {
+				const { tell } = window as unknown as { tell: (data: string) => void };
+				const config = { key: 'vault', status: 'changed' };
+				tell(JSON.stringify({ vault: 'made-up', type: 'config.changed', path: '', timestamp: '', config }));
+			});
+		return { daemon, setGroup, tellConfig, box: editor(page).locator('input') };
+	}
+
+	test('the boxes follow the statuses of the vault, and the text stays as it was typed', async ({ page }) => {
+		const { daemon, setGroup, tellConfig, box } = await openWithTask(page);
+		await page.reload();
+		await expect(box).not.toBeChecked();
+		// Nothing of it may be saved or lost by the change.
+		daemon.answer = () => new Promise(() => {});
+		await type(page, ' typed');
+		setGroup('done');
+		await tellConfig();
+		await expect(box).toBeChecked();
+		await page.keyboard.insertText(' more');
+		await expect(editor(page)).toContainText('a typed more');
+		await expect(banner(page)).toHaveCount(0);
+		await page.keyboard.press('ControlOrMeta+z');
+		await expect(editor(page)).not.toContainText('typed');
+		await expect(box).toBeChecked();
+	});
+
+	test('the boxes follow a change of the statuses while the note is read', async ({ page }) => {
+		const { daemon, setGroup, tellConfig, box } = await openWithTask(page);
+		daemon.heldReads = [];
+		await page.reload();
+		await expect.poll(() => daemon.heldReads!.length).toBeGreaterThan(0);
+		await page.waitForFunction(() => (window as unknown as { streams: EventTarget[] }).streams.length > 0);
+		setGroup('done');
+		await tellConfig();
+		const held = daemon.heldReads;
+		daemon.heldReads = null;
+		for (const release of held) release();
+		await expect(box).toBeChecked();
+	});
 
 	for (const more of ['', ' two']) {
 		test(`it is the own text, late, and ${more ? 'more' : 'nothing'} was typed`, async ({ page }) => {

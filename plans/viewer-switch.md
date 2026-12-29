@@ -375,7 +375,7 @@ At the top, not in a list of small things:
 >
 > The whole list is in [Differences from Obsidian](../docs/obsidian-differences.md#tasks).
 
-What changes in a vault can be counted before, without changing anything: `cargo run --release -p notesmith-vault --example task_changes -- FOLDER`. It prints numbers and reasons, nothing of the notes.
+What changes in a vault can be counted before, without changing anything: `notesmith vault task-changes`. It prints numbers and reasons, nothing of the notes.
 
 ## 7. Risks
 

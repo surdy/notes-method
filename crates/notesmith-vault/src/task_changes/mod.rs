@@ -1,5 +1,7 @@
 //! What the tasks from the tree (#325) change in a vault: which tasks the lists of before did not have, which they had and
-//! which are none, and why. For a report to the user before the switch, and for tests that every difference has a reason.
+//! which are none, and why. `notesmith vault task-changes` reports it, and the tests see to it that every difference has a reason.
+//!
+//! "Before" is [`tasks_before`], "now" is [`extract`]. All of this can go when nobody comes from a version of before any more.
 
 mod before;
 

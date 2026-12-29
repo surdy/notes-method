@@ -37,7 +37,7 @@ CARGO = "cargo run --quiet --release --locked -p notesmith-parity --"
 BATCH = 6000  # notes, of which what is found is kept in WORK
 TO_SHRINK = 300  # notes
 EXAMPLES = 3  # notes of each group to shrink
-OPTIONS = ("html", "embeds")
+OPTIONS = ("html", "embeds", "usual_html", "usual")
 PDF = re.compile(r"[\w./]*\.pdf(?:#page=\d+)?")
 
 # Rough signs of the features of a note, only to see whether a new text of a known group is
@@ -479,8 +479,15 @@ def own_notes(folder):
     return [path.read_bytes().decode() for path in sorted(folder.rglob("*.md"))] if folder else []
 
 
+def options_of(args):
+    chosen = {name: True for name in OPTIONS if getattr(args, name)}
+    if "usual" in chosen and "usual_html" in chosen:
+        sys.exit("--usual and --usual-html are two kinds of notes: one round for each")
+    return chosen | {"html": True} if "usual_html" in chosen else chosen
+
+
 def run(args, stop):
-    options = {name: True for name in OPTIONS if getattr(args, name)}
+    options = options_of(args)
     generator = generate.Generator(args.seed, options)
     this = Round(args.work.resolve(), generator, args.count, own_notes(args.notes))
     this.begin({"seed": args.seed, "count": args.count, "options": list(options), "generator": generator.sha256,
@@ -593,10 +600,12 @@ def main(argv=None):
     for command in (one, note):
         command.add_argument("--html", action="store_true", help="notes with raw HTML")
         command.add_argument("--embeds", action="store_true", help="notes with embeds")
+        command.add_argument("--usual-html", action="store_true", help="only notes with HTML as people write it, most of it right")
+        command.add_argument("--usual", action="store_true", help="only ordinary notes, nearly all of it right")
     commands.add_parser("check", help="compare the quick way with the committed captures, which every round begins with")
     args = parser.parse_args(argv)
     if args.command == "note":
-        generator = generate.Generator(args.seed, {name: True for name in OPTIONS if getattr(args, name)})
+        generator = generate.Generator(args.seed, options_of(args))
         for number in args.numbers:
             print(json.dumps(generator.note(number), ensure_ascii=False))
         return 0

@@ -27,6 +27,71 @@ fn a_tree_has_elements_attributes_text_and_comments() {
     );
 }
 
+/// It is read otherwise only at the start of a `pre`, and there it has all that was written.
+#[test]
+fn a_page_that_a_browser_has_written() {
+    let written = |html: &str| notesmith_parity::html::parse_written(html).unwrap();
+    for (html, same) in [
+        ("<pre>\na</pre>", "<pre>\n\na</pre>"),
+        ("<pre>\n\na</pre>b", "<pre>\n\n\na</pre>b"),
+        (
+            "<p>\n</p>\n<pre class=\"a>b\">\n<b>\nc</b></pre>\n<pre>\n</pre>",
+            "<p>\n</p>\n<pre class=\"a>b\">\n\n<b>\nc</b></pre>\n<pre>\n\n</pre>",
+        ),
+        ("<textarea>\na</textarea>", "<textarea>\n\na</textarea>"),
+        ("<listing>\na</listing>", "<listing>\n\na</listing>"),
+        // Not at the start, not in such an element, and no tag.
+        ("<pre>a\nb</pre>\nc", "<pre>a\nb</pre>\nc"),
+        ("<pre> \na</pre>", "<pre> \na</pre>"),
+        ("<pre><b></b>\na</pre>", "<pre><b></b>\na</pre>"),
+        ("<pre></pre>\na", "<pre></pre>\na"),
+        ("<div>\na</div>", "<div>\na</div>"),
+        ("<!--<pre>\na-->", "<!--<pre>\na-->"),
+        ("<style><pre>\na</style>", "<style><pre>\na</style>"),
+        ("<style><pre>\na</style>b", "<style><pre>\na</style>b"),
+        (
+            "<textarea><pre>\na</textarea>",
+            "<textarea><pre>\na</textarea>",
+        ),
+        ("a", "a"),
+        // However it is spelled.
+        ("<PRE>\na</PRE>", "<pre>\n\na</pre>"),
+        ("<pre\n>&#10;a</pre>", "<pre>\n\na</pre>"),
+        ("<pre>\r\na</pre>", "<pre>\n\na</pre>"),
+        ("<pre>\ra</pre>", "<pre>\n\na</pre>"),
+        ("<textarea>&#xA;a</textarea>", "<textarea>\n\na</textarea>"),
+        // Where a browser reads it by itself: the first of these is another element, and the second ends the `math`.
+        (
+            "<svg><textarea>\na</textarea></svg>",
+            "<svg><textarea>\na</textarea></svg>",
+        ),
+        (
+            "<math><listing>\na</listing></math>",
+            "<math></math><listing>\n\na</listing>",
+        ),
+        // Where one of HTML is in SVG, also below a `style`, which is no text there.
+        (
+            "<svg><style><foreignObject><pre>\na</pre></foreignObject></style></svg>",
+            "<svg><style><foreignObject><pre>\n\na</pre></foreignObject></style></svg>",
+        ),
+        (
+            "<table><tr><td><pre>\na</pre></td></tr></table>",
+            "<table><tr><td><pre>\n\na</pre></td></tr></table>",
+        ),
+        (
+            "<template><pre>\na</pre></template>",
+            "<template><pre>\n\na</pre></template>",
+        ),
+        (
+            "<pre><pre>\na</pre>\nb</pre>",
+            "<pre><pre>\n\na</pre>\nb</pre>",
+        ),
+    ] {
+        assert_eq!(written(html), parse(same), "{html}");
+    }
+    assert_ne!(written("<pre>\na</pre>"), written("<pre>a</pre>"));
+}
+
 #[test]
 fn a_page_as_it_was_written() {
     let outline = |html: &str| {

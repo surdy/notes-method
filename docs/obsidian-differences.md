@@ -59,6 +59,8 @@ What counts as a task is **as in Obsidian**: on the page, in the index, in lists
 - **Gone:** tasks in comments, in HTML and in formulas; lines that are indented so far that they are code or go on with the text before; and those with most emoji in the box, such as `- [🎉]`. A few old signs such as `☀` still work there. Rarely also: those behind a special space such as a no-break space, and those in a note that is too large to be parsed, with about a million tasks or four million lines. The daemon names such a note in its warnings.
 - **Another number:** `line_number` counts from the start of the file. Before, the properties did not count. The `id` of each task in SQL is another one, once.
 
+To see what this changes in a vault, run [`notesmith vault task-changes`](cli.md#vault-task-changes). It only reads.
+
 Notesmith's own statuses and inline fields, `[key:: value]`, stay. In the reading view a click does what it does today: `[/]` becomes done, and what is done or cancelled becomes open. Obsidian does not have those. Dates and signs in the text of a task, such as `📅 2026-01-02`, are text, as before. In a task, only a field that is really something else no longer counts, such as the link `[[a:: b]]`, or `\[a:: b]`, where the backslash says that it is text.
 
 ## Why these were chosen

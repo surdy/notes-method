@@ -550,3 +550,169 @@ fn too_deep() {
         &"<ul></ul><blockquote></blockquote>".repeat(500)
     )));
 }
+
+#[test]
+fn a_markdown_image_whose_address_holds_another_file() {
+    let image = |src: &str| format!("<p>b <img src=\"{src}\" alt=\"a\" width=\"10\"> c</p>");
+    let ours = "<p>b <img alt=\"a\" width=\"10\"> c</p>";
+    for src in [
+        "data:",
+        "data:,a",
+        "data:text/html,a",
+        "Data:%20image/png,a",
+        "data:image",
+        "data:imagex/a",
+    ] {
+        let note = format!("b ![a|10](<{src}>) c");
+        assert_approved(
+            &note,
+            &image(src),
+            ours,
+            "Markdown image with a data: address that is no image",
+        );
+        for wrong in [
+            "<p>b a c</p>",
+            "<p>b <img alt=\"a\"> c</p>",
+            "<p>b <img alt=\"b\" width=\"10\"> c</p>",
+            "<p>b <img src=\"\" alt=\"a\" width=\"10\"> c</p>",
+            "<p>b <img alt=\"a\" width=\"10\"> d</p>",
+        ] {
+            assert!(compared(&note, &image(src), wrong).1.is_some(), "{wrong}");
+        }
+    }
+    let kept = |note: &str, obsidian: &str, ours: &str| {
+        let (approved, left) = compared(note, obsidian, ours);
+        assert_eq!(
+            (approved, left.is_some()),
+            (vec![], true),
+            "{note} {obsidian}"
+        );
+    };
+    // An image, or another scheme.
+    for src in [
+        "data:image/png;base64,AA==",
+        "DATA:IMAGE/png,a",
+        "xdata:,a",
+        "https://example.com/data:,a",
+        "",
+    ] {
+        kept("b ![a|10](data:,a) c", &image(src), ours);
+    }
+    // One of these images may be from HTML.
+    for note in ["<img src=\"data:,a\">", "`<IMG`", "<image src=\"data:,a\">"] {
+        kept(&format!("{note} ![a](data:,a)"), &image("data:,a"), ours);
+    }
+    let embed = "<p><span class=\"internal-embed markdown-embed\" src=\"d\"></span></p>";
+    kept(
+        "![[d]] ![a](data:,a)",
+        &(image("data:,a") + embed),
+        &(ours.to_string() + embed),
+    );
+    // Not an image.
+    kept(
+        "<video src=\"data:,a\">",
+        "<video src=\"data:,a\"></video>",
+        "<video></video>",
+    );
+}
+
+/// Nothing is approved, and something is left.
+fn assert_counts(note: &str, obsidian: &str, candidate: &str) {
+    let (approved, left) = compared(note, obsidian, candidate);
+    assert_eq!(
+        (approved, left.is_some()),
+        (vec![], true),
+        "{note}: {candidate}"
+    );
+}
+
+#[test]
+fn a_frame_with_an_address_that_a_browser_changes() {
+    let frame = |src: &str| {
+        format!(
+            "<div class=\"webview-frame\"><webview partition=\"p\" src=\"{src}\"></webview></div>"
+        )
+    };
+    let link = |href: &str| format!("<a href=\"{href}\" rel=\"noopener nofollow\">b</a>");
+    for (written, src) in [
+        ("https://example.com/a b", "https://example.com/a%20b"),
+        ("https://e- x.example.com/a", "https://e-%20x.example.com/a"),
+        (
+            "https://example.com/é?a=ß",
+            "https://example.com/%C3%A9?a=%C3%9F",
+        ),
+    ] {
+        let note = format!("<iframe src=\"{written}\">");
+        assert_approved(&note, &frame(src), &link(written), "iframe");
+        assert_counts(&note, &frame(src), &link("https://example.com/ab"));
+        assert_counts(
+            &note,
+            &frame(src),
+            &link(&written.replace(' ', "+").replace('é', "e")),
+        );
+    }
+    assert_counts(
+        "",
+        &frame("https://example.com/a%2Fb"),
+        &link("https://example.com/a/b"),
+    );
+}
+
+#[test]
+fn a_link_that_the_note_wrote_like_one_of_the_app() {
+    let link = |attributes: &str| format!("<p><a {attributes}>b</a></p>");
+    let ours = link("href=\"c\"");
+    for theirs in [
+        "class=\"internal-link\" href=\"c\"",
+        "class=\"internal-link\" data-href=\"d\" href=\"c\"",
+    ] {
+        let note = format!("[[c]] <a {theirs}>b</a>");
+        assert_approved(&note, &link(theirs), &ours, "names of the app");
+        assert_counts("[[c]]", &link(theirs), &ours);
+        assert!(
+            compared(&note, &link(theirs), &link("href=\"d\""))
+                .1
+                .is_some()
+        );
+    }
+    // One of Markdown always has the same twice, or no address that works.
+    for theirs in [
+        "class=\"internal-link\" data-href=\"c\" href=\"c\"",
+        "class=\"internal-link\" data-href=\"data:a\"",
+    ] {
+        let note = format!("<a {theirs}>b</a>");
+        assert_counts(&note, &link(theirs), &ours);
+        assert_counts(&note, &link(theirs), &link(""));
+    }
+}
+
+/// Approved differences without a rule. The note only says that there is such a thing somewhere, not whether it is this
+/// one.
+#[test]
+fn what_is_elsewhere_in_the_note_excuses_nothing() {
+    // The value over a blank line is in code, and the element is another one.
+    let code = "<pre><code>&lt;div title=\"a\n\nb\"&gt;c&lt;/div&gt;</code></pre>";
+    assert_counts(
+        "```\n<div title=\"a\n\nb\">c</div>\n```\n<div>c</div>",
+        &format!("{code}<div>c</div>"),
+        &format!("{code}<div>b\"&gt;c</div>"),
+    );
+    // The heading below the callout has a wrong text in Obsidian, the other one a right one.
+    let callout = "<div class=\"callout\" data-callout=\"a\">";
+    let note = "1. > [!a] b\n> ### Here\n\nlong text\n\n### ere";
+    let page = |first: &str, second: &str| {
+        let heading = |text: &str, show: &str| format!("<h3 data-heading=\"{text}\">{show}</h3>");
+        let (first, second) = (heading(first, "Here"), heading(second, "ere"));
+        format!("<ol><li>{callout}{first}</div></li></ol>{second}")
+    };
+    assert_counts(note, &page("ere", "ere"), &page("Here", "Here"));
+    // The sign belongs to the text.
+    let heading = |text: &str| format!("{callout}<h1 data-heading=\"{text}\">a#</h1></div>");
+    assert_counts("1. > [!a] b\n> # a#\n\nlong", &heading("#"), &heading("a"));
+    // The same text in another language, and an element of the note that looks like a query.
+    let code = "<pre class=\"language-rust\"><code>c</code></pre>";
+    let live = "<div class=\"internal-query\"><span class=\"internal-query-header-title\">c</span><p>x</p></div>";
+    let page = |inside: &str| format!("{code}<div class=\"markdown-embed-content\">{inside}</div>");
+    let note = "```rust\nc\n```\n![[#a]]\n# a\n```query\nc\n```";
+    assert_counts(note, &page(live), &page(code));
+}
