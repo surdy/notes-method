@@ -497,6 +497,24 @@ describe('limits', () => {
 		}
 	}, 120_000);
 
+	it('let the browser do other things while many texts are looked at', async () => {
+		// Each pause is due.
+		let time = 0;
+		const clock = vi.spyOn(performance, 'now').mockImplementation(() => (time += 1000));
+		const pauses = vi.spyOn(globalThis, 'MessageChannel');
+		try {
+			// The last one is too much, so none is cleaned.
+			const texts = [...Array.from({ length: 50 }, (_, at) => `<p>${at}</p>`), '<b></b>'.repeat(1000)];
+			const page = answer(texts.map((_, at) => ask(at + 1)).join(''), ...texts);
+			const { element } = await shown(page, { nodes: 900 });
+			expect(element.textContent).toContain('it has too many elements');
+			expect(pauses.mock.calls.length).toBeGreaterThan(50);
+		} finally {
+			clock.mockRestore();
+			pauses.mockRestore();
+		}
+	});
+
 	it('add only some players at once', async () => {
 		const players = document.createElement('div');
 		let count = 0;
