@@ -3,6 +3,7 @@
 	import { goto } from '$app/navigation';
 	import { base } from '$app/paths';
 	import type { CustomItem } from '$lib/api';
+	import { appId } from '$lib/app-id';
 	import { createAppShell } from '$lib/app-shell.svelte';
 	import { sidebarSearchStore } from '$lib/sidebar-search.svelte';
 	import { buildCommands } from '$lib/commands';
@@ -338,7 +339,7 @@
 	onclick={toggleLeftSidebar}
 	aria-label={chromeLayout.leftToggleLabel}
 	aria-expanded={!leftSidebarCollapsed}
-	aria-controls="left-sidebar"
+	aria-controls={appId('left-sidebar')}
 	title={chromeLayout.leftToggleLabel}
 >
 	<span class={`sidebar-panel-icon ${chromeLayout.leftToggleIcon}`} aria-hidden="true"></span>
@@ -361,7 +362,7 @@
 	type="button"
 	onclick={toggleAgentPanel}
 	aria-label="Open AI agent"
-	aria-controls="right-dock"
+	aria-controls={appId('right-dock')}
 	title="Open AI agent"
 >
 	<span class="agent-toggle-glyph" aria-hidden="true">✦</span>
@@ -373,7 +374,7 @@
 	onclick={toggleRightRail}
 	aria-label={chromeLayout.rightToggleLabel}
 	aria-expanded={!rightRailCollapsed}
-	aria-controls="right-rail"
+	aria-controls={appId('right-dock')}
 	title={chromeLayout.rightToggleLabel}
 >
 	<span class={`sidebar-panel-icon ${chromeLayout.rightToggleIcon}`} aria-hidden="true"></span>
@@ -383,7 +384,7 @@
 
 <div class="app-layout">
 <aside
-	id="left-sidebar"
+	id={appId('left-sidebar')}
 	class="sidebar"
 	class:collapsed={leftSidebarCollapsed}
 	aria-hidden={leftSidebarCollapsed}
@@ -416,7 +417,7 @@ onClose={() => (activeMiddlePaneItem = null)}
 </main>
 
 <aside
-	id="right-dock"
+	id={appId('right-dock')}
 	class="right-rail-shell"
 	class:collapsed={rightRailCollapsed}
 	aria-hidden={rightRailCollapsed}
