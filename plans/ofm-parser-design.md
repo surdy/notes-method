@@ -198,6 +198,9 @@ The syntax is that of remark-parse 8, see "Inlines". From the captures:
   - **What starts right behind the `%%` that ends a comment**, if it is a list, a quote, a callout or a footnote, is two too early, but not the block itself: of `%%`, `%%- [[a]]` the link is at 5, where the item starts, and its `original` is `- [[a`. So is the `data-heading` of a heading there.
   - **In the first line of a comment that is a block**, links, embeds, tags and footnotes are too early by the marks and the spaces before them, so `original` of `%%[[a]]` is `%%[[a`. That is so if the block does not end on its first line.
   - **On the line below the title of a callout** within something else.
+
+  **No mistakes, so as in Obsidian** (#323, captures): a definition of a link or a footnote has the spaces before it on its line, as in ` [r]: a`; and behind the section of a footnote come an empty `text` and `element`,
+  at the end of the file but with the line after the last one and column 0. Only the offset of these two says where they are. Nothing uses either to change a file; what does must go by bytes.
 - **An image may have `data:image/…`**, a link may not. In Markdown an image with any other `data:`, such as `![](data:)`, gets no `src`,
   which is decided (2026-12-27, difference 20 of `docs/obsidian-differences.md`); in HTML it keeps it. Obsidian writes files of the computer with an address of
   its own, `app://…`. Here **an image with `file:` gets no `src`**, which is decided (2026-12-26, "HTML in notes").
@@ -583,7 +586,7 @@ The 24 captures `raw-html/boundary-tag-…` show more: `form`, `input`, `button`
 `template` stay; `embed`, `base`, `meta`, `link` and `noscript` go; of `object` its content stays; `srcdoc`, `formaction`, `ping`,
 `accesskey`, `contenteditable` and `autofocus` go; `srcset`, `popover`, `tabindex` and an address with `file:` stay; `javascript:`
 with entities in it goes. One that is easy to miss: `is="…"` removes the element and its text
-(`boundary-tag-is-attribute`). `<pre><code>` of a note gets the copy button (`2fe5212933`). Known, and not as in Obsidian: if the note itself gives the `code` the class `is-loaded` too, as in `<code class="language-js is-loaded">`, Obsidian takes it for done and leaves the `pre` without the language (one capture, not in the corpus yet).
+(`boundary-tag-is-attribute`). `<pre><code>` of a note gets the copy button (`2fe5212933`).
 
 ### How it is made safe
 
@@ -640,10 +643,16 @@ a browser does and writes a new one:
   that have no attributes. An element has 64 attributes. `clean` has no budget of steps: its time is that of the length times the depth.
 - `dir="auto"` is on each `blockquote` and heading of a note too, and on what has the class `callout`, whatever `dir` the note gives them; cells have a
   direction if the page is nothing but their table, as in those of Markdown. White space beside the table is something too.
+- **A Markdown table behind HTML that leaves nothing in the body is alone too** (#323, captures), so its cells have directions: behind a comment, a `<style>`, a `<link>` or a `</div>` that ends nothing, but not behind `<b></b>`,
+  and not with a comment below it, as a line ending is between them. When the table starts, the writer asks the cleaner about the page so far (`leaves_nothing`). In an embedded note this is not done.
 - **An element with a table and nothing else scrolls** (#323, captures): it gets `overflow-x: auto;` behind its own styles and, instead of its own `dir`, that of the first letter of the first cell, `auto` if there is
   none. All cells in it have one too. A line ending, a `<br>` or an empty `<b>` beside the table is enough that nothing of this happens. A pass over the clean page does it (`with_what_is_inside`), since only there it is known what is in an element.
   `form` and `dialog` are not on our page, so what they hold counts as what is in the element around them.
   A table in a paragraph, also in a `span` or `b` there, has none of this, see below.
+- **Of a `code` with a language only the text stays** (#323, captures), also in a line and without a `pre`: `<code class="language-js"><b>a</b><br>c</code>` shows `ac`. Obsidian colours the text and puts that there
+  instead of the elements, so an image or a list in it goes, a U+00A0 is a space, and a `&#13;` a line feed, with a `&#10;` behind it a single one. Code without any text has no colours, so an image alone stays. The same pass does it.
+  A `code` for which the note itself says `is-loaded` is left as it is, and its `pre` gets no language. The page has `is-loade&#100;` for it, so that the pass can tell it from one of the cleaner.
+- **Where a tag or a comment goes, the texts around it do not become an entity** (#323): of `&<x>lt;</x>` the page has `&amp;lt;`. So each text ends with a whole entity or none, see `push_plain`.
 - **A `p` and an `li` have it if the element right around them has no `dir`**, be they of Markdown or of HTML (#323, about 1,000 such tags in captures). If that has one, they have only what the note
   gives them. So `> <div>`, blank, `a` has it on the `p`, and `<h2>`, blank, `a` does not. What is around them is that of the finished tree, so the last pass of `clean`
   says it, over the page as it will be. It only takes a `dir` off or changes its value. A `form` and a `dialog` are not on our page, but count as what is around; an embedded note with one of these, in a note with HTML, is an exception.

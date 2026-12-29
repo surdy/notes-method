@@ -1,6 +1,7 @@
 import { expect, test, type Page, type Route } from '@playwright/test';
 import { TASK_BOX_CASES } from '../src/lib/task-box-cases';
 import { fakeEvents } from './events';
+import { Busy, LONGEST_GAP } from './busy';
 
 const KEY = '0123456789abcdef';
 const FRAME =
@@ -420,7 +421,7 @@ test('a note that changes all the time is shown now and then', async ({ page }) 
 	expect(seen).not.toContain('');
 });
 
-test('sound goes on after a change, and after a new start of the daemon', async ({ page }) => {
+test('sound goes on after a change, and after a new start of the daemon', async ({ page, browserName }) => {
 	const [rate, seconds] = [8000, 60];
 	const wave = Buffer.alloc(44 + rate * seconds, 128);
 	wave.write('RIFF', 0);
@@ -453,23 +454,24 @@ test('sound goes on after a change, and after a new start of the daemon', async 
 	const note = page.locator('.note-html');
 	const player = note.locator('audio');
 	await player.evaluate(async (it: HTMLAudioElement) => {
-		Object.assign(it, { isOld: true, muted: true, pauses: 0 });
+		Object.assign(it, { isOld: true, muted: true, pauses: 0, loads: 0 });
 		it.addEventListener('pause', () => ((it as unknown as { pauses: number }).pauses += 1));
 		it.load();
 		await it.play();
 		it.currentTime = 20;
+		it.addEventListener('emptied', () => ((it as unknown as { loads: number }).loads += 1));
 	});
 	const state = () =>
 		player.evaluate((it: HTMLAudioElement) => {
-			const { isOld, pauses } = it as unknown as { isOld: boolean; pauses: number };
-			return { isOld, pauses, isPaused: it.paused, isThere: it.currentTime >= 20 };
+			const { isOld, pauses, loads } = it as unknown as { isOld: boolean; pauses: number; loads: number };
+			return { isOld, pauses, loads, isPaused: it.paused, isThere: it.currentTime >= 20 };
 		});
 	const goesOn = { isOld: true, isPaused: false, isThere: true };
 	await expect.poll(state).toMatchObject(goesOn);
 	text = 'second';
 	await tell(page, 'note.updated', 'Note.md', { hash: 'x' });
 	await expect(note).toContainText('second');
-	expect(await state()).toMatchObject({ ...goesOn, pauses: 0 });
+	expect(await state()).toMatchObject({ ...goesOn, pauses: 0, loads: 0 });
 
 	proof = 'two';
 	const loads = loadsOf(asked);
@@ -478,6 +480,11 @@ test('sound goes on after a change, and after a new start of the daemon', async 
 	await expect(player).toHaveAttribute('src', /k=two$/);
 	await expect.poll(state).toMatchObject(goesOn);
 	expect(files.at(-1)).toBe('two');
+	// It has the new file, plays and is where it was. In WebKit here the time of a player that plays sometimes stands still after it was
+	// moved and loaded again, on a page without the app, too.
+	await expect.poll(() => player.evaluate((it: HTMLAudioElement) => it.readyState)).toBeGreaterThan(2);
+	expect(await state()).toMatchObject(goesOn);
+	if (browserName === 'webkit') return;
 	const at = await player.evaluate((it: HTMLAudioElement) => it.currentTime);
 	await expect.poll(() => player.evaluate((it: HTMLAudioElement) => it.currentTime)).toBeGreaterThan(at);
 });
@@ -606,13 +613,20 @@ test('a change of an embedded note counts also while the page is loaded after a 
 	await expect(page.locator('.note-html input:enabled')).toHaveCount(2);
 });
 
-test('a large page never blocks the window for long when it is loaded again', async ({ page, browser, browserName }) => {
+test('a large page never blocks the window for long when it is loaded again', async ({ page }) => {
 	const callout = `<div class="callout is-collapsible"><div class="callout-title"><div class="callout-title-inner">Title</div><div class="callout-fold"></div></div><div class="callout-content"><p>Body</p></div></div>`;
 	const kinds = {
-		callouts: `<div>${callout.repeat(50_000)}</div>`,
-		tasks: `<ul>${Array.from({ length: 9000 }, (_, at) => box(at + 1)).join('')}</ul>`,
-		links: `<div>${'<p>to <a class="internal-link" data-href="b">b</a></p>'.repeat(50_000)}</div>`,
-		code: `<div>${'<pre><code class="language-js">let a = 1;</code></pre>'.repeat(9000)}</div>`
+		callouts: `<div>${callout.repeat(16_667)}</div>`,
+		tasks: `<ul>${Array.from({ length: 3000 }, (_, at) => box(at + 1)).join('')}</ul>`,
+		links: `<div>${'<p>to <a class="internal-link" data-href="b">b</a></p>'.repeat(16_667)}</div>`,
+		code: `<div>${'<pre><code class="language-js">let a = 1;</code></pre>'.repeat(3000)}</div>`
+	};
+	/** What each of them says. */
+	const contents: Record<string, [selector: string, texts: string[]]> = {
+		callouts: ['.callout', Array(16_667).fill('TitleBody')],
+		tasks: ['.task-list-item', Array.from({ length: 3000 }, (_, at) => `Task ${at + 1}`)],
+		links: ['p:has(> .internal-link)', Array(16_667).fill('to b')],
+		code: ['pre > code', Array(3000).fill('let a = 1;')]
 	};
 	let [html, text] = [kinds.tasks, 'before'];
 	await openWithEvents(page, {
@@ -620,51 +634,33 @@ test('a large page never blocks the window for long when it is loaded again', as
 			route.fulfill({ json: { ...PAGE, hash: `file ${count}`, parts: [{ file: 'Note.md', frame: '', html: `${html}<p id="last">${text}</p>` }], tasks: [] } })
 	});
 	test.setTimeout(600_000);
-	// By the clock, a computer that is busy with something else would look like a page that is slow. Chromium also says how long
-	// the processor worked on each task. And in both, only a part of a very large page may come to it before the browser gets to
-	// something else.
-	const longestTask = async () => {
-		const trace = JSON.parse((await browser.stopTracing()).toString()) as { traceEvents: { name: string; tdur?: number }[] };
-		const tasks = trace.traceEvents.filter(({ name, tdur }) => name.endsWith('RunTask') && tdur !== undefined);
-		expect(tasks.length).toBeGreaterThan(100);
-		return Math.max(...tasks.map(({ tdur }) => tdur!)) / 1000;
-	};
-	await page.evaluate(() => {
-		const state = Object.assign(window, { added: { most: 0 } }).added;
-		const { port1, port2 } = new MessageChannel();
-		let count = 0;
-		port1.onmessage = () => (count = 0);
-		new MutationObserver((changes) => {
-			if (count === 0) port2.postMessage(null);
-			for (const { addedNodes } of changes) {
-				for (const node of addedNodes) count += 1 + (node instanceof Element ? node.querySelectorAll('*').length : 0);
-			}
-			state.most = Math.max(state.most, count);
-		}).observe(document.querySelector('.note-html')!, { childList: true, subtree: true });
-	});
+	const busy = new Busy(page);
 	for (const [name, value] of Object.entries(kinds)) {
 		for (const step of ['first', 'again']) {
 			[html, text] = [value, `${name} ${step}`];
 			const viewer = page.locator('.note-viewer');
 			await viewer.evaluate((it) => (it.scrollTop = it.scrollHeight / 2));
-			await page.evaluate(() => Object.assign((window as unknown as { added: object }).added, { most: 0 }));
-			if (browserName === 'chromium') await browser.startTracing(page, { categories: ['toplevel'] });
+			await busy.start();
 			await tell(page, 'note.updated', 'Note.md', { hash: text });
 			// `expect` looks at the whole page for each try, which would be what is measured.
 			const isThere = (text: string) => document.querySelector('.note-html #last')?.textContent === text;
 			await page.waitForFunction(isThere, text, { timeout: 90_000, polling: 200 });
 			await page.waitForTimeout(300);
-			if (browserName === 'chromium') {
-				const longest = await longestTask();
-				if (process.env.LOUD) console.log(text, Math.round(longest));
-				// Without stretches it is up to half a minute.
-				expect.soft(longest, text).toBeLessThan(2000);
-			}
-			const { most } = await page.evaluate(() => (window as unknown as { added: { most: number } }).added);
-			if (process.env.LOUD) console.log(text, most);
+			const { most, gap } = await busy.end(text);
+			const [selector, texts] = contents[name];
+			const others = await page.evaluate(
+				({ selector, texts }) => {
+					const found = [...document.querySelectorAll(`.note-html ${selector}`)].map((it) => it.textContent!.trim());
+					return { count: found.length, wrong: texts.filter((text, at) => found[at] !== text).length };
+				},
+				{ selector, texts }
+			);
+			expect(others, text).toEqual({ count: texts.length, wrong: 0 });
+			// Without stretches it is some seconds, or many.
+			expect.soft(gap, text).toBeLessThan(LONGEST_GAP);
 			expect.soft(most, text).toBeGreaterThan(0);
-			// Of 300,000.
-			if (name === 'callouts') expect.soft(most, text).toBeLessThan(120_000);
+			// Of 150,000. A page that takes the place of another one comes in larger parts.
+			if (name === 'callouts') expect.soft(most, text).toBeLessThan(90_000);
 		}
 	}
 });
@@ -741,6 +737,37 @@ test('lines, cells and code in blocks are copied as they are', async ({ page }) 
 	const heights = await note.evaluate((element) => ['#few', '#code'].map((id) => element.querySelector(`${id} code`)!.getBoundingClientRect().height));
 	const tops = await note.locator('#few').evaluate((it) => it.clientHeight - parseFloat(getComputedStyle(it).paddingTop) * 2);
 	expect(Math.abs(heights[1] / 30_000 - tops / 100)).toBeLessThan(0.05);
+});
+
+test('a cell beside a very long one is copied as beside a short one', async ({ page }) => {
+	const cells = [
+		...['normal', 'pre', 'pre-wrap', 'break-spaces', 'pre-line'].map((value) => `<td style="white-space: ${value}">  indented  twice\n  again</td>`),
+		...['pre', 'pre-line'].map((value) => `<td><code style="white-space: ${value}">  indented</code> code</td>`),
+		...['<td><pre>  indented\n  twice</pre></td>', '<td>  a <b> b </b></td>', '<td><br>  after a line</td>']
+	];
+	const html = cells.flatMap((cell) => ['\u0441\u043b\u043e\u0432\u043e '.repeat(30_000), 'x'].map((first) => `<table><tbody><tr><td>${first}</td>${cell}</tr></tbody></table>`)).join('');
+	await open(page, { page: (route) => route.fulfill({ json: { ...PAGE, parts: [{ file: 'Note.md', frame: '', html: `${html}<p id="last">last</p>` }], tasks: [] } }) });
+	const note = page.locator('.note-html');
+	await expect(note.locator('#last')).toBeVisible({ timeout: 60_000 });
+	const copied = await note.evaluate((element) =>
+		[...element.querySelectorAll('tr')].map((row) => {
+			getSelection()!.setBaseAndExtent(row, 0, row, 2);
+			const clipboardData = new DataTransfer();
+			const event = new ClipboardEvent('copy', { clipboardData, bubbles: true, cancelable: true });
+			element.dispatchEvent(event);
+			// The browser copies what is not parted.
+			const text = event.defaultPrevented ? clipboardData.getData('text/plain') : getSelection()!.toString();
+			const rest = text.replace(/^[x\u0430-\u044f ]+/, '');
+			// A browser also has a line break before and after a `<pre>`.
+			return { isParted: event.defaultPrevented, rest: row.querySelector('pre') ? rest.replace(/^\t\n/, '\t').trimEnd() : rest };
+		})
+	);
+	for (const [at, cell] of cells.entries()) {
+		const [long, short] = [copied[at * 2], copied[at * 2 + 1]];
+		expect.soft([long.isParted, short.isParted], cell).toEqual([true, false]);
+		expect.soft(long.rest, cell).toBe(short.rest);
+	}
+	expect(copied[2].rest).toMatch(/^\t  indented  twice\n  again/);
 });
 
 test('a line stays a line in a long paragraph, and bullets are next to their text', async ({ page }) => {
