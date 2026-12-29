@@ -834,7 +834,8 @@ fn whole_link(text: &str, steps: &mut Steps) -> Result<Option<[String; 2]>, Refu
         let Some((shown, address)) = markdown_link(text, steps) else {
             return Ok(None);
         };
-        let Some(address) = file_in_vault(address)? else {
+        // One of nothing but white space is none either, though it is one in a text, by a capture that is not in the corpus yet.
+        let Some(address) = file_in_vault(address)?.filter(|it| !it.is_empty()) else {
             return Ok(None);
         };
         [address.into(), shown.into()]

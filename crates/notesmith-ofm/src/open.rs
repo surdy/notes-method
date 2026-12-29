@@ -200,10 +200,6 @@ impl Element {
         self.is_cell() || matches!(self.name, "caption" | "marquee")
     }
 
-    fn is_quote_or_item(&self) -> bool {
-        matches!(self.name, "blockquote" | "li")
-    }
-
     fn is_heading(&self) -> bool {
         matches!(self.name, "h1" | "h2" | "h3" | "h4" | "h5" | "h6")
     }
@@ -289,7 +285,10 @@ pub(crate) struct Elements {
     /// How many of these are open, because each tag asks for that.
     selects: usize,
     links: usize,
-    quotes_and_items: usize,
+    /// An element that is not on our page but on that of Obsidian, and how many are open around it.
+    left_out: Option<(&'static str, usize)>,
+    /// A table has started in a paragraph, which goes on behind it in Obsidian.
+    has_table_in_paragraph: bool,
     places: usize,
     /// Start tags of the note that went because of [`DEEPEST`], and wait for their end tags.
     beyond: usize,
@@ -309,12 +308,32 @@ impl Elements {
         self.open.len()
     }
 
+    /// The depth of what the last one that started is in. Without the memory for that one there can be none.
+    pub(crate) fn depth_around(&self) -> usize {
+        self.open.len().saturating_sub(1)
+    }
+
     pub(crate) fn is_in_select(&self) -> bool {
         self.selects > 0
     }
 
-    pub(crate) fn is_in_quote_or_item(&self) -> bool {
-        self.quotes_and_items > 0
+    /// What is in this one next is in it. Another one in it does not count.
+    pub(crate) fn leave_out(&mut self, name: &'static str) {
+        self.left_out = self.left_out.or(Some((name, self.open.len())));
+    }
+
+    pub(crate) fn end_left_out(&mut self, name: &str) {
+        self.left_out = self.left_out.filter(|(it, _)| *it != name);
+    }
+
+    /// Whether an element at this depth is right in one that was left out.
+    pub(crate) fn is_in_left_out(&self, depth: usize) -> bool {
+        self.left_out.is_some_and(|(_, at)| at == depth)
+    }
+
+    /// Whether a `</p>` without a start is only there because a table has ended its paragraph.
+    pub(crate) fn take_table_in_paragraph(&mut self) -> bool {
+        std::mem::take(&mut self.has_table_in_paragraph)
     }
 
     /// Whether these are the last two, the inner one first.
@@ -399,7 +418,7 @@ impl Elements {
         self.of_note -= usize::from(open.is_of_note);
         self.selects -= usize::from(open.element.name == "select");
         self.links -= usize::from(open.element.name == "a");
-        self.quotes_and_items -= usize::from(open.element.is_quote_or_item());
+        self.left_out = self.left_out.filter(|(_, at)| *at <= self.open.len());
         self.places -= usize::from(open.element.has_place());
         if open.direction != 0 {
             self.push_cell(open.direction);
@@ -437,7 +456,6 @@ impl Elements {
         self.of_note += usize::from(is_of_note);
         self.selects += usize::from(element.name == "select");
         self.links += usize::from(element.name == "a");
-        self.quotes_and_items += usize::from(element.is_quote_or_item());
         self.places += usize::from(element.has_place());
         self.open.push(Open {
             element,
@@ -567,7 +585,13 @@ impl Elements {
             _ => {}
         }
         if element.is(BLOCK) {
-            if let Some(at) = self.paragraph() {
+            let paragraph = self.paragraph();
+            if element.name == "table" {
+                self.has_table_in_paragraph |= paragraph.is_some();
+            } else if self.find("table", |_| false).is_none() {
+                self.has_table_in_paragraph = false;
+            }
+            if let Some(at) = paragraph {
                 self.close(at);
             }
             if element.is_heading() && self.open.last().is_some_and(|it| it.element.is_heading()) {

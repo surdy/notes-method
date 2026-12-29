@@ -114,15 +114,28 @@ fn check_safe(page: &str) {
 
 /// Each end tag belongs to the last start tag that has none yet, and each start tag has one. No start tag ends anything that is open, or
 /// needs what is not there. Then a browser has nothing to repair, whatever is in the page. All `<` of a page are tags.
+///
+/// A `p` or an `li` without a `dir` is right in an element that has one.
 fn check_balance(page: &str) {
     let mut open: Vec<&str> = Vec::new();
+    let mut directions: Vec<bool> = Vec::new();
     let (mut is_clean, mut last) = (true, "");
     for tag in page.split('<').skip(1) {
         let (tag, text) = tag.split_once('>').expect(page);
         let name = tag.split(' ').next().unwrap();
         if let Some(name) = name.strip_prefix('/') {
             assert_eq!(open.pop(), Some(name), "{page}");
+            directions.pop();
         } else {
+            let has_direction = tag.contains(" dir=\"");
+            assert!(!tag.ends_with(' '), "{page}");
+            assert!(
+                has_direction
+                    || !matches!(name, "p" | "li")
+                    || directions.last() == Some(&true)
+                    || (name == "p" && text.is_empty()),
+                "{tag} in {open:?}\n{page}"
+            );
             let ended = ended_by(name, &open);
             // Without HTML, a note has its embeds in the paragraph, as Obsidian does. Then it is not cleaned.
             is_clean &= ended.is_none()
@@ -138,6 +151,10 @@ fn check_balance(page: &str) {
             );
             if !is_void {
                 open.push(name);
+                // What is no part of a table goes before it.
+                let is_table = matches!(name, "table" | "tbody" | "thead" | "tfoot" | "tr");
+                let around = directions.last() == Some(&true);
+                directions.push(if is_table { around } else { has_direction });
             }
         }
         last = tag;
@@ -628,6 +645,9 @@ fn addresses_that_are_programs() {
         "javascript:a()",
         "JavaScript:a()",
         " javascript:a()",
+        "\u{a0}javascript:a()",
+        "java\u{3000}script:a()",
+        "ascript:a()",
         "&#1;javascript:a()",
         "&#x1f;&#32;javascript:a()",
         "java&#9;script:a()",
@@ -658,8 +678,8 @@ fn addresses_that_are_programs() {
         if !address.to_ascii_lowercase().starts_with("data") {
             let image = "a<img referrerpolicy=\"no-referrer\">";
             check_paragraph(&format!("a<img src=\"{address}\">"), image);
-            // White space ends an address there.
-            if !["Tab", "&#9", "\t", "&#13"]
+            // White space ends an address there, and is no part of a scheme.
+            if !["Tab", "&#9", "\t", "&#13", "\u{a0}", "\u{3000}"]
                 .iter()
                 .any(|it| address.contains(it))
             {
@@ -688,7 +708,6 @@ fn addresses_that_are_programs() {
         ":a",
         "java%09script:a",
         "java&#0;script:a",
-        "\u{a0}javascript:a",
         "javascript&copy=c",
     ] {
         let address = address.replace("&#0;", "\u{fffd}");
@@ -708,9 +727,13 @@ fn addresses_of_images() {
         "b.png",
         "//a/b.png",
     ] {
-        let image = format!(
-            "<img src=\"{address}\" srcset=\"{address} 2x\" referrerpolicy=\"no-referrer\">"
-        );
+        // As in Obsidian, by captures that are not in the corpus yet.
+        let set = if address.starts_with("data:") {
+            String::new()
+        } else {
+            format!(" srcset=\"{address} 2x\"")
+        };
+        let image = format!("<img src=\"{address}\"{set} referrerpolicy=\"no-referrer\">");
         check_paragraph(
             &format!("a<img src=\"{address}\" srcset=\"{address} 2x\">"),
             &format!("a{image}"),
@@ -1415,7 +1438,7 @@ fn styles_and_media() {
     for kept in [
         " src=\"https://example.com/a\"",
         " src=\"data:image/png;base64,AAAA\"",
-        " srcset=\"data:image/png;base64,AAAA 1x, https://example.com/a 2x\"",
+        " srcset=\"https://example.com/a 1x, data:image/png;base64,AAAA 2x\"",
         " style=\"height: 1px\"",
     ] {
         check_paragraph(&format!("a<img{kept}>"), &image(kept));
@@ -1449,7 +1472,7 @@ fn links_that_a_tag_ends() {
     );
 }
 
-/// A guess, by those of Markdown. A paragraph of a note has one if it is in neither a quote nor an item.
+/// A paragraph has one if the element right around it has none.
 #[test]
 fn directions_of_blocks() {
     check(

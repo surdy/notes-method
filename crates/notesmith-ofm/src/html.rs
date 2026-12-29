@@ -4,7 +4,7 @@
 //! colours of code, which need another program. To add a kind of node, say in `Writer::start` what
 //! comes before its children, and in `Writer::end` what comes after them.
 
-use crate::address::{file_in_vault, in_vault, meaning, part, shows};
+use crate::address::{file_in_vault, in_vault, meaning, part, shows, trim};
 use crate::bare::{self, missing_scheme};
 use crate::callout;
 use crate::chars::is_white_space;
@@ -267,6 +267,11 @@ struct Table {
 /// Two parts of the page: its start and its end for each. An image has its address and its title. A link has all up
 /// to its class, and only the address, which can be in the first or after it.
 type Written = [(usize, usize); 2];
+
+const LABEL: &str = " aria-label=\"";
+
+/// The page starts with a tag, so nothing that is copied is there.
+const NOWHERE: (usize, usize) = (0, 0);
 
 /// What an external link or an image says besides its text.
 #[derive(Clone, Copy)]
@@ -1134,9 +1139,7 @@ impl Writer<'_> {
         let address = self.part(id, Kind::Destination).unwrap_or_default();
         let mut title = self.part(id, Kind::Title);
         if let Some(title) = &mut title {
-            title.truncate(title.trim_end_matches(is_white_space).len());
-            let blank = title.len() - title.trim_start_matches(is_white_space).len();
-            title.drain(..blank);
+            trim(title);
         }
         self.html.refusal.is_none().then_some((address, title))
     }
@@ -1147,6 +1150,11 @@ impl Writer<'_> {
             self.external(id, is_image, Target::Again(*written));
         } else if let Some((address, title)) = self.target(definition) {
             let written = self.external(id, is_image, Target::New(&address, &title));
+            // If the address is not on the page, there is nothing to copy. A link has that only with the address in its own text.
+            let [_, address] = written;
+            if !is_image && address == NOWHERE {
+                return;
+            }
             if self.definitions.try_reserve(1).is_err() {
                 self.html.refusal = Some(Refusal::OutOfMemory);
                 return;
@@ -1277,23 +1285,29 @@ impl Writer<'_> {
             html.push(r#" class="external-link" rel="noopener nofollow""#);
         });
         // A browser shows it above the link, so there is none if the text says the same, by a capture that is not in
-        // the corpus yet. One that runs a program is only there.
+        // the corpus yet. One that runs a program is only there, so it is written first and goes again.
         let mut place = known.map(|[_, address]| address).or(href);
-        let in_start = place.filter(|(from, _)| *from < start.1);
-        let is_shown = in_start.is_some_and(|(from, to)| {
-            let address = self.html.text.get(from..to).unwrap_or_default();
-            shows(self.note, id, address, self.strict)
-        });
-        if !is_shown {
-            self.html.push(" aria-label=\"");
-            let label = self.write_or_copy(place, |html| html.push_address(address));
-            place = place.or(Some(label));
+        let before = self.html.text.len();
+        if place.is_none() {
+            self.html.push(LABEL);
+            place = Some(self.write_or_copy(None, |html| html.push_address(address)));
+        }
+        let (from, to) = place.unwrap_or(NOWHERE);
+        let written = self.html.text.get(from..to).unwrap_or_default();
+        if !shows(self.note, id, written, self.strict) {
+            if self.html.text.len() == before {
+                self.html.push(LABEL);
+                self.write_or_copy(place, |_| {});
+            }
             self.html.push(r#"" data-tooltip-position="top""#);
+        } else if self.html.text.len() > before {
+            self.html.text.truncate(before);
+            place = None;
         }
         self.html.push(r#" target="_blank""#);
         self.open_inline(">");
         self.open_link = Some(id);
-        [start, place.unwrap_or_default()]
+        [start, place.unwrap_or(NOWHERE)]
     }
 
     /// From another site, or by reference. As in Obsidian, a browser loads it as soon as it has the page.
@@ -1351,9 +1365,9 @@ impl Writer<'_> {
     /// a browser would run it as a program: see `raw-html/boundary-javascript-link` and `boundary-data-url-link`.
     ///
     /// Both have the address as it stands. A browser ignores white space and control characters before the scheme
-    /// and in it.
+    /// and in it, see [`without_blanks`].
     fn push_address_in_vault(&mut self, address: &str) {
-        if !is_program(address.chars().filter(|it| *it > ' ')) {
+        if !is_program(without_blanks(address)) {
             self.html.push_attribute("href", address);
         }
         self.html.push_attribute("data-href", address);
@@ -1915,7 +1929,7 @@ pub(crate) fn with_directions(page: String, directions: &mut [u32]) -> String {
 }
 
 /// Of ranges that are in it, and go to a place before them.
-fn move_back(page: &mut [u8], range: std::ops::Range<usize>, to: usize) {
+pub(crate) fn move_back(page: &mut [u8], range: std::ops::Range<usize>, to: usize) {
     if to < range.start {
         page.copy_within(range, to);
     }
@@ -1988,23 +2002,41 @@ pub fn encoded(path: &str) -> String {
     encoded
 }
 
-/// Whether a browser may take the address for a program, whatever the case. With [`Html::push_address`] white
-/// space and control characters are written as `%09` and the like, and then there is no scheme:
-/// `java%09script:` is the name of a file.
-fn is_program(address: impl Iterator<Item = char> + Clone) -> bool {
-    let mut schemes = ["javascript:", "vbscript:", "data:"].iter();
-    schemes.any(|scheme| starts_with(address.clone(), scheme))
+/// Whether Obsidian takes the address for a program, whatever the case: `data:`, and any scheme of letters that ends with `script` and has
+/// others before that, by captures that are not in the corpus yet. So these are `javascript:` and `vbscript:`, which browsers run or
+/// have run. With [`Html::push_address`] white space and control characters are written as `%09` and the like, and then there is no
+/// scheme: `java%09script:` is the name of a file.
+pub(crate) fn is_program(address: impl Iterator<Item = char> + Clone) -> bool {
+    const SCRIPT: &str = "script";
+    let letters = address.clone().take_while(char::is_ascii_alphabetic);
+    let letters = letters.count();
+    let is_scheme = address.clone().nth(letters) == Some(':');
+    let is_script = || {
+        let before = letters.checked_sub(SCRIPT.len()).filter(|it| *it > 0);
+        before.is_some_and(|before| starts_with(address.clone().skip(before), SCRIPT))
+    };
+    is_scheme && (is_script() || starts_with(address.clone(), "data:"))
+}
+
+/// An address without what Obsidian leaves out before it asks for a program: more than a browser does. By captures that are not in the corpus
+/// yet, but for a guess about most of U+2000 to U+2029.
+pub(crate) fn without_blanks(address: &str) -> impl Iterator<Item = char> + Clone {
+    address.chars().filter(|it| {
+        !matches!(it, '\0'..=' ' | '\u{a0}' | '\u{1680}' | '\u{180e}' | '\u{2000}'..='\u{2029}' | '\u{205f}' | '\u{3000}')
+    })
 }
 
 /// In upper or lower case.
-fn starts_with(address: impl Iterator<Item = char>, start: &str) -> bool {
+pub(crate) fn starts_with(address: impl Iterator<Item = char>, start: &str) -> bool {
     let address = address.map(|character| character.to_ascii_lowercase());
     address.take(start.len()).eq(start.chars())
 }
 
-/// An address with a picture in it is no danger in an image, by `raw-html/boundary-image-data-url`.
+/// An address with a picture in it is no danger in an image, by `raw-html/boundary-image-data-url`. Only if `data:` is in small letters, by
+/// captures that are not in the corpus yet.
 fn is_picture(address: &str) -> bool {
-    starts_with(address.chars(), "data:image/")
+    let content = address.strip_prefix("data:");
+    content.is_some_and(|content| starts_with(content.chars(), "image/"))
 }
 
 /// The text of an image, and its width and height, by `embed-images/markdown-text-and-size`. They are what is

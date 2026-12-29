@@ -1051,6 +1051,108 @@ fn names_of_keys_have_lines() {
     }
 }
 
+/// They stay, but not in double quotes, and not in a key that has a value or is behind one that has. Captured, but not in the corpus yet.
+#[test]
+fn blank_lines_in_texts_in_names_of_keys() {
+    for (key, name) in [
+        ("{a\n\n b}", "{\n  a\n\n    b\n}"),
+        ("[a\n\n b]", "[\n  a\n\n    b\n]"),
+        ("{a\n\n\n b}", "{\n  a\n\n\n    b\n}"),
+        ("[a\n\n b, c]", "[\n  a\n\n    b,\n  c\n]"),
+        ("[c, a\n\n b]", "[\n  c,\n  a\n\n    b\n]"),
+        ("{a: b\n\n c}", "{\n  a: b\n\n    c\n}"),
+        ("{a\n\n b: c}", "{ \"a\\nb\": c }"),
+        ("{a: 1, b\n\n c}", "{ a: 1, \"b\\nc\" }"),
+        ("{b\n\n c: 1, d: 2}", "{ \"b\\nc\": 1, d: 2 }"),
+        ("[[a\n\n b]]", "[\n  [\n      a\n\n        b\n    ]\n]"),
+        ("[{a\n\n b}]", "[\n  {\n      a\n\n        b\n    }\n]"),
+        ("{\"a\n\n b\"}", "{ \"a\\nb\" }"),
+        ("['a\n\n b']", "[\n  'a\n\n    b'\n]"),
+        ("[a\n\n b\n\n c]", "[\n  a\n\n    b\n\n    c\n]"),
+        ("[aaaa\n\n     b]", "[\n  aaaa\n\n    b\n]"),
+        (
+            "[a\n\n b, 'c d', \"e\"]",
+            "[\n  a\n\n    b,\n  'c d',\n  \"e\"\n]",
+        ),
+        ("{a: {b\n\n c: 1}}", "{ a: { \"b\\nc\": 1 } }"),
+        (
+            "{a: [b\n\n c]}",
+            "{\n  a:\n    [\n      b\n\n        c\n    ]\n}",
+        ),
+        ("{? a\n\n b : c}", "{ \"a\\nb\": c }"),
+        ("[a: b\n\n c]", "[\n  {\n      a: b\n\n        c\n    }\n]"),
+        (
+            "{a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a \n\n b}",
+            "{\n  a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a\n    a a a a a a a a a a a a\n\n    b\n}",
+        ),
+        ("{b\n\n c, d}", "{\n  b\n\n    c,\n  d\n}"),
+        ("{d, b\n\n c}", "{\n  d,\n  b\n\n    c\n}"),
+        ("{a\n\n b,}", "{\n  a\n\n    b\n}"),
+        ("{'a\n\n b'}", "{\n  'a\n\n    b'\n}"),
+        ("{a: 'b\n\n c'}", "{\n  a: 'b\n\n    c'\n}"),
+        ("[&x a\n\n b]", "[\n  &x a\n\n    b\n]"),
+        ("{&x a\n\n b}", "{\n  &x a\n\n    b\n}"),
+        ("{a: &x b\n\n c}", "{\n  a: &x b\n\n    c\n}"),
+        ("[!!str a\n\n b]", "[\n  !!str a\n\n    b\n]"),
+        ("{x: 1, a: b\n\n c}", "{\n  x: 1,\n  a: b\n\n    c\n}"),
+        ("{? a\n\n b}", "{\n  a\n\n    b\n}"),
+        ("{? a\n\n b : }", "{ \"a\\nb\": }"),
+        ("{a\n\n b: }", "{ \"a\\nb\": }"),
+        ("['it''s\n\n b']", "[\n  'it''s\n\n    b'\n]"),
+        (
+            "[a\n\n word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word]",
+            "[\n  a\n\n    word word word word word word word word word word word word word word word\n    word word word word word word word word word word word word word word word\n]",
+        ),
+        (
+            "['a\n\n word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word']",
+            "[\n  'a\n\n    word word word word word word word word word word word word word word word\n    word word word word word word word word word word word word word word word'\n]",
+        ),
+        (
+            "[word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word\n\n b]",
+            "[\n  word word word word word word word word word word word word word word word\n    word word word word word word word word word word word word word word word\n\n    b\n]",
+        ),
+        (
+            "{word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word: a\n\n b}",
+            "{\n  word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word: a\n\n    b\n}",
+        ),
+        (
+            "{a: word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word\n\n b}",
+            "{\n  a: word word word word word word word word word word word word word word word\n    word word word word word word word word word word word word word word word\n\n    b\n}",
+        ),
+        ("['a\n\n ']", "[\n  'a\n\n    '\n]"),
+        ("['\n\n a']", "[\n  '\n\n    a'\n]"),
+        ("[\"a\n\n b\", c\n\n d]", "[\n  \"a\\nb\",\n  c\n\n    d\n]"),
+        ("{a: \"b\n\n c\"}", "{ a: \"b\\nc\" }"),
+        (
+            "{[a\n\n b]: c}",
+            "{\n  ? [\n      a\n\n        b\n    ]\n  : c\n}",
+        ),
+        ("{[a\n\n b]}", "{\n  ? [\n      a\n\n        b\n    ]\n}"),
+        (
+            "[[a\n\n b, c], d]",
+            "[\n  [\n      a\n\n        b,\n      c\n    ],\n  d\n]",
+        ),
+        (
+            "{a: 1, b: {c\n\n d}}",
+            "{\n  a: 1,\n  b:\n    {\n      c\n\n        d\n    }\n}",
+        ),
+        ("{a, b: c\n\n d}", "{\n  a,\n  b: c\n\n    d\n}"),
+        ("{a\n\n b, c\n\n d}", "{\n  a\n\n    b,\n  c\n\n    d\n}"),
+        (
+            "[a\n\n b c\n d e\n\n\n f]",
+            "[\n  a\n\n    b c d e\n\n\n    f\n]",
+        ),
+        ("[a\n\n b's]", "[\n  a\n\n    b's\n]"),
+        ("[a\n\n \"b\"]", "[\n  a\n\n    \"b\"\n]"),
+    ] {
+        assert_eq!(
+            read(&format!("? {key}\n: 1")),
+            format!("{{{name}: 1}}"),
+            "{key:?}"
+        );
+    }
+}
+
 /// Unlike a text of that length. By the package `yaml`.
 #[test]
 fn long_aliases_in_names_of_keys_stay_whole() {

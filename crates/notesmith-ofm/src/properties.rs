@@ -598,12 +598,9 @@ impl<'s> Properties<'s> {
                             key => key,
                         });
                         let before = name.len();
-                        let from = self.push_scalar(name, id, node, steps)?;
+                        let from =
+                            self.push_broken(name, id, node, [taken, open.len() * 4], steps)?;
                         let marks = width(name, before..from);
-                        if node.is_text() {
-                            let spaces = open.len() * 4;
-                            self.break_lines(name, [before, from], taken, spaces, steps)?;
-                        }
                         if let Some(list) = open.last_mut().filter(|open| !open.is_mapping) {
                             list.marks += marks;
                         }
@@ -650,6 +647,7 @@ impl<'s> Properties<'s> {
                     ends_with: End::Nothing,
                     has_lines: false,
                     is_in_key: None,
+                    has_value: false,
                     before_value: 0,
                     marks,
                     marks_of_key: 0,
@@ -668,7 +666,8 @@ impl<'s> Properties<'s> {
                 (last.is_after_key, last.before_value) = (false, 0);
                 let place = [depth, last.marks];
                 let (has_value, ..) =
-                    self.end_key(name, [key, value], [true, false], place, steps)?;
+                    self.end_key(name, [key, value], [true, false, false], place, steps)?;
+                last.has_value |= has_value;
                 next = has_value.then_some(value);
                 continue;
             }
@@ -752,12 +751,13 @@ impl<'s> Properties<'s> {
                 let (has_value, width, marks_of_key) = self.end_key(
                     name,
                     [*key, *value],
-                    [is_marked, is_flow],
+                    [is_marked, is_flow, last.has_value],
                     [depth, last.marks],
                     steps,
                 )?;
                 let written = name.get(from..).unwrap_or_default();
                 last.is_after_key = has_value && !written.contains('\n');
+                last.has_value |= has_value;
                 (last.before_value, last.marks_of_key) = (width, marks_of_key);
                 next = next.filter(|_| has_value);
             }
@@ -767,12 +767,12 @@ impl<'s> Properties<'s> {
     /// The key, if it is no list and no mapping, for which `is_marked` says whether it is after a `?`, and what is up to its
     /// value. `is_flow` says whether they are in brackets. `depth` is the indentation of what is in the key, if it has lines, and
     /// `marks` as in `Open`. Says whether there is a value, how much is before that on the line, which also counts if a comment is in
-    /// between, and how wide the marks of the key are.
+    /// between, and how wide the marks of the key are. `is_below_value` says whether a key before it has a value.
     fn end_key(
         &self,
         name: &mut String,
         [key, value]: [u32; 2],
-        [is_marked, is_flow]: [bool; 2],
+        [is_marked, is_flow, is_below_value]: [bool; 3],
         [depth, marks]: [usize; 2],
         steps: &mut Steps,
     ) -> Read<(bool, usize, usize)> {
@@ -793,13 +793,19 @@ impl<'s> Properties<'s> {
         let has_colon = has_value || between.contains(':');
         let before = name.len();
         if node.is_alias() || !is_marked {
-            let from = self.push_scalar(name, key, node, steps)?;
+            // One with a value is on one line, and so is one behind such a key, by captures that are not in the corpus yet.
+            let from = if has_colon || is_below_value {
+                let from = self.push_scalar(name, key, node, steps)?;
+                if !has_colon && node.is_text() {
+                    self.break_lines(name, [before, from], marks, depth, steps)?;
+                }
+                from
+            } else {
+                self.push_broken(name, key, node, [marks, depth], steps)?
+            };
             marks_of_key = width(name, before..from);
             if !has_colon && name.len() == before {
                 push(name, "?")?;
-            }
-            if !has_colon && node.is_text() {
-                self.break_lines(name, [before, from], marks, depth, steps)?;
             }
         }
         if !has_colon {
@@ -1006,6 +1012,65 @@ impl<'s> Properties<'s> {
         Ok(from)
     }
 
+    /// As [`Self::push_scalar`], but with a text on more than one line if it is too long, see [`Self::break_lines`], or if it has blank lines
+    /// and is not in double quotes: these stay, by captures that are not in the corpus yet.
+    fn push_broken(
+        &self,
+        name: &mut String,
+        id: u32,
+        node: &Node,
+        [taken, spaces]: [usize; 2],
+        steps: &mut Steps,
+    ) -> Read<usize> {
+        let before = name.len();
+        let source = self.source.as_bytes().get(node.start as usize);
+        let has_blank_lines = node.is_text()
+            && !matches!(source, Some(b'"' | b'|' | b'>'))
+            && self.text(node.kept).contains('\n');
+        if !has_blank_lines {
+            let from = self.push_scalar(name, id, node, steps)?;
+            if node.is_text() {
+                self.break_lines(name, [before, from], taken, spaces, steps)?;
+            }
+            return Ok(from);
+        }
+        self.push_marks(name, id, "!")?;
+        let from = name.len();
+        let quote = if source == Some(&b'\'') { "'" } else { "" };
+        push(name, quote)?;
+        let text = self.text(node.kept);
+        steps.add(text.len());
+        let count = text.split('\n').count();
+        let mut lines = text.split('\n').zip(1..).peekable();
+        let (mut place, mut taken) = ([before, from], taken);
+        while let Some((line, _)) = lines.next() {
+            for (at, part) in line.split('\'').enumerate() {
+                push(name, if at > 0 { quote } else { "" })?;
+                push(name, if at > 0 { "'" } else { "" })?;
+                push(name, part)?;
+            }
+            let is_last = lines.peek().is_none();
+            push(name, if is_last { quote } else { "" })?;
+            self.break_lines(name, place, taken, spaces, steps)?;
+            if is_last {
+                break;
+            }
+            push(name, "\n")?;
+            // Of blank lines only the last has the indentation of the text below.
+            if lines
+                .peek()
+                .is_some_and(|(line, at)| !line.is_empty() || *at == count)
+            {
+                push_line(name, spaces, steps)?;
+            }
+            (place, taken) = ([name.len(); 2], 0);
+            if steps.are_too_many() || self.names + name.len() > self.budget.names {
+                return Err(Stop::TooLarge);
+            }
+        }
+        Ok(from)
+    }
+
     fn push_text(&self, name: &mut String, id: u32, node: &Node, steps: &mut Steps) -> Read<()> {
         let source = self.source.get(node.start as usize..node.end as usize);
         let source = source.unwrap_or_default();
@@ -1071,6 +1136,8 @@ struct Open<'a> {
     ends_with: End,
     /// The key that is written now, if that is a list or a mapping, and its value.
     is_in_key: Option<[u32; 2]>,
+    /// One of its keys so far has a value.
+    has_value: bool,
     /// How wide the key is that its next part comes after, with its `: `.
     before_value: usize,
     /// How wide the anchors and tags are of all that it is in, and in a list also those of the items before. The package
