@@ -17,7 +17,7 @@ use crate::html::{Data, Node, Tree, parse, subtree_ends};
 use crate::pdf::{Tag, next_tag};
 use std::borrow::Cow;
 use std::cell::LazyCell;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
 pub struct Reconciled {
@@ -81,43 +81,121 @@ impl Notes<'_> {
         tags.extend(embedded.flat_map(|(_, text)| tags_of(text)));
         tags
     }
+
+    /// Whether there are as many tags like this image, outside of code and comments, in the note that it is of as the
+    /// page has there. If not, one is of Markdown.
+    fn has_as_html(&self, page: &Tree, image: &Node) -> bool {
+        let mut images: BTreeMap<Option<usize>, usize> = BTreeMap::new();
+        for at in (0..page.len()).filter(|&at| page[at].data == image.data) {
+            *images.entry(embed_around(page, at)).or_default() += 1;
+        }
+        images.iter().all(|(embed, count)| {
+            let src = embed.and_then(|embed| page[embed].attr("src"));
+            let name = name_of_note(
+                src.and_then(|src| src.split('#').next())
+                    .unwrap_or_default(),
+            );
+            let others = self.others.iter();
+            let mut texts = others
+                .filter(|(path, _)| name_of_note(path) == name)
+                .map(|(_, text)| &**text)
+                .chain(name.is_empty().then_some(&*self.note));
+            texts.any(|text| {
+                let tags = tags_in(&without_code(text));
+                tags.iter().filter(|tag| is_of_tag(image, tag)).count() >= *count
+            })
+        })
+    }
 }
 
 /// An element, without what is in it, for each place where a browser could read one if it began right there. Which of
 /// these are in code or in a comment, nothing here tells: a parser that reads all of the note sees nothing behind a
 /// `<title>` in code. A tag in a quote can go on over lines with its signs, so the note is read without them, too.
 fn tags_of(note: &str) -> Vec<Node> {
+    let mut tags = tags_in(note);
+    tags.extend(tags_in(&without_signs(note)));
+    tags
+}
+
+/// Without what a quote can have in front of its lines.
+fn without_signs(note: &str) -> String {
     let lines = note.split('\n');
-    let without_signs: Vec<&str> = lines
+    let lines: Vec<&str> = lines
         .map(|line| line.trim_start_matches([' ', '\t', '>']))
         .collect();
-    let without_signs = without_signs.join("\n");
+    lines.join("\n")
+}
+
+fn tags_in(note: &str) -> Vec<Node> {
     let mut tags = Vec::new();
-    for note in [note, &without_signs] {
-        for (at, _) in note.match_indices('<') {
-            let rest = &note[at + 1..];
-            if !rest.starts_with(|char: char| char.is_ascii_alphabetic()) {
-                continue;
-            }
-            let is_end = |char: char| char.is_ascii_whitespace() || matches!(char, '/' | '>');
-            let (name, rest) = rest.split_at(rest.find(is_end).unwrap_or(rest.len()));
-            // A cell, for example, would be nothing without its table.
-            let element =
-                end_of_start(rest).and_then(|end| parse(&format!("<b{}", &rest[..end])).ok());
-            let Some(mut element) = element.and_then(|tree| tree.into_iter().next()) else {
-                continue;
-            };
-            if let Data::Element { name: own, .. } = &mut element.data {
-                *own = match name.to_ascii_lowercase().as_str() {
-                    "image" => "img".to_string(),
-                    "svg" => "svg:svg".to_string(),
-                    name => name.to_string(),
-                };
-            }
-            tags.push(element);
+    for (at, _) in note.match_indices('<') {
+        let rest = &note[at + 1..];
+        if !rest.starts_with(|char: char| char.is_ascii_alphabetic()) {
+            continue;
         }
+        let is_end = |char: char| char.is_ascii_whitespace() || matches!(char, '/' | '>');
+        let (name, rest) = rest.split_at(rest.find(is_end).unwrap_or(rest.len()));
+        // A cell, for example, would be nothing without its table.
+        let element = end_of_start(rest).and_then(|end| parse(&format!("<b{}", &rest[..end])).ok());
+        let Some(mut element) = element.and_then(|tree| tree.into_iter().next()) else {
+            continue;
+        };
+        if let Data::Element { name: own, .. } = &mut element.data {
+            *own = match name.to_ascii_lowercase().as_str() {
+                "image" => "img".to_string(),
+                "svg" => "svg:svg".to_string(),
+                name => name.to_string(),
+            };
+        }
+        tags.push(element);
     }
     tags
+}
+
+/// Without code and comments, as far as their signs tell. More can be gone, but then an image is only told without need.
+fn without_code(note: &str) -> String {
+    let is_indented = |line: &&str| {
+        let line = line.trim_start_matches("> ").trim_start_matches('>');
+        line.starts_with("    ") || line.starts_with('\t')
+    };
+    let lines: Vec<&str> = note.split('\n').filter(|line| !is_indented(line)).collect();
+    let note = without_signs(&lines.join("\n"));
+    let mut left = String::new();
+    let mut rest = &*note;
+    while let Some(at) = rest.find(['`', '~', '<', '%']) {
+        left.push_str(&rest[..at]);
+        rest = &rest[at..];
+        let sign = &rest[..1];
+        let length = rest.len() - rest.trim_start_matches(sign).len();
+        let is_escaped = left.ends_with('\\');
+        let inside = &rest[length..];
+        let end_of = |inside: &str, end: &str| inside.find(end).map(|at| at + end.len());
+        // What is not closed goes on to the end of the note.
+        let to_end = |end: Option<usize>| Some(end.unwrap_or(rest.len()));
+        let end = match sign {
+            "<" if rest.starts_with("<!--") => to_end(end_of(rest, "-->")),
+            "%" if length >= 2 => to_end(end_of(&rest[2..], "%%").map(|end| 2 + end)),
+            "`" | "~" if length >= 3 => {
+                to_end(end_of(inside, &rest[..length]).map(|end| length + end))
+            }
+            // It ends in the same paragraph, at as many signs.
+            "`" if !is_escaped => {
+                let paragraph = &inside[..inside.find("\n\n").unwrap_or(inside.len())];
+                let mut runs = paragraph.match_indices(&rest[..length]);
+                let end = runs.find(|(at, _)| {
+                    !paragraph[..*at].ends_with('`') && !paragraph[at + length..].starts_with('`')
+                });
+                end.map(|(at, _)| 2 * length + at)
+            }
+            _ => None,
+        };
+        // An escaped sign is not a part of the others.
+        let text = if is_escaped { 1 } else { length };
+        // What was apart may not become a tag.
+        left.push_str(if end.is_some() { "\n" } else { &rest[..text] });
+        rest = &rest[end.unwrap_or(text)..];
+    }
+    left + rest
 }
 
 /// Behind the `>` of a start tag, of which this is all behind its name.
@@ -223,16 +301,20 @@ fn kept_of(
         acting if is_acting(acting, value) => true,
         "class" => value.split_ascii_whitespace().any(is_name_of_the_app) && !is_right(is_made),
         "style" => {
-            let mut styles = declarations(value)
-                .into_iter()
-                .filter(|(style, value)| !is_kept(name, style, value))
-                .peekable();
-            // The library, too, lets what is around a table scroll.
-            styles.peek().is_some()
-                && !is_right(
-                    is_made
-                        || styles.all(|(style, value)| style == "overflow-x" && value == "auto"),
-                )
+            // The library, too, lets what is around a table scroll. That says nothing about the rest.
+            let (scrolls, rest): (Vec<_>, Vec<_>) =
+                declarations(value).into_iter().partition(is_scrolling);
+            let has_it = |tag: &Node| {
+                declarations(tag.attr("style").unwrap_or_default())
+                    .iter()
+                    .any(is_scrolling)
+            };
+            let mut tags = tags.iter();
+            !scrolls.is_empty() && tags.any(|tag| has_it(tag) && is_of_tag(node, tag))
+                || rest
+                    .iter()
+                    .any(|(style, value)| !is_kept(name, style, value))
+                    && !is_right(is_made)
         }
         "rel" => name == "a" && *value != "noopener nofollow",
         "name" if name == "img" => true,
@@ -241,11 +323,10 @@ fn kept_of(
             !is_right(is_made || is_footnote)
         }
         "src" if name == "img" => {
-            let is_image = |tag: &Node| tag.name() == "img" && tag.attr("src") == Some(value);
             let mut texts = notes.others.iter().map(|(_, text)| &**text);
             is_from_file(&notes.note, value)
                 || texts.any(|note| is_from_file(note, value))
-                || is_other_data(node) && !tags.iter().any(is_image)
+                || is_other_data(node) && !notes.has_as_html(candidate, node)
         }
         data => {
             let is_like_it = is_made
@@ -269,14 +350,25 @@ fn is_of_tag(node: &Node, tag: &Node) -> bool {
                 "class" => are_words_of(value, written),
                 "style" => {
                     let written = declarations(written);
-                    declarations(value).iter().all(|it| written.contains(it))
+                    let ours = declarations(value);
+                    ours.iter()
+                        .all(|it| written.contains(it) || is_scrolling(it))
                 }
                 // It can go on over lines.
                 _ => value.split_whitespace().eq(written.split_whitespace()),
             };
-            // In SVG, some names have capitals.
-            is_added || tag.attr(&name.to_ascii_lowercase()).is_some_and(has_it)
+            // In SVG, some names have capitals. The library also adds a style where the tag has none.
+            let written = tag.attr(&name.to_ascii_lowercase());
+            is_added
+                || written
+                    .or((name == "style").then_some(""))
+                    .is_some_and(has_it)
         })
+}
+
+/// What the library adds to an element so that a table in it can scroll.
+fn is_scrolling((style, value): &(String, String)) -> bool {
+    style == "overflow-x" && value == "auto"
 }
 
 fn are_words_of(words: &str, others: &str) -> bool {
@@ -312,24 +404,53 @@ pub fn is_too_deep(obsidian: &Tree) -> bool {
 /// What is wrong with a page of which something is too deep. It is shown as text there, with the signs of Markdown,
 /// so it can look different, but every letter and digit is still to be there, in this order.
 pub fn lost_below_limit(obsidian: &Tree, candidate: &Tree) -> Option<Difference> {
+    // Each with its node and its place in the text there.
     let letters = |tree: &Tree| {
-        let texts = tree.iter().filter_map(|node| match &node.data {
-            Data::Text(text) => Some(text.as_str()),
-            _ => None,
-        });
-        let letters = texts.flat_map(str::chars).flat_map(char::to_lowercase);
+        let mut letters = Vec::new();
+        for (at, node) in tree.iter().enumerate() {
+            if let Data::Text(text) = &node.data {
+                let all = text.char_indices();
+                let all = all.filter(|(_, char)| char.is_alphanumeric());
+                letters.extend(all.map(|(byte, char)| (char, at, byte)));
+            }
+        }
         letters
-            .filter(|char| char.is_alphanumeric())
-            .collect::<Vec<_>>()
     };
-    let ours = letters(candidate);
-    let mut ours = ours.iter();
-    let is_there = letters(obsidian)
-        .iter()
-        .all(|char| ours.any(|ours| ours == char));
+    let mut ours = letters(candidate).into_iter();
+    let is_there = letters(obsidian).into_iter().all(|(char, at, _)| {
+        let is_name = LazyCell::new(|| is_name_of_callout(obsidian, at));
+        ours.any(|(our, at, byte)| {
+            our == char
+                || our.to_lowercase().eq(char.to_lowercase())
+                    && *is_name
+                    && is_in_sign_of_callout(&candidate[at], byte)
+        })
+    });
     (!is_there)
         .then(|| compare::html(obsidian, candidate))
         .flatten()
+}
+
+/// Whether this is the title that a callout without one gets of its name. In the note this can have other capitals.
+fn is_name_of_callout(page: &Tree, at: usize) -> bool {
+    let is_title = |node: &Node| node.has_class("callout-title-inner");
+    let callout = around(page, at, |node| node.attr("data-callout").is_some());
+    let name = callout.and_then(|callout| page[callout].attr("data-callout"));
+    let name = name.unwrap_or_default().replace('-', " ");
+    let mut chars = name.chars();
+    let first = chars.next().map(char::to_uppercase);
+    let title: String = first.into_iter().flatten().chain(chars).collect();
+    matches!(&page[at].data, Data::Text(text) if *text == title)
+        && around(page, at, is_title).is_some()
+}
+
+/// Whether this place in a text is in the `[!name]` of a callout that is shown as it is written.
+fn is_in_sign_of_callout(text: &Node, byte: usize) -> bool {
+    let Data::Text(text) = &text.data else {
+        return false;
+    };
+    let before = text[..byte].rfind("[!");
+    before.is_some_and(|start| !text[start..byte].contains(']'))
 }
 
 pub const TOO_DEEP: &str = "approved: limit of nesting";

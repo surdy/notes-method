@@ -1803,25 +1803,154 @@ fn a_frame_with_spaces_around_its_address() {
 
 #[test]
 fn below_the_limit_no_text_is_lost() {
-    let theirs = page(&format!(
-        "{}<b>A</b> 1, é{}",
-        "<ul>".repeat(201),
-        "</ul>".repeat(201)
-    ));
+    let deep = |inside: &str| {
+        page(&format!(
+            "{}{inside}{}",
+            "<ul>".repeat(201),
+            "</ul>".repeat(201)
+        ))
+    };
+    let theirs = deep("<b>US</b> 1, é");
     let is_right = |ours: &str| lost_below_limit(&theirs, &page(ours)).is_none();
-    for right in ["a 1 é", "<ul><li>- - A x*1*</li></ul>É", "a <i>1</i>, é b"] {
+    for right in [
+        "US 1 é",
+        "<ul><li>- - U S x*1*</li></ul>é",
+        "US <i>1</i>, é b",
+    ] {
         assert!(is_right(right), "{right}");
     }
     for wrong in [
         "",
-        "a é",
-        "a 1",
-        "1 a é",
-        "<b title=\"a 1 é\"></b>",
-        "é 1 a",
+        "us 1 é",
+        "US 1 É",
+        "US é",
+        "US 1",
+        "1 US é",
+        "<b title=\"US 1 é\"></b>",
+        "é 1 US",
     ] {
         assert!(!is_right(wrong), "{wrong}");
     }
+    // Obsidian makes a title of the name of a callout that has none.
+    let callout = |name: &str, title: &str, class: &str| {
+        deep(&format!(
+            "<div class=\"callout\" data-callout=\"{name}\"><div class=\"{class}\">{title}</div></div>"
+        ))
+    };
+    let title = "callout-title-inner";
+    for (theirs, ours, is_right) in [
+        (callout("note", "Note", title), "[!note]", true),
+        (callout("my-kind", "My kind", title), "[!mY-Kind]", true),
+        (callout("note", "Note", title), "[!not]", false),
+        (callout("note", "NOTE", title), "[!note]", false),
+        (callout("note", "Note", title), "note", false),
+        (callout("note", "Note", title), "[!x] note", false),
+        (callout("note", "Note", "callout-content"), "[!note]", false),
+        (callout("tip", "Note", title), "note", false),
+    ] {
+        assert_eq!(
+            lost_below_limit(&theirs, &page(ours)).is_none(),
+            is_right,
+            "{ours}"
+        );
+    }
+}
+
+/// Of images that look the same, all have to be of HTML.
+#[test]
+fn an_address_of_data_only_stays_on_an_image_of_html() {
+    let html = "<img alt=\"x\" src=\"data:text/html,a\">";
+    let is_left = |note: &str, page: &str| compared(note, page, page).1.is_some();
+    let markdown = "![x](data:text/html,a)";
+    for (note, page, left) in [
+        (html, html.to_string(), false),
+        (&format!("> `a` {html} `b`"), html.to_string(), false),
+        (&format!("`a\n\n{html}\n\n`"), html.to_string(), false),
+        (&format!("\\`{html}`"), html.to_string(), false),
+        (&format!("{html} {html}"), format!("{html}{html}"), false),
+        (markdown, html.to_string(), true),
+        (&format!("{markdown} {html}"), format!("{html}{html}"), true),
+        (
+            &format!("{markdown} {}", html.replace("\"x\"", "\"y\"")),
+            html.to_string(),
+            true,
+        ),
+        (&format!("{markdown} `{html}`"), html.to_string(), true),
+        (
+            &format!("{markdown} `a ``` {html}`"),
+            html.to_string(),
+            true,
+        ),
+        (
+            &format!("{markdown} ``a ` {html}``"),
+            html.to_string(),
+            true,
+        ),
+        (
+            &format!("{markdown}\n```\n{html}\n```"),
+            html.to_string(),
+            true,
+        ),
+        (&format!("{markdown}\n~~~~\n{html}"), html.to_string(), true),
+        (&format!("{markdown}\n\n    {html}"), html.to_string(), true),
+        (
+            &format!("> {markdown}\n>\n> \t{html}"),
+            html.to_string(),
+            true,
+        ),
+        (
+            &format!("{markdown} <!-- {html} -->"),
+            html.to_string(),
+            true,
+        ),
+        (&format!("{markdown} %%{html}%%"), html.to_string(), true),
+        (
+            &format!("{markdown} <`a`{}", &html[1..]),
+            html.to_string(),
+            true,
+        ),
+    ] {
+        assert_eq!(is_left(note, &page), left, "{note}");
+    }
+    let embed = format!("<span class=\"internal-embed\" src=\"b#c\">{html}</span>");
+    let left =
+        |outer: &str, inner: &str| compared_with(&[("a/B.md", inner)], outer, &embed, &embed).1;
+    assert_eq!(left(markdown, html), None);
+    assert!(left(html, markdown).is_some());
+    let others = [("a/B.md", markdown), ("a/C.md", html)];
+    assert!(compared_with(&others, "A", &embed, &embed).1.is_some());
+}
+
+/// The library lets what is around a table scroll. That excuses nothing else.
+#[test]
+fn a_style_of_the_note_beside_one_of_the_library() {
+    let table = "<table><tbody><tr><td>A</td></tr></tbody></table>";
+    for class in ["language-rust", "callout-content", "x"] {
+        for style in ["position: fixed", "color: red; position:fixed"] {
+            let page =
+                |style: &str| format!("<div class=\"{class}\" style=\"{style}\">{table}</div>");
+            let note = page(style);
+            let with = page(&format!("{style}; overflow-x: auto;"));
+            assert!(compared(&note, &with, &with).1.is_some(), "{with}");
+            let ours = format!("<div class=\"{class}\">{table}</div>");
+            let own = page("overflow-x: auto;");
+            if class == "language-rust" {
+                assert_eq!(compared(&ours, &own, &own).1, None);
+            }
+            assert!(compared(&own, &own, &own).1.is_some());
+        }
+    }
+    // The tag has no style, but the class is of the note.
+    let page = |style: &str| format!("<div class=\"footnotes\"{style}>{table}</div>");
+    let ours = page(" style=\"overflow-x: auto;\"");
+    assert!(compared(&page(""), &ours, &ours).1.is_some());
+    // Neither the note nor the library has the other style.
+    let ours = format!("<div style=\"position: fixed; overflow-x: auto;\">{table}</div>");
+    assert!(compared("A", &ours, &ours).1.is_some());
+    // What the app writes, and the note does not.
+    let hidden =
+        "<div class=\"callout-content\" style=\"display: none; overflow-x: auto;\">A</div>";
+    assert_eq!(compared("A", hidden, hidden).1, None);
 }
 
 /// Each approved rule with a note, Obsidian's page and the approved one. What else could be on the page is
