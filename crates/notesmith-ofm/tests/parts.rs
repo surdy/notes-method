@@ -895,6 +895,9 @@ fn the_place_of_a_block_is_marked() {
         assert_eq!(found.is_empty(), starts.is_empty(), "{block}: {found}");
         assert_eq!(at(&source, "^ID"), found);
     }
+    // Behind two byte order marks and in a list, where Obsidian says another place than the true one.
+    let found = at("\u{feff}\u{feff}- - a ^id\n  - b\n", "^id");
+    assert!(found.starts_with("<li dir=\"auto\">a"), "{found}");
 }
 
 #[test]
