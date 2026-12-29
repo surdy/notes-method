@@ -1446,7 +1446,7 @@ fn what_was_to_go_and_stays_counts() {
             "b: attribute style",
         ),
         (
-            "<b style=\"color: red; height: 1px\">a</b>",
+            "<b style=\"color: red; float: left\">a</b>",
             "b: attribute style",
         ),
         (
@@ -1704,67 +1704,100 @@ fn an_image_with_the_address_of_a_file_that_stays() {
 /// The largest sizes that stay, as the library reads "up to about 1,000 pixels".
 #[test]
 fn sizes_of_a_style() {
-    for (unit, most) in [
-        ("", 1000),
-        ("px", 1000),
-        ("%", 1000),
-        ("pt", 750),
-        ("mm", 260),
-        ("ch", 120),
-        ("ex", 120),
-        ("pc", 62),
-        ("em", 60),
-        ("rem", 60),
-        ("cm", 26),
-        ("in", 10),
-        ("vw", 0),
-        ("q", 0),
-    ] {
-        for (size, stays) in [(most, most > 0), (most + 1, false)] {
-            let style = format!("margin: 0 {size}{}", unit.to_uppercase());
-            let note = format!("<b style=\"{style}\">");
-            let (with, without) = (format!("{note}a</b>"), "<b>a</b>");
-            assert_eq!(compared(&note, &with, &with).1.is_none(), stays, "{style}");
-            assert_eq!(
-                compared(&note, &with, without).1.is_some(),
-                stays,
-                "{style}"
-            );
-        }
-    }
-    let pair = |style: &str| {
+    let stays = |style: &str, stays: bool| {
         let note = format!("<b style=\"{style}\">");
         let with = format!("{note}a</b>");
-        (
-            compared(&note, &with, &with).1.is_none(),
-            compared(&note, &with, "<b>a</b>").1.is_some(),
-        )
+        let is_right = compared(&note, &with, &with).1.is_none();
+        let is_missed = compared(&note, &with, "<b>a</b>").1.is_some();
+        assert_eq!((is_right, is_missed), (stays, stays), "{style}");
     };
+    for (name, unit, most) in [
+        ("margin", "", 1000),
+        ("margin", "px", 1000),
+        ("margin", "%", 100),
+        ("margin-inline-start", "%", 100),
+        ("padding", "%", 100),
+        ("width", "%", 100),
+        ("max-width", "%", 100),
+        ("height", "%", 100),
+        ("block-size", "%", 100),
+        ("column-gap", "%", 100),
+        ("letter-spacing", "%", 100),
+        ("text-indent", "%", 100),
+        ("font-size", "%", 1000),
+        ("line-height", "%", 1000),
+        ("line-height", "", 60),
+        ("margin", "q", 1000),
+        ("margin", "pt", 750),
+        ("margin", "mm", 260),
+        ("margin", "ch", 120),
+        ("margin", "ex", 120),
+        ("margin", "pc", 62),
+        ("margin", "em", 60),
+        ("margin", "rem", 60),
+        ("margin", "lh", 40),
+        ("margin", "rlh", 40),
+        ("margin", "cm", 26),
+        ("margin", "in", 10),
+    ] {
+        for unit in [unit.to_string(), unit.to_uppercase()] {
+            stays(&format!("{name}: {most}{unit}"), true);
+            stays(&format!("{name}: {}{unit}", most + 1), false);
+        }
+    }
     for style in [
         "color: #fff ! important",
         "line-height: 150%",
         "line-height: 1.5em",
         "font-family: 'a:b'",
+        "font-family: -apple-system, Möwe, a_b",
         "font: 900 12px/1.5 'é', serif",
         "color:rgb(1 2 3/50%)",
+        "color: color-mix(in srgb, red 50%, hsl(1 2% 3%))",
+        "color: color(display-p3 1e-1 0 +1)",
         "color:#",
         "Width:.5px",
+        "width: +1px",
+        "width: 1e2px",
+        "width: 1E+2px",
+        "height: 1px",
+        "max-height: 1px",
+        "text-shadow: 1px 1px 2px rgb(1 2 3)",
+        "text-decoration-color: red",
+        "direction: rtl",
+        "gap: 1em 2em",
+        "margin-inline: 1px",
+        "border-top-left-radius: 1px 50%",
     ] {
-        assert_eq!(pair(style), (true, true), "{style}");
+        stays(style, true);
     }
     for style in [
-        "color: é",
         "color: #fg",
         "margin: -1px",
+        "margin: 1px -.5em",
+        "text-shadow: -1px 0 red",
+        "color: hsl(-1 2% 3%)",
         "width: calc(1px)",
+        "width: 1vw",
+        "width: 1dvh",
+        "width: 1cqw",
+        "width: 1a",
         "color:",
         "width: 1.2.3px",
-        "width: +1px",
+        "width: 1e4px",
         "color: rgb(var(--a))",
         "color: rgb(1",
-        "color: a_b",
+        "color: red)",
+        "color: a.b",
+        "background: url(a)",
+        "background: linear-gradient(red, blue)",
+        "background: -a(red)",
+        "float: left",
+        "position: fixed",
+        "display: none",
+        "transform: none",
     ] {
-        assert_eq!(pair(style), (false, false), "{style}");
+        stays(style, false);
     }
 }
 
