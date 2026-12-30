@@ -524,3 +524,5 @@
 ~ color: [a; width: 1px /**/; b]; color: red => color: red
 ~ color: #/**/\31 23 => 
 ~ font-family: "a' 'b\"" => 
+~ font-family: "a;color: blue;/**/b"; color: red => color: red
+~ color: #; url(a'b;color: blue;/**/); color: red => color: #; color: red
