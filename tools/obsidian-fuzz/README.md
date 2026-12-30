@@ -118,8 +118,6 @@ The rules are in `src/approved_page.rs` of the crate for pages and in `src/appro
   same declarations in the same order. A colour with a `#` may be the same one with `rgb` or `rgba`, a 0 may be `0px`, and words may have other capitals. All else that a browser
   makes shorter or longer counts, such as `rgb(1 2 3)`.
 - **A `dir` that does not exist** may be missing, and so may a `src` or an `href` on an element that does nothing with it, mostly in a tag that was not closed before the next one.
-- **Frames that Obsidian does not show yet**: one in closed details is not filled, so nothing there tells its address. A link there is right if all frames of the note have
-  this address, if the page has as many frames as the note has tags, none of them by hand as a `<div>`, and if nothing is embedded. Of a frame inside of one that is not closed Obsidian shows nothing, so a link counts.
 - **A frame without an address**, or with one that begins with `about:`, is taken out. If the candidate has anything in its place, that counts.
 - **`id` and `name` that the browser has itself**, such as `title` or `links`: Obsidian takes them away, because a page could hide something of the
   browser with them. The candidate may keep them on the element that has them in the note. This is only told for elements that Markdown does not make, and if
@@ -130,10 +128,7 @@ The rules are in `src/approved_page.rs` of the crate for pages and in `src/appro
 - **A table right inside a `<p>`** is taken out of it, as a browser does with a standard page, with all behind it. The style with which Obsidian lets
   such a paragraph scroll goes too, and it and the empty paragraph behind the table may have `dir="auto"` or not. If there is nothing but
   tables in it, any direction may be missing, as Obsidian takes that one from the table, unless a `<p>` in the note, or in the embedded one that it is in, may have a `dir`. A table that is in a `<b>` in the `<p>` counts.
-  What follows needs the paragraph of the note: the first one with a table on the page is the first one in the note, and so on. That only holds if a browser that reads the note
-  finds as many, and if this one has the same elements and text up to the end of its table. The empty paragraph before the table may have the direction that the note gives it, and its style as the author wrote it.
-  What is in the table but in no cell comes before the table, in Obsidian in the paragraph. It may be behind the paragraph if the note has just that in its table. The empty paragraph behind the table has to be missing if
-  the note has no `</p>` there.
+  The page does not show whether the note has a `</p>`, so the empty paragraph behind the table is always expected.
 - **An embedded base** is compared as the card of a file, and **a block with a base** as the code of any other
   language, with exactly the text that it has in the note. That only if its fence begins a line outside of any
   quote, item or callout, and if the note has no other fence and nothing that could hide this one, such as HTML or a comment.
@@ -162,6 +157,21 @@ line breaks on (difference 17). So is all other broken HTML. In doubt a
 difference counts, because one that was reported without need only costs a look, and one that was forgiven
 is never seen. The tests in `tests/approved_page.rs` have to follow if more is approved: one makes pages that are nearly right of an
 approved one for each rule, so a new rule needs a line there.
+
+These also have no rule. A rule would have to find the place in the note, and reading its Markdown as a browser would is no proof: what is in code or in
+a comment counts as if it were there. A person looks at them, and in a round with much HTML some come each time (10 of 9,876 notes with seed 5203):
+
+| Smallest example | Obsidian | Notesmith, rightly |
+| --- | --- | --- |
+| `<p><table><b>a</b><tr><td>a</td></tr></table></p>` | what is in the table but in no cell stays in the paragraph, before the table | it is behind the paragraph, before the table |
+| `<p dir="rtl"><table><tr><td>a</td></tr></table></p>` | the paragraph has the direction of the table | the empty paragraph before the table has its own |
+| `<p style="color:#888"><table><tr><td>a</td></tr></table></p>` | the browser has written the style anew | the empty paragraph before the table has it as in the note |
+| `- <p>` and in the next line `<table><tr><td>a</td></tr></table>`, without a `</p>` | the table is in the paragraph | no empty paragraph behind the table |
+| `- <b>c</b> <table><br></b>` | what is in the open table stays there | it comes before the table |
+| `<details><iframe src="https://example.com/a"></iframe></details>` | an empty frame, as nobody has seen it yet | the link |
+| `<iframe src="https://example.com/a"><iframe src="https://example.com/a"></iframe>` | nothing for the frame inside | a link |
+| `<pre><code class="language-js">a</pre>`, an empty line, `<iframe src="https://example.com/a"></iframe>`, an empty line, `b` | the frame, in the code that opens again | only the text of the link |
+| `<div`, an empty line, `#### a`, an empty line, `<b>b</b>`, an empty line, `</div>` | `data-heading` is in the open tag | it is not |
 
 ## What is left out
 

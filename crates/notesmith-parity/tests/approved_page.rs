@@ -2719,6 +2719,9 @@ fn a_style_that_stays_as_it_was_written() {
         ("color: #00000080", "color: rgba(0, 0, 0, 0.5);", anew),
         ("color: #0008", "color: rgba(0, 0, 0, 0.533);", anew),
         ("margin: 0 auto", "margin: 0px auto;", anew),
+        ("margin: 1.0em", "margin: 1em;", anew),
+        ("margin: 1.0em", "margin: 1.1em;", ""),
+        ("margin: 1.0em", "margin: 1px;", ""),
         ("font-family: 'Aa', Bb", "font-family: Aa, Bb;", ""),
         ("font-family: 'A a',Bb", "font-family: 'A a', Bb;", anew),
         (
@@ -2867,314 +2870,72 @@ fn assert_left(note: &str, obsidian: &str, candidate: &str) {
 
 const TABLE: &str = "<table><tbody><tr><td>a</td></tr></tbody></table>";
 
-/// What is in a table but in no cell stands before the table, in Obsidian in the paragraph around it.
+/// `2.0` is as much as `2`, but no number of columns.
 #[test]
-fn what_leaves_a_table_in_a_paragraph() {
-    let table = "table in a paragraph";
-    let in_table = |inside: &str| format!("<p>x<table>{inside}<tr><td>a</td></tr></table></p>");
-    let theirs = |inside: &str| format!("<p dir=\"auto\">x{inside}{TABLE}</p>");
-    let ours = |inside: &str| format!("<p dir=\"auto\">x</p>{inside}{TABLE}<p></p>");
-    for inside in ["<b>b</b>", "b", "<b>b</b> c", "b <i title=\"a\">c</i>"] {
-        let note = in_table(inside);
-        assert_approved(&note, &theirs(inside), &ours(inside), table);
-        // Not if it is in the paragraph, or in another place.
-        let before = format!("<p>x{inside}<table><tr><td>a</td></tr></table></p>");
-        let other = format!("<p>x</p>{inside}<div><table><tr><td>a</td></tr></table></div>");
-        for note in [before.as_str(), &other, "x", &in_table("d")] {
-            assert_left(note, &theirs(inside), &ours(inside));
+fn a_number_of_columns_that_changes() {
+    let page = |style: &str| format!("<b style=\"{style}\">x</b>");
+    for (theirs, ours) in [
+        ("column-count:2.0", "column-count:2"),
+        ("column-count:2e0", "column-count:2"),
+        ("column-count:+2", "column-count:2"),
+        ("column-count:2", "column-count:2.0"),
+        ("columns:2.0 5em", "columns:2 5em"),
+        ("columns:2 5em", "columns:2e0 5em"),
+    ] {
+        for more in ["", ";float:left"] {
+            let with = page(&format!("{theirs}{more}"));
+            assert_left(&with, &with, &page(ours));
         }
-        for wrong in [
-            ours(""),
-            ours("d"),
-            ours(&format!("{inside}<u>d</u>")),
-            format!("<p dir=\"auto\"></p>x{inside}{TABLE}<p></p>"),
-            format!("<p dir=\"auto\">x</p>{TABLE}{inside}<p></p>"),
-            format!("<p dir=\"auto\">x</p>{inside}{TABLE}"),
-        ] {
-            assert_left(&note, &theirs(inside), &wrong);
-        }
-        let other = inside
-            .replace("<b>", "<b title=\"d\">")
-            .replace("<i title=\"a\">", "<i>");
-        if other != inside {
-            assert_left(&note, &theirs(inside), &ours(&other));
-        }
-        // Obsidian leaves out comments.
-        let comment = in_table(&format!("{inside}<!-- d -->"));
-        assert_approved(&comment, &theirs(inside), &ours(inside), table);
-        // Without the table in it, this is another page.
-        let apart = format!("<p dir=\"auto\">x{inside}</p>{TABLE}<p></p>");
-        assert_left(&note, &apart, &ours(inside));
+        let around = |style: &str| format!("<div style=\"{style}\">{TABLE}</div>");
+        assert_left(
+            &around(ours),
+            &around(&format!("{theirs}; overflow-x: auto;")),
+            &around(&format!("{ours}; overflow-x: auto;")),
+        );
     }
-    let (theirs_with, ours_with) = (theirs, ours);
-    let note = "<p><table><b>b</b><tr><td>a</td></tr></table></p>";
-    let theirs = format!("<p dir=\"auto\"><b>b</b>{TABLE}</p>");
-    let ours = format!("<p dir=\"auto\"></p><b>b</b>{TABLE}<p dir=\"auto\"></p>");
-    assert_approved(note, &theirs, &ours, table);
-    assert_left(&in_table(""), &theirs_with("\n"), &ours_with("\n"));
-    // The signs of a quote in HTML.
-    let note = "<div>a</div>\n> <p>\n> <table>\n> <tr><td>a</td></tr>\n> </table>\n> </p>";
-    let theirs =
-        format!("<div>a</div>\n&gt; <p dir=\"auto\">\n&gt; \n&gt; \n&gt; {TABLE}\n&gt; </p>");
-    let ours = format!(
-        "<div>a</div>\n&gt; <p dir=\"auto\">\n&gt; </p>\n&gt; \n&gt; {TABLE}\n&gt; <p dir=\"auto\"></p>"
-    );
-    assert_approved(note, &theirs, &ours, table);
 }
 
-/// Then a browser makes no empty paragraph behind the table.
+/// Approved, but Obsidian's page does not show it, and the note is not enough to tell the place. The README of the fuzz
+/// tool lists these.
 #[test]
-fn a_paragraph_that_only_a_table_ends() {
-    let table = "table in a paragraph";
-    let theirs = format!("<ul><li><p>\n{TABLE}\n</p></li></ul>");
-    let ours = format!("<ul><li><p>\n</p>{TABLE}\n</li></ul>");
-    let note = "- <p>\n    <table><tr><td>a</td></tr></table>";
-    assert_approved(note, &theirs, &ours, table);
-    for note in [
-        "- <p>\n    <table><tr><td>a</td></tr></table></p>",
-        "- <table><tr><td>a</td></tr></table>",
-        "- a <table><tr><td>a</td></tr></table>",
-        "- <p>\n    <table><tr><td>a</td></tr></table> b</p>",
+fn what_a_person_has_to_look_at() {
+    let link = "<a href=\"https://example.com/a\" rel=\"noopener nofollow\" class=\"external-link\" target=\"_blank\">https://example.com/a</a>";
+    let frame = "<iframe src=\"https://example.com/a\"></iframe>";
+    let tag = "<table><tr><td>a</td></tr></table>";
+    for (note, theirs, ours) in [
+        (
+            format!("<details>{frame}</details>"),
+            "<details><div class=\"webview-frame node-insert-event\"></div></details>".to_string(),
+            format!("<details>{link}</details>"),
+        ),
+        (
+            format!("<iframe src=\"https://example.com/a\">{frame}<p>b</p>"),
+            "<p>b</p>".to_string(),
+            format!("{link}<p>b</p>"),
+        ),
+        (
+            "<p><table><b>a</b><tr><td>a</td></tr></table></p>".to_string(),
+            format!("<p><b>a</b>{TABLE}</p>"),
+            format!("<p></p><b>a</b>{TABLE}<p></p>"),
+        ),
+        (
+            format!("<p>x{tag}"),
+            format!("<p>x{TABLE}</p>"),
+            format!("<p>x</p>{TABLE}"),
+        ),
+        (
+            format!("<p dir=\"rtl\">{tag}</p>"),
+            format!("<p dir=\"ltr\" style=\"overflow-x: auto;\">{TABLE}</p>"),
+            format!("<p dir=\"rtl\"></p>{TABLE}<p></p>"),
+        ),
+        (
+            format!("<p style=\"color: #888\">{tag}</p>"),
+            format!(
+                "<p dir=\"ltr\" style=\"color: rgb(136, 136, 136); overflow-x: auto;\">{TABLE}</p>"
+            ),
+            format!("<p style=\"color: #888\"></p>{TABLE}<p></p>"),
+        ),
     ] {
-        assert_left(note, &theirs, &ours);
-    }
-    let twice = |page: &str| format!("{page}{page}");
-    assert_left(note, &twice(&theirs), &twice(&ours));
-    assert_left(
-        "- <p><table></table><table></table>\n- a <table></table>",
-        &twice(&theirs),
-        &twice(&ours),
-    );
-    // Nor may it be there then.
-    let more = ours.replace("\n</li>", "\n<p></p></li>");
-    assert_left(note, &theirs, &more);
-    assert_approved(&format!("{note}</p>"), &theirs, &more, table);
-    // A `</p>` in a cell has nothing to do with it.
-    let note = "- <p>\n    <table><tr><td><p>a</p></td></tr></table>";
-    let cell = |page: &str| page.replace("<td>a</td>", "<td><p>a</p></td>");
-    assert_approved(note, &cell(&theirs), &cell(&ours), table);
-    // Nor has a paragraph with something in it.
-    let note = "- <p>\n    <table><tr><td>a</td></tr></table><hr><p>b</p>";
-    let more = |page: &str| page.replace("</li>", "<hr><p>b</p></li>");
-    assert_approved(note, &more(&theirs), &more(&ours), table);
-    // An empty paragraph without a table counts.
-    let other = "<ul><li><p>\n</p></li></ul>";
-    assert_left(note, other, "<ul><li></li></ul>");
-}
-
-/// Obsidian writes the direction of the table over the one that the note has.
-#[test]
-fn the_direction_of_a_paragraph_around_a_table() {
-    let scrolls = "style=\"overflow-x: auto;\"";
-    let theirs = format!("<ul><li><p dir=\"ltr\" {scrolls}>{TABLE}</p></li></ul>");
-    let ours = |start: &str| format!("<ul><li>{start}{TABLE}<p></p></li></ul>");
-    let empty = ours("<p dir=\"rtl\"></p>");
-    let note = "- <p dir=\"rtl\"><table><tr><td>a</td></tr></table></p>";
-    assert_approved(note, &theirs, &empty, "table in a paragraph");
-    for note in [
-        "- <p><table><tr><td>a</td></tr></table></p>",
-        "- <p dir=\"ltr\"><table><tr><td>a</td></tr></table></p>",
-        "- <b dir=\"rtl\"><table><tr><td>a</td></tr></table></b>",
-        "- <p dir=\"rtl\">b</p><p><table><tr><td>a</td></tr></table></p>",
-        "- <p dir=\"rtl\"><table><tr><td>b</td></tr></table></p>",
-    ] {
-        assert_left(note, &theirs, &empty);
-    }
-    for wrong in [
-        "<p dir=\"rtl\">x</p>",
-        "<p></p>",
-        "<p dir=\"rtl\" title=\"a\"></p>",
-        "<div dir=\"rtl\"></div>",
-    ] {
-        assert_left(note, &theirs, &ours(wrong));
-    }
-    let more = format!("<ul><li><p dir=\"ltr\">x{TABLE}</p></li></ul>");
-    assert_left(note, &more, &empty);
-}
-
-/// Obsidian fills a frame when it is seen, which it is not in closed details.
-#[test]
-fn a_frame_that_is_not_filled() {
-    let link = |address: &str| {
-        format!(
-            "<a href=\"{address}\" rel=\"noopener nofollow\" class=\"external-link\" target=\"_blank\">{address}</a>"
-        )
-    };
-    let frame = "<div class=\"webview-frame node-insert-event\"></div>";
-    let in_details = |inside: &str| format!("<details>{inside}</details>");
-    let address = "https://example.com/a";
-    let tag = format!("<details><iframe src=\"{address}\"></iframe></details>");
-    let ours = in_details(&link(address));
-    assert_approved(&tag, &in_details(frame), &ours, "iframe");
-    let two = format!("{tag}<iframe src=\"https://example.com/b\"></iframe>");
-    let without = "<details><iframe></iframe></details>";
-    for note in ["a", &two, without] {
-        assert_counts(note, &in_details(frame), &ours);
-    }
-    assert_counts(&tag, frame, &link(address));
-    assert_counts(&tag, &in_details(frame), &in_details(""));
-    assert_counts(
-        &tag,
-        &in_details(frame),
-        &in_details(&link("https://example.com/b")),
-    );
-    let filled = "<div class=\"webview-frame\"><b>a</b></div>";
-    assert_counts(&tag, &in_details(filled), &ours);
-    assert_counts(&tag, &in_details(&filled.replace("<b>a</b>", "a")), &ours);
-}
-
-/// The frame has to be this one, and not one that is only written about.
-#[test]
-fn a_div_like_a_frame() {
-    let address = "https://example.com/a";
-    let link = format!(
-        "<a href=\"{address}\" rel=\"noopener nofollow\" class=\"external-link\" target=\"_blank\">{address}</a>"
-    );
-    let tag = format!("<iframe src=\"{address}\"></iframe>");
-    let code = format!(
-        "<p><code>{}</code></p>",
-        tag.replace('<', "&lt;").replace('>', "&gt;")
-    );
-    for class in [
-        "webview-frame",
-        "webview-frame node-insert-event",
-        "webview&#45;frame",
-    ] {
-        let div = format!("<details><div class=\"{class}\"></div></details>");
-        let theirs = format!("{}{code}", div.replace("&#45;", "-"));
-        let ours = format!("<details>{link}</details>{code}");
-        assert_left(&format!("{div}\n\n`{tag}`"), &theirs, &ours);
-        assert_left(&format!("`{tag}`"), &theirs, &ours);
-        let inside = |page: &str| page.replace("</details>", &format!("{code}</details>"));
-        let note = format!("<details><div class=\"{class}\"></div>\n\n`{tag}`\n\n</details>");
-        let [theirs, ours] = [&theirs, &ours].map(|page| inside(page.strip_suffix(&code).unwrap()));
         assert_left(&note, &theirs, &ours);
     }
-    let theirs = "<details><div class=\"webview-frame\"></div></details>";
-    let note = format!("<details>{tag}</details>");
-    let ours = format!("<details>{link}</details>");
-    assert_approved(&note, theirs, &ours, "iframe");
-    assert_left(
-        &format!("{note}\n\n`{tag}`"),
-        &format!("{theirs}{code}"),
-        &format!("{ours}{code}"),
-    );
-    let embed = "<p><span class=\"internal-embed\" src=\"b\"></span></p>";
-    assert_left(
-        &note,
-        &format!("{theirs}{embed}"),
-        &format!("{ours}{embed}"),
-    );
-}
-
-/// Two frames that are not closed, for which Obsidian shows nothing. Where they were nobody can tell from its page.
-#[test]
-fn a_frame_in_a_frame_counts() {
-    let tag = "<iframe src=\"https://example.com/a\">";
-    let link = "<a href=\"https://example.com/a\" rel=\"noopener nofollow\" class=\"external-link\" target=\"_blank\">https://example.com/a</a>";
-    let note = format!("<p>b</p>{tag}{tag}</iframe>");
-    for ours in [format!("{link}<p>b</p>"), format!("<p>b</p>{link}")] {
-        assert_left(&note, "<p>b</p>", &ours);
-    }
-}
-
-/// What one paragraph of the note allows says nothing about the next one.
-#[test]
-fn each_paragraph_with_a_table_for_itself() {
-    let table = "table in a paragraph";
-    let tag = "<table><tr><td>a</td></tr></table>";
-    let first = format!("<p>x<b>b</b>{tag}</p>");
-    let second = "<p>y<table><b>b</b><tr><td>a</td></tr></table></p>";
-    let theirs = |text: &str| format!("<p dir=\"auto\">{text}<b>b</b>{TABLE}</p>");
-    let stays = |text: &str| format!("<p dir=\"auto\">{text}<b>b</b></p>{TABLE}<p></p>");
-    let moves = |text: &str| format!("<p dir=\"auto\">{text}</p><b>b</b>{TABLE}<p></p>");
-    let page = theirs("x") + &theirs("y");
-    let note = format!("{first}{second}");
-    assert_approved(&note, &page, &(stays("x") + &moves("y")), table);
-    for wrong in [moves("x") + &moves("y"), moves("x") + &stays("y")] {
-        assert_left(&note, &page, &wrong);
-    }
-    let note = format!("{second}{first}");
-    let page = theirs("y") + &theirs("x");
-    assert_approved(&note, &page, &(moves("y") + &stays("x")), table);
-    assert_left(&note, &page, &(moves("y") + &moves("x")));
-    // The first one is only written about.
-    let code = second.replace('y', "x");
-    let page = |inside: &str| {
-        let code = code.replace('<', "&lt;").replace('>', "&gt;");
-        format!("<p><code>{code}</code></p>{inside}")
-    };
-    let note = format!("`{code}`\n\n{first}");
-    assert_left(&note, &page(&theirs("x")), &page(&moves("x")));
-    // Two tables in one.
-    let note = second.replace("</p>", &format!("{tag}</p>"));
-    let two = |page: &str| page.replace(TABLE, &TABLE.repeat(2));
-    assert_approved(&note, &two(&theirs("y")), &two(&moves("y")), table);
-    // In a cell of another one, whose table begins first.
-    let note = format!("<p>z<table><tr><td>{second}</td></tr></table></p>");
-    let around = |inside: &str| format!("<table><tbody><tr><td>{inside}</td></tr></tbody></table>");
-    let page = format!("<p>z{}</p>", around(&theirs("y")));
-    let ours = |inside: &str| format!("<p>z</p>{}<p></p>", around(inside));
-    assert_approved(&note, &page, &ours(&moves("y")), table);
-    // Only one of the two has an end.
-    let note = format!("- <p>{tag}</p>\n- <p>{tag}");
-    let item = |inside: &str| format!("<li>{inside}</li>");
-    let theirs = format!("<ul>{0}\n{0}</ul>", item(&format!("<p>{TABLE}</p>")));
-    let (with, without) = (format!("<p></p>{TABLE}<p></p>"), format!("<p></p>{TABLE}"));
-    let ours = |a: &str, b: &str| format!("<ul>{}\n{}</ul>", item(a), item(b));
-    assert_approved(&note, &theirs, &ours(&with, &without), table);
-    assert_left(&note, &theirs, &ours(&without, &without));
-    assert_left(&note, &theirs, &ours(&without, &with));
-}
-
-/// The evidence is only collected once.
-#[test]
-fn many_tables_in_paragraphs() {
-    let many = |one: &str| one.repeat(1600);
-    let start = std::time::Instant::now();
-    assert_left(
-        &many("<p>x<table><tr><td>a</td></tr></table><hr>"),
-        &many(&format!("<p>x{TABLE}</p><hr>")),
-        &many(&format!("<p>x</p>{TABLE}<hr>")),
-    );
-    assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
-}
-
-/// Difference 25 where a table is all there is in the paragraph.
-#[test]
-fn an_own_style_around_a_table_alone() {
-    let note = |style: &str| format!("<p style=\"{style}\"><table><tr><td>a</td></tr></table></p>");
-    let theirs = |style: &str| format!("<p dir=\"ltr\" style=\"{style}\">{TABLE}</p>");
-    let ours = |style: &str| format!("<p style=\"{style}\"></p>{TABLE}<p></p>");
-    let page = theirs("color: rgb(136, 136, 136); overflow-x: auto;");
-    let (approved, left) = compared(&note("color:#888"), &page, &ours("color:#888"));
-    assert!(
-        approved.contains(&"style that a browser writes anew".to_string()),
-        "{approved:?}"
-    );
-    assert_eq!(left, None);
-    for (of_note, theirs, of_ours) in [
-        ("color:#888", page.as_str(), "color:#889"),
-        ("color:#889", &page, "color:#888"),
-        ("color:#888;margin:0", &page, "color:#888"),
-        (
-            "color:#888",
-            &theirs("color: rgb(136, 136, 136);"),
-            "color:#888",
-        ),
-        (
-            "color:#888",
-            &theirs("color: rgb(136, 136, 137); overflow-x: auto;"),
-            "color:#888",
-        ),
-    ] {
-        assert_left(&note(of_note), theirs, &ours(of_ours));
-    }
-    let other = format!("{}{}", note(""), "<b style=\"color:#888\">a</b>");
-    let b = "<b style=\"color:#888\">a</b>";
-    assert_left(
-        &other,
-        &format!("{page}{b}"),
-        &format!("{}{b}", ours("color:#888")),
-    );
 }
