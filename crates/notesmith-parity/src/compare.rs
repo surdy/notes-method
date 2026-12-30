@@ -122,6 +122,21 @@ fn show_json(value: Option<&Json>) -> String {
     value.map_or("nothing".to_string(), Json::to_string)
 }
 
+/// A node of the candidate's page that is wrong whatever Obsidian has.
+pub fn wrong_node(candidate: &Tree, index: usize, what: &str) -> Difference {
+    let line = ancestors(candidate, index);
+    let path: Vec<_> = line.iter().map(|&at| numbered(candidate, at)).collect();
+    let node = &candidate[index];
+    let (_, excerpt) = excerpts(None, Some(node));
+    Difference {
+        feature: feature(candidate, &line, node),
+        group: format!("{}: {what}", node.name()),
+        path: path.join(" > "),
+        obsidian: String::new(),
+        candidate: excerpt,
+    }
+}
+
 /// Every difference between two trees, as a diff of their nodes.
 pub fn html_diff(obsidian: &Tree, candidate: &Tree) -> String {
     let lines = |tree: &Tree| -> Vec<String> {
