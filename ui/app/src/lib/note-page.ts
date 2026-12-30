@@ -73,6 +73,8 @@ export const LIMITS = {
 	nodes: 500_000,
 	/** Of sound and films. The others are only their names: with 2,000 of them, WebKit does nothing else for 20 seconds. */
 	players: 200,
+	/** Of gradients, see `limitGradients`. As much as 200 simple ones, or 20 that repeat, which take WebKit about five seconds if each fills the window. */
+	gradients: 2200,
 	/** Of elements in one another. The library stops at 400 in each part. */
 	depth: 500,
 	/** On one element. The library stops at 64, and has some of its own. */
@@ -435,6 +437,7 @@ class PageBuilder {
 	/** What the browser made. How much it will be is known before. */
 	private made = 0;
 	private players = 0;
+	private gradients = 0;
 	/** The same with the length of the text, see `LARGE`. */
 	private work = 0;
 	private readonly pieces = new Map<string, Piece[]>();
@@ -591,6 +594,7 @@ class PageBuilder {
 			deepest = Math.max(deepest, cleaned.depth);
 			if (deepest > this.limits.depth) throw new TooMuch('its elements are nested too deeply');
 			this.limitPlayers(cleaned.body);
+			this.limitGradients(cleaned.body);
 			open = goOn(into, cleaned, open);
 			await each(cleaned, at < pieces.length ? open : undefined);
 		}
@@ -632,6 +636,25 @@ class PageBuilder {
 		for (const player of body.querySelectorAll('audio, video')) {
 			this.players += 1;
 			if (this.players > this.limits.players) player.replaceWith(nameOfFile(player.getAttribute('src') ?? ''));
+		}
+	}
+
+	/** A gradient is painted again for each that lies over another one. Behind the last that is allowed, an element has its other styles only. */
+	private limitGradients(body: Element) {
+		for (const element of body.querySelectorAll('[style*="gradient(" i]')) {
+			const declarations = element.getAttribute('style')!.split('; ');
+			const others = declarations.filter((it) => {
+				const found = it.match(/(?:repeating-)?(?:linear|radial|conic)-gradient\(/gi) ?? [];
+				if (found.length === 0) return true;
+				// One that repeats or is small is painted many times. The `/` before a size is not in a bracket.
+				let plain = it;
+				for (let depth = 0; depth < 4; depth++) plain = plain.replace(/\([^()]*\)/g, '');
+				const isMany = plain.includes('/') || found.some((it) => /^repeating-/i.test(it));
+				this.gradients += found.length * (isMany ? 100 : 10) + it.split(',').length;
+				return this.gradients <= this.limits.gradients;
+			});
+			if (others.length > 0) element.setAttribute('style', others.join('; '));
+			else element.removeAttribute('style');
 		}
 	}
 
@@ -1175,7 +1198,7 @@ function prepareMedia(element: Element, address: MediaAddress) {
 /** Text, colour, size and space, as in `style.rs`. Nothing that lays an element over others or loads something. */
 const STYLES = new RegExp(
 	`^(?:${[
-		'background(?:-color)?|(?:accent-)?color|direction|unicode-bidi|hyphens|opacity|(?:row-|column-)?gap',
+		'background(?:-color|-image)?|box-sizing|tab-size|(?:accent-)?color|direction|unicode-bidi|hyphens|opacity|(?:row-|column-)?gap',
 		'font(?:-(?:family|kerning|size|stretch|style|weight|variant(?:-(?:alternates|caps|east-asian|ligatures|numeric|position))?))?',
 		'(?:min-|max-)?(?:width|inline-size)|min-(?:height|block-size)',
 		'(?:margin|padding)(?:-(?:top|right|bottom|left|(?:block|inline)(?:-start|-end)?))?',
@@ -1193,7 +1216,7 @@ const HEIGHT = /^(?:max-)?(?:height|block-size)$/;
 /** Whose numbers would lay a line or text over what is around it. */
 const MOVED = /^(?:vertical-align|text-decoration(?:-thickness)?|text-underline-offset)$/;
 /** Of these a `%` is no size. */
-const NO_SIZE = /^(?:opacity|font-stretch|background|border-.*radius)$/;
+const NO_SIZE = /^(?:opacity|font-stretch|background(?:-image)?|border-.*radius)$/;
 const LONGEST_STYLE = 2000;
 /** About a thousand pixels. */
 const MOST = new Map(
@@ -1205,6 +1228,11 @@ const MOST = new Map(
 
 const FUNCTION =
 	/^(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color|color-mix|contrast-color|device-cmyk|light-dark)$/i;
+/** Only for a background. These have lengths too. */
+const GRADIENT = /^(?:repeating-)?(?:linear|radial|conic)-gradient$/i;
+/** In one declaration. They lie over one another, and each is painted: with forty, WebKit takes half a minute. */
+const MOST_GRADIENTS = 4;
+/** Also of an angle in a gradient. */
 const UNIT_OF_COLOUR = /^(?:%|deg|grad|rad|turn)?$/i;
 /** The parts of a value, each read where the last one ends. So there is one way to read it, and it takes no longer than it is long. */
 const SPACE = /[ \t\n\r\f]*/y;
@@ -1241,6 +1269,10 @@ function isStyle(property: string, value: string, hasHeight: boolean): boolean {
 	const isFont = /^font(?:-family)?$/.test(property);
 	const hasText = isFont || /^list-style(?:-type)?$/.test(property);
 	let isLine = property === 'line-height';
+	const isBackground = /^background(?:-image)?$/.test(property);
+	// Directly in one, and not in a colour there.
+	let isInGradient = false;
+	let gradients = 0;
 	let [at, depth, hasAny] = [0, 0, false];
 	const read = (part: RegExp) => {
 		part.lastIndex = at;
@@ -1261,6 +1293,7 @@ function isStyle(property: string, value: string, hasHeight: boolean): boolean {
 		}
 		if (value[at] === ')' && depth > 0) {
 			depth--;
+			isInGradient &&= depth > 0;
 			at++;
 			continue;
 		}
@@ -1268,7 +1301,10 @@ function isStyle(property: string, value: string, hasHeight: boolean): boolean {
 		const word = read(isName ? FONT_WORD : WORD);
 		if (word) {
 			if (value[at] !== '(') continue;
-			if (!FUNCTION.test(word)) return false;
+			const isGradient = isBackground && depth === 0 && GRADIENT.test(word);
+			if (!isGradient && !FUNCTION.test(word)) return false;
+			isInGradient ||= isGradient;
+			if (isGradient && ++gradients > MOST_GRADIENTS) return false;
 			depth++;
 			at++;
 			continue;
@@ -1276,7 +1312,10 @@ function isStyle(property: string, value: string, hasHeight: boolean): boolean {
 		const number = read(NUMBER);
 		if (!number) return false;
 		const unit = read(UNIT);
-		if (unit === undefined || !(depth > 0 ? UNIT_OF_COLOUR.test(unit) : isSize(property, Number(number), unit, isLine))) return false;
+		if (unit === undefined) return false;
+		if (depth > 0 && UNIT_OF_COLOUR.test(unit)) continue;
+		const isLength = depth === 0 || (depth === 1 && isInGradient);
+		if (!isLength || !isSize(property, Number(number), unit, isLine)) return false;
 	}
 }
 

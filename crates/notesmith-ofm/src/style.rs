@@ -6,13 +6,15 @@
 //! app reads a style again by the same rules, and both have `styles.txt` for their tests.
 
 /// Besides these, what [`is_of_box`] says, and [`HEIGHTS`].
-const NAMES: [&str; 67] = [
+const NAMES: [&str; 70] = [
     "accent-color",
     "background",
     "background-color",
+    "background-image",
     "border-collapse",
     "border-radius",
     "border-spacing",
+    "box-sizing",
     "color",
     "column-gap",
     "direction",
@@ -49,6 +51,7 @@ const NAMES: [&str; 67] = [
     "opacity",
     "overflow-wrap",
     "row-gap",
+    "tab-size",
     "text-align",
     "text-align-last",
     "text-decoration",
@@ -124,8 +127,22 @@ const FUNCTIONS: [&str; 14] = [
     "device-cmyk",
     "light-dark",
 ];
-/// What a number in one of these can have.
+/// Colours that run into one another, only for a background. These have lengths too.
+const GRADIENTS: [&str; 6] = [
+    "linear-gradient",
+    "radial-gradient",
+    "conic-gradient",
+    "repeating-linear-gradient",
+    "repeating-radial-gradient",
+    "repeating-conic-gradient",
+];
+/// In one declaration. They lie over one another, and each is painted: with forty, WebKit takes half a minute.
+const MOST_GRADIENTS: usize = 4;
+/// What a number in a colour can have, and an angle in a gradient.
 const UNITS_OF_COLOURS: [&str; 6] = ["", "%", "deg", "grad", "rad", "turn"];
+
+/// What can have a gradient.
+const BACKGROUNDS: [&str; 2] = ["background", "background-image"];
 
 /// The most of each unit. More would move the rest of the note out of sight.
 const UNITS: [(&str, f64); 15] = [
@@ -218,6 +235,10 @@ fn is_value(name: &str, value: &str) -> bool {
     let is_font = is_it("font") || is_it("font-family");
     // A list can have a text in place of its bullets.
     let has_text = is_font || is_it("list-style") || is_it("list-style-type");
+    let is_background = is_one_of(&BACKGROUNDS, name);
+    // Directly in one, and not in a colour there.
+    let mut is_in_gradient = false;
+    let mut gradients = 0;
     // In `font`, what is behind the `/` is the height of a line.
     let mut is_line = is_it("line-height");
     loop {
@@ -236,6 +257,7 @@ fn is_value(name: &str, value: &str) -> bool {
             '!' => (1, true),
             ')' if depth > 0 => {
                 depth -= 1;
+                is_in_gradient &= depth > 0;
                 (1, true)
             }
             '#' => {
@@ -264,11 +286,12 @@ fn is_value(name: &str, value: &str) -> bool {
                 let length = rest.len() - rest.trim_start_matches(is_word).len();
                 let (word, after) = rest.split_at_checked(length).unwrap_or_default();
                 if after.starts_with('(') {
+                    let is_gradient = is_background && depth == 0 && is_one_of(&GRADIENTS, word);
+                    is_in_gradient |= is_gradient;
+                    gradients += usize::from(is_gradient);
                     depth += 1;
-                    (
-                        length + 1,
-                        FUNCTIONS.iter().any(|it| it.eq_ignore_ascii_case(word)),
-                    )
+                    let is_known = is_gradient || is_one_of(&FUNCTIONS, word);
+                    (length + 1, is_known && gradients <= MOST_GRADIENTS)
                 } else {
                     (length, true)
                 }
@@ -283,11 +306,9 @@ fn is_value(name: &str, value: &str) -> bool {
                 let goes_on = |it: char| is_word(it) || is_letter(it);
                 let is_known = !after.starts_with(goes_on)
                     && digits.parse().is_ok_and(|it| {
-                        if depth > 0 {
-                            is_one_of(&UNITS_OF_COLOURS, unit)
-                        } else {
-                            is_size(name, it, unit, is_line)
-                        }
+                        let is_length = depth == 0 || depth == 1 && is_in_gradient;
+                        depth > 0 && is_one_of(&UNITS_OF_COLOURS, unit)
+                            || is_length && is_size(name, it, unit, is_line)
                     });
                 (length + unit.len(), is_known)
             }
@@ -354,10 +375,10 @@ fn is_size(name: &str, number: f64, unit: &str, is_line: bool) -> bool {
         return false;
     }
     if is_unit("%") {
-        let is_no_size = ["opacity", "font-stretch", "border-radius", "background"];
+        let is_no_size = ["opacity", "font-stretch", "border-radius"];
         let most = if is_it("font") || is_it("font-size") {
             6000.0
-        } else if is_one_of(&is_no_size, name) || is_corner(name) {
+        } else if is_one_of(&is_no_size, name) || is_one_of(&BACKGROUNDS, name) || is_corner(name) {
             1000.0
         } else {
             100.0

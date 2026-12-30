@@ -115,9 +115,7 @@
 - background: url('a')
 - background: URL(a)
 - background: image-set('a' 1x)
-- background: linear-gradient(red, blue)
 - background: u\72l(a)
-- background-image: none
 - border-image: none
 - width: expression(alert(1))
 - behavior: none
@@ -251,3 +249,47 @@
 = font-style: oblique 14deg
 - font-style: oblique 361deg
 - font-style: oblique -14deg
+= tab-size: 4; tab-size: 2em; TAB-Size: 1000
+- tab-size: -1
+- tab-size: 1001
+- tab-size: 1e4px
+= box-sizing: border-box; box-sizing: content-box
+- box-sizing: url(a)
+= background: linear-gradient(red, blue); background-image: none
+= background: linear-gradient(45deg, #f00 0, rgb(0 0 0 / 50%) 10px 2em, transparent 100%) no-repeat, red
+= background-image: radial-gradient(circle at 50% 10px, light-dark(red, blue), hsl(.5turn 1% 1%) 1000px), Conic-Gradient(from .25turn at 0 0, red, 1.5rad, blue 400grad)
+= background: repeating-linear-gradient(to right in oklch longer hue, red 0 1px, blue 1px 2px); background: REPEATING-radial-gradient(closest-side, red, blue 1%); background: repeating-conic-gradient(red 0 5deg, blue 0 1e1deg)
+- color: linear-gradient(red, blue)
+- background-color: linear-gradient(red, blue)
+- border: 1px solid linear-gradient(red, blue)
+- list-style: linear-gradient(red, blue)
+- width: linear-gradient(red, 1px)
+- background: linear-gradient(red, url(a))
+- background: linear-gradient(red, url("a"))
+- background-image: url(a)
+- background-image: image-set(linear-gradient(red, blue) 1x)
+- background-image: cross-fade(red, blue)
+- background-image: element(#a)
+- background-image: paint(a)
+- background: linear-gradient(red, var(--a))
+- background: linear-gradient(red, blue calc(1px))
+- background: linear-gradient(red, color-mix(in srgb, red, var(--a)))
+- background: linear-gradient(red -1px, blue)
+- background: linear-gradient(-45deg, red, blue)
+- background: linear-gradient(red, blue 1001px)
+- background: linear-gradient(red, blue 1e4px)
+- background: linear-gradient(red, blue 1vw)
+- background: linear-gradient(red, rgb(1px 0 0))
+- background: linear-gradient(red, linear-gradient(red, blue))
+- background: light-dark(linear-gradient(red, blue), red)
+- background: linear-gradient(red, "a")
+- background: linear-gradient(red, blue
+- background: linear-gradient(red, blue))
+- background: linear-gradient(red, blue) 1001px
+- background: linear-gradient(red, blue) -1px
+- background: rgb(1 1 1) linear-gradient(red, rgb(1 1 1) 1vw)
+- background: linear-gradient(red, blue) rgb(1px 1 1)
+- background: -webkit-linear-gradient(red, blue)
+- background: \linear-gradient(red, blue)
+= background: linear-gradient(red, blue), linear-gradient(red, blue), linear-gradient(red, blue), linear-gradient(red, blue)
+- background: linear-gradient(red, blue), linear-gradient(red, blue), linear-gradient(red, blue), linear-gradient(red, blue), linear-gradient(red, blue)

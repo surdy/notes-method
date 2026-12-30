@@ -4,7 +4,7 @@ Notesmith has a new parser, `notesmith-ofm`, which is to show and index notes as
 
 The reading view and [tasks](#tasks) go by it. Not yet the links, tags, headings and properties of the index and of the editor ([#326](https://github.com/surdy/notes-method/issues/326)), and **Copy as HTML** ([#327](https://github.com/surdy/notes-method/issues/327)): for those this describes what is to come. None of it changes a note on disk.
 
-The maintainer decided all of these from 2026-12-26 to 2026-12-29. A new one needs such a decision too. The numbers stay as they are, so new ones are at the end of a table.
+The maintainer decided all of these from 2026-12-26 to 2026-12-29, but for the [styles that are still open](#styles-that-go). A new one needs such a decision too. The numbers stay as they are, so new ones are at the end of a table.
 
 ## Summary
 
@@ -13,7 +13,7 @@ The maintainer decided all of these from 2026-12-26 to 2026-12-29. A new one nee
 | # | In the note | Obsidian | Notesmith |
 |---|---|---|---|
 | 1 | `<iframe>`, also a video from YouTube | shows the other page in the note | shows a link to it; nothing for a frame without a real address, such as `src=""`, `src="about:blank"` or only a `srcdoc` |
-| 2 | `style="…"` | all of it counts | only text, colour, size, space and the bullets of lists count, and sizes only up to about 1,000 pixels; nothing negative, calculated or measured by the window |
+| 2 | `style="…"` | all of it counts | only text, colour, size, space and the bullets of lists count, and sizes only up to about 1,000 pixels; nothing negative, calculated or measured by the window; [which others go](#styles-that-go) |
 | 3 | names that the app itself acts on, such as the class `internal-link`, `data-href`, or those of task checkboxes | stay | go |
 | 4 | an image with an address that starts with `file:`, in Markdown too | tries to show it | no image, only its text |
 | 5 | `<form>` | stays | goes; its fields and text stay |
@@ -73,6 +73,24 @@ Notesmith's own statuses and inline fields, `[key:: value]`, stay. In the readin
 
 **How a task looks:** the bullet or the number of the list is before the box, as in Notesmith today. Obsidian shows only the box.
 
+### Styles that go
+
+Still open: these go for now. All were tried in the app, in Chromium and WebKit.
+
+| Style | Why |
+|---|---|
+| `height`, `max-height` and the logical `block-size`, `max-block-size`, but not on images, sound, video, `<hr>` and some fields | with a low one, text runs over the title of an embedded note behind it, or one embedded note lies over the next |
+| `line-height` below the size of the text | lines lie over one another |
+| `aspect-ratio` | makes a note hundreds of thousands of pixels high, whatever the limit for sizes is |
+| `zoom` | makes text larger than the limit for sizes |
+| `float` | puts text beside the title of the next embedded note, as if it belonged to it |
+| `outline`, `box-shadow` | paint behind the title of an embedded note, which cannot be read if it has the same colour |
+| `writing-mode` | text can run out of its place into the margin |
+| `font-size-adjust` | could make text larger than the limit for sizes; not seen in the test |
+| `display` | is about where things are, not about text, colour, size or space; no harm was seen |
+
+Gradients count, but at most four in one `background`, and on one page about 200, or 20 that repeat or are laid as tiles: they are painted again and again where they lie over one another, and WebKit then takes seconds.
+
 ## Why these were chosen
 
 Three questions decided. Can a note from somebody else do harm? Does copying Obsidian here help anybody? And what is lost for a normal note?
@@ -80,7 +98,7 @@ Three questions decided. Can a note from somebody else do harm? Does copying Obs
 Notes come from many places: shared vaults, clipped web pages, agents. Notesmith shows them inside an app that can read and change all notes, so a note must not be able to run something, to imitate the app, or to reach out of its own page. Where Obsidian lets more through than that, safety comes first.
 
 1. **Frames.** A frame runs the scripts of another site while the note is open, can send requests into the user's network, and can draw what it likes inside the note. A link leaves the choice to the reader. Sites that the user allows could come later. A frame without a real address is empty until a script fills it, or has its page in the note itself, so there is nothing that a link could lead to.
-2. **Styles.** With all of CSS a note can lay an invisible or faked element over the app's own buttons, or load something from the web unseen. Colour, size and space are what people use in notes. Decided on 2026-12-29: negative numbers, `calc()`, `var()` and other functions that are not a colour (`color-mix()`, `color()` and `light-dark()` are one and stay), and units of the window such as `vw` and `vh` go as well, also inside a colour, so `lab(50% -20 30)` and `hsl(-20deg 50% 50%)` do not count either. A negative space can put a text over other parts of the page. How large a calculated value or one of the window is, only the browser knows, so the limit could not be kept. Only the style goes, the text itself always stays.
+2. **Styles.** With all of CSS a note can lay an invisible or faked element over the app's own buttons, or load something from the web unseen. Colour, size and space are what people use in notes. Decided on 2026-12-29: negative numbers, `calc()`, `var()` and other functions that are not a colour (`color-mix()`, `color()` and `light-dark()` are one and stay, and so do gradients in a background), and units of the window such as `vw` and `vh` go as well, also inside a colour, so `lab(50% -20 30)` and `hsl(-20deg 50% 50%)` do not count either. A negative space can put a text over other parts of the page. How large a calculated value or one of the window is, only the browser knows, so the limit could not be kept. Only the style goes, the text itself always stays.
 3. **Names of the app.** The app recognizes its own links and checkboxes by such names. A note that has them could make a link that shows one note and opens another, or a checkbox that changes another task.
 4. **Images from `file:`.** A page has no business with files of the computer outside of the vault. Images in the vault work as always.
 5. **Forms.** A form can send a request with the rights of the app, or take the window to another page.

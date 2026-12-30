@@ -556,6 +556,24 @@ describe('limits', () => {
 		expect(named.element.textContent).toBe('a b/c.mp4');
 	});
 
+	it('show only so many gradients', async () => {
+		const styles = async (style: string, gradients: number) => {
+			const text = `<p style="color: red; ${style}">a</p>`;
+			const { element } = await shown(answer(text.repeat(2) + ask(1), text), { gradients });
+			return [...element.querySelectorAll('p[style]')].map((it) => it.getAttribute('style')!.includes('gradient')).join();
+		};
+		const plain = 'background: linear-gradient(red, rgb(0 0 0 / 50%))';
+		expect(await styles(plain, 24)).toBe('true,true,false');
+		expect(await styles(plain, 36)).toBe('true,true,true');
+		for (const more of ['background: repeating-conic-gradient(red, blue 1deg)', 'background: linear-gradient(red, blue) 0 0 / 1px 1px']) {
+			expect(await styles(more, 101)).toBe('false,false,false');
+			expect(await styles(more, 204)).toBe('true,true,false');
+		}
+		const { element } = await shown(answer(`<p style="${plain}">a</p>`), { gradients: 0 });
+		expect(element.querySelector('p')!.hasAttribute('style')).toBe(false);
+		expect(element.textContent).toBe('a');
+	});
+
 	it('count some elements as more', () => {
 		expect(() => piecesOf('<p><video></video></p>'.repeat(6_000))).toThrow('too many elements');
 		expect(() => piecesOf('<details></details>'.repeat(60_000))).toThrow('too many elements');
