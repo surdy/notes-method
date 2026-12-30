@@ -50,6 +50,7 @@ mod agent_diag;
 mod agent_path;
 mod agent_sessions;
 mod approval;
+mod config_edit;
 mod deep_link;
 mod dialog;
 mod navigation;
@@ -3551,6 +3552,16 @@ async fn fetch_server_vaults(
         }
         Err(_) => RefreshOutcome::Unreachable,
     }
+}
+
+/// Whether the daemon of this computer runs and serves vaults.
+async fn local_daemon_has_vaults(app: &tauri::AppHandle) -> bool {
+    let Some(client) = build_vault_refresh_client() else {
+        return false;
+    };
+    let url = daemon::resolve_daemon_url(&settings_for_server(app, servers::LOCAL_ID));
+    let outcome = fetch_server_vaults(&client, &url, None).await;
+    matches!(outcome, RefreshOutcome::Loaded(vaults) if !vaults.is_empty())
 }
 
 /// Pure status→outcome policy for a vault-list response, separated from the

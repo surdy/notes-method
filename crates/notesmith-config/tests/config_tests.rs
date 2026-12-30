@@ -340,6 +340,7 @@ fn vault_config_roundtrip() {
         ingest: IngestConfig::default(),
         transcribe: TranscribeConfig::default(),
         jobs: Vec::new(),
+        skipped_jobs: Vec::new(),
         task_statuses: Default::default(),
     };
 
