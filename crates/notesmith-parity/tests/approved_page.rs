@@ -1530,18 +1530,18 @@ fn a_cause_is_the_same_value() {
 fn a_style_that_is_written_anew() {
     let table = "<table><tbody><tr><td>b</td></tr></tbody></table>";
     let page = |style: &str| format!("<center style=\"{style}overflow-x: auto;\">{table}</center>");
-    let (theirs, ours) = (page("flex: 1 1 0%; margin: 1px; "), page("margin: 1px; "));
+    let (theirs, ours) = (page("left: 0px; margin: 1px; "), page("margin: 1px; "));
     for note in [
-        "<center style=\"flex: 1; margin: 1px\">",
-        "<center style='FLEX:1'>",
+        "<center style=\"left: 0; margin: 1px\">",
+        "<center style='LEFT:0'>",
     ] {
         assert_approved(note, &theirs, &ours, "style with other properties");
         assert_counts(note, &theirs, &page(""));
     }
     for note in [
         "<center style=\"margin: 1px\">",
-        "<b style=\"flex: 1\">",
-        "<center title=\"flex: 1\">",
+        "<b style=\"left: 0\">",
+        "<center title=\"left: 0\">",
     ] {
         assert_counts(note, &theirs, &ours);
     }
@@ -1843,10 +1843,9 @@ fn styles_that_go() {
             "list-style-type: symbols('a' 'b')",
             "-webkit-user-select: none",
             "-moz-box-shadow: none",
-            "flex: 1",
+            "z-index: 1",
             "color: url( a;b:/* )",
             "background: URL(a\\)b)",
-            "margin: -1px {",
         ],
     );
     let of =
@@ -2029,6 +2028,10 @@ fn styles_that_are_open() {
         "color: #fff-5",
         "color: a.b",
         "color: {a}",
+        "margin: -1px {",
+        "float: {} color: red",
+        "@a{-1px}color: red",
+        "@a url(b)",
         "color: [a]",
         "color: red)",
         "color: (red)",
@@ -2040,6 +2043,22 @@ fn styles_that_are_open() {
         "margin: 1a",
         "margin: 5.px",
         "columns: 2",
+        "content: 'a'",
+        "-webkit-appearance: none",
+        "object-fit: contain",
+        "flex: 1",
+        "flex-direction: column",
+        "grid: 10px / 10px",
+        "grid-template-columns: 10px 20px",
+        "align-items: center",
+        "contain: size",
+        "overflow: hidden",
+        "clip-path: none",
+        "visibility: hidden",
+        "transform: none",
+        "scale: 2",
+        "animation: none",
+        "cursor: pointer",
         "margin: 1px\\",
         "list-style: 'a\nb'",
     ] {
@@ -2055,6 +2074,13 @@ fn parts_of_a_style() {
     for (note, rest) in [
         ("color: red; float: left", "color: red"),
         ("float: left; color: red", "color:red;"),
+        ("float: left; font-family: 'a\\", "font-family: 'a'"),
+        ("float: left; font-family: a\\", "font-family: a\u{fffd}"),
+        ("float: '(\n;color: red", "color: red"),
+        ("float: \"{&#13;\n;color: red", "color: red"),
+        ("float: '\\\n(&#12;;color: red", "color: red"),
+        ("background: url('(\n);color: red", "color: red"),
+        ("background: url(a'(\\)\n;);color: red", "color: red"),
         ("color: /* ; */red; float: left", "color: red"),
         ("/* ; */color: red; float: left", "color: red"),
         ("color: red/* float: right; */; float: left", "color: red"),
@@ -2074,7 +2100,6 @@ fn parts_of_a_style() {
         ("background: url(\")\"); color: red", "color: red"),
         ("width: [-1px; b: c]; color: red", "color: red"),
         ("width: [-1px, ; b: c]; color: red", "color: red"),
-        ("width: {-1px; b: c}; color: red", "color: red"),
         (
             "font-family: '\\0 a'; float: left",
             "font-family: '\u{fffd}a'",
@@ -2101,6 +2126,13 @@ fn parts_of_a_style() {
         ),
         ("--a: {b;color: red;c}; float: left", "color: red"),
         ("float: rgb(; color: red", "color: red"),
+        ("float: left; --a: {b;c}", "--a: {b"),
+        ("float: <!--url(a');color: red", ""),
+        ("float: @url(a');float:');color: red", ""),
+        ("float: '(\n;color: red", ""),
+        ("float: \"[\n;color: red", ""),
+        ("float: '/*&#13;;color: red", ""),
+        ("background: url('(\n);color: red", ""),
     ] {
         let with = page(note);
         assert_counts(&with, &with, &page(rest));
