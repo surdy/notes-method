@@ -785,3 +785,42 @@ fn what_an_embedded_note_leaves_open_stays_in_it() {
     assert!(page.contains("x2"), "{page}");
     assert!(!page.contains("<!--"), "{page}");
 }
+
+/// By captures that are not in the corpus yet.
+#[test]
+fn a_note_in_code_with_a_language_is_its_link() {
+    // A link without a text has nothing to colour, so all stays, and the note is there.
+    let vault = Vault::new(&[("a.md", ""), ("b.md", "c d")]);
+    let page = vault.page("<code class=\"language-js\">![[b|]]</code>");
+    assert!(page.contains("c d"), "{page}");
+    // Beside another text it has none, nor has what is in it. A heading can have all of a note in it.
+    for text in ["c ![[d|e]]", "c <i>![[d|e]]</i>"] {
+        let vault = Vault::new(&[("a.md", ""), ("b.md", text), ("d.md", "f")]);
+        let page = vault.page("<div><code class=\"language-js\">\n\n# ![[b|]]\n\nx");
+        assert_eq!(
+            page,
+            "<div><code class=\"language-js is-loaded\">\n\nx</code></div>"
+        );
+    }
+    let code = |inside: &str| format!("<code class=\"language-js is-loaded\">{inside}</code>");
+    for text in [
+        "",
+        "c",
+        "# c\n\n![[d]]",
+        "<div>c</div>\n\n<span>d",
+        "<code class=\"language-js\">![[d]]</code>",
+    ] {
+        let vault = Vault::new(&[("a.md", ""), ("b.md", text), ("d.md", "e"), ("f.csv", "")]);
+        let page = vault.page("<div><code class=\"language-js\">\n\n![[b]] ![[b#c]]\n\n![[f.csv]]");
+        let expected = format!("<div>{}</div>", code("\nb b &gt; c\nf.csv"));
+        assert_eq!(page, expected, "{text:?}");
+        // In a line, and what is behind it stays.
+        let page = vault.page("<code class=\"language-js\">a ![[b|<b>]] b</code> ![[d]]");
+        let start = format!("<p dir=\"auto\">{} <span ", code("a &lt;b&gt; b"));
+        assert!(page.starts_with(&start), "{page}");
+        assert!(page.contains("<p dir=\"auto\">e</p>"), "{page}");
+        // In code that starts again.
+        let parts = vault.page("<pre><code class=\"language-js\">a</pre>\n\n![[b]]");
+        assert!(parts.ends_with(&code("\nb")), "{parts}");
+    }
+}

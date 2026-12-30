@@ -83,6 +83,8 @@ Found in the captures, by #316. `tools/ofm-compare` compares each byte with them
   its name beside that. So no list of languages is needed.
 - White space at the end of a class goes, also U+00A0, U+3000 and U+FEFF (#323): a language of only U+00A0 has the class `language-`, and `a` with one behind it is `a`.
 - **U+00A0 in code** with a language becomes a space, because Obsidian colours it. Without one it stays.
+- **An embed in code with a language**, which only HTML can have, is the text that a link in its place would show, with the size: `![[lamp.png|x|100]]` is `x|100` (#323). Obsidian colours the code before it loads the file. An
+  image with an address has no text. `![[lamp.png|lamp.png|100]]` is only `100` here, as the page does not say that the name was written twice.
 - **Colours of code** are not written. The judge does not count them (`code-highlighting`), and
   programs that make them are large. **Decided: the library has no highlighter.** Whether Notesmith
   wants colours is up to the UI, for which the class with the language is enough.
@@ -627,6 +629,10 @@ a browser does and writes a new one:
   `<b>` once more in the next block. So nothing is left to repair, with one exception: a browser puts what is in a table but in no cell
   before the table. Therefore a document that has the page in it must not be written as HTML and read again (below, `<div><h1><table><h1>x`). Also there, nothing around the page can be closed, and nothing of
   it is open behind it, also if the page is put into a longer text, with the limit in the next point. That holds whether or not `open.rs` is right about a browser. If it is wrong, a page looks different.
+- **White space beside text in a table (#323).** A browser moves text out of a table, but not white space, and decides that for all of a text up to the next tag or comment. In
+  `<table><tr><td>a</td></tr>`, line ending, `<!-- c -->b</table>` the line ending stays and `b` moves. The comment is not on our page, so there the two would be one text that moves. Therefore a `</col>` is between them,
+  the only end tag without a start: in any part of a table a browser drops it and leaves nothing, but ends the text before it. A comment would stay in the tree. White space in an element that is not on our page, such as `<x>`, moves with that.
+  **Known, and not as in Obsidian:** if there is only white space in such an element, or only behind another element in it, it stays in the table, as no HTML says that it moves.
 - **Where a page can go (#325).** It can begin with `<li>x`, as in Obsidian. So whoever puts it somewhere has a rule to keep, which the docs of
   `html::write` have too:
   - into the tree of an element, by `innerHTML` or as a fragment: always safe
@@ -668,7 +674,9 @@ a browser does and writes a new one:
   What does not belong into a table is in what is around the table, as a browser moves it there.
 - **A table ends its paragraph**, as in a browser that reads the page in the standard way. In Obsidian it is in the paragraph, and so is text of the table that is outside of its cells: `a <table>b</table>` is `a b` there.
   Here `b` is behind the paragraph and before the table. To have it in the paragraph, what is written already would have to change for a text that comes later. The empty `<p>` that the end tag of the paragraph
-  leaves has no `dir`.
+  leaves has no `dir`. It has that for the first `</p>` only: a second one makes an empty paragraph in Obsidian too, with its `dir`.
+- **A value that goes on behind its block** (#323), because its second `"` is missing, ends at the next `"` of the page. Obsidian gives the directions later, so those of the writer are not there for it: they
+  neither end the value nor are they in it. All else that the writer has and Obsidian does not can still end it sooner or later, such as other attributes of a callout.
 
 What the HTML standard says in 13.2.4.3 and 13.2.6 about elements that start again (`a`, `b`, `code`, `nobr` and so on, in the
 "list of active formatting elements"), and what becomes of it on a page:

@@ -563,6 +563,22 @@ pub fn all(bytes: usize) -> Vec<(&'static str, String)> {
     patterns.push(("100 tasks in each line", repeat(&line, bytes)));
     patterns.push(("definitions of a task", after("- [ ] ", "[a]: b\n  ")));
     patterns.push(("paragraphs of a task", after("- [ ] ", "a\n\n  ")));
+    let class = repeat("b ", bytes / 2);
+    patterns.push((
+        "embeds in code with a long class",
+        format!(
+            "<code class=\"{class}language-a\">{}",
+            repeat("![[a]]", bytes / 2)
+        ),
+    ));
+    patterns.push((
+        "a value over many directions",
+        after("<main title=\"a\n\n", "b\n\n"),
+    ));
+    patterns.push((
+        "texts beside a table",
+        after("<table>", "b</td> </td><c></c>"),
+    ));
     patterns
 }
 

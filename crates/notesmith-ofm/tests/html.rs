@@ -3667,63 +3667,63 @@ fn tags_that_go_on_over_blank_lines() {
     for (source, expected) in [
         (
             "<div title='a\n\nb'x>c d",
-            "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\">c d<p dir=\"auto\"></p></div>",
+            "<div title=\"a\n&lt;p&gt;b\">c d<p dir=\"auto\"></p></div>",
         ),
         (
             "<div title='a\n\nb' y>c d",
-            "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\">c d<p dir=\"auto\"></p></div>",
+            "<div title=\"a\n&lt;p&gt;b\">c d<p dir=\"auto\"></p></div>",
         ),
         (
             "<div title='a\n\nb' y=1>c d",
-            "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\">c d<p dir=\"auto\"></p></div>",
+            "<div title=\"a\n&lt;p&gt;b\">c d<p dir=\"auto\"></p></div>",
         ),
         (
             "<div title='a\n\nb' y= >c d",
-            "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\">c d<p dir=\"auto\"></p></div>",
+            "<div title=\"a\n&lt;p&gt;b\">c d<p dir=\"auto\"></p></div>",
         ),
         (
             "<div title='a\n\nb' y=>c d",
-            "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\">c d<p dir=\"auto\"></p></div>",
+            "<div title=\"a\n&lt;p&gt;b\">c d<p dir=\"auto\"></p></div>",
         ),
         (
             "<div title='a\n\nb'>c d",
-            "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\">c d<p dir=\"auto\"></p></div>",
+            "<div title=\"a\n&lt;p&gt;b\">c d<p dir=\"auto\"></p></div>",
         ),
         (
             "<div title='a\n\nb' y='1'>c d",
-            "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\">c d<p dir=\"auto\"></p></div>",
+            "<div title=\"a\n&lt;p&gt;b\">c d<p dir=\"auto\"></p></div>",
         ),
         (
             "<div title='a\n\nb' />c d",
-            "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\">c d<p dir=\"auto\"></p></div>",
+            "<div title=\"a\n&lt;p&gt;b\">c d<p dir=\"auto\"></p></div>",
         ),
         (
             "<div title='a\n\nb' y/>c d",
-            "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\">c d<p dir=\"auto\"></p></div>",
+            "<div title=\"a\n&lt;p&gt;b\">c d<p dir=\"auto\"></p></div>",
         ),
         (
             "<div title='a\n\nb' y=1/>c d",
-            "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\">c d<p dir=\"auto\"></p></div>",
+            "<div title=\"a\n&lt;p&gt;b\">c d<p dir=\"auto\"></p></div>",
         ),
         (
             "<div title='a\n\nb' class=x>c d",
-            "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\" class=\"x\">c d<p dir=\"auto\"></p></div>",
+            "<div title=\"a\n&lt;p&gt;b\" class=\"x\">c d<p dir=\"auto\"></p></div>",
         ),
         (
             "<div title='a\n\nb' class=x&gt;>c d",
-            "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\" class=\"x\">&gt;c d<p dir=\"auto\"></p></div>",
+            "<div title=\"a\n&lt;p&gt;b\" class=\"x\">&gt;c d<p dir=\"auto\"></p></div>",
         ),
         (
             "<div title='a\n\nb' y\\>c d",
-            "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\">c d<p dir=\"auto\"></p></div>",
+            "<div title=\"a\n&lt;p&gt;b\">c d<p dir=\"auto\"></p></div>",
         ),
         (
             "<div title='a\n\nb' id=\\>c d",
-            "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\" id=\"\">c d<p dir=\"auto\"></p></div>",
+            "<div title=\"a\n&lt;p&gt;b\" id=\"\">c d<p dir=\"auto\"></p></div>",
         ),
         (
             "<div title='a\n\nb' id=1 >c d",
-            "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\" id=\"1\">c d<p dir=\"auto\"></p></div>",
+            "<div title=\"a\n&lt;p&gt;b\" id=\"1\">c d<p dir=\"auto\"></p></div>",
         ),
     ] {
         assert_eq!(page(source, false), expected, "{source:?}");
@@ -5634,5 +5634,187 @@ fn items_around_a_lone_table_have_its_direction() {
             !page.contains(" >") && !page.contains("\t>") && !page.contains(" d "),
             "{page}"
         );
+    }
+}
+
+/// What does not belong into a table, a browser moves before it, but not white space. That goes for all of a text up to the next tag or
+/// comment, also if that is gone. By captures that are not in the corpus yet, as all of these.
+#[test]
+fn white_space_beside_text_that_moves_out_of_a_table() {
+    let row = "<tr><td>a</td></tr>";
+    // The `</col>` has no start, so a browser drops it. What is before and after it stays two texts.
+    for (inside, expected) in [
+        ("\n<!-- c --> b", "\n</col> b"),
+        ("b<!-- c -->\n", "b</col>\n"),
+        ("b<!-- c -->\n<!-- c -->d", "b</col>\n</col>d"),
+        ("\n</td>b", "\n</col>b"),
+        ("b</td>\n", "b</col>\n"),
+        ("\n<script>x</script>b", "\n</col>b"),
+        ("\n<?a?>b", "\n</col>b"),
+        // One text, or two that go to the same place.
+        ("\nb\n", "\nb\n"),
+        ("b\n<!-- c -->d", "b\nd"),
+        ("b <!-- c --> d", "b  d"),
+        (" <!-- c --> ", "  "),
+        // An element between them is enough.
+        ("\n<!-- c --><b>b</b>", "\n<b>b</b>"),
+        // A `<` that starts no tag is text.
+        (" < b", " &lt; b"),
+        (" <!-- c --> < b", " </col> &lt; b"),
+        (" < <!-- c --> ", " &lt; </col> "),
+        // White space in an element that is gone moves with that.
+        ("<x>\n</x>b", "\nb"),
+        ("<x>b\n</x>", "b\n"),
+        ("b<x>\n</x>", "b\n"),
+        ("<x>b</x>\n", "b</col>\n"),
+        ("<x>\n<X>\n</x>\n</x>b", "\n\n\nb"),
+        ("<x>\n</y>b</x>\n", "\nb</col>\n"),
+        ("<x>b</td>\n</x>", "b\n"),
+        // These are over at once, or not even there.
+        ("<form>\n</td>b</form>", "\n</col>b"),
+        ("<param>\n</td>b", "\n</col>b"),
+    ] {
+        let expected = format!("<table><tbody>{row}{expected}</tbody></table>")
+            .replace("<td>", "<td dir=\"ltr\">");
+        let found = page(&format!("<div><table>{row}{inside}</table></div>"), false);
+        // Whether the table is alone in the element is not asked here.
+        let found = found.replace(" style=\"overflow-x: auto;\" dir=\"ltr\"", "");
+        let found = found.replace("<td>", "<td dir=\"ltr\">");
+        assert_eq!(found, format!("<div>{expected}</div>"), "{inside:?}");
+    }
+    for (source, expected) in [
+        (
+            "<table><tr><td>a</td>b</td>\n<td>c</td></tr></table>",
+            "<table><tbody><tr><td>a</td>b</col>\n<td>c</td></tr></tbody></table>",
+        ),
+        (
+            "<table>\n<tr>\n<td<b>a</b></td>\n</tr>\n</table>",
+            "<table>\n<tbody><tr>\n</col>a\n</tr>\n</tbody></table>",
+        ),
+        (
+            "<table><tr><x>\nb</x>\n<td>a</td></tr></table>",
+            "<table><tbody><tr>\nb</col>\n<td>a</td></tr></tbody></table>",
+        ),
+        // Another row ends what does not belong there.
+        (
+            "<table><tr><x>b</tr>\n</td>c<tr><td>a</td></tr></table>",
+            "<table><tbody><tr>b</tr>\n</col>c<tr><td>a</td></tr></tbody></table>",
+        ),
+        // And a row that starts, too.
+        (
+            "<table><tr><td>a</td></tr><x>b<tr>\n<!-- c -->d<td>e</td></tr></table>",
+            "<table><tbody><tr><td>a</td></tr>b<tr>\n</col>d<td>e</td></tr></tbody></table>",
+        ),
+        // The one without a start ends nothing, so the cells around it are as ever.
+        (
+            "<table><tr><td>z<table><tr><td>a</td></tr>\n<!-- c --> b</table></td><td>x</td></tr></table>",
+            "<table><tbody><tr><td dir=\"ltr\">z<table><tbody><tr><td dir=\"ltr\">a</td></tr>\n</col> b</tbody></table></td><td dir=\"ltr\">x</td></tr></tbody></table>",
+        ),
+        // In a cell and a caption nothing moves.
+        (
+            "<table><caption>\n<!-- c -->b</caption><tr><td>\n<!-- c -->b\n</td></tr></table>",
+            "<table><caption>\nb</caption><tbody><tr><td dir=\"ltr\">\nb\n</td></tr></tbody></table>",
+        ),
+    ] {
+        assert_eq!(page(source, false), expected, "{source:?}");
+    }
+}
+
+/// The end tag without a start is none of what is around it.
+#[test]
+fn an_element_around_such_a_table_is_as_ever() {
+    for text in [" b", "\n<!-- c --> b"] {
+        let inner = format!("<table><tr><td>a</td></tr>{text}</table>");
+        let found = page(
+            &format!("<div><table><tr><td>{inner}</td></tr></table></div>"),
+            false,
+        );
+        assert!(
+            found.starts_with("<div style=\"overflow-x: auto;\" dir=\"ltr\"><table>"),
+            "{found}"
+        );
+        // This one is not alone.
+        let source = format!("<div><table><tr><td>{inner}</td></tr></table> c</div>");
+        let found = page(&source, false);
+        assert!(found.starts_with("<div><table>"), "{found}");
+    }
+}
+
+/// A sign beside the table is text beside it.
+#[test]
+fn a_table_with_a_sign_beside_it_is_not_alone() {
+    let source = "<table><tr><td>a</td></tr> < </table>";
+    let expected = "<table><tbody><tr><td>a</td></tr> &lt; </tbody></table>";
+    assert_eq!(page(source, false), expected);
+}
+
+/// A value without its second quotation mark goes on to the next one of the page, and Obsidian has no directions there yet. By captures
+/// that are not in the corpus yet.
+#[test]
+fn quotation_marks_that_go_on_behind_a_block() {
+    let end = ">e<p dir=\"auto\"></p></main>";
+    for (source, title) in [
+        (
+            "b>c</main>\n\nx",
+            "b&gt;c&lt;/main&gt;\n&lt;p&gt;x&lt;/p&gt;\n&lt;p&gt;&lt;b title=",
+        ),
+        (
+            "b>c</main>\n\n- x\n- y",
+            "b&gt;c&lt;/main&gt;\n&lt;ul&gt;\n&lt;li&gt;x&lt;/li&gt;\n&lt;li&gt;y&lt;/li&gt;\n&lt;/ul&gt;\n&lt;p&gt;&lt;b title=",
+        ),
+        (
+            "b>c</main>\n\n> x",
+            "b&gt;c&lt;/main&gt;\n&lt;blockquote&gt;\n&lt;p&gt;x&lt;/p&gt;\n&lt;/blockquote&gt;\n&lt;p&gt;&lt;b title=",
+        ),
+    ] {
+        let source = format!("<main title=\"{source}\n\n<b title=\"d\">e</b>");
+        let expected = format!("<main title=\"{title}\"{end}");
+        assert_eq!(page(&source, false), expected, "{source:?}");
+    }
+    let source = "<main title='b>c</main>\n\nx\n\n<b title='d'>e</b>";
+    let title = "b&gt;c&lt;/main&gt;\n&lt;p&gt;x&lt;/p&gt;\n&lt;p&gt;&lt;b title=";
+    assert_eq!(page(source, false), format!("<main title=\"{title}\"{end}"));
+    // A direction that the note says is a part of it.
+    let source = "<main title='b>c</main>\n\n<p dir=\"auto\">x</p>\n\n<b title='d'>e</b>";
+    let title =
+        "b&gt;c&lt;/main&gt;\n&lt;p dir=&quot;auto&quot;&gt;x&lt;/p&gt;\n&lt;p&gt;&lt;b title=";
+    assert_eq!(page(source, false), format!("<main title=\"{title}\"{end}"));
+    // Out of a callout.
+    let source = "> [!note] a\n> <main title=\"b>c</main>\n\nx <b title=\"d\">e</b>";
+    let title = "b&gt;c&lt;/main&gt;\n&lt;/div&gt;&lt;/div&gt;\n&lt;p&gt;x &lt;b title=";
+    let found = page(source, false);
+    assert!(
+        found.contains(&format!("<main title=\"{title}\"{end}</div></div>")),
+        "{found}"
+    );
+    // That of the note is one like any other, and so is one that the tag itself takes.
+    for (source, expected) in [
+        (
+            "<main title=\"b>c</main>\n\n<p dir=\"auto\">x</p>",
+            "<main title=\"b&gt;c&lt;/main&gt;\n&lt;p dir=\">x<p dir=\"auto\"></p></main>",
+        ),
+        (
+            "<main title=\"b>c</main>\n\n# x",
+            "<main title=\"b&gt;c&lt;/main&gt;\n&lt;h1 data-heading=\">x</main>",
+        ),
+    ] {
+        assert_eq!(page(source, false), expected, "{source:?}");
+    }
+}
+
+/// Obsidian has the table in the paragraph, so the first `</p>` ends that. Only what is behind it makes another one.
+#[test]
+fn a_second_end_of_a_paragraph_with_a_table() {
+    let empty = "<p dir=\"auto\"></p>";
+    for (inside, cell, count) in [
+        ("a", "a", 1),
+        ("\n\na", "\n<p>a</p>", 2),
+        ("a\n\nb", "a\n<p>b</p>", 2),
+        ("\n\na\n\n", "\n<p>a</p>\n", 1),
+    ] {
+        let source = format!("<p><table><tr><td>{inside}</td></tr></table></p>");
+        let table = format!("<table><tbody><tr><td dir=\"ltr\">{cell}</td></tr></tbody></table>");
+        let expected = format!("{empty}{table}{}", empty.repeat(count));
+        assert_eq!(page(&source, false), expected, "{source:?}");
     }
 }

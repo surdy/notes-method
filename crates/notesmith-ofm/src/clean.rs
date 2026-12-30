@@ -19,6 +19,7 @@ use crate::maths;
 use crate::open::{self, Element, Elements, End, Insertion};
 use crate::source::offset;
 use crate::{Refusal, style};
+use std::borrow::Cow;
 use std::ops::Range;
 
 /// More of them on one tag are left out. Each is compared with all before it.
@@ -416,6 +417,11 @@ const OF_HEAD: [&str; 11] = [
     "script", "style",
 ];
 
+/// Those that are not on the page and never have anything in them in a table.
+const EMPTY: [&str; 9] = [
+    "body", "embed", "form", "frame", "frameset", "keygen", "param", "source", "track",
+];
+
 /// A tag of the note.
 struct Tag {
     name: Range<usize>,
@@ -552,25 +558,55 @@ fn language(tag: &str) -> Option<&str> {
         .filter(|it| it.starts_with(LANGUAGE))
 }
 
-/// What is between the tags there.
-fn texts(page: &str, (start, end): (usize, usize)) -> impl Iterator<Item = &str> {
-    let pieces = page.get(start..end).unwrap_or_default().split('<');
-    // The first one has no tag before it.
-    let texts = pieces.enumerate().map(|(index, piece)| match index {
-        0 => piece,
-        _ => piece.split_once('>').map_or("", |(_, text)| text),
+/// What is between the tags there. For Obsidian an embed is only a link then, so it has the text of that.
+fn texts<'p>(
+    page: &'p str,
+    (start, end): (usize, usize),
+    embeds: &'p [(usize, usize)],
+) -> impl Iterator<Item = &'p str> {
+    let first = embeds.partition_point(|it| it.0 < start);
+    let mut embeds = embeds.get(first..).unwrap_or_default().iter();
+    let mut at = start;
+    let parts = std::iter::from_fn(move || {
+        let (from, embed) = (at, embeds.next().filter(|it| it.0 < end));
+        if from >= end {
+            return None;
+        }
+        at = embed.map_or(end, |it| it.1);
+        let own = page.get(from..embed.map_or(end, |it| it.0));
+        let tag = embed.and_then(|it| page.get(it.0..it.1)?.split('>').next());
+        Some((own.unwrap_or_default(), tag.and_then(text_of_embed)))
+    });
+    let texts = parts.flat_map(|(own, embed)| {
+        // The first one has no tag before it.
+        let own = own
+            .split('<')
+            .enumerate()
+            .map(|(index, piece)| match index {
+                0 => piece,
+                _ => piece.split_once('>').map_or("", |(_, text)| text),
+            });
+        let (text, size) = embed.unwrap_or_default();
+        let (width, height) = size.unwrap_or_default();
+        let between = if text.is_empty() || width.is_empty() {
+            ""
+        } else {
+            "|"
+        };
+        let times = if height.is_empty() { "" } else { "x" };
+        own.chain([text, between, width, times, height])
     });
     texts.filter(|text| !text.is_empty())
 }
 
 /// Whether colours leave something else of it.
-fn is_changed_by_colours(page: &str, content: (usize, usize)) -> bool {
+fn is_changed_by_colours(page: &str, content: (usize, usize), embeds: &[(usize, usize)]) -> bool {
     let text = page.get(content.0..content.1).unwrap_or_default();
     let (before, rest) = text.split_at(text.find(MARK).unwrap_or(text.len()));
     let rest = rest.get(length_of_mark(rest)..).unwrap_or_default();
     // An entity can be a U+00A0.
     let is_it = |text: &str| text.contains(['<', '&', '\u{a0}']);
-    (is_it(before) || is_it(rest)) && texts(page, content).next().is_some()
+    (is_it(before) || is_it(rest)) && texts(page, content, embeds).next().is_some()
 }
 
 /// The tag of a `pre` with the language of the code in it instead of its own one.
@@ -802,6 +838,8 @@ fn with_what_is_inside(page: String, most: usize, all: All) -> Result<String, Re
     // The open cells that have no letter yet.
     let mut waiting: Vec<usize> = Vec::new();
     let mut changes: Vec<Change> = Vec::new();
+    // The embeds in code with a language, in order and none in another one: from the start tag to behind the end.
+    let mut embeds: Vec<(usize, usize)> = Vec::new();
     // Which of these is the first that is in the same embed as this place.
     let mut in_embed = 0;
     // Behind the last embed, or the title of one.
@@ -848,6 +886,10 @@ fn with_what_is_inside(page: String, most: usize, all: All) -> Result<String, Re
             .filter(|_| element.is_cell())
             .and_then(|it| it.strip_suffix(OWN_CELL));
         let tag = (start, start + own_cell.map_or(length, str::len));
+        if is_end && element.is_void() {
+            // See [`NOTHING`].
+            continue;
+        }
         if is_end {
             let Some(last) = open.pop() else {
                 continue;
@@ -863,12 +905,21 @@ fn with_what_is_inside(page: String, most: usize, all: All) -> Result<String, Re
                 changes.truncate(embed.changes);
                 copies = embed.copies;
                 title_end = at;
+                if codes > 0
+                    && page
+                        .get(last.tag.0 + 1..last.tag.1)
+                        .is_some_and(|it| self::embed(it).is_some())
+                {
+                    // None is in another one: an embedded note has lost the marks of its own before.
+                    embeds.try_reserve(1).map_err(|_| Refusal::OutOfMemory)?;
+                    embeds.push((last.tag.0, at));
+                }
             }
             buttons -= usize::from(last.element.name == "button");
             if last.is_coloured {
                 codes -= 1;
                 let content = (last.tag.1 + 1, start);
-                if codes == 0 && is_changed_by_colours(&page, content) {
+                if codes == 0 && is_changed_by_colours(&page, content, &embeds) {
                     changes.try_reserve(1).map_err(|_| Refusal::OutOfMemory)?;
                     changes.push(Change {
                         tag: content,
@@ -1055,7 +1106,7 @@ fn with_what_is_inside(page: String, most: usize, all: All) -> Result<String, Re
             New::Text => {
                 // The colours are HTML that is read again, so a carriage return is a line feed, and with one behind it a single one.
                 let mut is_after_return = false;
-                for text in texts(&page, change.tag) {
+                for text in texts(&page, change.tag, &embeds) {
                     for (index, part) in decoded(text, Rules::Text)?.split('\r').enumerate() {
                         if index > 0 {
                             html.push("\n");
@@ -1209,7 +1260,9 @@ fn with_tags(page: &str, mut insertions: Vec<Insertion>, most: usize) -> Result<
 struct Cleaner<'p> {
     /// Where the page has HTML of the note, in order.
     all_notes: &'p [(u32, u32)],
+    /// Without what is behind an embedded note while that is not read yet.
     page: &'p str,
+    all_of_page: &'p str,
     file: FindFile<'p>,
     /// Where the rest starts.
     at: usize,
@@ -1235,6 +1288,13 @@ struct Cleaner<'p> {
     tables: usize,
     own_tables: usize,
     others: usize,
+    /// Where the last text ends that was written, there and in `page`, and whether it stays in a table: see [`Cleaner::text`].
+    last_text: Option<(usize, usize, bool)>,
+    /// The name of an element of the note that is right in a table and does not go on the page, and how deep it is. A browser moves
+    /// it before the table with all that is in it, white space too. Of others in it only those with the same name count: how many are open.
+    gone: Option<(Range<usize>, usize, usize)>,
+    /// Where the tags of all code with a language start that is on the page, in order.
+    coloured: Vec<u32>,
     /// The tables that are in a paragraph for Obsidian and may be all that is in there, the innermost last.
     in_paragraph: Vec<InParagraph>,
 }
@@ -1255,23 +1315,49 @@ struct InParagraph {
 const FIRST: &str = " ";
 const LONE: &str = "\t";
 
+/// Between two texts in a table that must not be one. It leaves nothing on a page: a `col` has no end tag, so a browser drops this one
+/// wherever it is, but takes what is before and after it for two texts. The only end tag that has no start.
+const NOTHING: &str = "</col>";
+
 /// At the end of the tag of a cell for which the note says the direction, until then too. Those of the writer have none.
 const OWN_CELL: &str = " ";
 
 /// Behind the `<span ` of an embed, if the page will be cleaned: the direction of the text that a link in its place would show. For
 /// the direction of a cell only that counts, and not what is in the embed. It goes with [`LONE`].
-pub(crate) fn mark_of_embed(is_from_right: Option<bool>) -> &'static str {
+///
+/// It says too whether there would be a link. One with an address would be a picture, which has no text.
+pub(crate) fn mark_of_embed(is_link: bool, is_from_right: Option<bool>) -> &'static str {
     match is_from_right {
+        _ if !is_link => NO_LINK,
         None => " ",
         Some(false) => "\t",
         Some(true) => "\n",
     }
 }
 
+const NO_LINK: &str = "\u{c}";
+
+/// The text that a link in place of this embed would show, by its tag: that of its `alt`, and the size. If it has only a size, the `alt`
+/// is the link.
+fn text_of_embed(tag: &str) -> Option<(&str, Option<(&str, &str)>)> {
+    let rest = tag.strip_prefix("<span ")?;
+    if rest.starts_with(NO_LINK) {
+        return None;
+    }
+    let value = |name| tag.get(value_of(tag, name).map(|(from, to)| from..to)?);
+    let text = value("alt").unwrap_or_default();
+    let Some(width) = value("width") else {
+        return Some((text, None));
+    };
+    let is_only_size = value("src") == Some(text);
+    let text = if is_only_size { "" } else { text };
+    Some((text, Some((width, value("height").unwrap_or_default()))))
+}
+
 /// None if the tag is not that of an embed. No other tag of the page has two spaces.
 fn embed(tag: &str) -> Option<Option<bool>> {
     match tag.strip_prefix("span ")?.chars().next()? {
-        ' ' => Some(None),
+        ' ' | '\u{c}' => Some(None),
         '\t' => Some(Some(false)),
         '\n' => Some(Some(true)),
         _ => None,
@@ -1297,6 +1383,7 @@ impl<'p> Cleaner<'p> {
         Self {
             all_notes,
             page,
+            all_of_page: page,
             file,
             at: 0,
             started: 0,
@@ -1314,6 +1401,9 @@ impl<'p> Cleaner<'p> {
             tables: 0,
             own_tables: 0,
             others: 0,
+            last_text: None,
+            gone: None,
+            coloured: Vec::new(),
             in_paragraph: Vec::new(),
         }
     }
@@ -1334,7 +1424,8 @@ impl<'p> Cleaner<'p> {
             if self.at == start {
                 self.embedded(page.get(start..end).unwrap_or_default());
             }
-            self.at = end;
+            // It can be in an embed that has only text, see [`Cleaner::skip_embed`].
+            self.at = self.at.max(end);
         }
         self.page = page;
         self.read();
@@ -1501,6 +1592,7 @@ impl<'p> Cleaner<'p> {
 
     /// Text without a `<`. That is all that has to be escaped, because it is text of a page already.
     fn text(&mut self, text: &str) {
+        let length = text.len();
         let is_blank = text.chars().all(is_space);
         if text.is_empty() || (self.is_in_head && is_blank) {
             return;
@@ -1518,7 +1610,20 @@ impl<'p> Cleaner<'p> {
         if self.open.depth() == 0 || !is_blank && self.is_outermost() {
             self.others += 1;
         }
+        // In a table, white space stays, and all else moves before it. That goes for all of the text up to the next tag or comment.
+        // If one is gone that was between this text and the last one, there has to be another, or they would be one text.
+        // What is in an element that is gone has moved with that.
+        // A `<` that starts no tag is a part of it.
+        let last = self
+            .last_text
+            .filter(|(end, ..)| *end == self.html.text.len());
+        let goes_on = last.is_some_and(|(_, end, _)| end == self.at);
+        let stays = is_blank && self.gone.is_none() && !goes_on && !self.is_sign(self.at + length);
+        if self.open.is_beside_own_cells() && last.is_some_and(|it| it.2 != stays) {
+            self.html.push(NOTHING);
+        }
         self.push_plain(text);
+        self.last_text = Some((self.html.text.len(), self.at + length, stays));
     }
 
     /// Whether what comes now is in nothing, or in a table that is, and in no cell, from where a browser moves it.
@@ -1539,6 +1644,23 @@ impl<'p> Cleaner<'p> {
             self.html.push(if is_entity { ";" } else { "amp;" });
             self.html.push(after);
         }
+    }
+
+    /// Before a `<` that is only a sign, which is text as any other.
+    fn before_sign(&mut self) {
+        if self.is_beside_table() {
+            self.lone_in_paragraph(false);
+        }
+        self.before_text(false);
+        self.others += usize::from(self.is_outermost());
+    }
+
+    /// Whether here is a `<` of the note that is only a sign, as in [`Cleaner::note_tag`].
+    fn is_sign(&self, at: usize) -> bool {
+        let rest = self.page.get(at..).unwrap_or_default();
+        let starts = |it: char| it.is_ascii_alphabetic() || matches!(it, '!' | '?' | '/');
+        let is_tag = |it: &str| it != "/" && it.starts_with(starts);
+        self.is_in_note(at) && rest.strip_prefix('<').is_some_and(|it| !is_tag(it))
     }
 
     fn before_text(&mut self, is_blank: bool) {
@@ -1570,6 +1692,14 @@ impl<'p> Cleaner<'p> {
 
     /// What was written since then is the tag of the last element that started.
     fn started(&mut self, element: &Element, from: usize) {
+        let tag = self.html.text.get(from..).unwrap_or_default();
+        if element.name == "code" && language(tag.trim_end_matches('>')).is_some() {
+            if self.coloured.try_reserve(1).is_err() {
+                self.html.refusal = Some(Refusal::OutOfMemory);
+                return;
+            }
+            self.coloured.push(offset(from));
+        }
         if !element.is_void() {
             let tag = (offset(from), offset(self.html.text.len()));
             self.open.set_tag(tag, &self.html.text);
@@ -1642,6 +1772,35 @@ impl<'p> Cleaner<'p> {
             }
             self.started(element, from);
             self.started = self.at;
+            self.skip_embed(from);
+        }
+    }
+
+    /// Goes on at the end of the embed whose tag is there in `html`, if it is in code with a language: [`with_what_is_inside`] has only the
+    /// text of a link for it. What is in it could end the paragraph around it, and then be behind it.
+    fn skip_embed(&mut self, from: usize) {
+        let html = &self.html.text;
+        let tag = html.get(from..).unwrap_or_default();
+        let is_text = || text_of_embed(tag).is_some_and(|it| it != ("", None));
+        let is_coloured = |tag: (u32, u32)| self.coloured.binary_search(&tag.0).is_ok();
+        let is_embed = tag.get(1..).and_then(embed).is_some();
+        if !is_embed || !is_text() || !self.open.tags_of("code").any(is_coloured) {
+            return;
+        }
+        let rest = self.all_of_page.get(self.at..).unwrap_or_default();
+        // The writer ends all that it starts there, and in texts and values no `<` stays.
+        let mut open = 1_usize;
+        for (at, _) in rest.match_indices("span") {
+            let before = rest.get(..at).unwrap_or_default();
+            if before.ends_with('<') {
+                open += 1;
+            } else if before.ends_with("</") {
+                open -= 1;
+            }
+            if open == 0 {
+                self.at += at - "</".len();
+                return;
+            }
         }
     }
 
@@ -1694,6 +1853,7 @@ impl<'p> Cleaner<'p> {
         if !is_there {
             return false;
         }
+        self.end_gone(element.is_part());
         if self.open.depth() == usize::from(!element.is_void()) {
             if is_of_note && element.name == "table" {
                 self.tables += 1;
@@ -1730,15 +1890,24 @@ impl<'p> Cleaner<'p> {
             self.lone_in_paragraph(false);
         }
         let end = self.open.end(element, is_of_note);
+        self.end_gone(false);
         self.write_tags();
         if end == End::Paragraph && !self.open.is_in_select() {
+            // The first one ends the paragraph that the table is in for Obsidian. A second one makes an empty one there too.
+            let is_of_table = self.open.take_table_in_paragraph();
             self.html.push("<p");
-            if is_of_note || !self.open.take_table_in_paragraph() {
+            if is_of_note || !is_of_table {
                 self.push_direction_by_parent(None, self.open.depth());
             }
             self.html.push("></p>");
             self.others += usize::from(self.is_outermost());
         }
+    }
+
+    /// A part of the table that starts ends what does not belong there, and so does the end of what that is in.
+    fn end_gone(&mut self, is_part: bool) {
+        let depth = self.open.depth();
+        self.gone = self.gone.take().filter(|it| !is_part && it.1 <= depth);
     }
 
     /// What starts with a `<` of the note.
@@ -1765,16 +1934,17 @@ impl<'p> Cleaner<'p> {
             }
         } else if after == "/" {
             // Nothing is behind it, so it is text.
-            self.before_text(false);
+            self.before_sign();
             self.html.push("&lt;/");
             self.at = page.len();
         } else if after.starts_with(['!', '?', '/']) {
             // For a browser this is a comment, whatever it is for others.
             self.at += rest.find('>').map_or(rest.len(), |at| at + 1);
         } else {
-            self.before_text(false);
+            self.before_sign();
             self.html.push("&lt;");
             self.at += 1;
+            self.last_text = Some((self.html.text.len(), self.at, false));
         }
     }
 
@@ -1821,8 +1991,9 @@ impl<'p> Cleaner<'p> {
                 let start = skip(equals + 1, is_space);
                 let quote = page.get(start..)?.chars().next()?;
                 if matches!(quote, '"' | '\'') {
-                    let length = page.get(start + 1..)?.find(quote)?;
-                    value = start + 1..start + 1 + length;
+                    let quotes = page.get(start + 1..)?.match_indices(quote);
+                    let mut quotes = quotes.map(|(at, _)| start + 1 + at);
+                    value = start + 1..quotes.find(|at| !self.is_of_direction(*at, start + 1))?;
                     at = value.end + 1;
                 } else {
                     // `a=>` has no value.
@@ -1846,8 +2017,47 @@ impl<'p> Cleaner<'p> {
         }
     }
 
+    /// Whether the quotation mark at this place is one of those around a direction that the writer gives in this value. Obsidian adds that later, so
+    /// for a tag of the note that goes on up to there, it is not there.
+    fn is_of_direction(&self, at: usize, value: usize) -> bool {
+        let is_start = |start: usize| {
+            let rest = self.page.get(start..);
+            let is_one = rest.is_some_and(|it| it.starts_with(DIRECTION));
+            is_one && start >= value && !self.is_in_note(start)
+        };
+        let (first, last) = (" dir=".len(), DIRECTION.len() - 1);
+        [first, last]
+            .into_iter()
+            .any(|it| at.checked_sub(it).is_some_and(is_start))
+    }
+
+    /// The value of an attribute, without the directions of the writer that are in it.
+    fn without_directions(&self, value: Range<usize>) -> Result<Cow<'p, str>, Refusal> {
+        let page = self.page;
+        let text = page.get(value.clone()).unwrap_or_default();
+        let is_of_writer = |(at, _): &(usize, &str)| !self.is_in_note(value.start + at);
+        let mut directions = text
+            .match_indices(DIRECTION)
+            .filter(is_of_writer)
+            .peekable();
+        if directions.peek().is_none() {
+            return Ok(Cow::Borrowed(text));
+        }
+        let mut left = String::new();
+        let room = left.try_reserve(text.len());
+        room.map_err(|_| Refusal::OutOfMemory)?;
+        let mut from = 0;
+        for (at, direction) in directions {
+            left.push_str(text.get(from..at).unwrap_or_default());
+            from = at + direction.len();
+        }
+        left.push_str(text.get(from..).unwrap_or_default());
+        Ok(Cow::Owned(left))
+    }
+
     fn note_end(&mut self, tag: &Tag) {
-        let name = self.page.get(tag.name.clone()).unwrap_or_default();
+        let page = self.page;
+        let name = page.get(tag.name.clone()).unwrap_or_default();
         if name.eq_ignore_ascii_case("br") {
             if let Some(element) = Element::find("br") {
                 self.attributes.0.clear();
@@ -1856,6 +2066,11 @@ impl<'p> Cleaner<'p> {
             return;
         }
         let Some(element) = Element::find(name) else {
+            if let Some((it, _, count)) = &mut self.gone {
+                let is_same = |it: &str| it.eq_ignore_ascii_case(name);
+                *count -= usize::from(page.get(it.clone()).is_some_and(is_same));
+            }
+            self.gone = self.gone.take().filter(|it| it.2 > 0);
             if let Some(name) = left_out(name) {
                 self.open.end_left_out(name);
             }
@@ -1891,6 +2106,14 @@ impl<'p> Cleaner<'p> {
         }
         let name = if is("image") { "img" } else { name };
         let Some(element) = Element::find(name) else {
+            if let Some((it, _, count)) = &mut self.gone {
+                *count += usize::from(page.get(it.clone()).is_some_and(is));
+            } else if self.open.is_beside_own_cells()
+                && !is_of_head
+                && !EMPTY.iter().any(|it| is(it))
+            {
+                self.gone = Some((tag.name.clone(), self.open.depth(), 1));
+            }
             if let Some(name) = left_out(name).filter(|_| !self.open.is_in_select()) {
                 self.open.leave_out(name);
             }
@@ -1987,7 +2210,9 @@ impl<'p> Cleaner<'p> {
             if before.any(|(it, _)| text(it).eq_ignore_ascii_case(name)) {
                 continue;
             }
-            match decoded(text(value), Rules::Attribute) {
+            let value = self.without_directions(value.clone());
+            let value = value.as_deref().map_err(|refusal| *refusal);
+            match value.and_then(|it| decoded(it, Rules::Attribute)) {
                 Ok(value) => is_callout |= self.push_attribute(element, name, &value),
                 Err(refusal) => self.html.refusal = Some(refusal),
             }

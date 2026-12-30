@@ -3,7 +3,7 @@
 //! A browser repairs a page as a whole. An element of a note can close one of the writer, and one that is not
 //! closed takes in all that comes after it. [`Elements`] follows that and writes it out, so that nothing is left to repair:
 //!
-//! **On the page each end tag belongs to the last start tag that has none yet.** What a browser closes by itself has its
+//! **On the page each end tag belongs to the last start tag that has none yet.** Only a `</col>` between two texts in a table has none, and a browser drops it. What a browser closes by itself has its
 //! end tag, and what it starts again has a start tag. So whatever the note says, a browser that reads the page has each
 //! element open only as long as the page says, also `<b>` and the others that start again in the next
 //! block, which it keeps in a list of its own. It never comes to the parts of its rules that stop after so many
@@ -364,6 +364,12 @@ impl Elements {
 
     pub(crate) fn is_in_button(&self) -> bool {
         self.find("button", |it| it.is(SCOPE)).is_some()
+    }
+
+    /// Where on the page the start tags of those with this name are that are open.
+    pub(crate) fn tags_of(&self, name: &'static str) -> impl Iterator<Item = (u32, u32)> {
+        let all = self.open.iter().filter(move |it| it.element.name == name);
+        all.map(|it| it.tag)
     }
 
     pub(crate) fn last_is(&self, name: &str) -> bool {
@@ -815,6 +821,12 @@ impl Elements {
         last.is_some_and(Element::is_part) && self.places == 0
     }
 
+    /// Whether this place is right in a table, and not in a cell or caption or anything else in it. White space stays there.
+    pub(crate) fn is_beside_own_cells(&self) -> bool {
+        let last = self.open.last().map(|it| it.element);
+        last.is_some_and(|it| it.is_part() && !it.is(SCOPE) || it.name == "table")
+    }
+
     /// The innermost element that a table here would be in, if that is in a paragraph, or is one, and where its tag ends on the page.
     pub(crate) fn last_in_paragraph(&self) -> Option<(&'static str, usize)> {
         self.paragraph()?;
@@ -848,10 +860,7 @@ impl Elements {
 
     /// Before text. White space in a table stays where it is.
     pub(crate) fn text(&mut self, is_blank: bool) {
-        let last = self.open.last().map(|it| it.element);
-        let is_in_table =
-            last.is_some_and(|it| it.is_part() && !it.is(SCOPE) || it.name == "table");
-        if self.selects > 0 || (is_blank && is_in_table) {
+        if self.selects > 0 || (is_blank && self.is_beside_own_cells()) {
             return;
         }
         self.close_columns();
