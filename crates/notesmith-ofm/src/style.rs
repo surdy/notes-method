@@ -8,7 +8,7 @@
 
 use std::borrow::Cow;
 
-use crate::declarations::Declarations;
+use crate::{Refusal, declarations};
 
 /// Besides these, what [`is_of_box`] says, and [`HEIGHTS`].
 const NAMES: [&str; 73] = [
@@ -178,34 +178,30 @@ const UNITS: [(&str, f64); 14] = [
     ("deg", 360.0),
 ];
 
-/// Only the declarations that are allowed. If all are and none was written anew, the style as it stands. `has_height` is for an
-/// element whose content cannot run out of it, such as an image: only that can say how high it is.
-pub(crate) fn allowed(style: &str, has_height: bool) -> impl Iterator<Item = Cow<'_, str>> {
-    let is_allowed = |it: &str| is_allowed(it, has_height);
-    let mut parts: Vec<_> = if style.contains('\\') || style.contains("/*") {
-        Declarations::new(style).collect()
-    } else {
-        let parts = style.split(';');
-        parts.map(|it| Some(Cow::Borrowed(it))).collect()
-    };
-    if parts
-        .iter()
-        .all(|it| matches!(it, Some(Cow::Borrowed(it)) if is_allowed(it)))
-    {
-        parts = vec![Some(Cow::Borrowed(style))];
-    } else {
-        parts.retain(|it| {
-            it.as_ref()
-                .is_some_and(|it| !is_blank(it) && is_allowed(it))
-        });
-        for part in parts.iter_mut().flatten() {
-            *part = match part {
-                Cow::Borrowed(it) => Cow::Borrowed(it.trim_matches(is_space)),
-                Cow::Owned(it) => Cow::Owned(it.trim_matches(is_space).to_owned()),
-            };
-        }
+/// A style as a browser reads it.
+pub(crate) struct Style<'s>(Cow<'s, str>);
+
+impl<'s> Style<'s> {
+    pub(crate) fn read(style: &'s str) -> Result<Self, Refusal> {
+        declarations::read(style).map(Self)
     }
-    parts.into_iter().flatten()
+
+    /// Only the declarations that are allowed. If all are, and none was written anew, the style as it stands. `has_height` is
+    /// for an element whose content cannot run out of it, such as an image: only that can say how high it is.
+    pub(crate) fn allowed(&self, has_height: bool) -> impl Iterator<Item = &str> {
+        let is_allowed = move |it: &str| is_allowed(it, has_height);
+        let Self(style) = self;
+        let all = match style {
+            Cow::Borrowed(style) => Some(*style).filter(|it| it.split(';').all(is_allowed)),
+            Cow::Owned(_) => None,
+        };
+        let some = style.split(';').filter(|it| !is_blank(it));
+        let some = some
+            .filter(move |it| is_allowed(it))
+            .map(|it| it.trim_matches(is_space));
+        let count = if all.is_some() { 0 } else { usize::MAX };
+        all.into_iter().chain(some.take(count))
+    }
 }
 
 pub(crate) fn is_space(character: char) -> bool {
@@ -496,9 +492,13 @@ fn is_size(name: &str, number: f64, unit: &str, is_line: bool) -> bool {
 mod tests {
     use super::*;
 
+    fn allowed(style: &str, has_height: bool) -> Vec<String> {
+        let read = Style::read(style).unwrap();
+        read.allowed(has_height).map(String::from).collect()
+    }
+
     fn check(style: &str, expected: &str) {
-        let found: Vec<_> = allowed(style, false).collect();
-        assert_eq!(found.join("; "), expected, "{style:?}");
+        assert_eq!(allowed(style, false).join("; "), expected, "{style:?}");
     }
 
     /// The app has the same list for its cleaner, in `note-page.test.ts`.
@@ -517,11 +517,11 @@ mod tests {
     #[test]
     fn heights_are_for_what_nothing_runs_out_of() {
         for style in listed("^ ") {
-            assert!(allowed(style, true).eq([style]), "{style}");
+            assert!(allowed(style, true) == [style], "{style}");
             check(style, "");
         }
         for style in listed("- ") {
-            assert_eq!(allowed(style, true).count(), 0, "{style}");
+            assert_eq!(allowed(style, true).len(), 0, "{style}");
         }
     }
 
@@ -556,7 +556,7 @@ mod tests {
         for line in listed("~ ") {
             let (style, written) = line.split_once(" => ").expect("both are there");
             check(style, written);
-            let has_any = |it: &str| allowed(it, false).any(|it| !it.is_empty());
+            let has_any = |it: &str| allowed(it, false).iter().any(|it| !it.is_empty());
             assert_eq!(has_any(written), !written.is_empty(), "{style}");
             count += 1;
         }
@@ -597,7 +597,7 @@ mod tests {
             "color:red;font-family:'/*' ;",
             "color:red;font-family:'/*' ;",
         );
-        assert!(allowed("h\\65ight: 1px", true).eq(["height: 1px"]));
+        assert!(allowed("h\\65ight: 1px", true) == ["height: 1px"]);
         check("h\\65ight: 1px", "");
     }
 
@@ -661,15 +661,12 @@ mod tests {
                 let at = usize::try_from(state >> 33).unwrap_or_default() % parts.len();
                 style.push_str(parts.get(at).copied().unwrap_or_default());
             }
-            let written = allowed(&style, false).collect::<Vec<_>>().join("; ");
+            let written = allowed(&style, false).join("; ");
             assert!(!written.contains('\\'), "{style:?} {written:?}");
             some += usize::from(style.contains('\\') && !written.is_empty());
             check(&written, &written);
-            let again = Declarations::new(&written).all(|it| matches!(it, Some(Cow::Borrowed(_))));
-            assert!(
-                again || !style.contains('\\') && !style.contains("/*"),
-                "{style:?} {written:?}"
-            );
+            let again = matches!(declarations::read(&written), Ok(Cow::Borrowed(_)));
+            assert!(again, "{style:?} {written:?}");
         }
         assert!(some > 1000, "{some}");
     }
@@ -693,7 +690,7 @@ mod tests {
             "color:/**/red;",
         ] {
             let start = std::time::Instant::now();
-            allowed(&part.repeat(1_000_000 / part.len()), false).for_each(drop);
+            allowed(&part.repeat(1_000_000 / part.len()), false);
             assert!(start.elapsed().as_secs() < 5, "{part}");
         }
     }

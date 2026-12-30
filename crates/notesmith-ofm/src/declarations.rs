@@ -7,62 +7,74 @@
 
 use std::borrow::Cow;
 
+use crate::Refusal;
 use crate::style::{behind, is_space, length_of_number};
 
-/// Each is `None` if it is not to be used, borrowed if it stands as it was, and owned if it was written anew.
-pub(crate) struct Declarations<'s> {
-    style: &'s str,
-    /// Up to here it is read.
-    at: usize,
-}
-
-impl<'s> Declarations<'s> {
-    pub(crate) fn new(style: &'s str) -> Self {
-        Self { style, at: 0 }
+/// The declarations with a `;` between them, and nowhere else if any was written anew or taken out. If none was, the style as it stands.
+pub(crate) fn read(style: &str) -> Result<Cow<'_, str>, Refusal> {
+    if !style.contains('\\') && !style.contains("/*") {
+        return Ok(Cow::Borrowed(style));
     }
-}
-
-impl<'s> Iterator for Declarations<'s> {
-    type Item = Option<Cow<'s, str>>;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        let style = self.style.get(self.at..).filter(|it| !it.is_empty())?;
-        let mut one = Declaration {
-            rest: style,
-            last: None,
-            text: String::new(),
-            is_new: false,
-            is_bad: false,
-            open: Vec::new(),
+    let mut reader = Reader {
+        rest: style,
+        last: None,
+        text: String::new(),
+        start: 0,
+        is_new: false,
+        is_bad: false,
+        is_out_of_memory: false,
+        open: Vec::new(),
+    };
+    // The most that anything grows is `\0`, which stands for a character of three bytes, or a `\` at the end.
+    let most = style.len() + style.len() / 2 + 4;
+    let room = reader.text.try_reserve_exact(most);
+    room.map_err(|_| Refusal::OutOfMemory)?;
+    loop {
+        reader.declaration();
+        if reader.is_out_of_memory {
+            return Err(Refusal::OutOfMemory);
+        }
+        if reader.is_bad {
+            reader.text.truncate(reader.start);
+            reader.is_new = true;
+        }
+        let Some(after) = reader.rest.strip_prefix(';') else {
+            break;
         };
-        one.read();
-        let length = style.len() - one.rest.len();
-        // Without the `;`, which is one byte.
-        self.at += length + 1;
-        Some(if one.is_bad {
-            None
-        } else if one.is_new {
-            Some(Cow::Owned(one.text))
-        } else {
-            style.get(..length).map(Cow::Borrowed)
-        })
+        reader.rest = after;
+        reader.text.push(';');
     }
+    let Reader { text, is_new, .. } = reader;
+    Ok(if is_new {
+        Cow::Owned(text)
+    } else {
+        Cow::Borrowed(style)
+    })
 }
 
-struct Declaration<'s> {
+struct Reader<'s> {
     rest: &'s str,
     /// What was read before `rest`.
     last: Option<char>,
+    /// It has room for all.
     text: String,
+    /// Where this declaration starts in it.
+    start: usize,
     is_new: bool,
+    /// This declaration goes.
     is_bad: bool,
+    is_out_of_memory: bool,
     /// What ends each bracket that is open. A `;` in one ends nothing.
     open: Vec<char>,
 }
 
-impl Declaration<'_> {
+impl Reader<'_> {
     /// Up to the `;`, or to the end.
-    fn read(&mut self) {
+    fn declaration(&mut self) {
+        self.start = self.text.len();
+        self.is_bad = false;
+        self.last = None;
+        self.open.clear();
         while let Some(first) = self.rest.chars().next() {
             match first {
                 ';' if self.open.is_empty() => return,
@@ -73,9 +85,9 @@ impl Declaration<'_> {
                 _ => {
                     self.is_bad |= matches!(first, ';' | '\\');
                     match first {
-                        '(' => self.open.push(')'),
-                        '[' => self.open.push(']'),
-                        '{' => self.open.push('}'),
+                        '(' => self.open(')'),
+                        '[' => self.open(']'),
+                        '{' => self.open('}'),
                         _ if self.open.last() == Some(&first) => {
                             self.open.pop();
                         }
@@ -85,6 +97,14 @@ impl Declaration<'_> {
                     self.text.push(first);
                 }
             }
+        }
+    }
+
+    fn open(&mut self, end: char) {
+        if self.open.try_reserve(1).is_err() {
+            self.is_out_of_memory = true;
+        } else {
+            self.open.push(end);
         }
     }
 
@@ -102,7 +122,7 @@ impl Declaration<'_> {
         self.rest = text.split_once("*/").map_or("", |(_, after)| after);
         self.last = Some('/');
         self.is_new = true;
-        if !self.text.is_empty() && !self.text.ends_with(is_space) {
+        if self.text.len() > self.start && !self.text.ends_with(is_space) {
             self.text.push(' ');
         }
     }
@@ -136,7 +156,8 @@ impl Declaration<'_> {
     /// A text goes on over a line ending behind a `\`, and is broken by one alone.
     fn quoted(&mut self, quote: char) {
         self.take();
-        let mut text = String::new();
+        let from = self.text.len();
+        self.text.push(quote);
         let mut has_escape = false;
         loop {
             match self.rest.chars().next() {
@@ -144,7 +165,8 @@ impl Declaration<'_> {
                     has_escape = true;
                     if self.is_escape() {
                         // At the end of all, the text does not end either.
-                        text.push(self.escaped());
+                        let it = self.escaped();
+                        self.text.push(it);
                     } else {
                         self.take();
                         if self.take() == Some('\r') && self.rest.starts_with('\n') {
@@ -155,7 +177,7 @@ impl Declaration<'_> {
                 Some(it) if it == quote => break,
                 Some(it) if !is_line_ending(it) => {
                     self.take();
-                    text.push(it);
+                    self.text.push(it);
                 }
                 // The declaration goes on behind it.
                 _ => {
@@ -165,19 +187,22 @@ impl Declaration<'_> {
             }
         }
         self.take();
+        let text = self.text.get(from + 1..).unwrap_or_default();
         // The `;` between two declarations is one that is in no text.
         self.is_bad |= text.contains(';');
-        let mut quote = quote;
+        let mut end = quote;
         if has_escape {
             self.is_new = true;
             if text.contains(quote) {
-                quote = if quote == '"' { '\'' } else { '"' };
+                end = if quote == '"' { '\'' } else { '"' };
             }
-            self.is_bad |= text.contains(|it: char| it == quote || it == '\\' || it.is_control());
+            self.is_bad |= text.contains(|it: char| it == end || it == '\\' || it.is_control());
         }
-        self.text.push(quote);
-        self.text.push_str(&text);
-        self.text.push(quote);
+        if end != quote {
+            let end = if end == '"' { "\"" } else { "'" };
+            self.text.replace_range(from..=from, end);
+        }
+        self.text.push(end);
     }
 
     /// A name, or what goes on as one: a unit behind a number, or a colour behind `#`.

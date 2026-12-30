@@ -12,13 +12,14 @@
 //! Written from the HTML standard, 13.2.5 "Tokenization", and by the captures. The lists were not taken from another
 //! program.
 
+use crate::Refusal;
 use crate::chars::is_white_space;
 use crate::entity::{Rules, decoded, open_end};
 use crate::html::{COPY_BUTTON, Html, is_letter_from_right, is_program, move_back, without_blanks};
 use crate::maths;
 use crate::open::{self, Element, Elements, End, Insertion};
 use crate::source::offset;
-use crate::{Refusal, style};
+use crate::style::Style;
 use std::ops::Range;
 
 /// More of them on one tag are left out. Each is compared with all before it.
@@ -2167,7 +2168,10 @@ impl<'p> Cleaner<'p> {
                     element.name,
                     "img" | "video" | "audio" | "hr" | "input" | "progress" | "meter"
                 );
-                self.push_parts(name, style::allowed(value, has_height), "; ");
+                match Style::read(value) {
+                    Ok(style) => self.push_parts(name, style.allowed(has_height), "; "),
+                    Err(refusal) => self.html.refusal = Some(refusal),
+                }
                 return false;
             }
         };
@@ -2178,12 +2182,7 @@ impl<'p> Cleaner<'p> {
     }
 
     /// None at all if there are no parts.
-    fn push_parts(
-        &mut self,
-        name: &str,
-        parts: impl Iterator<Item = impl AsRef<str>>,
-        between: &str,
-    ) {
+    fn push_parts<'v>(&mut self, name: &str, parts: impl Iterator<Item = &'v str>, between: &str) {
         let mut is_any = false;
         for part in parts {
             if is_any {
@@ -2194,7 +2193,7 @@ impl<'p> Cleaner<'p> {
                 self.html.push("=\"");
             }
             is_any = true;
-            self.html.push_value(part.as_ref());
+            self.html.push_value(part);
         }
         if is_any {
             self.html.push("\"");
