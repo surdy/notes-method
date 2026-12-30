@@ -101,10 +101,9 @@ impl Renderer for Open {
     fn metadata(&self, document: &Document) -> anyhow::Result<Fields> {
         let note = self.notes.get(&document.path).context("not in the vault")?;
         let note = note.as_ref().map_err(|error| anyhow!("{error}"))?;
-        // Offsets in a `Note` count from the end of the frontmatter.
+        // Places in a `Note` count from the start of the file.
         let source = Source {
             text: text(document)?,
-            body: text(document)?.len() - note.body.len(),
         };
         let path = document.path.as_str();
 
@@ -159,11 +158,10 @@ impl Renderer for Open {
             let links = note.links.iter().filter(|link| wanted(&link.link_type));
             links.map(|link| source.link(link)).collect()
         };
-        // Obsidian lists every item, Notesmith only tasks. Those count from the start of the file.
-        let whole = Source { body: 0, ..source };
+        // Obsidian lists every item, Notesmith only tasks.
         let items = note.tasks.iter().map(|task| {
             Json::object([
-                ("position", whole.position(&task.position)),
+                ("position", source.position(&task.position)),
                 ("task", Json::text(task.status_char.to_string())),
             ])
         });
@@ -213,12 +211,11 @@ fn list(items: Vec<Json>) -> Option<Json> {
 
 struct Source<'a> {
     text: &'a str,
-    body: usize,
 }
 
 impl Source<'_> {
     fn position(&self, position: &SourcePosition) -> Json {
-        let start = self.body + position.offset;
+        let start = position.offset;
         let end = start + position.length;
         Json::object([
             ("start", Json::integer(start as i128)),
@@ -227,7 +224,7 @@ impl Source<'_> {
     }
 
     fn link(&self, link: &Link) -> Json {
-        let start = self.body + link.position.offset;
+        let start = link.position.offset;
         let original = self.text.get(start..start + link.position.length);
         let target = match link.link_type {
             LinkType::Anchor => format!("#{}", link.target),

@@ -4,6 +4,7 @@ mod change_file;
 mod change_note;
 pub mod engine;
 mod frontmatter;
+pub mod index_changes;
 pub mod managed_section;
 mod new_folder;
 mod new_note;

@@ -133,7 +133,7 @@ Rich daemon status for resilient clients and diagnostics.
 - `api_schema` is the daemon compatibility contract version.
 - `vaults[*].state` is `"ready"` or `"rebuilding"`.
 - `vaults[*].parse_warning_count` is the number of notes in the vault that parsed in a degraded way (e.g. valid `---` frontmatter delimiters wrapping invalid YAML, which is silently dropped during indexing).
-- `vaults[*].parse_warnings` lists up to 100 of those notes. Each entry has `path` (vault-relative), `stage` (`"frontmatter"`, or `"tasks"` for a note that is too large to be parsed, so its tasks are in no list), `reason` (the parser error), and `occurred_at`.
+- `vaults[*].parse_warnings` lists up to 100 of those notes. Each entry has `path` (vault-relative), `stage` (`"frontmatter"`; `"tasks"` for a note that is too large to be parsed, so its tasks, links, tags and inline fields are in no list; or `"links"` if only its links, tags and inline fields are not, or some of them, because a part of it is nested too deep), `reason` (the parser error), and `occurred_at`.
 - `vaults[*].parse_warnings_truncated` is `true` when more than 100 notes have warnings and the list was capped.
 - `watchers[*].state` is `"healthy"`, `"degraded"`, or `"polling"`.
 - `watchers[*].message` is present when the daemon has an operator hint (for example, a network-drive warning or automatic resync message).
@@ -407,14 +407,18 @@ List all notes in a vault from the SQLite cache.
 
 ### `GET /api/v/{vault}/notes/{path...}`
 
-Fetch a single note with full metadata (body, links, tasks, inline fields, blocks).
+Fetch a single note with full metadata (body, links, tags, tasks, inline fields, blocks).
 
 **Example:**
 ```bash
 curl http://127.0.0.1:27183/api/v/work/notes/Customers/Acme%20Corp/Acme%20Corp.md
 ```
 
-**Response:** `200 OK` — full `Note` object including `frontmatter`, `body`, `tasks`, `links`, `inline_fields`, `blocks`, and `hash`. All positions in it count from the start of `body`, also those of tasks. Lists and SQL give the lines of tasks from the start of the file.
+**Response:** `200 OK` — full `Note` object including `frontmatter`, `body`, `tasks`, `links`, `text_tags`, `inline_fields`, `blocks`, and `hash`. All positions in it count from the start of `body`. Lists and SQL give lines from the start of the file.
+
+- `links`, `text_tags` and `blocks` are [what Obsidian finds](obsidian-differences.md#links-tags-and-inline-fields) in the text. Tags of the properties are only in `frontmatter`.
+- `blocks` has the blocks with an id, `^id`, which a link can lead to.
+- `links_unknown` is there only for a note that is too large to be parsed, or has a part that is nested too deep, and says which. In the first case `links`, `text_tags`, `inline_fields` and `blocks` are empty, although the note may have some. In the second they have what was found, and there may be more.
 
 **Errors:**
 - `404` — vault or note not found
@@ -1060,6 +1064,8 @@ curl "http://127.0.0.1:27183/api/v/work/related/Customers/Acme%20Corp/Acme%20Cor
 {
   "path": "Customers/Acme Corp/Acme Corp.md",
   "embeddings_used": true,
+  "links_unknown": null,
+  "unknown_notes": 0,
   "related": [
     {
       "path": "Customers/Acme Corp/Q3 Review.md",
@@ -1076,6 +1082,8 @@ curl "http://127.0.0.1:27183/api/v/work/related/Customers/Acme%20Corp/Acme%20Cor
 | Field | Type | Description |
 |-------|------|-------------|
 | `embeddings_used` | boolean | `false` when the ranking is graph-only (no embedding for the active note) |
+| `links_unknown` | string \| null | Why some or all links in the text of the active note are unknown, if it is too large to be parsed or has a part that is nested too deep. Otherwise null |
+| `unknown_notes` | integer | How many other notes that is so for. A link from one of them can be missing here |
 | `score` | number | Blended relevance score in `[0, 1]` |
 | `embedding_similarity` | number \| null | Cosine similarity to the active note, or null when embeddings weren't used |
 | `directly_linked` | boolean | Whether the candidate links to (or is linked from) the active note |

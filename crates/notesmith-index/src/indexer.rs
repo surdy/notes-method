@@ -3,7 +3,7 @@ use notesmith_core::{Frontmatter, LinkType, Note, PeriodKind, StatusGroup, Task,
 use regex::Regex;
 use rusqlite::{Connection, params};
 use serde_yaml::Value;
-use std::{collections::HashSet, ops::Range, sync::OnceLock};
+use std::{collections::HashSet, sync::OnceLock};
 use tracing::warn;
 
 use crate::stop::{IsWanted, check_not_stopping};
@@ -252,8 +252,8 @@ impl<'a> CacheIndexer<'a> {
         let word_count = note.body.split_whitespace().count() as i64;
 
         self.insert(
-            "INSERT OR REPLACE INTO notes (vault_name, path, title, created_at, updated_at, word_count, mtime_unix, content_hash, body_excerpt)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            "INSERT OR REPLACE INTO notes (vault_name, path, title, created_at, updated_at, word_count, mtime_unix, content_hash, body_excerpt, links_unknown)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
             params![
                 vault_name,
                 note.path.as_str(),
@@ -264,6 +264,7 @@ impl<'a> CacheIndexer<'a> {
                 0_i64,
                 note.hash.as_str(),
                 body_excerpt,
+                note.links_unknown.as_deref(),
             ],
         )?;
 
@@ -393,7 +394,7 @@ impl<'a> CacheIndexer<'a> {
         if let Some(frontmatter) = note.frontmatter.as_ref() {
             tags.extend(frontmatter.tags());
         }
-        tags.extend(extract_inline_tags(&note.body));
+        tags.extend(note.text_tags.iter().cloned());
 
         for tag in tags {
             self.insert(
@@ -417,10 +418,16 @@ impl<'a> CacheIndexer<'a> {
                 LinkType::ExternalLink => "external_link",
             };
             let target_path = match link.link_type {
+                // Its path starts at the folder of the note, and nobody looks for the file there yet (#326).
+                _ if link.is_markdown => None,
                 LinkType::WikiLink
                 | LinkType::Embed
                 | LinkType::HeadingRef
-                | LinkType::BlockRef => Some(link.target.as_str()),
+                | LinkType::BlockRef => {
+                    // An embed names its part too. Without a file it leads to the note itself.
+                    let file = link.target.split('#').next();
+                    file.filter(|file| !file.is_empty())
+                }
                 LinkType::Anchor | LinkType::MarkdownLink | LinkType::ExternalLink => None,
             };
 
@@ -641,140 +648,6 @@ fn frontmatter_wikilink_regex() -> &'static Regex {
     REGEX.get_or_init(|| Regex::new(r"\[\[([^\]]+)\]\]").expect("valid wikilink regex"))
 }
 
-fn extract_inline_tags(body: &str) -> Vec<String> {
-    let excluded = find_code_like_ranges(body);
-    let mut tags = Vec::new();
-
-    for captures in tag_regex().captures_iter(body) {
-        let Some(full) = captures.get(0) else {
-            continue;
-        };
-        // They are sorted and do not overlap.
-        let next = excluded.partition_point(|range| range.end <= full.start());
-        if excluded
-            .get(next)
-            .is_some_and(|range| range.start < full.end())
-        {
-            continue;
-        }
-        if let Some(tag) = captures.name("tag") {
-            tags.push(tag.as_str().to_string());
-        }
-    }
-
-    tags
-}
-
-fn tag_regex() -> &'static Regex {
-    static REGEX: OnceLock<Regex> = OnceLock::new();
-    REGEX.get_or_init(|| {
-        Regex::new(r"(?m)(^|[\s(])#(?P<tag>[A-Za-z][A-Za-z0-9/_-]*)").expect("valid tag regex")
-    })
-}
-
-fn find_code_like_ranges(body: &str) -> Vec<Range<usize>> {
-    let mut ranges = Vec::new();
-    let mut offset = 0;
-    let mut active_fence: Option<(usize, char, usize)> = None;
-
-    for segment in body.split_inclusive('\n') {
-        let line_start = offset;
-        let line_end = offset + segment.len();
-        let trimmed = segment
-            .trim_end_matches(['\r', '\n'])
-            .trim_start_matches([' ', '\t']);
-
-        if let Some((fence_start, marker, len)) = active_fence {
-            if is_fence_delimiter(trimmed, marker, len) {
-                ranges.push(fence_start..line_end);
-                active_fence = None;
-            }
-        } else if let Some((marker, len)) = parse_fence_start(trimmed) {
-            active_fence = Some((line_start, marker, len));
-        }
-
-        offset = line_end;
-    }
-
-    if let Some((fence_start, _, _)) = active_fence {
-        ranges.push(fence_start..body.len());
-    }
-
-    let mut inline_ranges = find_inline_code_ranges(body, &ranges);
-    ranges.append(&mut inline_ranges);
-    ranges.sort_by_key(|range| range.start);
-    merge_ranges(ranges)
-}
-
-fn parse_fence_start(line: &str) -> Option<(char, usize)> {
-    let marker = line.chars().next()?;
-    if marker != '`' && marker != '~' {
-        return None;
-    }
-    let len = line.chars().take_while(|ch| *ch == marker).count();
-    (len >= 3).then_some((marker, len))
-}
-
-fn is_fence_delimiter(line: &str, marker: char, len: usize) -> bool {
-    let run = line.chars().take_while(|ch| *ch == marker).count();
-    run >= len && line[run..].trim().is_empty()
-}
-
-/// `excluded` is sorted.
-fn find_inline_code_ranges(body: &str, mut excluded: &[Range<usize>]) -> Vec<Range<usize>> {
-    let mut ranges = Vec::new();
-    let mut active: Option<(usize, usize)> = None;
-    let mut index = 0;
-
-    while index < body.len() {
-        while excluded.first().is_some_and(|range| range.end <= index) {
-            excluded = &excluded[1..];
-        }
-        if let Some(range) = excluded.first()
-            && range.start <= index
-        {
-            index = range.end;
-            continue;
-        }
-
-        if body.as_bytes()[index] == b'`' {
-            let run = body[index..]
-                .bytes()
-                .take_while(|byte| *byte == b'`')
-                .count();
-            if let Some((start, delimiter_len)) = active {
-                if delimiter_len == run {
-                    ranges.push(start..index + run);
-                    active = None;
-                }
-            } else {
-                active = Some((index, run));
-            }
-            index += run;
-            continue;
-        }
-
-        index += body[index..].chars().next().map_or(1, char::len_utf8);
-    }
-
-    ranges
-}
-
-fn merge_ranges(ranges: Vec<Range<usize>>) -> Vec<Range<usize>> {
-    let mut merged: Vec<Range<usize>> = Vec::new();
-    for range in ranges {
-        if let Some(last) = merged.last_mut() {
-            if range.start <= last.end {
-                last.end = last.end.max(range.end);
-                continue;
-            }
-        }
-        merged.push(range);
-    }
-    merged
-}
-
-/// By the place of the box, as there can be several tasks on one line.
 fn task_id(note_path: &str, task: &Task) -> i64 {
     let seed = format!(
         "{note_path}:{}:{}",
@@ -1754,7 +1627,9 @@ mod tests {
             inline_fields: Vec::new(),
             blocks: Vec::new(),
             hash: blake3::hash(body.as_bytes()).to_hex().to_string(),
+            text_tags: Vec::new(),
             tasks_unknown: None,
+            links_unknown: None,
         }
     }
 
@@ -1769,9 +1644,10 @@ mod tests {
         line: usize,
     ) -> Link {
         Link {
-            link_type,
             target: target.to_string(),
             display_text: display_text.map(str::to_string),
+            is_markdown: matches!(link_type, LinkType::MarkdownLink | LinkType::ExternalLink),
+            link_type,
             position: SourcePosition::new(line, 1, 0, target.len()),
         }
     }
@@ -1831,30 +1707,5 @@ mod tests {
             .unwrap()
             .collect::<Result<Vec<_>, _>>()
             .unwrap()
-    }
-
-    /// See the test of the same name in the parser of notesmith-vault.
-    #[test]
-    fn the_time_for_a_note_grows_with_its_size_and_not_faster() {
-        for part in ["`a` #b\n", "```\na\n```\n\n#b\n"] {
-            let time = |count: usize| {
-                let body = part.repeat(count);
-                let times = (0..5).map(|_| {
-                    let started = std::time::Instant::now();
-                    assert_eq!(extract_inline_tags(&body).len(), count);
-                    started.elapsed()
-                });
-                times.min().unwrap().as_secs_f64()
-            };
-            let growth = time(16_000) / time(2_000);
-            assert!(growth < 25.0, "{part:?}: {growth}");
-        }
-    }
-
-    #[test]
-    fn a_tag_can_end_where_code_begins() {
-        assert_eq!(extract_inline_tags("a #one`code` b"), ["one"]);
-        assert_eq!(extract_inline_tags("a `code #two` b"), Vec::<String>::new());
-        assert_eq!(extract_inline_tags("a `code` #three"), ["three"]);
     }
 }
