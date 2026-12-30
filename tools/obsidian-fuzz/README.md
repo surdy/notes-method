@@ -111,9 +111,10 @@ The rules are in `src/approved_page.rs` of the crate for pages and in `src/appro
   Of a style only that may be missing which does not stay by the lists in the code, and the rest has to be in the same order and to have the same texts. Names of the app may be missing where Obsidian cannot have
   written them for Markdown: a link that it writes has the same in `href` and `data-href`. If it could have, or if the note has no tag of this element with this very attribute, the difference counts. The names and properties are the list
   of the library for [#322](https://github.com/surdy/notes-method/issues/322), and have to follow it.
-  The lists follow difference 2 and "Styles that go" in [the list](../../docs/obsidian-differences.md). Where these leave something open, it is told if the
-  library drops it: other properties of text, colour, size and space, units such as `cap` and `cqw`, a `\` or a comment in a style, texts with `;`,
-  names of fonts that begin with `-`, and shadows of text that are more than 20 pixels away. The limits for all gradients of a page are not known here.
+  The lists follow difference 2 and "Styles that go" in [the list](../../docs/obsidian-differences.md). A style only goes if that names it, or if it is only
+  about places, layers, movement or what a click does. All else is told if the library drops it, such as `columns`, `text-emphasis` or `text-underline-offset`,
+  units such as `cap` and `cqw`, a `\` or a comment in a style, names of fonts that begin with `-`, shadows of text that are more than 20 pixels away, and what no
+  browser can read. The limits for all gradients of a page are not known here.
 - **A frame without an address**, or with one that begins with `about:`, is taken out. If the candidate has anything in its place, that counts.
 - **`id` and `name` that the browser has itself**, such as `title` or `links`: Obsidian takes them away, because a page could hide something of the
   browser with them. The candidate may keep them on the element that has them in the note. This is only told for elements that Markdown does not make, and if

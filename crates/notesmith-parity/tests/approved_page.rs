@@ -1700,8 +1700,8 @@ fn an_image_with_the_address_of_a_file_that_stays() {
     assert_eq!(found.1, is_left);
 }
 
-/// Whether the style has to stay on this element, and may go, or the other way round.
-fn is_style_kept(element: &str, style: &str) -> bool {
+/// Whether the style may stay on this element, and whether it has to.
+fn how_style_stays(element: &str, style: &str) -> (bool, bool) {
     let style = style.replace('"', "&quot;");
     let page = |style: &str| match element {
         "b" => format!("<b{style}>a</b>"),
@@ -1710,6 +1710,12 @@ fn is_style_kept(element: &str, style: &str) -> bool {
     let with = page(&format!(" style=\"{style}\""));
     let may_stay = compared(&with, &with, &with).1.is_none();
     let must_stay = compared(&with, &with, &page("")).1.is_some();
+    (may_stay, must_stay)
+}
+
+/// Whether the style has to stay on this element. If not, it has to go.
+fn is_style_kept(element: &str, style: &str) -> bool {
+    let (may_stay, must_stay) = how_style_stays(element, style);
     assert_eq!(may_stay, must_stay, "{style}");
     may_stay
 }
@@ -1791,9 +1797,6 @@ fn sizes_of_a_style() {
             "width: 1e999px",
             "width: 1vw",
             "width: 1dvh",
-            "width: 1a",
-            "width: 5.px",
-            "width:",
         ],
     );
 }
@@ -1837,15 +1840,12 @@ fn styles_that_go() {
             "background-color: linear-gradient(red, blue)",
             "list-style-image: linear-gradient(red, blue)",
             "list-style-type: symbols('a' 'b')",
-            "--a: 1",
-            // No browser reads these.
-            "color: #fg",
-            "color: #1-",
-            "color: a.b",
-            "color: {a}",
-            "color: red)",
-            "color: (red)",
-            "a b: red",
+            "-webkit-user-select: none",
+            "-moz-box-shadow: none",
+            "flex: 1",
+            "color: url( a;b:/* )",
+            "background: URL(a\\)b)",
+            "margin: -1px {",
         ],
     );
     let of =
@@ -1996,13 +1996,127 @@ fn styles_that_nobody_has_decided() {
             "background: \\75rl(a)",
             "width: 1\\76w",
             "margin: /* a */-1px",
-            // No browser can read these.
-            "margin: 1px - 2px",
-            "color: #fff-",
-            "color: #fff-5",
             "width: 1-5",
         ],
     );
+}
+
+/// The document says nothing about these, so they are told if the library drops them, and also if it does not.
+#[test]
+fn styles_that_are_open() {
+    for style in [
+        "-webkit-text-size-adjust: 100%",
+        "-moz-osx-font-smoothing: grayscale",
+        "-webkit-text-emphasis: dot",
+        "-webkit-text-emphasis-color: red",
+        "font-synthesis-position: none",
+        "border-image-width: 1px",
+        "border-image-slice: 10%",
+        "column-rule-color: red",
+        "mask-size: 1px",
+        "opacit: 1",
+        "--a: 1",
+        "--A: red",
+        // No browser can read these.
+        "red",
+        ": red",
+        "a b: red",
+        "color:",
+        "color: #",
+        "color: #fg",
+        "color: #1-",
+        "color: #fff-5",
+        "color: a.b",
+        "color: {a}",
+        "color: [a]",
+        "color: red)",
+        "color: (red)",
+        "text-shadow: (1px, 1px, 1px, 1px, 1px)",
+        "color: rgb(1px 2 3)",
+        "margin: 1px - 2px",
+        "margin: 1fr",
+        "margin: 1x",
+        "margin: 1a",
+        "margin: 5.px",
+        "columns: 2",
+        "margin: 1px\\",
+        "list-style: 'a\nb'",
+    ] {
+        assert_eq!(how_style_stays("b", style), (false, true), "{style}");
+    }
+}
+
+/// Where one style ends and the next begins, and which are the same.
+#[test]
+fn parts_of_a_style() {
+    let page = |style: &str| format!("<b style=\"{}\">x</b>", style.replace('"', "&quot;"));
+    // `float: left` goes in all of these.
+    for (note, rest) in [
+        ("color: red; float: left", "color: red"),
+        ("float: left; color: red", "color:red;"),
+        ("color: /* ; */red; float: left", "color: red"),
+        ("/* ; */color: red; float: left", "color: red"),
+        ("color: red/* float: right; */; float: left", "color: red"),
+        ("font-family: 'a;b'; float: left", "font-family: 'a;b'"),
+        (
+            "font-family: \"a';b\"; float: left",
+            "font-family: \"a';b\"",
+        ),
+        ("font-family: a\\;b; float: left", "font-family: a\\;b"),
+        ("font-family: \\41  B; float: left", "font-family: \\41  B"),
+        ("font-family: \\41  B; float: left", "font-family: A B"),
+        ("margin:1px   2px;;float: left", "margin: 1px 2px"),
+        ("background: url(a;b); color: red", "color: red"),
+        ("background: url('a;b'); color: red", "color: red"),
+        ("background: URL(a'b); color: red", "color: red"),
+        ("background: url( ')' ); color: red", "color: red"),
+        ("background: url(\")\"); color: red", "color: red"),
+        ("width: [-1px; b: c]; color: red", "color: red"),
+        ("width: [-1px, ; b: c]; color: red", "color: red"),
+        ("width: {-1px; b: c}; color: red", "color: red"),
+        (
+            "font-family: '\\0 a'; float: left",
+            "font-family: '\u{fffd}a'",
+        ),
+    ] {
+        let (with, without) = (page(note), page(rest));
+        assert_approved(&with, &with, &without, "style with other properties");
+        assert_counts(&with, &with, &page(""));
+    }
+    for (note, rest) in [
+        ("font-family: \\41  B; float: left", "font-family: \\41 B"),
+        ("font-family: \\41  B; float: left", "font-family: AB"),
+        ("font-family: 'a  b'; float: left", "font-family: 'a b'"),
+        ("font-family: 'a'; float: left", "font-family: a"),
+        ("color: #ffe; float: left", "color: #fff"),
+        ("margin: 1px 2px; float: left", "margin: 1px"),
+        ("margin: 1px 2px; float: left", "margin: 1px 2em"),
+        ("margin: 1 2px; float: left", "margin: 12px"),
+        ("margin: 1px, 2px; float: left", "margin: 1px 2px"),
+        ("color: red; float: left; color: blue", "color: red"),
+        (
+            "color: red; float: left; color: blue",
+            "color: blue; color: red",
+        ),
+        ("--a: {b;color: red;c}; float: left", "color: red"),
+        ("float: rgb(; color: red", "color: red"),
+    ] {
+        let with = page(note);
+        assert_counts(&with, &with, &page(rest));
+    }
+}
+
+/// A line of a text that ends with a `\` goes on in the next one.
+#[test]
+fn a_marker_over_several_lines() {
+    let marker = |letters: usize, end: &str| {
+        let text = "a".repeat(letters);
+        format!("list-style-type: '{text}\\{end}'")
+    };
+    for end in ["\n", "&#13;", "&#13;\n", "&#12;"] {
+        assert!(is_style_kept("b", &marker(20, end)), "{end:?}");
+        assert!(!is_style_kept("b", &marker(21, end)), "{end:?}");
+    }
 }
 
 #[test]
