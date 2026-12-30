@@ -22,6 +22,7 @@ tracing = "0.1"
 notesmith-core = { path = "../notesmith-core" }
 notesmith-config = { path = "../notesmith-config" }
 notesmith-agent = { path = "../notesmith-agent" }
+notesmith-vault = { path = "../notesmith-vault" }
 futures = "0.3"
 
 [dev-dependencies]

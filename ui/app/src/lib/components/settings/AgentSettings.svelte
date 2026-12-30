@@ -20,6 +20,8 @@
 	let diagnosticsRunning = $state(false);
 	let saving = $state(false);
 	let error = $state<string | null>(null);
+	/** Why the settings are not known. What the page shows then must not be saved. */
+	let unreadable = $state<string | null>(null);
 	let copied = $state(false);
 
 	// Runtime diagnostics log (recent errors + optional ACP wire trace, issue 192).
@@ -61,9 +63,10 @@
 	async function reloadConfig() {
 		try {
 			config = await client.getAgentConfig();
+			unreadable = null;
 		} catch (e) {
 			config = { debug: false, entries: [] };
-			error = errorText(e);
+			unreadable = errorText(e);
 		}
 	}
 
@@ -216,6 +219,11 @@
 <div class="agent-settings">
 	{#if error}
 		<div class="error-banner" role="alert">{error}</div>
+	{/if}
+	{#if unreadable}
+		<div class="error-banner" role="alert">
+			{unreadable}. Custom agents can be changed here again when that is corrected.
+		</div>
 	{/if}
 
 	<!-- 1. Available agents -->
@@ -398,7 +406,7 @@
 	</section>
 
 	<!-- 4. Debug toggle -->
-	<section class="config-section">
+	<section class="config-section" inert={unreadable !== null}>
 		<label class="field field-toggle field-toggle-stack">
 			<span class="field-label">Verbose discovery logging</span>
 			<input
@@ -414,7 +422,7 @@
 	</section>
 
 	<!-- 5. Custom agents / overrides -->
-	<section class="config-section">
+	<section class="config-section" inert={unreadable !== null}>
 		<h3 class="section-title">Custom agents &amp; overrides</h3>
 		<p class="section-hint">
 			Point a built-in agent at a custom binary, or add a brand-new ACP agent. These are saved
@@ -564,6 +572,10 @@
 		padding-bottom: 20px;
 		margin-bottom: 20px;
 		border-bottom: 1px solid var(--border-default);
+	}
+
+	.config-section[inert] {
+		opacity: 0.5;
 	}
 
 	.config-section:last-child {

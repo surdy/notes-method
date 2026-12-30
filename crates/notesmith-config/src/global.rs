@@ -322,21 +322,16 @@ impl GlobalConfig {
     }
 
     pub fn save_to(&self, path: &Path) -> Result<(), ConfigError> {
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).map_err(|source| ConfigError::WriteError {
-                path: path.to_path_buf(),
-                source,
-            })?;
-        }
-
         let content =
             toml::to_string_pretty(self).map_err(|error| ConfigError::SerializeError {
                 message: error.to_string(),
             })?;
 
-        std::fs::write(path, content).map_err(|source| ConfigError::WriteError {
-            path: path.to_path_buf(),
-            source,
+        notesmith_vault::replace_file(path, content.as_bytes()).map_err(|source| {
+            ConfigError::WriteError {
+                path: path.to_path_buf(),
+                source,
+            }
         })
     }
 
