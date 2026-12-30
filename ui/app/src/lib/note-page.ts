@@ -75,6 +75,8 @@ export const LIMITS = {
 	nodes: 500_000,
 	/** Of sound and films. The others are only their names: with 2,000 of them, WebKit does nothing else for 20 seconds. */
 	players: 200,
+	/** Of gradients, see `limitGradients`. As much as 200 simple ones, or 20 that repeat, which take WebKit about five seconds if each fills the window. */
+	gradients: 2200,
 	/** Of elements in one another. The library stops at 400 in each part. */
 	depth: 500,
 	/** On one element. The library stops at 64, and has some of its own. */
@@ -441,6 +443,7 @@ class PageBuilder {
 	/** What the browser made. How much it will be is known before. */
 	private made = 0;
 	private players = 0;
+	private gradients = 0;
 	/** The same with the length of the text, see `LARGE`. */
 	private work = 0;
 	private readonly pieces = new Map<string, Piece[]>();
@@ -598,6 +601,7 @@ class PageBuilder {
 			deepest = Math.max(deepest, cleaned.depth);
 			if (deepest > this.limits.depth) throw new TooMuch('its elements are nested too deeply');
 			this.limitPlayers(cleaned.body);
+			this.limitGradients(cleaned.body);
 			open = goOn(into, cleaned, open);
 			await each(cleaned, at < pieces.length ? open : undefined);
 		}
@@ -639,6 +643,25 @@ class PageBuilder {
 		for (const player of body.querySelectorAll('audio, video')) {
 			this.players += 1;
 			if (this.players > this.limits.players) player.replaceWith(nameOfFile(player.getAttribute('src') ?? ''));
+		}
+	}
+
+	/** A gradient is painted again for each that lies over another one. Behind the last that is allowed, an element has its other styles only. */
+	private limitGradients(body: Element) {
+		for (const element of body.querySelectorAll('[style*="gradient(" i]')) {
+			const declarations = element.getAttribute('style')!.split('; ');
+			const others = declarations.filter((it) => {
+				const found = it.match(/(?:repeating-)?(?:linear|radial|conic)-gradient\(/gi) ?? [];
+				if (found.length === 0) return true;
+				// One that repeats or is small is painted many times. The `/` before a size is not in a bracket.
+				let plain = it;
+				for (let depth = 0; depth < 4; depth++) plain = plain.replace(/\([^()]*\)/g, '');
+				const isMany = plain.includes('/') || found.some((it) => /^repeating-/i.test(it));
+				this.gradients += found.length * (isMany ? 100 : 10) + it.split(',').length;
+				return this.gradients <= this.limits.gradients;
+			});
+			if (others.length > 0) element.setAttribute('style', others.join('; '));
+			else element.removeAttribute('style');
 		}
 	}
 
@@ -1015,8 +1038,12 @@ export function cleanPart(html: string, address: MediaAddress, prefix = 'note-')
 	const body = purify().sanitize(html, PAGE) as unknown as HTMLElement;
 	const { starts, ends } = takeBorders(body);
 	// The app has a button of its own, and properties are not to be found on the page.
-	const unwanted = body.querySelectorAll(`button.copy-code-button, .frontmatter, svg :not(${SHAPES.join()})`);
-	for (const element of unwanted) element.remove();
+	// This document has no doctype, so that a selector would find `Frontmatter` too, which a note can have.
+	for (const element of body.querySelectorAll(`button[class], [class*="frontmatter"], svg :not(${SHAPES.join()})`)) {
+		const has = (name: string) => element.classList.contains(name);
+		const isButton = element.localName === 'button' && has('copy-code-button');
+		if (isButton || has('frontmatter') || element.closest('svg')) element.remove();
+	}
 
 	const cleaned: Cleaned = { body, asked: [], marked: [], placed: [], depth: 0, nodes: 0, starts, ends };
 	const walker = body.ownerDocument.createTreeWalker(body, NodeFilter.SHOW_ALL);
@@ -1088,7 +1115,7 @@ function prepare(element: Element, address: MediaAddress, prefix: string) {
 	if (!/^(?:0|-1)$/.test(element.getAttribute('tabindex') ?? '')) element.removeAttribute('tabindex');
 	const style = take(element, 'style');
 	const { localName } = element;
-	const allowed = style && allowedStyle(style, ['img', 'video'].includes(localName));
+	const allowed = style && allowedStyle(style, HIGH.has(localName));
 	if (allowed) element.setAttribute('style', allowed);
 
 	if (localName === 'a') prepareLink(element);
@@ -1181,50 +1208,154 @@ function prepareMedia(element: Element, address: MediaAddress) {
 /** Text, colour, size and space, as in `style.rs`. Nothing that lays an element over others or loads something. */
 const STYLES = new RegExp(
 	`^(?:${[
-		'background(?:-color)?|color|font(?:-(?:family|size|style|variant|weight))?|line-height|opacity',
-		'(?:margin|padding)(?:-(?:top|right|bottom|left))?|(?:min-|max-)?width|min-height',
-		'border(?:-(?:top|right|bottom|left))?(?:-(?:color|style|width))?|border-(?:collapse|radius|spacing)',
-		'text-(?:align|decoration|indent|transform)|vertical-align|white-space|word-(?:break|spacing)|letter-spacing'
+		'background(?:-color|-image)?|box-sizing|tab-size|(?:accent-)?color|direction|unicode-bidi|hyphens|opacity|(?:row-|column-)?gap',
+		'font(?:-(?:family|kerning|size|stretch|style|weight|variant(?:-(?:alternates|caps|east-asian|ligatures|numeric|position))?))?',
+		'(?:min-|max-)?(?:width|inline-size)|min-(?:height|block-size)',
+		'(?:margin|padding)(?:-(?:top|right|bottom|left|(?:block|inline)(?:-start|-end)?))?',
+		'border(?:-(?:top|right|bottom|left|(?:block|inline)(?:-start|-end)?))?(?:-(?:color|style|width))?',
+		'border-(?:collapse|spacing|(?:(?:top|bottom)-(?:left|right)-|(?:start|end)-(?:start|end)-)?radius)',
+		'text-(?:align(?:-last)?|indent|justify|shadow|transform|wrap(?:-mode|-style)?|underline-(?:offset|position))',
+		'text-decoration(?:-(?:color|line|skip-ink|style|thickness))?|vertical-align|line-(?:break|height)',
+		'list-style(?:-(?:image|position|type))?|white-space(?:-collapse)?|word-(?:break|spacing|wrap)|overflow-wrap|letter-spacing'
 	].join('|')})$`
 );
-/** Words, numbers without a minus, colours, and names of fonts in quotes. No bracket or quote stays open. */
-const STYLE_VALUE =
-	/^(?:[\s,!]|#[0-9a-f]+(?![\w-])|[a-z][a-z0-9-]*(?![\w(-])|(?:\d+(?:\.\d+)?|\.\d+)(?:[a-z]+|%)?(?![\w.%-])|(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch)\([\w\s,.%/-]*\)|"[\w -]*"|'[\w -]*')+$/i;
+/** What says how high it is, as in `clean.rs`. */
+const HIGH = new Set(['img', 'video', 'audio', 'hr', 'input', 'progress', 'meter']);
+/** Only for what no content can run out of: elsewhere that would be over an embedded note and its title. */
+const HEIGHT = /^(?:max-)?(?:height|block-size)$/;
+/** Whose numbers would lay a line or text over what is around it. */
+const MOVED = /^(?:vertical-align|text-decoration(?:-thickness)?|text-underline-offset)$/;
+/** Of these a `%` is no size. */
+const NO_SIZE = /^(?:opacity|font-stretch|background(?:-image)?|border-.*radius)$/;
 const LONGEST_STYLE = 2000;
-/** About a thousand pixels. */
+/** About a thousand pixels, or as much as 60 `em`, for which a line can be 10 `em` high. */
 const MOST = new Map(
 	Object.entries({
-		...{ '': 1000, '%': 1000, px: 1000, pt: 750, pc: 62, em: 60, rem: 60, ex: 120, ch: 120 },
-		...{ cm: 26, mm: 260, in: 10 }
+		...{ '': 1000, '%': 100, px: 1000, pt: 750, pc: 62, em: 60, rem: 60, ex: 120, ch: 120 },
+		...{ lh: 6, cm: 26, mm: 260, q: 1040, in: 10, deg: 360 }
 	})
 );
+
+const FUNCTION =
+	/^(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color|color-mix|contrast-color|device-cmyk|light-dark)$/i;
+/** Only for a background. These have lengths too. */
+const GRADIENT = /^(?:repeating-)?(?:linear|radial|conic)-gradient$/i;
+/** In one declaration. They lie over one another, and each is painted: with forty, WebKit takes half a minute. */
+const MOST_GRADIENTS = 4;
+/** Of a text. All of its letters are painted once more for each: with a hundred, WebKit takes half a minute. */
+const MOST_SHADOWS = 4;
+/** Of a text in place of the bullets of a list. Each item has it again: with 1,500 letters, WebKit takes half a minute for 10,000 items. */
+const LONGEST_MARKER = 20;
+/** Of an angle in a colour or a gradient. It goes round, so it has no limit. */
+const ANGLE = /^(?:deg|grad|rad|turn)$/i;
+/** The parts of a value, each read where the last one ends. So there is one way to read it, and it takes no longer than it is long. */
+const SPACE = /[ \t\n\r\f]*/y;
+const SIGN = /[,!]/y;
+const HEX = /#[0-9A-Fa-f]*(?![A-Za-z0-9-])/y;
+/** In quotes is all but what could end them, for which `\` and a line ending count. */
+const QUOTED = /"[^"\\\p{Cc}]*"|'[^'\\\p{Cc}]*'/uy;
+const WORD = /[A-Za-z][A-Za-z0-9-]*/y;
+const FONT_WORD = /[\p{Alphabetic}_][\p{Alphabetic}\w-]*/uy;
+/** None has a `-`, but the power can. */
+const NUMBER = /\+?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?/y;
+/** Nothing if it goes on with what no unit has. */
+const UNIT = /[A-Za-z%]*(?![\p{Alphabetic}\w%-])/uy;
+/** What a browser trims, and no other spaces. */
+const trimmed = (text: string) => text.replace(/^[ \t\n\r\f]+/, '').replace(/[ \t\n\r\f]+$/, '');
 
 function allowedStyle(style: string, hasHeight: boolean): string {
 	if (style.length > LONGEST_STYLE) return '';
 	const isAllowed = (declaration: string) => {
-		const [name, ...rest] = declaration.split(':');
-		const [property, value] = [name.trim().toLowerCase(), rest.join(':')];
 		// The library itself writes these two, for a callout that is closed and for wide tables.
 		if (/^\s*(?:display:\s*none|overflow-x:\s*auto)\s*$/.test(declaration)) return true;
-		if (!STYLES.test(property) && !(hasHeight && /^(?:max-)?height$/.test(property))) return false;
-		if (!value.trim() || !STYLE_VALUE.test(value)) return false;
-		// Larger ones would move the rest of the page out of sight, and lower lines be over others.
-		const plain = value.replace(/[a-z]+\([^)]*\)|[a-z#][\w-]*|"[^"]*"|'[^']*'/gi, (it, at) =>
-			// A unit is part of its number.
-			/[\d.]/.test(value[at - 1] ?? '') ? it : ' '
-		);
-		const numbers = [...plain.matchAll(/([\d.]+)([a-z%]*)/gi)];
-		return numbers.every(([, number, unit]) => {
-			if (property === 'vertical-align' || property === 'text-decoration') return false;
-			const size = Number(number);
-			if (property === 'line-height') return !unit && size >= 1 && size <= 10;
-			return size <= (MOST.get(unit.toLowerCase()) ?? -1);
-		});
+		const [name, ...rest] = declaration.split(':');
+		const property = trimmed(name);
+		// Some other letters are ASCII in small letters.
+		if (!/^[A-Za-z-]+$/.test(property)) return false;
+		return isStyle(property.toLowerCase(), rest.join(':'), hasHeight);
 	};
-	return style
-		.split(';')
-		.filter(isAllowed)
-		.map((declaration) => declaration.trim())
-		.join('; ');
+	return style.split(';').filter(isAllowed).map(trimmed).join('; ');
+}
+
+/** Words, numbers, colours, and texts in quotes for a font or a list. No bracket or quote stays open. As `is_value` in `style.rs`. */
+function isStyle(property: string, value: string, hasHeight: boolean): boolean {
+	if (!STYLES.test(property) && !(hasHeight && HEIGHT.test(property))) return false;
+	const isFont = /^font(?:-family)?$/.test(property);
+	const hasText = isFont || /^list-style(?:-type)?$/.test(property);
+	let isLine = property === 'line-height';
+	const isBackground = /^background(?:-image)?$/.test(property);
+	// Directly in one, and not in a colour there.
+	let isInGradient = false;
+	let gradients = 0;
+	let shadows = 1;
+	let [at, depth, hasAny] = [0, 0, false];
+	const read = (part: RegExp) => {
+		part.lastIndex = at;
+		const found = part.exec(value)?.[0];
+		at += found?.length ?? 0;
+		return found;
+	};
+	for (;;) {
+		read(SPACE);
+		if (at >= value.length) return hasAny && depth === 0;
+		hasAny = true;
+		if (value[at] === ',' && property === 'text-shadow' && depth === 0 && ++shadows > MOST_SHADOWS) return false;
+		if (read(SIGN) || read(HEX)) continue;
+		const text = hasText && read(QUOTED);
+		if (text) {
+			// Not by its `length`, which counts an emoji twice.
+			if (!isFont && [...text].length > LONGEST_MARKER + 2) return false;
+			continue;
+		}
+		if (value[at] === '/') {
+			// In `font`, what is behind it is the height of a line.
+			isLine ||= depth === 0 && property === 'font';
+			at++;
+			continue;
+		}
+		if (value[at] === ')' && depth > 0) {
+			depth--;
+			isInGradient &&= depth > 0;
+			at++;
+			continue;
+		}
+		const isName = isFont && (depth === 0 || /[A-Za-z]/.test(value[at]));
+		const word = read(isName ? FONT_WORD : WORD);
+		if (word) {
+			if (value[at] !== '(') {
+				// WebKit then takes up to seventy times as long to break a paragraph into lines.
+				if (/^text-wrap(?:-style)?$/.test(property) && /^(?:balance|pretty)$/i.test(word)) return false;
+				continue;
+			}
+			const isGradient = isBackground && depth === 0 && GRADIENT.test(word);
+			if (!isGradient && !FUNCTION.test(word)) return false;
+			isInGradient ||= isGradient;
+			if (isGradient && ++gradients > MOST_GRADIENTS) return false;
+			depth++;
+			at++;
+			continue;
+		}
+		const number = read(NUMBER);
+		if (!number) return false;
+		const unit = read(UNIT);
+		if (unit === undefined) return false;
+		if (depth > 0 && ANGLE.test(unit)) continue;
+		const isLength = depth === 0 || (depth === 1 && isInGradient);
+		// Of a colour. A browser takes the most that there is for more.
+		if (!isLength && /^%?$/.test(unit)) continue;
+		if (!isLength || !isSize(property, Number(number), unit, isLine)) return false;
+	}
+}
+
+/** Larger ones would move the rest of the page out of sight, and lower lines be over others. */
+function isSize(property: string, size: number, unit: string, isLine: boolean): boolean {
+	const most = MOST.get(unit.toLowerCase()) ?? -1;
+	// With a unit or a `%`, what is inside has the same height, however large its text is.
+	if (isLine) return !unit && size >= 1 && size <= 10;
+	if (MOVED.test(property)) return false;
+	if (unit === '%') return size <= (/^font(?:-size)?$/.test(property) ? 6000 : NO_SIZE.test(property) ? 1000 : most);
+	// It is beside its text, and over other text there. In a unit of large text it would be far away, also from small text inside.
+	if (property === 'text-shadow' && /^(?:em|ex|ch|lh)$/i.test(unit)) return false;
+	return size <= (property === 'text-shadow' ? most / 50 : most);
 }
 

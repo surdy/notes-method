@@ -2,67 +2,155 @@
 //! maintainer decided on 2026-12-26 (`plans/ofm-parser-design.md`, "HTML in notes").
 //!
 //! Nothing can lay an element over others, move it out of the note or load something. So all is refused that is not
-//! known, and no value has a character that means more than it says: no `\`, comment, bracket or `;` in quotes.
+//! known, and no value has a character that means more than it says: no `\` or comment, and no `;` in quotes. `note-page.ts` in the
+//! app reads a style again by the same rules, and both have `styles.txt` for their tests.
 
-/// Besides these, `line-height`, `margin` and `padding` with their sides, and `height` for some elements.
-const NAMES: [&str; 46] = [
+/// Besides these, what [`is_of_box`] says, and [`HEIGHTS`].
+const NAMES: [&str; 70] = [
+    "accent-color",
     "background",
     "background-color",
-    "border",
-    "border-bottom",
-    "border-bottom-color",
-    "border-bottom-style",
-    "border-bottom-width",
+    "background-image",
     "border-collapse",
-    "border-color",
-    "border-left",
-    "border-left-color",
-    "border-left-style",
-    "border-left-width",
     "border-radius",
-    "border-right",
-    "border-right-color",
-    "border-right-style",
-    "border-right-width",
     "border-spacing",
-    "border-style",
-    "border-top",
-    "border-top-color",
-    "border-top-style",
-    "border-top-width",
-    "border-width",
+    "box-sizing",
     "color",
+    "column-gap",
+    "direction",
     "font",
     "font-family",
+    "font-kerning",
     "font-size",
+    "font-stretch",
     "font-style",
     "font-variant",
+    "font-variant-alternates",
+    "font-variant-caps",
+    "font-variant-east-asian",
+    "font-variant-ligatures",
+    "font-variant-numeric",
+    "font-variant-position",
     "font-weight",
+    "gap",
+    "hyphens",
+    "inline-size",
     "letter-spacing",
+    "line-break",
+    "line-height",
+    "list-style",
+    "list-style-image",
+    "list-style-position",
+    "list-style-type",
+    "max-inline-size",
     "max-width",
+    "min-block-size",
     "min-height",
+    "min-inline-size",
     "min-width",
     "opacity",
+    "overflow-wrap",
+    "row-gap",
+    "tab-size",
     "text-align",
+    "text-align-last",
     "text-decoration",
+    "text-decoration-color",
+    "text-decoration-line",
+    "text-decoration-skip-ink",
+    "text-decoration-style",
+    "text-decoration-thickness",
     "text-indent",
+    "text-justify",
+    "text-shadow",
     "text-transform",
+    "text-underline-offset",
+    "text-underline-position",
+    "text-wrap",
+    "text-wrap-mode",
+    "text-wrap-style",
+    "unicode-bidi",
     "vertical-align",
     "white-space",
+    "white-space-collapse",
     "width",
     "word-break",
     "word-spacing",
+    "word-wrap",
 ];
 
-/// Colours, and nothing that could stand for something else, such as `var()` or `attr()`.
-const FUNCTIONS: [&str; 9] = [
-    "rgb", "rgba", "hsl", "hsla", "hwb", "lab", "lch", "oklab", "oklch",
+/// With these the content can run out of an element, and be over an embedded note and its title.
+const HEIGHTS: [&str; 4] = ["block-size", "height", "max-block-size", "max-height"];
+
+/// What `border`, `margin` and `padding` can have after them.
+const SIDES: [&str; 11] = [
+    "",
+    "-top",
+    "-right",
+    "-bottom",
+    "-left",
+    "-block",
+    "-block-start",
+    "-block-end",
+    "-inline",
+    "-inline-start",
+    "-inline-end",
 ];
+/// And `border` after a side.
+const OF_BORDER: [&str; 4] = ["", "-color", "-style", "-width"];
+/// Of `border-…-radius`.
+const CORNERS: [&str; 8] = [
+    "top-left",
+    "top-right",
+    "bottom-left",
+    "bottom-right",
+    "start-start",
+    "start-end",
+    "end-start",
+    "end-end",
+];
+
+/// Colours, and nothing that could stand for something else, such as `var()` or `attr()`, or that has an address.
+const FUNCTIONS: [&str; 14] = [
+    "rgb",
+    "rgba",
+    "hsl",
+    "hsla",
+    "hwb",
+    "lab",
+    "lch",
+    "oklab",
+    "oklch",
+    "color",
+    "color-mix",
+    "contrast-color",
+    "device-cmyk",
+    "light-dark",
+];
+/// Colours that run into one another, only for a background. These have lengths too.
+const GRADIENTS: [&str; 6] = [
+    "linear-gradient",
+    "radial-gradient",
+    "conic-gradient",
+    "repeating-linear-gradient",
+    "repeating-radial-gradient",
+    "repeating-conic-gradient",
+];
+/// In one declaration. They lie over one another, and each is painted: with forty, WebKit takes half a minute.
+const MOST_GRADIENTS: usize = 4;
+/// Of a text. All of its letters are painted once more for each: with a hundred, WebKit takes half a minute.
+const MOST_SHADOWS: usize = 4;
+/// Of a text in place of the bullets of a list. Each item has it again: with 1,500 letters, WebKit takes half a minute for 10,000 items.
+const LONGEST_MARKER: usize = 20;
+/// Of an angle in a colour or a gradient. It goes round, so it has no limit.
+const ANGLES: [&str; 4] = ["deg", "grad", "rad", "turn"];
+
+/// What can have a gradient.
+const BACKGROUNDS: [&str; 2] = ["background", "background-image"];
 
 /// The most of each unit. More would move the rest of the note out of sight.
-const UNITS: [(&str, f64); 13] = [
+const UNITS: [(&str, f64); 14] = [
     ("", 1000.0),
-    ("%", 1000.0),
     ("px", 1000.0),
     ("pt", 750.0),
     ("pc", 62.0),
@@ -70,8 +158,11 @@ const UNITS: [(&str, f64); 13] = [
     ("rem", 60.0),
     ("ex", 120.0),
     ("ch", 120.0),
+    // A line can be 10 `em` high.
+    ("lh", 6.0),
     ("cm", 26.0),
     ("mm", 260.0),
+    ("q", 1040.0),
     ("in", 10.0),
     ("deg", 360.0),
 ];
@@ -79,10 +170,12 @@ const UNITS: [(&str, f64); 13] = [
 /// Only the declarations that are allowed. If all are, the style as it stands. `has_height` is for an element whose
 /// content cannot run out of it, such as an image: only that can say how high it is.
 pub(crate) fn allowed(style: &str, has_height: bool) -> impl Iterator<Item = &str> {
-    let is_allowed = move |it: &&str| is_allowed(it, has_height);
-    let all = Some(style).filter(|it| it.split(';').all(|it| is_allowed(&it)));
+    let is_allowed = move |it: &str| is_allowed(it, has_height);
+    let all = Some(style).filter(|it| it.split(';').all(is_allowed));
     let some = style.split(';').filter(|it| !is_blank(it));
-    let some = some.filter(is_allowed).map(|it| it.trim_matches(is_space));
+    let some = some
+        .filter(move |it| is_allowed(it))
+        .map(|it| it.trim_matches(is_space));
     let count = if all.is_some() { 0 } else { usize::MAX };
     all.into_iter().chain(some.take(count))
 }
@@ -100,19 +193,39 @@ fn is_allowed(declaration: &str, has_height: bool) -> bool {
         return is_blank(declaration);
     };
     let name = name.trim_matches(is_space);
-    let is_it = |it: &str| it.eq_ignore_ascii_case(name);
-    let is_height = has_height && (is_it("height") || is_it("max-height"));
-    let is_side = |start: &str| {
-        let sides = ["", "-top", "-right", "-bottom", "-left"];
-        let after = name
-            .get(..start.len())
-            .filter(|it| it.eq_ignore_ascii_case(start))
-            .and_then(|_| name.get(start.len()..));
-        after.is_some_and(|after| sides.iter().any(|it| it.eq_ignore_ascii_case(after)))
+    let is_height = has_height && is_one_of(&HEIGHTS, name);
+    (is_height || is_of_box(name) || is_one_of(&NAMES, name)) && is_value(name, value)
+}
+
+fn is_one_of(names: &[&str], name: &str) -> bool {
+    names.iter().any(|it| it.eq_ignore_ascii_case(name))
+}
+
+/// What is behind `start`, in any case.
+fn behind<'n>(name: &'n str, start: &str) -> Option<&'n str> {
+    let (before, after) = name.split_at_checked(start.len())?;
+    before.eq_ignore_ascii_case(start).then_some(after)
+}
+
+/// A part of `margin`, `padding` or `border`.
+fn is_of_box(name: &str) -> bool {
+    let space = behind(name, "margin").or_else(|| behind(name, "padding"));
+    if let Some(side) = space {
+        return is_one_of(&SIDES, side);
+    }
+    let Some(rest) = behind(name, "border") else {
+        return false;
     };
-    let is_space = is_side("margin") || is_side("padding");
-    (is_height || is_space || is_it("line-height") || NAMES.iter().any(|it| is_it(it)))
-        && is_value(name, value)
+    let mut sides = SIDES.iter().filter_map(|it| behind(rest, it));
+    is_corner(name) || sides.any(|it| is_one_of(&OF_BORDER, it))
+}
+
+fn is_corner(name: &str) -> bool {
+    let corner = behind(name, "border-").and_then(|name| {
+        let mut corners = CORNERS.iter().filter_map(|it| behind(name, it));
+        corners.find(|it| it.eq_ignore_ascii_case("-radius"))
+    });
+    corner.is_some()
 }
 
 /// Words, numbers, colours, and texts in quotes for the name of a font.
@@ -122,6 +235,19 @@ fn is_value(name: &str, value: &str) -> bool {
     let mut depth = 0;
     // No unit is needed for the first to be something.
     let mut has_any = false;
+    let is_font = is_it("font") || is_it("font-family");
+    // A list can have a text in place of its bullets.
+    let has_text = is_font || is_it("list-style") || is_it("list-style-type");
+    // WebKit then takes up to seventy times as long to break a paragraph into lines.
+    let is_slow = is_it("text-wrap") || is_it("text-wrap-style");
+    let is_background = is_one_of(&BACKGROUNDS, name);
+    let is_shadow = is_it("text-shadow");
+    let mut shadows = 1;
+    // Directly in one, and not in a colour there.
+    let mut is_in_gradient = false;
+    let mut gradients = 0;
+    // In `font`, what is behind the `/` is the height of a line.
+    let mut is_line = is_it("line-height");
     loop {
         rest = rest.trim_start_matches(is_space);
         let Some(first) = rest.chars().next() else {
@@ -130,11 +256,18 @@ fn is_value(name: &str, value: &str) -> bool {
         has_any = true;
         let is_word = |it: char| it.is_ascii_alphanumeric() || it == '-';
         let (length, is_known) = match first {
-            ',' => (1, true),
-            '/' => (1, depth > 0),
+            ',' => {
+                shadows += usize::from(is_shadow && depth == 0);
+                (1, shadows <= MOST_SHADOWS)
+            }
+            '/' => {
+                is_line |= depth == 0 && is_it("font");
+                (1, true)
+            }
             '!' => (1, true),
             ')' if depth > 0 => {
                 depth -= 1;
+                is_in_gradient &= depth > 0;
                 (1, true)
             }
             '#' => {
@@ -147,37 +280,59 @@ fn is_value(name: &str, value: &str) -> bool {
             }
             '"' | '\'' => {
                 let text = rest.get(1..).unwrap_or_default();
-                let is_part = |it: char| is_word(it) || it == ' ';
+                // A browser ends the text at a line ending, and reads on behind it.
+                let is_part = |it: char| it != first && it != '\\' && !it.is_control();
                 let length = text.len() - text.trim_start_matches(is_part).len();
                 let is_ended = text.get(length..).is_some_and(|it| it.starts_with(first));
-                (
-                    length + 2,
-                    is_ended && (is_it("font") || is_it("font-family")),
-                )
+                let is_short = || {
+                    let marker = text.get(..length).unwrap_or_default();
+                    marker.chars().count() <= LONGEST_MARKER
+                };
+                (length + 2, is_ended && has_text && (is_font || is_short()))
+            }
+            // The name of a font without quotes.
+            _ if is_font && depth == 0 && is_letter(first) && !first.is_ascii_alphabetic() => {
+                let is_part = |it: char| is_word(it) || is_letter(it);
+                (rest.len() - rest.trim_start_matches(is_part).len(), true)
             }
             _ if first.is_ascii_alphabetic() => {
+                let is_word = |it: char| is_word(it) || is_font && is_letter(it);
                 let length = rest.len() - rest.trim_start_matches(is_word).len();
                 let (word, after) = rest.split_at_checked(length).unwrap_or_default();
                 if after.starts_with('(') {
+                    let is_gradient = is_background && depth == 0 && is_one_of(&GRADIENTS, word);
+                    is_in_gradient |= is_gradient;
+                    gradients += usize::from(is_gradient);
                     depth += 1;
-                    (
-                        length + 1,
-                        FUNCTIONS.iter().any(|it| it.eq_ignore_ascii_case(word)),
-                    )
+                    let is_known = is_gradient || is_one_of(&FUNCTIONS, word);
+                    (length + 1, is_known && gradients <= MOST_GRADIENTS)
                 } else {
-                    (length, true)
+                    (
+                        length,
+                        !(is_slow && is_one_of(&["balance", "pretty"], word)),
+                    )
                 }
             }
             _ => {
-                let number = |it: char| it.is_ascii_digit() || it == '.';
-                let length = rest.len() - rest.trim_start_matches(number).len();
+                let length = length_of_number(rest);
                 let (digits, after) = rest.split_at_checked(length).unwrap_or_default();
                 let is_unit = |it: char| it.is_ascii_alphabetic() || it == '%';
                 let unit = after.len() - after.trim_start_matches(is_unit).len();
-                let unit = after.get(..unit).unwrap_or_default();
-                let is_known = digits
-                    .parse()
-                    .is_ok_and(|it| depth > 0 || is_size(name, it, unit));
+                let (unit, after) = after.split_at_checked(unit).unwrap_or_default();
+                // For a browser that is in the unit too.
+                let goes_on = |it: char| is_word(it) || is_letter(it);
+                let is_known = !after.starts_with(goes_on)
+                    && digits.parse().is_ok_and(|it| {
+                        let is_length = depth == 0 || depth == 1 && is_in_gradient;
+                        if depth > 0 && is_one_of(&ANGLES, unit) {
+                            true
+                        } else if is_length {
+                            is_size(name, it, unit, is_line)
+                        } else {
+                            // Of a colour. A browser takes the most that there is for more.
+                            matches!(unit, "" | "%")
+                        }
+                    });
                 (length + unit.len(), is_known)
             }
         };
@@ -189,20 +344,72 @@ fn is_value(name: &str, value: &str) -> bool {
     has_any && depth == 0
 }
 
+/// Of the number at the start, as a browser reads it, such as `1`, `.5`, `+1.5` and `1e3`. None has a `-`, but the power can.
+fn length_of_number(text: &str) -> usize {
+    let bytes = text.as_bytes();
+    let digits = |from: usize| {
+        let rest = bytes.get(from..).unwrap_or_default();
+        rest.iter().take_while(|it| it.is_ascii_digit()).count()
+    };
+    let start = usize::from(text.starts_with('+'));
+    let mut end = start + digits(start);
+    if bytes.get(end) == Some(&b'.') && digits(end + 1) > 0 {
+        end += 1 + digits(end + 1);
+    }
+    if end == start {
+        return 0;
+    }
+    if matches!(bytes.get(end), Some(b'e' | b'E')) {
+        let sign = usize::from(matches!(bytes.get(end + 1), Some(b'+' | b'-')));
+        let power = digits(end + 1 + sign);
+        end += if power > 0 { 1 + sign + power } else { 0 };
+    }
+    end
+}
+
+/// What a word can have besides letters of ASCII, digits and `-`.
+fn is_letter(character: char) -> bool {
+    character == '_' || character.is_alphabetic()
+}
+
 /// In lines that are lower than their text, and with text that is moved up or down, it is over other lines.
-fn is_size(name: &str, number: f64, unit: &str) -> bool {
+fn is_size(name: &str, number: f64, unit: &str, is_line: bool) -> bool {
     let is_it = |it: &str| it.eq_ignore_ascii_case(name);
     let is_unit = |it: &str| it.eq_ignore_ascii_case(unit);
-    if is_it("line-height") {
-        // With a unit, what is inside has the same height, however large its text is.
+    let most = UNITS.iter().find(|(it, _)| is_unit(it));
+    if is_line {
+        // With a unit or a `%`, what is inside has the same height, however large its text is.
         return is_unit("") && (1.0..=10.0).contains(&number);
     }
-    // The line of an underline can be as thick as this says, and is over what is around it.
-    if is_it("vertical-align") || is_it("text-decoration") {
+    // The line of an underline can be as thick as this says or as far away, and is over what is around it.
+    let is_moved = [
+        "vertical-align",
+        "text-decoration",
+        "text-decoration-thickness",
+        "text-underline-offset",
+    ];
+    if is_one_of(&is_moved, name) {
         return false;
     }
-    let most = UNITS.iter().find(|(it, _)| is_unit(it));
-    most.is_some_and(|(_, most)| number <= *most)
+    if is_unit("%") {
+        // Of the size of text it is as much as in `em`, and elsewhere it is no size.
+        let is_no_size = ["opacity", "font-stretch", "border-radius"];
+        let most = if is_it("font") || is_it("font-size") {
+            6000.0
+        } else if is_one_of(&is_no_size, name) || is_one_of(&BACKGROUNDS, name) || is_corner(name) {
+            1000.0
+        } else {
+            100.0
+        };
+        return number <= most;
+    }
+    // It is beside its text, and over other text there. In a unit of large text it would be far away, also from small text inside.
+    let is_shadow = is_it("text-shadow");
+    if is_shadow && is_one_of(&["em", "ex", "ch", "lh"], unit) {
+        return false;
+    }
+    let part = if is_shadow { 50.0 } else { 1.0 };
+    most.is_some_and(|(_, most)| number <= most / part)
 }
 
 #[cfg(test)]
@@ -214,112 +421,40 @@ mod tests {
         assert_eq!(found.join("; "), expected, "{style:?}");
     }
 
+    /// The app has the same list for its cleaner, in `note-page.test.ts`.
+    fn listed(start: &str) -> impl Iterator<Item = &str> {
+        let lines = include_str!("styles.txt").lines();
+        lines.filter_map(move |it| it.strip_prefix(start))
+    }
+
     #[test]
     fn text_colour_size_and_space_stay() {
-        for style in [
-            "",
-            ";",
-            "color: red",
-            "color:red;",
-            " COLOR : #F00 !important ; background-color:rgb(1 2 3 / 50%)",
-            "background: hsla(120deg, 50%, 50%, .5)",
-            "font-family: 'Fira Code', \"a b\", serif",
-            "font: bold 12px serif",
-            "margin: 0 auto 1.5em; padding-left:20px",
-            "MARGIN-Top: 1px",
-            "border: 1px solid #ccc; border-radius: 4px",
-            "text-decoration: underline wavy #f00",
-            "line-height: 1.5; line-height: normal",
-            "width: 50%; max-width: 1000px",
-            "vertical-align: middle",
-        ] {
+        for style in ["", ";"].into_iter().chain(listed("= ")) {
             check(style, style);
         }
-        assert!(allowed("height: 2em", true).eq(["height: 2em"]));
+    }
+
+    #[test]
+    fn heights_are_for_what_nothing_runs_out_of() {
+        for style in listed("^ ") {
+            assert!(allowed(style, true).eq([style]), "{style}");
+            check(style, "");
+        }
+        for style in listed("- ") {
+            assert_eq!(allowed(style, true).count(), 0, "{style}");
+        }
     }
 
     #[test]
     fn all_else_goes() {
-        for style in [
-            "position: fixed",
-            "position:absolute",
-            "z-index: 9",
-            "inset: 0",
-            "top: 0",
-            "transform: none",
-            "float: left",
-            "display: none",
-            "content: 'a'",
-            "animation: a 1s",
-            "transition: all",
-            "filter: none",
-            "clip-path: none",
-            "outline: 9px solid",
-            "box-shadow: 0 0 9px red",
-            "text-shadow: 0 0 9px red",
-            "cursor: none",
-            "all: unset",
-            "height: 0",
-            "max-height: 0",
-            "--a: 1",
-            "color: var(--a)",
-            "color: attr(b)",
-            "width: calc(1px + 2px)",
-            "width: min(1px, 2px)",
-            "width: env(a)",
-            "background: url(https://example.com/a)",
-            "background: url('a')",
-            "background: URL(a)",
-            "background: image-set('a' 1x)",
-            "background: linear-gradient(red, blue)",
-            "background: u\\72l(a)",
-            "background-image: none",
-            "border-image: none",
-            "list-style: none",
-            "width: expression(alert(1))",
-            "behavior: none",
-            "-moz-binding: none",
-            "margin: -1px",
-            "margin: 0 -1px",
-            "margin: +1px",
-            "margin: 1e9px",
-            "margin: 1001px",
-            "margin: 1vw",
-            "margin: .px",
-            "margin-inline: 1px",
-            "margin-: 1px",
-            "letter-spacing: -1em",
-            "text-indent: -999px",
-            "line-height: 0",
-            "line-height: .9",
-            "line-height: 150%",
-            "line-height: 2em",
-            "line-height: 1px",
-            "font: 12px/0 serif",
-            "font-size: 1001px",
-            "vertical-align: 9px",
-            "text-decoration: underline 9px",
-            "color: \"red\"",
-            "font-family: 'a",
-            "font-family: 'a\\'",
-            "font-family: \"a'",
-            "color: red}",
-            "color: {red",
-            "color: rgb(1",
-            "color: rgb(1))",
-            "color: (1)",
-            "color: [a]",
-            "color: @a",
-            "color: <",
-            "color: a:b",
+        let others = [
+            "font-family: 'a\nb'",
+            "font-family: 'a\0'",
             "color: \0",
             "color: \u{212a}",
-            "color/**/: red",
-            "color: re/**/d",
-            "color:",
-            "color",
-            "c\\6flor: red",
-        ] {
+            "list-style-type: 'a\nb'",
+        ];
+        for style in others.into_iter().chain(listed("- ")) {
             check(style, "");
             check(&format!("color: red; {style}"), "color: red");
             check(&format!("{style}; color: red"), "color: red");

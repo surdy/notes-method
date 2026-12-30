@@ -648,7 +648,7 @@ a browser does and writes a new one:
 - **An element with a table and nothing else scrolls** (#323, captures): it gets `overflow-x: auto;` behind its own styles and, instead of its own `dir`, that of the first letter of the first cell, `auto` if there is
   none. All cells in it have one too. A line ending, a `<br>` or an empty `<b>` beside the table is enough that nothing of this happens. A pass over the clean page does it (`with_what_is_inside`), since only there it is known what is in an element.
   `form` and `dialog` are not on our page, so what they hold counts as what is in the element around them.
-  A table in a paragraph is not in it on our page, see below, so nothing scrolls there. **But its cells have their directions** (#323, some 3,500 texts asked, not in the corpus), if it is all
+  A table in a paragraph is not in it on our page, see below, so nothing scrolls there. **But its cells have their directions** (#323, some 3,600 texts asked, not in the corpus), if it is all
   that is in the `p`, or in the `b`, `span` or link in the `p` that is right around it. The cleaner knows that, as it sees what comes behind the table: a `</p>`, a block or the end is nothing, and a space, a `<br>`, an empty `<i>` or a second table is something.
   It says so with one character at the end of the tag, which the last pass takes off.
 - **If the page is a table of Markdown and nothing else, the cells of tables in its cells have directions too** (#323, asked), whatever is beside those. `clean` says those of all cells then, also of the writer's, as HTML in one can end it or go. If HTML in a
@@ -716,8 +716,19 @@ is a difference from a capture, and so a class of waivers (#322).
 2. **`style`: only properties for text, colour, size and space**, from a list of what is allowed. Nothing that can
    lay an element over others or move it out of the note, and nothing that can load something: no `position`,
    `transform`, `z-index`, `inset`, `content` or `animation`, no negative margins, no `url()`, no `var()`.
+   A `line-height`, also behind the `/` in `font`, is only `normal` or a plain number from 1 to 10. With a unit or a `%` it is handed down as a length, so larger text inside would
+   hang over its neighbours. Text can have a `padding` with a colour, so the head of the note and the title of an embedded one are laid over the text (`note.css`). Such a title has a class from the app for that, `embed-name`, which a note cannot have. Nothing is cut off there: letters are
+   higher than their line in many scripts, also in a heading without a style. A text in place of the bullets of a list has 20 letters at most, by measurements with 10,000 items in WebKit: with 1,500 letters these took 26 seconds in place of 3. A `text-shadow` has four shadows at most, and `text-wrap` no `balance` or `pretty`, for the same reason. A `text-shadow` has no unit that goes by the size of the text,
+   as it is handed down as a length too, and `lh` ends at 6, as a line can have 10 `em`. The name of a font can have every letter, and in quotes every sign but `\`, a control character and `;`.
+   The app reads styles again by the same rules (`note-page.ts`), and both have the list in `styles.txt` for their tests. `list-style` and its parts stay, also with a text for the bullet, but without `url()`,
+   and so do all functions that are only a colour, such as `color-mix()` and `light-dark()`. A `background` can have up to four gradients, with lengths in them that have the limits of a size, and the app has a limit for a whole page (`limitGradients`), by measurements in WebKit: 40 over one another took half a minute.
+   No number has a `-` there either. `tab-size` and `box-sizing` stay. What goes (decided on 2026-12-30), and what each of these did in a browser, is in `docs/obsidian-differences.md`. `+1px` and `1e1px` are read as a browser does, and the limits are for the number that they stand for.
+   Logical names (`margin-inline`, `inline-size`) stay too. Only an image, a sound, a video and a few fields can say how high they are: elsewhere the content would run out, and be over an
+   embedded note behind it with its title. A `%` of a size or a space ends at 100, as more of it can be far over 1,000 pixels, and one of the
+   size of text at 6000, as 60 `em`. A shadow of text is at most 20 pixels away and as blurred. An underline can have a colour and a kind, but no size, and is not moved.
 3. **Names that Notesmith acts on**: `internal-link`, `data-href`, those of the checkbox of a task, and
-   whatever else the writer itself writes and the viewer reads. A note's own HTML cannot have them. They are in `CLASSES` and `DATA` in `clean.rs`,
+   whatever else the writer itself writes and the viewer reads. A note's own HTML cannot have them, but `Tag` and `FN-1` stay (#323), because all that reads
+   `tag` and `fn-1` is exact about capitals. (A document without a doctype is not, which is what the app cleans a page in, so its code there does not look for classes with a selector.) They are in `CLASSES` and `DATA` in `clean.rs`,
    each with the file of the app that has it, and `names_in_the_sources_of_the_viewer` reads these files. All other
    `class`, `id` and `data-…` stay, and so do `callout` and `data-callout`: a capture has them, and without `data-fold` and
    `callout-title` they are a colour. The viewer still asks for a task by its place in the file, which the

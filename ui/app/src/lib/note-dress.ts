@@ -99,6 +99,8 @@ function dressEmbed(embed: HTMLElement, file: string | undefined) {
 		if (!title) return;
 		if (title.textContent?.trim()) {
 			asLink(title);
+			// It lies over the text of the note, see `note.css`. This class is none that a note can have.
+			title.classList.add('embed-name');
 		} else {
 			// Of a section or a block. What is there begins with its own text.
 			const link = document.createElement('a');

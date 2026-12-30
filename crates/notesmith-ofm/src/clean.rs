@@ -509,11 +509,10 @@ const LANGUAGE: &str = "language-";
 /// The class of code that has its colours.
 const IS_LOADED: &str = "is-loaded";
 
-/// One that only the writer can give.
+/// One that only the writer can give. `Tag` is another one, as all that reads them is exact: a style of the app in a page with a doctype,
+/// and its code.
 fn is_own_class(name: &str) -> bool {
-    let start = name.get(..CLASS.len());
-    start.is_some_and(|it| it.eq_ignore_ascii_case(CLASS))
-        || CLASSES.iter().any(|own| own.eq_ignore_ascii_case(name))
+    name.starts_with(CLASS) || CLASSES.contains(&name)
 }
 
 /// Where the value of this attribute is in a tag that the cleaner wrote: a space is before each name, and each value is in double
@@ -2124,14 +2123,7 @@ impl<'p> Cleaner<'p> {
                 let mut parts = value.split(|it| is_space(it) || it == ',');
                 !is_program(without_blanks(value)) && parts.all(|it| is_allowed(it, &MEDIA))
             }
-            Value::Name => {
-                let starts = |it: &str| {
-                    value
-                        .get(..it.len())
-                        .is_some_and(|start| start.eq_ignore_ascii_case(it))
-                };
-                !IDS.iter().any(|it| starts(it))
-            }
+            Value::Name => !IDS.iter().any(|it| value.starts_with(it)),
             Value::OneOf(values) => {
                 let mut values = values.iter();
                 let value = values.find(|it| it.eq_ignore_ascii_case(value));
