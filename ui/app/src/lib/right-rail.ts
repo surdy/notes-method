@@ -1,4 +1,4 @@
-import type { NoteSummary } from './api';
+import type { NoteSummary, RelatedNotesResult } from './api';
 
 export type RailMetadata = Record<string, unknown>;
 
@@ -18,6 +18,19 @@ export function buildBacklinksQuery(path: string): string {
 
 export function buildOutgoingLinksQuery(path: string): string {
 	return `SELECT DISTINCT b.target_path, COALESCE(n.title, b.target_path) AS target FROM v_backlinks b LEFT JOIN v_notes n ON n.path = b.target_path WHERE b.source_path = '${escapeSqlLiteral(path)}' ORDER BY target`;
+}
+
+/** What to say above the links of a note, if some of them are unknown. */
+export function unknownOutgoing(related: Pick<RelatedNotesResult, 'links_unknown'> | null): string | null {
+	const reason = related?.links_unknown;
+	return reason ? `The links in the text of this note are unknown, because ${reason}.` : null;
+}
+
+export function unknownBacklinks(related: Pick<RelatedNotesResult, 'unknown_notes'> | null): string | null {
+	const count = related?.unknown_notes ?? 0;
+	if (count === 0) return null;
+	const notes = count === 1 ? '1 note' : `${count} notes`;
+	return `${notes} could not be searched for links, so backlinks may be missing.`;
 }
 
 export function buildRailMetadata(

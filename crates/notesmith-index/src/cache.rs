@@ -1232,7 +1232,9 @@ mod tests {
             inline_fields: Vec::new(),
             blocks: Vec::new(),
             hash: format!("hash-{path}"),
+            text_tags: Vec::new(),
             tasks_unknown: None,
+            links_unknown: None,
         }
     }
 }

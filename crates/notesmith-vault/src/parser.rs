@@ -1,11 +1,9 @@
 use crate::frontmatter::extract_frontmatter;
-use crate::syntax::extract;
+use crate::syntax::{Extracted, References, extract, references};
 use notesmith_core::{
-    Block, InlineField, Link, LinkType, Note, SourcePosition, Task, TaskStatusMap, VaultName,
-    VaultPath,
+    InlineField, Note, SourcePosition, Task, TaskStatusMap, VaultName, VaultPath,
 };
-use regex::Regex;
-use std::{ops::Range, sync::OnceLock};
+use std::ops::Range;
 
 /// The groups of the tasks are those of the default statuses. The index asks for those of the vault
 /// itself. Who gives them out otherwise needs [`parse_note_with`].
@@ -24,11 +22,7 @@ pub fn parse_note_with(
     let frontmatter = raw_frontmatter
         .as_deref()
         .and_then(|yaml| serde_yaml::from_str(yaml).ok());
-    let mut links = parse_links(body);
-    links.extend(parse_embeds(body));
-    links.extend(parse_markdown_links(body));
-    links.sort_by_key(|link| link.position.offset);
-    let (tasks, tasks_unknown) = tasks(content, statuses);
+    let found = Found::of(content, path, statuses);
 
     Note {
         vault: vault_name.clone(),
@@ -36,39 +30,64 @@ pub fn parse_note_with(
         frontmatter,
         raw_frontmatter,
         body: body.to_string(),
-        links,
-        inline_fields: parse_inline_fields(body),
-        tasks,
-        blocks: parse_blocks(body),
+        links: found.references.links,
+        text_tags: found.references.tags.into_iter().map(|it| it.tag).collect(),
+        inline_fields: found.inline_fields,
+        tasks: found.tasks,
+        blocks: found.references.blocks,
         hash: blake3::hash(content.as_bytes()).to_hex().to_string(),
-        tasks_unknown,
+        tasks_unknown: found.tasks_unknown,
+        links_unknown: found.links_unknown,
     }
 }
 
-/// The tasks of the whole file, by its tree. If there is none, the reason for that.
-fn tasks(content: &str, statuses: &TaskStatusMap) -> (Vec<Task>, Option<String>) {
-    if !may_have_tasks(content) {
-        return (Vec::new(), None);
-    }
-    let tree = match notesmith_ofm::parse(content) {
-        Ok(tree) => tree,
-        Err(refusal) => return (Vec::new(), Some(refusal.to_string())),
-    };
-    let found = extract(&tree, statuses).tasks.into_iter();
-    let tasks = found.map(|it| Task {
-        source: content[it.source].to_string(),
-        ..it.task
-    });
-    (tasks.collect(), None)
+/// What the tree of the whole file says, or why there is none.
+#[derive(Default)]
+struct Found {
+    tasks: Vec<Task>,
+    inline_fields: Vec<InlineField>,
+    references: References,
+    tasks_unknown: Option<String>,
+    links_unknown: Option<String>,
 }
 
-/// Whether there is anything that could be the box of a task. Most notes have none, and then nobody has to
-/// read their tree.
-fn may_have_tasks(content: &str) -> bool {
-    content.match_indices('[').any(|(at, _)| {
-        let mut rest = content[at + 1..].chars();
-        rest.next().is_some() && rest.next() == Some(']')
-    })
+impl Found {
+    fn of(content: &str, path: &VaultPath, statuses: &TaskStatusMap) -> Self {
+        // Nothing that is looked for can do without one of these, so nobody has to read the tree.
+        if !content.contains(['[', '#', '^']) {
+            return Self::default();
+        }
+        let tree = match notesmith_ofm::parse(content) {
+            Ok(tree) => tree,
+            Err(refusal) => {
+                let reason = Some(refusal.to_string());
+                return Self {
+                    tasks_unknown: reason.clone(),
+                    links_unknown: reason,
+                    ..Self::default()
+                };
+            }
+        };
+        let Extracted {
+            tasks,
+            inline_fields,
+        } = extract(&tree, statuses);
+        let tasks = tasks.into_iter().map(|it| Task {
+            source: content[it.source].to_string(),
+            ..it.task
+        });
+        let (references, links_unknown) = match references(&tree, path.as_str()) {
+            Ok(references) => (references, None),
+            Err(refusal) => (References::default(), Some(refusal.to_string())),
+        };
+        Self {
+            tasks: tasks.collect(),
+            inline_fields,
+            references,
+            tasks_unknown: None,
+            links_unknown,
+        }
+    }
 }
 
 pub(crate) fn find_code_block_ranges(body: &str) -> Vec<Range<usize>> {
@@ -101,258 +120,6 @@ pub(crate) fn find_code_block_ranges(body: &str) -> Vec<Range<usize>> {
     ranges.append(&mut inline_ranges);
     ranges.sort_by_key(|range| range.start);
     merge_ranges(&ranges)
-}
-
-fn parse_links(body: &str) -> Vec<Link> {
-    let excluded = find_code_block_ranges(body);
-    parse_links_excluding(body, &excluded)
-}
-
-fn parse_links_excluding(body: &str, excluded: &[Range<usize>]) -> Vec<Link> {
-    let mut positions = Positions::new(body);
-    let mut comments = Comments::new(body, excluded);
-    wikilink_regex()
-        .captures_iter(body)
-        .filter_map(|captures| {
-            let full = captures.get(0)?;
-            if comments.end_in(full.range()) {
-                return None;
-            }
-            if overlaps_excluded(full.start(), full.end(), excluded) {
-                return None;
-            }
-            if full.start() > 0 && body.as_bytes()[full.start() - 1] == b'!' {
-                return None;
-            }
-
-            let inner = captures.get(1)?.as_str();
-            let (target, display_text) = inner
-                .split_once('|')
-                .map_or((inner.trim(), None), |(target, alias)| {
-                    (target.trim(), Some(alias.trim().to_string()))
-                });
-            let (link_type, parsed_target) = classify_wikilink(target);
-
-            Some(Link {
-                link_type,
-                target: parsed_target,
-                display_text,
-                position: positions.at(full.start(), full.end() - full.start()),
-            })
-        })
-        .collect()
-}
-
-/// Finds the wikilinks that Obsidian does not see, because a comment ends inside of them: in
-/// `%%a [[b%%c]]` the comment is `a [[b`. Without a comment before it, `[[b%%c]]` is a link.
-///
-/// Only for comments that begin on the line of the link. Links that are in a comment as a whole
-/// are still taken for links, as everywhere in this parser.
-struct Comments<'a> {
-    body: &'a [u8],
-    /// Code, in which `%%` is text. Sorted.
-    code: &'a [Range<usize>],
-    /// Up to where the marks are read.
-    at: usize,
-    /// Whether a comment has begun and not ended there.
-    open: bool,
-}
-
-impl<'a> Comments<'a> {
-    fn new(body: &'a str, code: &'a [Range<usize>]) -> Self {
-        Self {
-            body: body.as_bytes(),
-            code,
-            at: 0,
-            open: false,
-        }
-    }
-
-    /// Whether a comment ends inside `link`. The links must come in their order.
-    fn end_in(&mut self, link: Range<usize>) -> bool {
-        self.read(link.start, false);
-        if self.open && self.read(link.end, true) {
-            return true;
-        }
-        // The marks in a link are part of it.
-        self.at = self.at.max(link.end);
-        false
-    }
-
-    /// Reads the marks up to `end`, or only the rest of the open comment. Whether that ended at
-    /// a mark.
-    fn read(&mut self, end: usize, only_comment: bool) -> bool {
-        while self.at < end && (self.open || !only_comment) {
-            while self.code.first().is_some_and(|code| code.end <= self.at) {
-                self.code = &self.code[1..];
-            }
-            match self.code.first() {
-                Some(code) if code.start <= self.at => {
-                    // A fence ends the line, too, and code within a line does not.
-                    self.open &= !self.body[self.at..code.end].contains(&b'\n');
-                    self.at = code.end;
-                    continue;
-                }
-                _ => {}
-            }
-            if self.body[self.at] == b'\n' {
-                self.open = false;
-            } else if self.body[self.at..].starts_with(b"%%") {
-                self.open = !self.open;
-                self.at += 2;
-                if only_comment {
-                    return true;
-                }
-                continue;
-            }
-            self.at += 1;
-        }
-        false
-    }
-}
-
-fn parse_embeds(body: &str) -> Vec<Link> {
-    let excluded = find_code_block_ranges(body);
-    let mut positions = Positions::new(body);
-
-    embed_regex()
-        .captures_iter(body)
-        .filter_map(|captures| {
-            let full = captures.get(0)?;
-            if overlaps_excluded(full.start(), full.end(), &excluded) {
-                return None;
-            }
-
-            let inner = captures.get(1)?.as_str().trim();
-            let (target, display_text) = inner
-                .split_once('|')
-                .map_or((inner.to_string(), None), |(target, alias)| {
-                    (target.trim().to_string(), Some(alias.trim().to_string()))
-                });
-
-            Some(Link {
-                link_type: LinkType::Embed,
-                target,
-                display_text,
-                position: positions.at(full.start(), full.end() - full.start()),
-            })
-        })
-        .collect()
-}
-
-fn parse_inline_fields(body: &str) -> Vec<InlineField> {
-    let excluded = find_code_block_ranges(body);
-    let mut excluded = excluded.as_slice();
-    let mut positions = Positions::new(body);
-    let mut fields = Vec::new();
-    let mut scanner = InlineFieldScanner::new(body);
-    let mut index = 0;
-
-    while index < body.len() {
-        while excluded.first().is_some_and(|range| range.end <= index) {
-            excluded = &excluded[1..];
-        }
-        if let Some(range) = excluded.first()
-            && range.start <= index
-        {
-            index = range.end;
-            continue;
-        }
-
-        let current = body[index..].chars().next().unwrap_or_default();
-        if current == '['
-            && !body[index..].starts_with("[[")
-            && !(index > 0 && body.as_bytes()[index - 1] == b'!')
-        {
-            if let Some((end, key, value)) = scanner.field_at(index) {
-                fields.push(InlineField {
-                    key,
-                    value,
-                    position: positions.at(index, end - index),
-                });
-                index = end;
-                continue;
-            }
-        }
-
-        index += current.len_utf8().max(1);
-    }
-
-    fields
-}
-
-fn parse_blocks(body: &str) -> Vec<Block> {
-    let excluded = find_code_block_ranges(body);
-    let mut positions = Positions::new(body);
-    let mut blocks = Vec::new();
-    let mut offset = 0;
-
-    for segment in body.split_inclusive('\n') {
-        let line_end = offset + segment.len();
-        if overlaps_excluded(offset, line_end, &excluded) {
-            offset = line_end;
-            continue;
-        }
-
-        let line = trim_line_ending(segment);
-        if line.trim().is_empty() {
-            offset = line_end;
-            continue;
-        }
-
-        let (block_id, content) = block_id_regex()
-            .captures(line)
-            .and_then(|captures| {
-                let full = captures.get(0)?;
-                let block_id = captures.get(1)?.as_str().to_string();
-                let content = line[..full.start()].trim_end().to_string();
-                Some((Some(block_id), content))
-            })
-            .unwrap_or_else(|| (None, line.to_string()));
-
-        blocks.push(Block {
-            content,
-            block_id,
-            position: positions.at(offset, line.len()),
-        });
-
-        offset = line_end;
-    }
-
-    blocks
-}
-
-fn parse_markdown_links(body: &str) -> Vec<Link> {
-    let excluded = find_code_block_ranges(body);
-    let mut positions = Positions::new(body);
-
-    markdown_link_regex()
-        .captures_iter(body)
-        .filter_map(|captures| {
-            let full = captures.get(0)?;
-            if overlaps_excluded(full.start(), full.end(), &excluded) {
-                return None;
-            }
-            if full.start() > 0 && body.as_bytes()[full.start() - 1] == b'!' {
-                return None;
-            }
-
-            let text = captures.name("text")?.as_str().to_string();
-            let target = captures.name("target")?.as_str().to_string();
-            let link_type = if target.starts_with("http://") || target.starts_with("https://") {
-                LinkType::ExternalLink
-            } else {
-                LinkType::MarkdownLink
-            };
-
-            Some(Link {
-                link_type,
-                target,
-                display_text: Some(text),
-                position: positions.at(full.start(), full.end() - full.start()),
-            })
-        })
-        .collect()
 }
 
 /// Reads `[key:: value]`, whose value may contain wikilinks.
@@ -456,19 +223,6 @@ impl<'a> InlineFieldScanner<'a> {
             };
         }
     }
-}
-
-fn classify_wikilink(target: &str) -> (LinkType, String) {
-    if let Some(anchor) = target.strip_prefix('#') {
-        return (LinkType::Anchor, anchor.to_string());
-    }
-    if let Some((base, fragment)) = target.split_once('#') {
-        if fragment.starts_with('^') {
-            return (LinkType::BlockRef, base.trim().to_string());
-        }
-        return (LinkType::HeadingRef, base.trim().to_string());
-    }
-    (LinkType::WikiLink, target.to_string())
 }
 
 /// Finds the lines and columns of offsets.
@@ -594,33 +348,36 @@ pub(crate) fn normalize_whitespace(value: &str) -> String {
     value.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-fn wikilink_regex() -> &'static Regex {
-    static REGEX: OnceLock<Regex> = OnceLock::new();
-    REGEX.get_or_init(|| Regex::new(r"\[\[([^\]]+)\]\]").expect("valid wikilink regex"))
-}
-
-fn embed_regex() -> &'static Regex {
-    static REGEX: OnceLock<Regex> = OnceLock::new();
-    REGEX.get_or_init(|| Regex::new(r"!\[\[([^\]]+)\]\]").expect("valid embed regex"))
-}
-
-fn markdown_link_regex() -> &'static Regex {
-    static REGEX: OnceLock<Regex> = OnceLock::new();
-    REGEX.get_or_init(|| {
-        Regex::new(r#"\[(?P<text>[^\]\n]+)\]\((?P<target>[^)\s]+)(?:\s+"[^"]*")?\)"#)
-            .expect("valid markdown link regex")
-    })
-}
-
-fn block_id_regex() -> &'static Regex {
-    static REGEX: OnceLock<Regex> = OnceLock::new();
-    REGEX.get_or_init(|| Regex::new(r"\^([a-zA-Z0-9-]+)\s*$").expect("valid block id regex"))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use notesmith_core::StatusGroup;
+    use notesmith_core::{Block, Link, LinkType, StatusGroup};
+
+    fn note(text: &str) -> Note {
+        parse_note(&VaultName::new("v"), &VaultPath::new("a.md"), text)
+    }
+
+    fn parse_links(text: &str) -> Vec<Link> {
+        note(text).links
+    }
+
+    fn parse_inline_fields(text: &str) -> Vec<InlineField> {
+        note(text).inline_fields
+    }
+
+    fn parse_blocks(text: &str) -> Vec<Block> {
+        note(text).blocks
+    }
+
+    fn tasks(text: &str, statuses: &TaskStatusMap) -> (Vec<Task>, Option<String>) {
+        let note = parse_note_with(
+            &VaultName::new("v"),
+            &VaultPath::new("a.md"),
+            text,
+            statuses,
+        );
+        (note.tasks, note.tasks_unknown)
+    }
 
     #[test]
     fn parse_note_populates_note_metadata() {
@@ -660,7 +417,11 @@ mod tests {
             links.into_iter().map(|link| link.target).collect()
         };
         // Obsidian has no link in these.
-        for body in ["Go %%to [[Harb%%our]] now", "%%a [[b|c%%d]] e"] {
+        for body in [
+            "Go %%to [[Harb%%our]] now",
+            "%%a [[b|c%%d]] e",
+            "%%a [[b\nc]]",
+        ] {
             assert_eq!(targets(body), [""; 0], "{body}");
         }
         for (body, expected) in [
@@ -671,13 +432,12 @@ mod tests {
             ("%%a%% [[b%%c]]", "b%%c"),
             ("%%%%[[b%%c]]", "b%%c"),
             ("`%%` [[b%%c]]", "b%%c"),
-            ("%% `%%` ```x``` [[b%%c]] [[d%%e]]", "d%%e"),
+            ("%% `%%` ```x``` [[b%%c]] [[d%%e]]", "b%%c d%%e"),
             ("a %%b\n[[c%%d]]", "c%%d"),
             ("a %%b\n```\nx\n```\n[[c%%d]]", "c%%d"),
             ("50 % [[b%%c]]", "b%%c"),
             // A comment is open and does not end in the link.
             ("%%a [[b]]%% [[c]]", "b c"),
-            ("%%a [[b\nc]]", "b\nc"),
             // The rest of the link is text, and can open the next comment.
             ("%%a [[b%%c]] [[d%%e]]", "d%%e"),
             ("%%a [[b%%c%%]] [[d%%e]] [[f]]", "f"),
@@ -720,7 +480,7 @@ mod tests {
 
     #[test]
     fn parse_embed() {
-        let links = parse_embeds("![[image.png]]");
+        let links = parse_links("![[image.png]]");
         assert_eq!(links.len(), 1);
         assert_eq!(links[0].link_type, LinkType::Embed);
         assert_eq!(links[0].target, "image.png");
@@ -786,8 +546,7 @@ mod tests {
 
     #[test]
     fn parse_external_link() {
-        let links =
-            parse_markdown_links("Check [Google](https://google.com) and [Docs](https://docs.rs)");
+        let links = parse_links("Check [Google](https://google.com) and [Docs](https://docs.rs)");
         assert_eq!(links.len(), 2);
         assert_eq!(links[0].target, "https://google.com");
         assert_eq!(links[0].display_text, Some("Google".to_string()));
@@ -797,9 +556,7 @@ mod tests {
     #[test]
     fn code_block_exclusion() {
         let body = "[[real link]]\n```\n[[fake link]]\n```\n[[another real]]";
-        let excluded = find_code_block_ranges(body);
-        assert!(!excluded.is_empty());
-        let links = parse_links_excluding(body, &excluded);
+        let links = parse_links(body);
         let targets: Vec<_> = links.iter().map(|l| l.target.as_str()).collect();
         assert!(targets.contains(&"real link"));
         assert!(targets.contains(&"another real"));

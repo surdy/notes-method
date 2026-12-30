@@ -2,7 +2,7 @@
 
 Notesmith has a new parser, `notesmith-ofm`, which is to show and index notes as Obsidian 1.16.2 does ([epic #309](https://github.com/surdy/notes-method/issues/309)). It is compared with the real Obsidian on thousands of notes. This page lists where the two differ **on purpose**. Any other difference is a mistake to be fixed.
 
-The reading view and [tasks](#tasks) go by it. Not yet the links, tags, headings and properties of the index and of the editor ([#326](https://github.com/surdy/notes-method/issues/326)), and **Copy as HTML** ([#327](https://github.com/surdy/notes-method/issues/327)): for those this describes what is to come. None of it changes a note on disk.
+The reading view, [tasks](#tasks), and the [links, tags and inline fields](#links-tags-and-inline-fields) that the index has from the text of notes go by it. Not yet the properties, which note a link leads to, renaming, and the editor ([#326](https://github.com/surdy/notes-method/issues/326)), and **Copy as HTML** ([#327](https://github.com/surdy/notes-method/issues/327)): for those this describes what is to come. None of it changes a note on disk.
 
 The maintainer decided all of these from 2026-12-26 to 2026-12-30. A new one needs such a decision too. The numbers stay as they are, so new ones are at the end of a table.
 
@@ -72,6 +72,21 @@ To see what this changes in a vault, run [`notesmith vault task-changes`](cli.md
 Notesmith's own statuses and inline fields, `[key:: value]`, stay. In the reading view a click does what it does today: `[/]` becomes done, and what is done or cancelled becomes open. Obsidian does not have those. Dates and signs in the text of a task, such as `📅 2026-01-02`, are text, as before. In a task, only a field that is really something else no longer counts, such as the link `[[a:: b]]`, or `\[a:: b]`, where the backslash says that it is text.
 
 **How a task looks:** the bullet or the number of the list is before the box, as in Notesmith today. Obsidian shows only the box.
+
+### Links, tags and inline fields
+
+What is a link or a tag in the text of a note is **as in Obsidian**: in the index, in SQL, for agents, in the statistics and in the panel beside a note. Before, Notesmith searched for them with patterns. So there are:
+
+- **New:** tags with letters beyond A to Z, such as `#über`, or with a digit at their start, such as `#2a`; tags right behind formatting, as in `*#a*`; images of the vault in Markdown, `![a](b.png)`, which are embeds; Markdown links with spaces in `<…>`; and what is behind a single `` ` `` that looked like the start of code.
+- **Gone:** those in HTML, `<!-- … -->` too, in formulas and in code that is only indented; tags right behind a bracket, as in `(#a)`, which are text for Obsidian; and all of a note that is too large to be parsed. **Those in `%%…%%` stay**, as in Obsidian.
+- **Not the same:** the address of a Markdown link is the name of the file, `b c.md` and not `b%20c.md`. `[[a\|b]]` in a table leads to `a`. A `mailto:` or another address of a program is one to elsewhere, and not to a file. An embed of a part, `![[a#b]]`, counts for the note `a`.
+- **Another number:** `line_number` of a link counts from the start of the file, as with tasks. Before, the properties did not count.
+
+**A note that is too large to be parsed is not one without links.** The index says that they are unknown: `links_unknown` in [`v_notes`](sql-views.md#v_notes), `unknown` in the [statistics](mcp.md#vault_stats), where it is no orphan, a line in the panel beside a note, and a warning of the daemon.
+
+Inline fields, `[key:: value]`, are Notesmith's own and stay. A field no longer counts if its bracket is that of something else, such as the link `[[a:: b]]`, `[a:: b](c)`, or `\[a:: b]`, or if it is in a formula.
+
+To see what this changes in a vault, run [`notesmith vault index-changes`](cli.md#vault-index-changes). It only reads. Notes are not changed; the index is made anew once.
 
 ### Styles that go
 

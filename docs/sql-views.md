@@ -18,6 +18,7 @@ Core note metadata.
 | `created_at` | TEXT | `created` frontmatter value when present |
 | `updated_at` | TEXT | `updated` frontmatter value when present |
 | `word_count` | INTEGER | Body word count |
+| `links_unknown` | TEXT | Why nobody knows the links, tags, inline fields and possibly the tasks in the text of the note: it is too large to be parsed. NULL for all others. Such a note is in no other view with what is in its text |
 
 Example:
 
@@ -173,6 +174,12 @@ Example:
 SELECT source_path, source_title FROM v_backlinks WHERE target_path = 'Acme Corp';
 ```
 
+A note with `links_unknown` in [`v_notes`](#v_notes) can have links that are not here:
+
+```sql
+SELECT path, links_unknown FROM v_notes WHERE links_unknown IS NOT NULL;
+```
+
 ## v_dangling_links
 
 Wikilink-style references (`wikilink`, `embed`, `heading_ref`, `block_ref`)
@@ -181,17 +188,17 @@ but with no page. This is the **dangling-links lint signal** (issue #265): the
 complement of `v_backlinks`, using the same target-resolution rules
 (match another note by `title`, exact `path`, `target + '.md'`, or a path that ends in
 `/target.md`, where the case of ASCII letters does not matter).
-External and inline Markdown links are never dangling (they carry no note target).
+External and Markdown links are never dangling, nor are images in Markdown, `![a](b.png)` (they carry no note target).
 
 | Column | Type | Description |
 |--------|------|-------------|
 | `vault_name` | TEXT | Vault identifier |
 | `source_path` | TEXT | Note containing the unresolved link |
 | `source_title` | TEXT | Title of the source note |
-| `raw_target` | TEXT | The referenced target as written (e.g. `Acme Corp`) |
+| `raw_target` | TEXT | The referenced target as Obsidian reads it (e.g. `Acme Corp`): without the spaces around it, and with a common space for a no-break space |
 | `link_text` | TEXT | Alias/display text when present |
 | `kind` | TEXT | `wikilink`, `embed`, `heading_ref`, or `block_ref` |
-| `line_number` | INTEGER | 1-based line of the link in the source note; NULL for frontmatter links |
+| `line_number` | INTEGER | 1-based line of the link in the file, properties included; NULL for frontmatter links |
 | `source` | TEXT | `body` or `frontmatter` (unresolved frontmatter links — e.g. attendees without a People note — surface here) |
 
 Example — the most-referenced missing concepts (candidates for a new note):

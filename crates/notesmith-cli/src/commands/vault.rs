@@ -8,6 +8,7 @@ use notesmith_index::{SearchIndex, VaultCache};
 use notesmith_vault::{InFolder, notes_in_folder};
 use std::path::Path;
 
+use super::index_changes::cmd_index_changes;
 use super::task_changes::cmd_task_changes;
 
 #[derive(Debug, Subcommand)]
@@ -22,6 +23,15 @@ pub enum VaultCommand {
     Reindex,
     /// Count which tasks come and go when tasks are read as in Obsidian. Only reads, and needs no daemon
     TaskChanges {
+        /// Name of a vault, or a folder with notes (default: the detected vault)
+        #[arg(value_name = "VAULT|FOLDER")]
+        target: Option<String>,
+        /// Also say which notes and lines
+        #[arg(long)]
+        notes: bool,
+    },
+    /// Count which links, tags and inline fields of the index come and go when notes are read as in Obsidian. Only reads, and needs no daemon
+    IndexChanges {
         /// Name of a vault, or a folder with notes (default: the detected vault)
         #[arg(value_name = "VAULT|FOLDER")]
         target: Option<String>,
@@ -47,6 +57,10 @@ impl VaultCommand {
             VaultCommand::TaskChanges { target, notes } => {
                 let target = target.as_deref().or(explicit_vault);
                 cmd_task_changes(global_config, target, cwd, *notes, format)
+            }
+            VaultCommand::IndexChanges { target, notes } => {
+                let target = target.as_deref().or(explicit_vault);
+                cmd_index_changes(global_config, target, cwd, *notes, format)
             }
         }
     }

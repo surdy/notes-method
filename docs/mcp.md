@@ -344,11 +344,14 @@ about its shape for PKM/cleanup. Embedding-independent.
 The response contains:
 
 - `totals` — `notes`, `tags` (distinct), `links` (resolved note→note edges),
-  `tasks`, `words`, and `orphans`.
+  `tasks`, `words`, `orphans`, and `unknown`.
 - `tags` — the most-used tags with their `note_count`.
 - `backlinks` — the most-linked-to notes (`path`, `title`, `backlink_count`).
 - `orphans` — notes with no resolved incoming or outgoing links (`path`,
-  `title`).
+  `title`). A note in `unknown` is never one.
+- `unknown` — notes that are too large to be parsed (`path`, `title`,
+  `reason`). Nobody knows the links and tags in their text, so they are missing
+  in all numbers above, and an orphan may be linked from one of them.
 
 Wikilink targets are resolved to notes by title (which defaults to the filename
 stem) or path, so `[[Some Note]]` counts toward that note's backlinks.

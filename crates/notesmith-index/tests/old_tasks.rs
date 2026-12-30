@@ -71,7 +71,7 @@ fn old_tasks_are_replaced_by_those_of_the_tree() {
     assert_eq!(ids.len(), 8);
 
     // From an older version, and from a newer one, on the way back to this.
-    for version in ["6", "8"] {
+    for version in ["6", "7", "99"] {
         as_version(&cache, version);
         assert_eq!(tasks(&cache).len(), 2);
         drop(start(&cache, dir.path()));

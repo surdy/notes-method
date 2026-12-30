@@ -7,6 +7,7 @@ pub mod copy_html;
 pub mod daemon;
 pub mod daily;
 pub mod embed;
+mod index_changes;
 pub mod ingest;
 pub mod job;
 pub mod kit;

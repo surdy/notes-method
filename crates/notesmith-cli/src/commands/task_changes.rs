@@ -41,16 +41,16 @@ pub(super) fn cmd_task_changes(
     }
 }
 
-struct Folder {
+pub(super) struct Folder {
     /// That of the vault, or the path as it was given.
-    name: String,
-    root: PathBuf,
+    pub(super) name: String,
+    pub(super) root: PathBuf,
     /// Those of the vault, if there is one.
     statuses: Option<TaskStatusMap>,
 }
 
 impl Folder {
-    fn find(
+    pub(super) fn find(
         global_config: &GlobalConfig,
         target: Option<&str>,
         cwd: &Path,
@@ -323,13 +323,13 @@ impl Report {
     }
 }
 
-fn some(count: usize, what: &str) -> String {
+pub(super) fn some(count: usize, what: &str) -> String {
     let end = if count == 1 { "" } else { "s" };
     format!("{count} {what}{end}")
 }
 
 /// A name from elsewhere can have characters that steer the terminal, or that change the order in which it is read.
-fn shown(path: &str) -> String {
+pub(super) fn shown(path: &str) -> String {
     let mut shown = String::new();
     for it in path.chars() {
         if it.is_control() || is_invisible(it) {
