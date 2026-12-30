@@ -18,7 +18,7 @@ Core note metadata.
 | `created_at` | TEXT | `created` frontmatter value when present |
 | `updated_at` | TEXT | `updated` frontmatter value when present |
 | `word_count` | INTEGER | Body word count |
-| `links_unknown` | TEXT | Why nobody knows the links, tags, inline fields and possibly the tasks in the text of the note: it is too large to be parsed. NULL for all others. Such a note is in no other view with what is in its text |
+| `links_unknown` | TEXT | Why nobody knows the links, tags, inline fields and possibly the tasks in the text of the note: it is too large to be parsed, and in no other view with what is in its text; or a part of it is nested too deep, and the other views have what was found. NULL for all others |
 
 Example:
 

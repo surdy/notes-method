@@ -130,3 +130,74 @@ fn a_note_that_is_too_large_is_named() {
         assert!(found.lines().any(|it| it == line), "{line}\n{found}");
     }
 }
+
+#[test]
+fn a_note_that_is_too_deep_is_named() {
+    let home = home();
+    let deep = format!(
+        "{}[[a]]{}",
+        "[b </a> ".repeat(101),
+        "](https://c)".repeat(101)
+    );
+    fs::write(home.path().join("vault/deep.md"), deep).unwrap();
+    let found = text(run(home.path(), &["vault", "--notes"]));
+    for line in [
+        "      1  lost: in a note with a part that is nested too deep to be read (in 1 note)",
+        "With a part that is nested too deep to be read, so that some may be missing, as the index says: 1 note",
+        "  deep.md: some may be missing",
+    ] {
+        assert!(found.lines().any(|it| it == line), "{line}\n{found}");
+    }
+    assert!(!found.contains("is text for Obsidian"), "{found}");
+    let output = text(run(home.path(), &["vault", "--format", "json", "--notes"]));
+    let json: Value = serde_json::from_str(&output).unwrap();
+    let of_deep = (
+        &json["too_deep"],
+        &json["too_deep_paths"],
+        &json["too_large"],
+    );
+    assert_eq!(of_deep, (&json!(1), &json!(["deep.md"]), &json!(0)));
+}
+
+/// The index has them too, so without them the numbers would not be those of the index.
+#[cfg(unix)]
+#[test]
+fn links_out_of_the_folder_are_counted_and_named() {
+    use std::os::unix::fs::symlink;
+    let home = home();
+    let vault = home.path().join("vault");
+    fs::write(home.path().join("far.md"), "[[a]]\n- [ ] b\n").unwrap();
+    symlink("../far.md", vault.join("out.md")).unwrap();
+    symlink("none.md", vault.join("in.md")).unwrap();
+    // A folder is not entered.
+    fs::create_dir(home.path().join("folder")).unwrap();
+    fs::write(home.path().join("folder/b.md"), "[[a]]").unwrap();
+    symlink("../folder", vault.join("folder")).unwrap();
+    // It does not matter how the vault itself is reached.
+    symlink("vault", home.path().join("other")).unwrap();
+    for (command, name) in [
+        ("index-changes", "vault"),
+        ("index-changes", "other"),
+        ("task-changes", "vault"),
+    ] {
+        let run = |args: &[&str]| {
+            let mut run = common::notesmith(home.path());
+            run.current_dir(home.path())
+                .args(["vault", command, name, "--notes"]);
+            text(run.args(args).output().unwrap())
+        };
+        let found = run(&[]);
+        assert!(found.contains(": 5 notes\n"), "{found}");
+        for line in [
+            "Links to files outside of the folder, which are counted as in the index: 1 note",
+            "  out.md: a link to a file outside",
+        ] {
+            assert!(found.lines().any(|it| it == line), "{line}\n{found}");
+        }
+        let json: Value = serde_json::from_str(&run(&["--format", "json"])).unwrap();
+        assert_eq!(
+            (&json["outside"], &json["outside_paths"]),
+            (&json!(1), &json!(["out.md"]))
+        );
+    }
+}

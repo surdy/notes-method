@@ -44,6 +44,8 @@ pub enum Why {
     InProperties,
     /// Gone: it is a part of a link or an address, or behind a backslash.
     InOther,
+    /// Gone: a part of the note is too deep to be read, and nobody knows whether this is a part of that.
+    TooDeep,
     /// Gone: Obsidian reads it as text.
     IsText,
     /// New: for Obsidian the properties end sooner.
@@ -76,6 +78,7 @@ impl Why {
             Self::InCode => "in code",
             Self::InProperties => "in the properties",
             Self::InOther => "part of something else, such as a link or an address",
+            Self::TooDeep => "in a note with a part that is nested too deep to be read",
             Self::IsText => "is text for Obsidian",
             Self::BelowProperties => "where the properties end sooner",
             Self::NoCode => "behind something that looked like code",
@@ -118,6 +121,8 @@ pub struct Changes {
     pub moved: usize,
     /// If so, nobody knows them any more, and all that the note had is among the changes.
     pub refused: Option<Refusal>,
+    /// A part of the note is nested too deep, so what is now may lack something.
+    pub is_cut_off: bool,
     /// In the order of the note.
     pub changes: Vec<Change>,
 }
@@ -312,6 +317,12 @@ pub fn compare(content: &str) -> Changes {
         }
     };
     found.now = count(&new);
+    found.is_cut_off = tree.is_cut_off();
+    let otherwise = if found.is_cut_off {
+        Why::TooDeep
+    } else {
+        Why::IsText
+    };
     let (mut tags_before, mut tags_now) = (tags(&old), tags(&new));
     let taken = Taken::new(&tree);
     let first_code = content.find(['`', '~']).unwrap_or(content.len());
@@ -350,7 +361,7 @@ pub fn compare(content: &str) -> Changes {
         if item.what == What::Tag && !tags_now.insert(item.says[0].clone()) {
             continue;
         }
-        let why = taken.at(item.range.start).unwrap_or(Why::IsText);
+        let why = taken.at(item.range.start).unwrap_or(otherwise);
         found.changes.push(gone(&item, why));
     }
     found.changes.sort_by_key(|it| (it.at, it.what));
@@ -525,6 +536,23 @@ mod tests {
         assert_eq!(found.moved, 1);
         assert_eq!(found.changes.len(), 1);
         assert_eq!((found.changes[0].line, found.changes[0].at), (5, 24));
+    }
+
+    #[test]
+    fn what_may_be_too_deep_is_not_called_text() {
+        let deep = |count: usize| {
+            let text = format!("{}[[a]]{}", "[b </a> ".repeat(count), "](c)".repeat(count));
+            let found = compare(&format!("{text}\n\n(#d) <!-- #e -->\n"));
+            let gone = |it: &&Change| it.was && !it.is && it.what != What::MarkdownLink;
+            let gone: Vec<_> = found.changes.iter().filter(gone).cloned().collect();
+            let whys = gone.iter().map(|it| (it.what, it.why)).collect::<Vec<_>>();
+            (found.is_cut_off, whys)
+        };
+        let in_html = (What::Tag, Why::InHtml);
+        assert_eq!(deep(100), (false, vec![(What::Tag, Why::IsText), in_html]));
+        let too_deep = |what| (what, Why::TooDeep);
+        let wanted = vec![too_deep(What::Link), too_deep(What::Tag), in_html];
+        assert_eq!(deep(101), (true, wanted));
     }
 
     #[test]

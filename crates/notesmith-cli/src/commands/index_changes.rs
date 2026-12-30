@@ -16,7 +16,7 @@ use notesmith_vault::{
 use serde_json::{Value, json};
 
 use super::{
-    task_changes::{Folder, shown, some},
+    task_changes::{Folder, OUTSIDE, leads_out, shown, some},
     vault::OutputFormat,
 };
 
@@ -105,6 +105,10 @@ struct Report {
     changes: Vec<(String, Change)>,
     /// Notes that are too large, and the reason. What they had is among the changes.
     refused: Vec<(String, String)>,
+    /// Those with a part that is nested too deep.
+    cut_off: Vec<String>,
+    /// Links to files that are not in the folder.
+    outside: Vec<String>,
     unreadable: Vec<String>,
     /// They were there when the folder was looked at, and not any more when they were read.
     missing: Vec<String>,
@@ -119,8 +123,13 @@ impl Report {
             ..Self::default()
         };
         for (path, file) in notes.found {
-            match fs::read_to_string(file) {
-                Ok(text) => report.add(path, &text),
+            match fs::read_to_string(&file) {
+                Ok(text) => {
+                    if leads_out(root, &file) {
+                        report.outside.push(path.clone());
+                    }
+                    report.add(path, &text);
+                }
                 // Deleted or renamed meanwhile.
                 Err(error) if error.kind() == io::ErrorKind::NotFound => report.missing.push(path),
                 Err(_) => report.unreadable.push(path),
@@ -134,6 +143,9 @@ impl Report {
         let found = compare(text);
         if let Some(reason) = found.refused {
             self.refused.push((path.clone(), reason.to_string()));
+        }
+        if found.is_cut_off {
+            self.cut_off.push(path.clone());
         }
         for (all, its) in [
             (&mut self.before, &found.before),
@@ -207,6 +219,16 @@ impl Report {
                 "Too large to be read as Obsidian does, and marked as unknown in the index: {notes}"
             )?;
         }
+        if !self.cut_off.is_empty() {
+            let notes = some(self.cut_off.len(), "note");
+            writeln!(
+                to,
+                "With a part that is nested too deep to be read, so that some may be missing, as the index says: {notes}"
+            )?;
+        }
+        if !self.outside.is_empty() {
+            writeln!(to, "{}: {}", OUTSIDE, some(self.outside.len(), "note"))?;
+        }
         let unread = [
             ("Could not be read", self.unreadable.len()),
             ("Not there any more", self.missing.len()),
@@ -216,6 +238,8 @@ impl Report {
         }
         let has_notes = !(self.changes.is_empty()
             && self.refused.is_empty()
+            && self.cut_off.is_empty()
+            && self.outside.is_empty()
             && self.unreadable.is_empty()
             && self.missing.is_empty());
         if with_notes {
@@ -230,6 +254,12 @@ impl Report {
             }
             for (path, reason) in &self.refused {
                 writeln!(to, "  {}: unknown, because {reason}", shown(path))?;
+            }
+            for path in &self.cut_off {
+                writeln!(to, "  {}: some may be missing", shown(path))?;
+            }
+            for path in &self.outside {
+                writeln!(to, "  {}: a link to a file outside", shown(path))?;
             }
             for path in &self.unreadable {
                 writeln!(to, "  {}: could not be read", shown(path))?;
@@ -251,6 +281,8 @@ impl Report {
             "notes": self.notes,
             "other_line_number": self.moved,
             "too_large": self.refused.len(),
+            "too_deep": self.cut_off.len(),
+            "outside": self.outside.len(),
             "unreadable": self.unreadable.len(),
             "missing": self.missing.len(),
         });
@@ -276,6 +308,8 @@ impl Report {
             let refused = self.refused.iter();
             let refused = refused.map(|(path, reason)| json!({ "path": path, "reason": reason }));
             json["too_large_notes"] = refused.collect();
+            json["too_deep_paths"] = json!(self.cut_off);
+            json["outside_paths"] = json!(self.outside);
             json["unreadable_paths"] = json!(self.unreadable);
             json["missing_paths"] = json!(self.missing);
         }

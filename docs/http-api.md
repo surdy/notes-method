@@ -133,7 +133,7 @@ Rich daemon status for resilient clients and diagnostics.
 - `api_schema` is the daemon compatibility contract version.
 - `vaults[*].state` is `"ready"` or `"rebuilding"`.
 - `vaults[*].parse_warning_count` is the number of notes in the vault that parsed in a degraded way (e.g. valid `---` frontmatter delimiters wrapping invalid YAML, which is silently dropped during indexing).
-- `vaults[*].parse_warnings` lists up to 100 of those notes. Each entry has `path` (vault-relative), `stage` (`"frontmatter"`; `"tasks"` for a note that is too large to be parsed, so its tasks, links, tags and inline fields are in no list; or `"links"` if only its links, tags and inline fields are not), `reason` (the parser error), and `occurred_at`.
+- `vaults[*].parse_warnings` lists up to 100 of those notes. Each entry has `path` (vault-relative), `stage` (`"frontmatter"`; `"tasks"` for a note that is too large to be parsed, so its tasks, links, tags and inline fields are in no list; or `"links"` if only its links, tags and inline fields are not, or some of them, because a part of it is nested too deep), `reason` (the parser error), and `occurred_at`.
 - `vaults[*].parse_warnings_truncated` is `true` when more than 100 notes have warnings and the list was capped.
 - `watchers[*].state` is `"healthy"`, `"degraded"`, or `"polling"`.
 - `watchers[*].message` is present when the daemon has an operator hint (for example, a network-drive warning or automatic resync message).
@@ -418,7 +418,7 @@ curl http://127.0.0.1:27183/api/v/work/notes/Customers/Acme%20Corp/Acme%20Corp.m
 
 - `links`, `text_tags` and `blocks` are [what Obsidian finds](obsidian-differences.md#links-tags-and-inline-fields) in the text. Tags of the properties are only in `frontmatter`.
 - `blocks` has the blocks with an id, `^id`, which a link can lead to.
-- `links_unknown` is there only for a note that is too large to be parsed, and says why. Then `links`, `text_tags`, `inline_fields` and `blocks` are empty, although the note may have some.
+- `links_unknown` is there only for a note that is too large to be parsed, or has a part that is nested too deep, and says which. In the first case `links`, `text_tags`, `inline_fields` and `blocks` are empty, although the note may have some. In the second they have what was found, and there may be more.
 
 **Errors:**
 - `404` — vault or note not found
@@ -1076,8 +1076,8 @@ curl "http://127.0.0.1:27183/api/v/work/related/Customers/Acme%20Corp/Acme%20Cor
 | Field | Type | Description |
 |-------|------|-------------|
 | `embeddings_used` | boolean | `false` when the ranking is graph-only (no embedding for the active note) |
-| `links_unknown` | string \| null | Why nobody knows the links in the text of the active note, if it is too large to be parsed. Otherwise null |
-| `unknown_notes` | integer | How many other notes that is so for. A link from one of them is missing here |
+| `links_unknown` | string \| null | Why some or all links in the text of the active note are unknown, if it is too large to be parsed or has a part that is nested too deep. Otherwise null |
+| `unknown_notes` | integer | How many other notes that is so for. A link from one of them can be missing here |
 | `score` | number | Blended relevance score in `[0, 1]` |
 | `embedding_similarity` | number \| null | Cosine similarity to the active note, or null when embeddings weren't used |
 | `directly_linked` | boolean | Whether the candidate links to (or is linked from) the active note |

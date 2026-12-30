@@ -157,7 +157,7 @@ pub fn note_parse_warning(note: &Note, now: DateTime<Utc>) -> Option<NoteWarning
         (TASKS, format!("{what}, because {reason}"))
     });
     let of_links = note.links_unknown.as_deref().map(|reason| {
-        let what = "its links, tags and inline fields are in no list";
+        let what = "some or all of its links, tags and inline fields are in no list";
         (LINKS, format!("{what}, because {reason}"))
     });
     let (stage, reason) = match (of_frontmatter, of_tasks.or(of_links)) {

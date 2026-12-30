@@ -64,8 +64,20 @@ fn tags_of_the_text_and_of_the_properties() {
 #[test]
 fn a_note_that_is_too_large_says_that_its_links_are_unknown() {
     let large = format!("[[b]] #c{}", "\n".repeat((1 << 22) + 1));
-    let cache = index(&[("a.md", &large), ("b.md", "[[c]]")]);
+    let deep = format!(
+        "{}[[x]]{}\n\n[[y]]",
+        "[a </a> ".repeat(101),
+        "](https://b)".repeat(101)
+    );
+    let cache = index(&[("a.md", &large), ("b.md", "[[c]]"), ("d.md", &deep)]);
     let unknown = "SELECT path, links_unknown FROM v_notes ORDER BY path";
-    let wanted = ["a.md the note has too many lines to be parsed", "b.md -"];
+    let wanted = [
+        "a.md the note has too many lines to be parsed",
+        "b.md -",
+        "d.md a part of the note is nested too deep to be read",
+    ];
     assert_eq!(rows(&cache, unknown), wanted);
+    // What was found of the last one is there.
+    let links = "SELECT source_path, raw_target FROM v_dangling_links ORDER BY source_path";
+    assert_eq!(rows(&cache, links), ["b.md c", "d.md y"]);
 }

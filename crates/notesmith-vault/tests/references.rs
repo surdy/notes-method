@@ -152,3 +152,49 @@ fn links_can_be_unknown_where_tasks_are_known() {
     assert!(note.links.is_empty());
     assert!(note.links_unknown.unwrap().contains("too many links"));
 }
+
+/// The library reads what is too deep as text. What it found before counts, and the note says that there may be more.
+#[test]
+fn what_is_nested_too_deep_may_be_missing() {
+    let in_links = |count: usize, inside: &str| {
+        let (start, end) = ("[a </a> ".repeat(count), "](https://b)".repeat(count));
+        note(&format!(
+            "- [ ] c\n\n{start}{inside}{end}\n\n[[last]] #d ^e\n"
+        ))
+    };
+    let reason = "a part of the note is nested too deep to be read";
+    for (inside, kind) in [("[[f]]", LinkType::WikiLink), ("![[f]]", LinkType::Embed)] {
+        let all = in_links(100, inside);
+        assert!(
+            all.links
+                .iter()
+                .any(|it| it.target == "f" && it.link_type == kind)
+        );
+        assert_eq!((all.links.len(), all.links_unknown), (102, None));
+        let cut = in_links(101, inside);
+        assert!(!cut.links.iter().any(|it| it.target == "f"));
+        assert_eq!(cut.links.len(), 102);
+        assert_eq!(cut.links_unknown.as_deref(), Some(reason));
+        // The rest of the note is known as ever.
+        assert_eq!(
+            (cut.text_tags.len(), cut.blocks.len(), cut.tasks.len()),
+            (1, 1, 1)
+        );
+    }
+    // In a comment too, where nothing is read any more.
+    let tags = |count: usize| {
+        let (start, end) = ("[a </a> ".repeat(count), "](https://b)".repeat(count));
+        let note = note(&format!("{start}%% #b %%{end}"));
+        (note.text_tags.len(), note.links_unknown.is_some())
+    };
+    assert_eq!((tags(100), tags(101)), ((1, false), (0, true)));
+    // Blocks, by all that opens one.
+    for (start, most) in [("> ", 400), ("- ", 200)] {
+        let unknown = |count: usize| note(&format!("{}[[a]]", start.repeat(count))).links_unknown;
+        assert_eq!(unknown(most), None, "{start}");
+        assert_eq!(unknown(most + 1).as_deref(), Some(reason), "{start}");
+    }
+    // Only text is as deep as this.
+    let text = format!("{}a\n\nb [[c]]", "> ".repeat(400));
+    assert_eq!(note(&text).links_unknown, None);
+}

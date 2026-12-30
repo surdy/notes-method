@@ -136,6 +136,8 @@ struct Report {
     changes: Vec<(String, Change)>,
     /// Notes that are too large, and the reason. The tasks that they had are among the changes.
     refused: Vec<(String, String)>,
+    /// Links to files that are not in the folder.
+    outside: Vec<String>,
     unreadable: Vec<String>,
     /// They were there when the folder was looked at, and not any more when they were read.
     missing: Vec<String>,
@@ -152,14 +154,19 @@ impl Report {
             ..Self::default()
         };
         for (path, file) in notes.found {
-            report.read(path, &file, statuses);
+            report.read(path, &file, &folder.root, statuses);
         }
         Ok(report)
     }
 
-    fn read(&mut self, path: String, file: &Path, statuses: &TaskStatusMap) {
+    fn read(&mut self, path: String, file: &Path, root: &Path, statuses: &TaskStatusMap) {
         match fs::read_to_string(file) {
-            Ok(text) => self.add(path, &text, statuses),
+            Ok(text) => {
+                if leads_out(root, file) {
+                    self.outside.push(path.clone());
+                }
+                self.add(path, &text, statuses);
+            }
             // Deleted or renamed meanwhile.
             Err(error) if error.kind() == io::ErrorKind::NotFound => self.missing.push(path),
             Err(_) => self.unreadable.push(path),
@@ -242,6 +249,9 @@ impl Report {
                 "Too large to be read as Obsidian does, and so without tasks: {notes}"
             )?;
         }
+        if !self.outside.is_empty() {
+            writeln!(to, "{}: {}", OUTSIDE, some(self.outside.len(), "note"))?;
+        }
         if !self.unreadable.is_empty() {
             writeln!(
                 to,
@@ -271,6 +281,9 @@ impl Report {
             for (path, reason) in &self.refused {
                 writeln!(to, "  {}: without tasks, because {reason}", shown(path))?;
             }
+            for path in &self.outside {
+                writeln!(to, "  {}: a link to a file outside", shown(path))?;
+            }
             for path in &self.unreadable {
                 writeln!(to, "  {}: could not be read", shown(path))?;
             }
@@ -280,6 +293,7 @@ impl Report {
             writeln!(to)?;
         } else if !(self.changes.is_empty()
             && self.refused.is_empty()
+            && self.outside.is_empty()
             && self.unreadable.is_empty()
             && self.missing.is_empty())
         {
@@ -298,6 +312,7 @@ impl Report {
             "tasks_as_in_obsidian": self.now,
             "other_line_number": self.moved + self.moved_by_cr,
             "too_large": self.refused.len(),
+            "outside": self.outside.len(),
             "unreadable": self.unreadable.len(),
             "missing": self.missing.len(),
         });
@@ -316,11 +331,25 @@ impl Report {
             let refused = self.refused.iter();
             let refused = refused.map(|(path, reason)| json!({ "path": path, "reason": reason }));
             json["too_large_notes"] = refused.collect();
+            json["outside_paths"] = json!(self.outside);
             json["unreadable_paths"] = json!(self.unreadable);
             json["missing_paths"] = json!(self.missing);
         }
         json
     }
+}
+
+/// The index has such notes, so they count here too.
+pub(super) const OUTSIDE: &str =
+    "Links to files outside of the folder, which are counted as in the index";
+
+/// Whether the file is a symbolic link to one that is not in this folder.
+pub(super) fn leads_out(root: &Path, file: &Path) -> bool {
+    fs::symlink_metadata(file).is_ok_and(|it| it.is_symlink())
+        && root
+            .canonicalize()
+            .and_then(|root| Ok(!file.canonicalize()?.starts_with(root)))
+            .unwrap_or(false)
 }
 
 pub(super) fn some(count: usize, what: &str) -> String {
@@ -358,7 +387,12 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut report = Report::default();
         let file = dir.path().join("a.md");
-        report.read("a.md".to_string(), &file, &TaskStatusMap::default());
+        report.read(
+            "a.md".to_string(),
+            &file,
+            dir.path(),
+            &TaskStatusMap::default(),
+        );
         let folder = Folder {
             name: "work".to_string(),
             root: dir.path().to_path_buf(),

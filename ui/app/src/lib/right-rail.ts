@@ -23,7 +23,7 @@ export function buildOutgoingLinksQuery(path: string): string {
 /** What to say above the links of a note, if some of them are unknown. */
 export function unknownOutgoing(related: Pick<RelatedNotesResult, 'links_unknown'> | null): string | null {
 	const reason = related?.links_unknown;
-	return reason ? `The links in the text of this note are unknown, because ${reason}.` : null;
+	return reason ? `Some or all links in the text of this note are unknown, because ${reason}.` : null;
 }
 
 export function unknownBacklinks(related: Pick<RelatedNotesResult, 'unknown_notes'> | null): string | null {

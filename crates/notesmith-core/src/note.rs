@@ -24,7 +24,8 @@ pub struct Note {
     /// Why nobody knows the tasks of this note. Then `tasks` is empty, but that does not say that it has none.
     #[serde(skip)]
     pub tasks_unknown: Option<String>,
-    /// The same for `links`, `text_tags`, `inline_fields` and `blocks`. If nobody knows the tasks, nobody knows these.
+    /// Why some or all of `links`, `text_tags`, `inline_fields` and `blocks` are unknown. If a part of the note is nested too deep, they have
+    /// what was found, and else nothing. If nobody knows the tasks, nobody knows these.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub links_unknown: Option<String>,
 }

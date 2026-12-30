@@ -254,7 +254,8 @@ Nothing was changed: this command only reads.
 - Which tasks are open follows [`[task_statuses]`](vault-configuration.md) of the vault. A folder without a `vault.toml` has the statuses that Notesmith comes with.
 - "Another line number" counts tasks that stay, but whose `line_number` in [SQL](sql-views.md) became another one.
 - Notes that could not be read, or that were deleted or renamed while the command ran, are not in the counts. The output says how many there are.
-- `--format json` has the same numbers, and with `--notes` also `changes`, `too_large_notes`, `unreadable_paths` and `missing_paths`.
+- A note can be a symbolic link to a file outside of the folder. Such a note is counted, because the index has it too, and the output says how many there are. Folders that are links are not entered.
+- `--format json` has the same numbers, and with `--notes` also `changes`, `too_large_notes`, `outside_paths`, `unreadable_paths` and `missing_paths`.
 
 ### `vault index-changes`
 
@@ -291,7 +292,9 @@ Nothing was changed: this command only reads.
 - A tag counts once in each note, as in the index. If a note has it in another place too, it is not lost.
 - Links and tags in properties are found as before and are not in the numbers.
 - "Too large" are notes that Notesmith cannot read as Obsidian does. All that they had is lost, and the index says that it is unknown.
-- `--format json` has the same numbers, and with `--notes` also `changes`, `too_large_notes`, `unreadable_paths` and `missing_paths`.
+- "Nested too deep" are notes with a part that has [more levels](obsidian-differences.md) than Notesmith reads. The index has the rest, and says that something may be missing.
+- A note can be a symbolic link to a file outside of the folder. Such a note is counted, because the index has it too, and the output says how many there are. Folders that are links are not entered.
+- `--format json` has the same numbers, and with `--notes` also `changes`, `too_large_notes`, `too_deep_paths`, `outside_paths`, `unreadable_paths` and `missing_paths`.
 
 ---
 

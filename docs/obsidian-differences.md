@@ -82,7 +82,7 @@ What is a link or a tag in the text of a note is **as in Obsidian**: in the inde
 - **Not the same:** the address of a Markdown link is the name of the file, `b c.md` and not `b%20c.md`. `[[a\|b]]` in a table leads to `a`. A `mailto:` or another address of a program is one to elsewhere, and not to a file. An embed of a part, `![[a#b]]`, counts for the note `a`.
 - **Another number:** `line_number` of a link counts from the start of the file, as with tasks. Before, the properties did not count.
 
-**A note that is too large to be parsed is not one without links.** The index says that they are unknown: `links_unknown` in [`v_notes`](sql-views.md#v_notes), `unknown` in the [statistics](mcp.md#vault_stats), where it is no orphan, a line in the panel beside a note, and a warning of the daemon.
+**A note that is too large to be parsed is not one without links.** The index says that they are unknown: `links_unknown` in [`v_notes`](sql-views.md#v_notes), `unknown` in the [statistics](mcp.md#vault_stats), where it is no orphan, a line in the panel beside a note, and a warning of the daemon. **The same goes for a note with a part that is nested too deep** (number 13 above): the index has what was found, and says that there may be more.
 
 Inline fields, `[key:: value]`, are Notesmith's own and stay. A field no longer counts if its bracket is that of something else, such as the link `[[a:: b]]`, `[a:: b](c)`, or `\[a:: b]`, or if it is in a formula.
 

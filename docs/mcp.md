@@ -349,9 +349,10 @@ The response contains:
 - `backlinks` — the most-linked-to notes (`path`, `title`, `backlink_count`).
 - `orphans` — notes with no resolved incoming or outgoing links (`path`,
   `title`). A note in `unknown` is never one.
-- `unknown` — notes that are too large to be parsed (`path`, `title`,
-  `reason`). Nobody knows the links and tags in their text, so they are missing
-  in all numbers above, and an orphan may be linked from one of them.
+- `unknown` — notes that are too large to be parsed, or have a part that is
+  nested too deep (`path`, `title`, `reason`). Nobody knows all links and tags
+  in their text, so some are missing in the numbers above, and an orphan may be
+  linked from one of them.
 
 Wikilink targets are resolved to notes by title (which defaults to the filename
 stem) or path, so `[[Some Note]]` counts toward that note's backlinks.

@@ -41,6 +41,9 @@ pub fn parse_note_with(
     }
 }
 
+/// Why links may be missing beside those that were found.
+const TOO_DEEP: &str = "a part of the note is nested too deep to be read";
+
 /// What the tree of the whole file says, or why there is none.
 #[derive(Default)]
 struct Found {
@@ -76,8 +79,9 @@ impl Found {
             source: content[it.source].to_string(),
             ..it.task
         });
+        let too_deep = tree.is_cut_off().then(|| TOO_DEEP.to_string());
         let (references, links_unknown) = match references(&tree, path.as_str()) {
-            Ok(references) => (references, None),
+            Ok(references) => (references, too_deep),
             Err(refusal) => (References::default(), Some(refusal.to_string())),
         };
         Self {
