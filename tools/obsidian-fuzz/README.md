@@ -115,6 +115,12 @@ The rules are in `src/approved_page.rs` of the crate for pages and in `src/appro
   about places, layers, movement or what a click does. All else is told if the library drops it, such as `columns`, `text-emphasis` or `text-underline-offset`,
   units such as `cap` and `cqw`, a `\` or a comment in a style, names of fonts that begin with `-`, shadows of text that are more than 20 pixels away, and what no
   browser can read. The limits for all gradients of a page are not known here.
+- **A style around a table** may be as the author wrote it where Obsidian's browser writes it anew. Only if Obsidian lets the element scroll, and if both have the
+  same declarations in the same order. A colour with a `#` may be the same one with `rgb` or `rgba`, a 0 may be `0px`, and words may have other capitals. All else that a browser
+  makes shorter or longer counts, such as `rgb(1 2 3)`.
+- **A `dir` that does not exist** may be missing, and so may a `src` or an `href` on an element that does nothing with it, mostly in a tag that was not closed before the next one.
+- **Frames that Obsidian does not show**: one in closed details is not filled yet, so nothing there tells its address. A link there is right if all frames of the note have
+  this address. If there is another frame inside of one that is not closed, Obsidian shows nothing, and the candidate may have one link, if the note has only these two, both with this address.
 - **A frame without an address**, or with one that begins with `about:`, is taken out. If the candidate has anything in its place, that counts.
 - **`id` and `name` that the browser has itself**, such as `title` or `links`: Obsidian takes them away, because a page could hide something of the
   browser with them. The candidate may keep them on the element that has them in the note. This is only told for elements that Markdown does not make, and if
@@ -125,6 +131,9 @@ The rules are in `src/approved_page.rs` of the crate for pages and in `src/appro
 - **A table right inside a `<p>`** is taken out of it, as a browser does with a standard page, with all behind it. The style with which Obsidian lets
   such a paragraph scroll goes too, and it and the empty paragraph behind the table may have `dir="auto"` or not. If there is nothing but
   tables in it, any direction may be missing, as Obsidian takes that one from the table, unless a `<p>` in the note, or in the embedded one that it is in, may have a `dir`. A table that is in a `<b>` in the `<p>` counts.
+  The empty paragraph before the table may also have the direction that a `<p>` in the note has. What is in the table but in no cell comes before the table, in Obsidian
+  in the paragraph. It may be behind the paragraph if a browser that reads the note has just that between the two. The empty paragraph behind the table may be missing if
+  a browser that reads the note has no empty paragraph behind any table that comes after a `<p>`, and has as many such tables as Obsidian's page.
 - **An embedded base** is compared as the card of a file, and **a block with a base** as the code of any other
   language, with exactly the text that it has in the note. That only if its fence begins a line outside of any
   quote, item or callout, and if the note has no other fence and nothing that could hide this one, such as HTML or a comment.

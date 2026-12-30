@@ -241,6 +241,8 @@ fn kept_of(
             .split_ascii_whitespace()
             .any(|role| is_acting("role", role)),
         acting if is_acting(acting, value) => true,
+        "dir" => !is_direction(value),
+        idle if is_idle(name, idle) => !is_right(is_made),
         "class" => value.split_ascii_whitespace().any(is_name_of_the_app) && !is_right(is_made),
         "style" => {
             // The library, too, lets what is around a table scroll. That says nothing about the rest.
@@ -414,14 +416,21 @@ pub fn without_live_parts(html: &str) -> Written {
         if tag.is_end || !matches!(tag.name, "div" | "span") {
             continue;
         }
-        let new = if tag.attribute("class") == Some("webview-frame") {
-            let view = next_tag(html, at).filter(|view| view.name == "webview");
-            view.and_then(|view| {
-                Some(format!(
-                    "<iframe src=\"{}\"></iframe>",
-                    view.attribute("src")?
-                ))
-            })
+        let new = if matches!(
+            tag.attribute("class"),
+            Some("webview-frame" | "webview-frame node-insert-event")
+        ) {
+            let inside = next_tag(html, at);
+            // Obsidian only fills it when it is seen, which it is not in closed details.
+            let is_empty = inside
+                .as_ref()
+                .is_some_and(|inside| inside.is_end && inside.text.start == at);
+            match inside.filter(|inside| inside.name == "webview") {
+                Some(view) => view
+                    .attribute("src")
+                    .map(|src| format!("<iframe src=\"{src}\"></iframe>")),
+                None => is_empty.then(|| format!("<iframe {NOT_SEEN}=\"\"></iframe>")),
+            }
         } else if !tag.has_class("bases-embed") {
             None
         } else if tag.has_class("internal-embed") {
@@ -581,6 +590,8 @@ const ENDS_PARAGRAPH: &[&str] = &[
     "xmp",
 ];
 
+/// Marks a frame that Obsidian has not filled yet, so that its address is not there.
+const NOT_SEEN: &str = "not-seen";
 /// Marks the empty paragraph that a `</p>` makes behind a table. No note has this attribute on Obsidian's page.
 const BEHIND_TABLE: &str = "behind-table";
 /// Marks the paragraph around a table that is all there is in it.
@@ -606,6 +617,100 @@ fn is_around_table(theirs: &Node, ours: &Node, is_from_note: impl Fn() -> bool) 
     };
     let is_same = |all: &[&str]| plain(theirs, all) == plain(ours, &["auto"]);
     is_marked && (is_same(&["auto"]) || is_same(&["auto", "ltr", "rtl"]) && !is_from_note())
+}
+
+/// Whether the candidate has the direction that the note gives such a paragraph. Obsidian writes the one of the table over
+/// it. The candidate's paragraph is empty, so that it does nothing.
+fn has_own_direction(tags: &[Node], theirs: &Node, ours: &Node) -> bool {
+    let direction = ours.attr("dir").filter(|value| is_direction(value));
+    let is_written = |tag: &Node| tag.name() == "p" && tag.attr("dir") == direction;
+    theirs.attr(ONLY_A_TABLE).is_some()
+        && direction.is_some()
+        && tags.iter().any(is_written)
+        && without(&without(theirs, ONLY_A_TABLE), "dir") == without(ours, "dir")
+}
+
+/// The tables of the note that end a paragraph of HTML, as a browser reads it: where that ends, and where the table is.
+fn after_paragraphs(note: &Tree) -> Vec<Range<usize>> {
+    let ends = subtree_ends(note);
+    let tables = (0..note.len()).filter(|&at| note[at].name() == "table");
+    let all = tables.filter_map(|table| {
+        let depth = note[table].depth;
+        let mut others = (0..table).rev();
+        let start = others.find(|&at| {
+            note[at].depth < depth
+                || note[at].depth == depth && matches!(note[at].name(), "p" | "table")
+        })?;
+        (note[start].name() == "p").then(|| ends[start]..table)
+    });
+    all.collect()
+}
+
+fn names_and_texts(nodes: &[Node]) -> Vec<String> {
+    let all = nodes.iter().map(|node| match &node.data {
+        Data::Text(text) => text.split_whitespace().collect(),
+        _ => format!("<{}>", node.name()),
+    });
+    all.filter(|part: &String| !part.is_empty()).collect()
+}
+
+/// Whether the paragraphs around tables that Obsidian's page has are all of HTML in the note, and end with something other
+/// than a `</p>`. So a browser makes no empty ones behind the tables.
+fn are_without_end(note: &str, obsidian: &Tree) -> bool {
+    let Ok(note) = parse(note) else {
+        return false;
+    };
+    let has_empty = |table: usize| {
+        let mut behind =
+            (table + 1..note.len()).take_while(|&at| note[at].depth >= note[table].depth);
+        behind.any(|at| {
+            let next = note.get(at + 1);
+            note[at].depth == note[table].depth
+                && note[at].name() == "p"
+                && next.is_none_or(|next| next.depth <= note[at].depth)
+        })
+    };
+    let marked = |node: &&Node| node.attr(BEHIND_TABLE).is_some();
+    let tables = after_paragraphs(&note);
+    obsidian.iter().filter(marked).count() <= tables.len()
+        && !tables.iter().any(|before| has_empty(before.end))
+}
+
+/// What is in a table but in no cell comes before the table. In Obsidian that is in the paragraph around the table, and
+/// here behind it. Only if a browser that reads the note has just that between the two.
+fn move_out_of_table(note: &str, obsidian: &mut Tree, candidate: &Tree, at: usize) -> Option<()> {
+    let paragraph = around(obsidian, at, |node| node.name() == "p")?;
+    let depth = obsidian[paragraph].depth;
+    let end = subtree_ends(obsidian)[paragraph];
+    let mut behind = obsidian[end..]
+        .iter()
+        .take_while(|node| node.depth >= depth)
+        .filter(|node| node.depth == depth);
+    let next = behind.find(|node| node.name() == "p")?;
+    next.attr(BEHIND_TABLE)?;
+    let ours = subtree_ends(candidate).get(paragraph).copied()?;
+    let table = (ours..candidate.len())
+        .take_while(|&at| candidate[at].depth >= depth)
+        .find(|&at| candidate[at].depth == depth && candidate[at].name() == "table")?;
+    let moved = names_and_texts(&candidate[ours..table]);
+    let mut inside = candidate[paragraph + 1..table].to_vec();
+    let seam = ours - paragraph - 1;
+    for node in &mut inside[seam..] {
+        node.depth += 1;
+    }
+    join_texts(&mut inside, seam);
+    let is_right = !moved.is_empty()
+        && inside == obsidian[paragraph + 1..end]
+        && parse(note).is_ok_and(|note| {
+            let mut between = after_paragraphs(&note).into_iter();
+            between.any(|between| names_and_texts(&note[between]) == moved)
+        });
+    is_right.then(|| {
+        obsidian.splice(
+            paragraph + 1..end,
+            candidate[paragraph + 1..table].iter().cloned(),
+        );
+    })
 }
 
 fn may_have_direction(note: &str) -> bool {
@@ -672,8 +777,35 @@ fn at_place(
             return why("select with more than choices");
         }
     }
+    // The texts around it are one in Obsidian.
+    let data = |tree: &Tree| match &tree.get(at)?.data {
+        Data::Text(text) => Some(text.clone()),
+        _ => None,
+    };
+    let (theirs, ours) = (data(obsidian), data(candidate));
+    let is_part = theirs.is_some_and(|theirs| ours.is_some_and(|ours| theirs.starts_with(&ours)));
+    let behind = at + usize::from(is_part);
+    if is_frame_without_end(note, tags, candidate, behind) {
+        remove(candidate, behind);
+        return why("iframe");
+    }
+    let is_there = candidate.get(at).is_some_and(|ours| ours.name() == "p");
+    if obsidian.get(at)?.attr(BEHIND_TABLE).is_some()
+        && !is_there
+        && are_without_end(note, obsidian)
+    {
+        remove(obsidian, at);
+        return why("table in a paragraph");
+    }
+    if move_out_of_table(note, obsidian, candidate, at).is_some() {
+        return why("table in a paragraph");
+    }
     let theirs = obsidian.get(at)?;
     if let Some(ours) = candidate.get(at) {
+        if has_own_direction(tags, theirs, ours) {
+            obsidian[at] = ours.clone();
+            return why("table in a paragraph");
+        }
         let is_from_note = || notes.any_at(obsidian, at, may_have_direction);
         if is_around_table(theirs, ours, is_from_note) {
             obsidian[at] = ours.clone();
@@ -708,7 +840,12 @@ fn at_place(
         }
         if theirs.name() == "iframe"
             && theirs.depth == ours.depth
-            && is_link_to(&candidate[at..subtree_ends(candidate)[at]], theirs)
+            && is_link_of(
+                tags,
+                &candidate[at..subtree_ends(candidate)[at]],
+                obsidian,
+                at,
+            )
         {
             remove(obsidian, at);
             remove(candidate, at);
@@ -721,7 +858,11 @@ fn at_place(
         "svg:svg" if is_in(note, "<svg") && !obsidian[at].has_class("svg-icon") => "svg",
         "mathml:math" if is_in(note, "<math") => "math",
         "template" if is_in(note, "<template") => "template",
-        "iframe" if is_in(note, "<iframe") && is_without_address(&obsidian[at]) => {
+        "iframe"
+            if is_in(note, "<iframe")
+                && is_without_address(&obsidian[at])
+                && obsidian[at].attr(NOT_SEEN).is_none() =>
+        {
             "iframe without an address"
         }
         name @ ("form" | "dialog") if is_in(note, &format!("<{name}")) => {
@@ -938,6 +1079,39 @@ fn is_link_to(link: &[Node], frame: &Node) -> bool {
     is_web(&src.as_str()) && name == "a" && attrs.len() == 4 && attrs.iter().all(is_right)
 }
 
+/// Whether this links to the frame that Obsidian has at this place. If that has no address yet, only if all frames of the
+/// note have this one.
+fn is_link_of(tags: &[Node], link: &[Node], obsidian: &Tree, at: usize) -> bool {
+    let frame = &obsidian[at];
+    if frame.attr(NOT_SEEN).is_none() {
+        return is_link_to(link, frame);
+    }
+    around(obsidian, at, |node| node.name() == "details").is_some() && is_of_all_frames(tags, link)
+}
+
+fn is_of_all_frames(tags: &[Node], link: &[Node]) -> bool {
+    let mut frames = tags.iter().filter(|tag| tag.name() == "iframe").peekable();
+    frames.peek().is_some() && frames.all(|frame| is_link_to(link, frame))
+}
+
+/// Whether the candidate has a link here for a frame that is not closed, and that has another one with the same address in
+/// it, as text. Obsidian shows nothing for both.
+fn is_frame_without_end(note: &str, tags: &[Node], candidate: &Tree, at: usize) -> bool {
+    if candidate.get(at).is_none_or(|node| node.name() != "a") {
+        return false;
+    }
+    let count = |what: &str| note.to_ascii_lowercase().matches(what).count();
+    let link = &candidate[at..subtree_ends(candidate)[at]];
+    let is_same = |node: &&Node| node.attr("href") == link[0].attr("href");
+    let is_real =
+        |node: &Node| matches!(&node.data, Data::Element { name, .. } if name == "iframe");
+    count("<iframe") == 2
+        && count("</iframe") == 1
+        && is_of_all_frames(tags, link)
+        && candidate.iter().filter(is_same).count() == 1
+        && parse(note).is_ok_and(|note| note.iter().filter(|node| is_real(node)).count() == 1)
+}
+
 /// Whether a frame shows no other page: it has no address, which Obsidian also takes away if it is not allowed, or
 /// one that stands for an empty page.
 fn is_without_address(frame: &Node) -> bool {
@@ -1044,6 +1218,7 @@ fn attributes(tags: &[Node], theirs: &Node, ours: &Node) -> Option<(&'static str
         let of_the_app = "names of the app";
         let is_gone = ours.is_none();
         let why = match attribute.as_str() {
+            "style" if is_free && ours.is_some_and(|ours| is_written_anew(value, ours)) => ANEW,
             "style"
                 if is_free && is_allowed_style(name, value, ours.map_or("", String::as_str)) =>
             {
@@ -1068,6 +1243,8 @@ fn attributes(tags: &[Node], theirs: &Node, ours: &Node) -> Option<(&'static str
                 "attribute that acts by itself"
             }
             data if is_free && is_gone && is_data_of_the_app(data) => of_the_app,
+            "dir" if is_free && is_gone && !is_direction(value) => "direction that does not exist",
+            idle if is_free && is_gone && is_idle(name, idle) => "attribute without an effect",
             _ => continue,
         };
         // One of these tags is the cause. What Obsidian adds to a class is no name of the app.
@@ -1086,7 +1263,12 @@ fn attributes(tags: &[Node], theirs: &Node, ours: &Node) -> Option<(&'static str
                     let theirs = declarations(value);
                     let mut gone = theirs.iter().filter(|it| !ours.contains(it));
                     let written = declarations(written);
+                    let is_anew = why == ANEW;
+                    let mut other = ours
+                        .iter()
+                        .filter(|it| is_anew && !is_scrolling(it) || !theirs.contains(it));
                     gone.all(|gone| written.iter().any(|it| it.name == gone.name))
+                        && other.all(|it| written.contains(it))
                 }
                 _ => written == value,
             })
@@ -1107,6 +1289,27 @@ fn attributes(tags: &[Node], theirs: &Node, ours: &Node) -> Option<(&'static str
         return Some((why, Node { depth, data }));
     }
     None
+}
+
+/// In any capitals, but a browser takes no spaces around it.
+fn is_direction(value: &str) -> bool {
+    ["ltr", "rtl", "auto"]
+        .iter()
+        .any(|direction| direction.eq_ignore_ascii_case(value))
+}
+
+/// Whether the attribute has no effect on this element of HTML. Only those that broken tags have, such as
+/// `<p <img src="a.png">`.
+fn is_idle(element: &str, name: &str) -> bool {
+    let with_it: &[&str] = match name {
+        "src" => &[
+            "img", "audio", "video", "source", "track", "embed", "iframe", "frame", "input",
+            "script", "webview",
+        ],
+        "href" => &["a", "area", "link", "base"],
+        _ => return false,
+    };
+    !element.contains(':') && !with_it.contains(&element)
 }
 
 /// Whether the attribute does something by itself or to something else in the app. Of `tabindex`, 0 and -1 stay, however
@@ -1442,12 +1645,101 @@ fn is_made_by_the_app(node: &Node) -> bool {
 /// Whether the candidate has nothing but declarations of Obsidian's, in the same order, and all that the library keeps.
 fn is_allowed_style(element: &str, theirs: &str, ours: &str) -> bool {
     let (theirs, ours) = (declarations(theirs), declarations(ours));
+    let is_anew = lets_scroll(&theirs) && lets_scroll(&ours);
+    let is_same = |it: &Declaration, our: &Declaration| it == our || is_anew && is_anew_of(it, our);
     // The last one of a property wins, also of one that is a part of another, such as `margin-top`.
     let mut rest = ours.iter().peekable();
-    let is_right = theirs
-        .iter()
-        .all(|it| rest.next_if(|next| *next == it).is_some() || it.fate_on(element) == Fate::Goes);
+    let is_right = theirs.iter().all(|it| {
+        rest.next_if(|our| is_same(it, our)).is_some() || it.fate_on(element) == Fate::Goes
+    });
     is_right && rest.next().is_none() && ours.len() < theirs.len()
+}
+
+const ANEW: &str = "style that a browser writes anew";
+
+/// Obsidian lets what is around a table scroll. With that a browser writes the whole style anew, such as `#888` as
+/// `rgb(136, 136, 136)`. Whether both say the same, one by one.
+fn is_written_anew(theirs: &str, ours: &str) -> bool {
+    let (theirs, ours) = (declarations(theirs), declarations(ours));
+    let mut pairs = theirs.iter().zip(&ours);
+    lets_scroll(&theirs)
+        && theirs.len() == ours.len()
+        && pairs.all(|(theirs, ours)| is_anew_of(theirs, ours))
+}
+
+fn lets_scroll(style: &[Declaration]) -> bool {
+    style.last().is_some_and(is_scrolling)
+}
+
+/// Only for colours with a `#`, for a 0 without a unit, and for capitals. A browser also makes other values shorter or
+/// longer, which counts.
+fn is_anew_of(theirs: &Declaration, ours: &Declaration) -> bool {
+    if theirs == ours {
+        return true;
+    }
+    let mut rest = &*theirs.value;
+    let mut all = ours.value.iter();
+    let is_same = all.all(|part| {
+        let length = match part {
+            Css::Hash(colour) => length_of_colour(rest, colour),
+            Css::Word(word) => match rest.first() {
+                Some(Css::Word(anew)) => (*anew == word.to_ascii_lowercase()).then_some(1),
+                _ => None,
+            },
+            Css::Number { number, unit, .. } if *number == 0.0 && unit.is_empty() => {
+                let is_zero = |anew: &Css| {
+                    matches!(anew, Css::Number { number, unit, .. }
+                        if *number == 0.0 && matches!(&**unit, "" | "px"))
+                };
+                rest.first().is_some_and(is_zero).then_some(1)
+            }
+            part => (rest.first() == Some(part)).then_some(1),
+        };
+        rest = &rest[length.unwrap_or(0)..];
+        length.is_some()
+    });
+    is_same && rest.is_empty() && theirs.name == ours.name && !ours.name.starts_with("--")
+}
+
+/// How many parts are this colour, written with `rgb` or `rgba`.
+fn length_of_colour(css: &[Css], colour: &str) -> Option<usize> {
+    let digits: Option<Vec<u32>> = colour.chars().map(|char| char.to_digit(16)).collect();
+    let digits = digits?;
+    let parts: Vec<u32> = match digits.len() {
+        3 | 4 => digits.iter().map(|digit| digit * 17).collect(),
+        6 | 8 => digits
+            .chunks(2)
+            .map(|pair| pair[0] * 16 + pair[1])
+            .collect(),
+        _ => return None,
+    };
+    let is_clear = parts.get(3).is_some_and(|alpha| *alpha < 255);
+    let (name, count) = if is_clear { ("rgba", 4) } else { ("rgb", 3) };
+    let mut css = css.iter();
+    if css.next() != Some(&Css::Function(name.to_string())) {
+        return None;
+    }
+    for (at, part) in parts[..count].iter().enumerate() {
+        let Some(Css::Number {
+            is_negative: false,
+            number,
+            unit,
+        }) = css.next()
+        else {
+            return None;
+        };
+        // The last one is a share of 1, with three digits at most.
+        let number = if at == 3 {
+            (number * 255.0).round()
+        } else {
+            *number
+        };
+        let sign = if at + 1 == count { ')' } else { ',' };
+        if !unit.is_empty() || number != f64::from(*part) || css.next() != Some(&Css::Sign(sign)) {
+            return None;
+        }
+    }
+    Some(1 + 2 * count)
 }
 
 /// One of a style, as a browser reads it. Comments are not in it, and spaces only where they mean something.
