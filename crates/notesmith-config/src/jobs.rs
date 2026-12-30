@@ -189,9 +189,13 @@ impl RawJob {
             Self::Toml(entry) => entry,
             Self::Json(entry) => return from_json(entry),
         };
-        // It has to fit as both: as TOML a time counts as text, and as JSON `nan` is nothing.
-        from_json(&serde_json::to_value(entry).map_err(|error| error.to_string())?)?;
+        let as_json = from_json(&serde_json::to_value(entry).map_err(|error| error.to_string())?)?;
         let job = JobConfig::deserialize(entry.clone()).map_err(|error| error.to_string())?;
+        // As TOML a time counts as text, and as JSON `nan` is nothing. Saving would write what it
+        // was taken for, and another job would run from then on.
+        if job != as_json {
+            return Err("a date, nan or inf where none can be".to_string());
+        }
         // A wrong `agent` is kept as JSON.
         if let Some(JobAgentField::Malformed(_)) = job.agent
             && !entry.get("agent").is_some_and(is_like_json)
@@ -277,6 +281,102 @@ mod tests {
         assert_eq!(jobs[0].every.as_deref(), Some("15m"));
         assert_eq!(jobs[1].name, "email-digest");
         assert!(jobs[1].weekdays_only);
+    }
+
+    /// Every value that TOML has and JSON does not, in every setting that there is.
+    #[test]
+    fn a_value_that_json_does_not_have_changes_nothing_by_saving() {
+        // With all fields, so that nobody forgets a new one here.
+        let full = JobConfig {
+            name: "bad".to_string(),
+            enabled: true,
+            every: Some("1h".to_string()),
+            at: Some("07:30".to_string()),
+            weekdays_only: true,
+            timezone: Some("UTC".to_string()),
+            command: Some("run.sh".to_string()),
+            timeout: Some("1m".to_string()),
+            agent: Some(JobAgentField::Valid(JobAgentConfig {
+                prompt: "daily-note".to_string(),
+                allow_writes: true,
+            })),
+            after: vec!["first".to_string()],
+            success_when: Some("SELECT 1".to_string()),
+        };
+        let full = toml::Table::try_from(&full).unwrap();
+        let agent = full["agent"].as_table().unwrap().clone();
+        assert_eq!((full.len(), agent.len()), (11, 2));
+        let values: toml::Table = toml::from_str(
+            "all = [nan, -nan, inf, -inf, 2026-01-02, 07:30:00, 2026-01-02T07:30:00, \
+             2026-01-02T07:30:00Z]",
+        )
+        .unwrap();
+        let temp_dir = tempfile::tempdir().unwrap();
+        let path = temp_dir.path().join("vault.toml");
+        // Returns the jobs that are taken as good, and the second entry of the file.
+        let save = |entry: Option<&toml::Table>| {
+            if let Some(entry) = entry {
+                let jobs = ["first", "", "last"].map(|name| match name {
+                    "" => entry.clone(),
+                    name => toml::Table::from_iter([("name".to_string(), name.into())]),
+                });
+                let jobs = jobs.map(toml::Value::Table).to_vec();
+                let name = ("name".to_string(), "v".into());
+                let file = toml::Table::from_iter([name, ("jobs".to_string(), jobs.into())]);
+                std::fs::write(&path, file.to_string()).unwrap();
+            }
+            let config = crate::VaultConfig::load_from(&path).unwrap();
+            config.save_to(&path).unwrap();
+            let saved = std::fs::read_to_string(&path).unwrap();
+            let saved: toml::Table = toml::from_str(&saved).unwrap();
+            // As text, because `nan` is not equal to itself.
+            (config.jobs, saved["jobs"][1].to_string())
+        };
+        let names = |jobs: &[JobConfig]| {
+            let names = jobs.iter().map(|job| job.name.clone());
+            names.collect::<Vec<_>>().join(" ")
+        };
+        assert_eq!(names(&save(Some(&full)).0), "first bad last");
+
+        for value in values["all"].as_array().unwrap() {
+            let list = toml::Value::Array(vec!["first".into(), value.clone()]);
+            for value in [value, &list] {
+                let with = |table: &toml::Table, key: &str| {
+                    let mut table = table.clone();
+                    table.insert(key.to_string(), value.clone());
+                    table
+                };
+                let mut wrong: Vec<_> = full.keys().map(|key| with(&full, key)).collect();
+                for key in agent.keys() {
+                    for with_command in [true, false] {
+                        let mut entry = full.clone();
+                        entry.insert("agent".to_string(), with(&agent, key).into());
+                        if !with_command {
+                            entry.remove("command");
+                        }
+                        wrong.push(entry);
+                    }
+                }
+                for entry in wrong {
+                    let text = toml::Value::Table(entry.clone()).to_string();
+                    for round in 0..3 {
+                        let (jobs, saved) = save((round == 0).then_some(&entry));
+                        assert_eq!(names(&jobs), "first last", "{text}");
+                        assert_eq!(saved, text);
+                    }
+                }
+                // Nobody knows these settings, so they do not matter, as ever.
+                let mut in_agent = full.clone();
+                in_agent.insert("agent".to_string(), with(&agent, "new").into());
+                for entry in [with(&full, "new"), in_agent] {
+                    for round in 0..3 {
+                        let (jobs, _) = save((round == 0).then_some(&entry));
+                        assert_eq!(names(&jobs), "first bad last");
+                        assert_eq!(toml::Table::try_from(&jobs[1]).unwrap(), full);
+                    }
+                }
+            }
+        }
     }
 
     fn order(written: &[&str], jobs: &[&str]) -> String {
