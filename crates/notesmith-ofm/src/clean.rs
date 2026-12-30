@@ -1992,8 +1992,11 @@ impl<'p> Cleaner<'p> {
                 let quote = page.get(start..)?.chars().next()?;
                 if matches!(quote, '"' | '\'') {
                     let quotes = page.get(start + 1..)?.match_indices(quote);
-                    let mut quotes = quotes.map(|(at, _)| start + 1 + at);
-                    value = start + 1..quotes.find(|at| !self.is_of_direction(*at, start + 1))?;
+                    let mut quotes = quotes.map(|(at, _)| start + 1 + at).peekable();
+                    let first = quotes.peek().copied()?;
+                    // If there is no other one, all of the page would be in the value. So the first one counts then.
+                    let last = quotes.find(|at| !self.is_of_direction(*at, start + 1));
+                    value = start + 1..last.unwrap_or(first);
                     at = value.end + 1;
                 } else {
                     // `a=>` has no value.

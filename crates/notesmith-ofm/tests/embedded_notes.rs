@@ -824,3 +824,57 @@ fn a_note_in_code_with_a_language_is_its_link() {
         assert!(parts.ends_with(&code("\nb")), "{parts}");
     }
 }
+
+/// A quotation mark that is left open in an embedded note takes nothing of the note around it, and one in that nothing behind its page.
+/// The embedded note is read alone, before the page has it.
+#[test]
+fn an_open_value_stays_in_its_note() {
+    for open in [
+        "<div title=\"",
+        "<div title='",
+        "<a href=\"",
+        "<div title=\"x\n\n<b title=\"",
+        "<div title='\n\ny \"",
+        "<div title=\"\n\n> [!note] y\n> z",
+        "> [!note] <b title=\"y\n> <div class='",
+        "- [ ] x <b title=\"\n\ny",
+        "<!-- \" --><div title=",
+        "<div title=\"> <img src=x onerror=\"alert(1)",
+        "<code class=\"language-js\"><div title=\"\n\n",
+        "<table><tr><td title=\"a\n\nb",
+    ] {
+        for text in [
+            open.to_string(),
+            format!("{open}\n\nin"),
+            format!("in\n\n{open}"),
+        ] {
+            let vault = Vault::new(&[("a.md", ""), ("b.md", &text)]);
+            for source in [
+                "one\n\n![[b]]\n\ntwo \"three\" [[four]]",
+                "<div>\n\none\n\n![[b]]\n\ntwo \"three\" [[four]]\n\n</div>\n\nfive",
+                "> [!note] one\n> ![[b]]\n> two\n\nthree \"four\"",
+                "<i>one</i> ![[b]] <b title=\"two\">three</b>\n\nfour",
+            ] {
+                let page = vault.page(source);
+                let without = Vault::new(&[("a.md", ""), ("b.md", "in")]).page(source);
+                // What is behind the embed is there as if it said something else.
+                let behind = |page: &str| page.rsplit_once("two").map(|it| it.1.to_string());
+                assert_eq!(
+                    behind(&page),
+                    behind(&without),
+                    "{text:?} {source:?}: {page}"
+                );
+                assert!(page.contains("one") && !page.contains("<img"), "{page}");
+                let count = |sign: &str| page.matches(sign).count();
+                for name in ["div", "span", "p", "b", "a", "table", "code", "li"] {
+                    let start = count(&format!("<{name} ")) + count(&format!("<{name}>"));
+                    assert_eq!(
+                        start,
+                        count(&format!("</{name}>")),
+                        "{name} {text:?}: {page}"
+                    );
+                }
+            }
+        }
+    }
+}

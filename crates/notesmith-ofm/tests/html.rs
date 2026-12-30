@@ -5802,6 +5802,26 @@ fn quotation_marks_that_go_on_behind_a_block() {
     }
 }
 
+/// It would take all that is behind it, as in Obsidian. By the list of broken HTML in `docs/obsidian-differences.md` it does not.
+#[test]
+fn a_quotation_mark_that_is_never_closed_does_not_take_the_note() {
+    for (source, shown) in [
+        ("<div title=\"a\n\nb\n\nc", vec!["c"]),
+        ("<div title=\"a\n\n- b\n- c\n\nd", vec!["c", "d"]),
+        (
+            "x\n\n> [!note] a\n> <div title=\"b\n\nc\n\nd",
+            vec!["x", "d"],
+        ),
+        ("- <div title=\"a\n- b\n\nc", vec!["c"]),
+    ] {
+        let found = page(source, false);
+        check_elements(&found);
+        for part in shown {
+            assert!(found.contains(&format!(">{part}</")), "{source:?}: {found}");
+        }
+    }
+}
+
 /// Obsidian has the table in the paragraph, so the first `</p>` ends that. Only what is behind it makes another one.
 #[test]
 fn a_second_end_of_a_paragraph_with_a_table() {

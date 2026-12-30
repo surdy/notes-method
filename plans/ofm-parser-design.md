@@ -676,7 +676,7 @@ a browser does and writes a new one:
   Here `b` is behind the paragraph and before the table. To have it in the paragraph, what is written already would have to change for a text that comes later. The empty `<p>` that the end tag of the paragraph
   leaves has no `dir`. It has that for the first `</p>` only: a second one makes an empty paragraph in Obsidian too, with its `dir`.
 - **A value that goes on behind its block** (#323), because its second `"` is missing, ends at the next `"` of the page. Obsidian gives the directions later, so those of the writer are not there for it: they
-  neither end the value nor are they in it. All else that the writer has and Obsidian does not can still end it sooner or later, such as other attributes of a callout.
+  neither end the value nor are they in it. If there is no other `"`, the first one counts as before, or the value would take all that is left of the note, as it does in Obsidian. A value never goes beyond its page: an embedded note is read alone first. All else that the writer has and Obsidian does not can still end it sooner or later, such as other attributes of a callout.
 
 What the HTML standard says in 13.2.4.3 and 13.2.6 about elements that start again (`a`, `b`, `code`, `nobr` and so on, in the
 "list of active formatting elements"), and what becomes of it on a page:
