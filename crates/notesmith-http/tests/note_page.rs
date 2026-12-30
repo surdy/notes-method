@@ -338,6 +338,12 @@ async fn a_page_has_the_place_that_a_search_has_found() {
     assert_eq!(page["lines_below"], 1);
     let page = ask("Rocket launch\n".len(), "Rocket%20launch").await;
     assert_eq!(page["hit"], json!({ "column": 2, "before": 2 }));
+    // They can overlap. It was the second pair, but nobody knows that.
+    server.put("n.md", "head\nred red red\nend changed\n");
+    let page = ask("red red\nend\n".len(), "red%20red").await;
+    assert_eq!(page["hit"], json!({ "column": null, "before": null }));
+    assert_eq!(page["lines_below"], 2);
+    server.put("n.md", several);
     // In the properties, gone, and nothing.
     let page = ask(9_999, "Moon").await;
     assert_eq!(page["hit"], json!({ "column": 7, "before": 7 }));

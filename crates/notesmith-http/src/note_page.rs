@@ -71,6 +71,22 @@ pub(crate) struct Hit {
 }
 
 impl Hit {
+    fn last_before(&self, text: &str, at: usize) -> Option<usize> {
+        let mut end = (at + self.text.len()).saturating_sub(1).min(text.len());
+        while !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        text.get(..end)?.rfind(&self.text)
+    }
+
+    fn first_from(&self, text: &str, at: usize) -> Option<usize> {
+        let mut start = at.min(text.len());
+        while !text.is_char_boundary(start) {
+            start += 1;
+        }
+        Some(start + text.get(start..)?.find(&self.text)?)
+    }
+
     /// Where it is in the text, and whether that is sure. The text can be newer than what was searched, so it is the same text that is the
     /// nearest, and if there are several, it can be another one.
     fn find(&self, text: &str) -> Option<(usize, bool)> {
@@ -78,15 +94,21 @@ impl Hit {
             return None;
         }
         let at = text.len().saturating_sub(self.rest);
-        if text
-            .get(at..)
-            .is_some_and(|rest| rest.starts_with(&self.text))
-        {
+        // A text that is shorter now has no such place.
+        let is_there = text.len() >= self.rest;
+        let rest = text.get(at..).filter(|_| is_there);
+        if rest.is_some_and(|rest| rest.starts_with(&self.text)) {
             return Some((at, true));
         }
-        let all = || text.match_indices(&self.text).map(|(at, _)| at);
-        let nearest = all().min_by_key(|it| it.abs_diff(at))?;
-        Some((nearest, all().nth(1).is_none()))
+        // They can overlap, as `a a` does in `a a a`. So one step is one character.
+        let before = self.last_before(text, at);
+        let nearest = match (before, self.first_from(text, at)) {
+            (Some(before), Some(after)) if at - before <= after - at => before,
+            (before, after) => after.or(before)?,
+        };
+        let is_only = self.last_before(text, nearest).is_none()
+            && self.first_from(text, nearest + 1).is_none();
+        Some((nearest, is_only))
     }
 }
 
@@ -594,5 +616,41 @@ mod tests {
         let all: Vec<u64> = (0..200).map(|_| random()).collect();
         assert_eq!(all.iter().fold(0, |bits, it| bits | it), u64::MAX);
         assert_eq!(all.iter().fold(u64::MAX, |bits, it| bits & it), 0);
+    }
+
+    #[test]
+    fn a_text_that_is_there_several_times_is_not_sure() {
+        for (text, rest, found) in [
+            // Where it was.
+            ("a red red red", 7, Some((6, true))),
+            // They overlap. The text was `red red`, and there is more below it now.
+            ("head\nred red red\nend changed\n", 12, Some((9, false))),
+            ("red red red", 0, Some((4, false))),
+            ("red red red", 99, Some((0, false))),
+            ("x red red y", 99, Some((2, true))),
+            ("x red red y", 0, Some((2, true))),
+            ("red red x red red y", 10, Some((10, false))),
+            ("red red ............ red red", 20, Some((0, false))),
+            // In the middle of a character.
+            ("\u{1f600}red red", 9, Some((4, true))),
+            ("red red\u{1f600}\u{1f600}", 3, Some((0, true))),
+            ("red", 3, None),
+            ("", 3, None),
+        ] {
+            let hit = Hit {
+                rest,
+                text: "red red".to_string(),
+            };
+            assert_eq!(hit.find(text), found, "{text:?} {rest}");
+        }
+        let hit = |text: &str| Hit {
+            rest: 1,
+            text: text.to_string(),
+        };
+        assert_eq!(
+            hit("\u{e4}\u{e4}").find("\u{e4}\u{e4}\u{e4}"),
+            Some((2, false))
+        );
+        assert_eq!(hit("").find("a"), None);
     }
 }
