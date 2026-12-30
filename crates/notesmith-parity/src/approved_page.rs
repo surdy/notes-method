@@ -178,13 +178,13 @@ pub fn reconcile(
     mut candidate: Tree,
 ) -> Reconciled {
     let mut approved = written.approved.clone();
-    let tags = notes.tags(&obsidian);
+    let evidence = Evidence::of(notes, &obsidian);
     // Every rule takes something away, so this ends. It only must not take long.
     for _ in 0..MOST_CHANGES {
         let Some(at) = first_difference(&obsidian, &candidate) else {
             break;
         };
-        let Some(why) = at_place(notes, &tags, &mut obsidian, &mut candidate, at) else {
+        let Some(why) = at_place(notes, &evidence, &mut obsidian, &mut candidate, at) else {
             break;
         };
         approved.insert(why);
@@ -478,6 +478,8 @@ fn without_tables_in_paragraphs(html: &str) -> Option<String> {
     }
     let mut open: Vec<Open> = Vec::new();
     let mut changes: Vec<(Range<usize>, String)> = Vec::new();
+    // Of each such paragraph, where its first table starts, where it ends, and where its name does if there is nothing else in it.
+    let mut found: Vec<(usize, Range<usize>, Option<usize>)> = Vec::new();
     let mut at = 0;
     while let Some(tag) = next_tag(html, at) {
         at = tag.next;
@@ -514,22 +516,27 @@ fn without_tables_in_paragraphs(html: &str) -> Option<String> {
             continue;
         };
         let start = ended.tag.text.clone();
-        if (start.end..tag.text.start) == tables && !ended.is_other_between_tables {
-            let name = start.start + "<p".len();
-            changes.push((name..name, format!(" {ONLY_A_TABLE}=\"\"")));
+        let name = start.start + "<p".len();
+        let is_alone = (start.end..tag.text.start) == tables && !ended.is_other_between_tables;
+        if is_alone {
             if let Some((place, style)) = ended.tag.find("style") {
                 let place = start.start + place.start..start.start + place.end;
                 if style == SCROLLS {
-                    changes.push((place, String::new()));
+                    changes.push((place, format!("{SCROLLED}=\"\"")));
                 } else if let Some(rest) = style.strip_suffix(SCROLLS)
                     && let Some(rest) = rest.strip_suffix(' ').filter(|rest| rest.ends_with(';'))
                 {
-                    changes.push((place, format!("style=\"{rest}\"")));
+                    changes.push((place, format!("style=\"{rest}\" {SCROLLED}=\"\"")));
                 }
             }
         }
         changes.push((tables.start..tables.start, "</p>".to_string()));
-        changes.push((tag.text, format!("<p {BEHIND_TABLE}=\"\"></p>")));
+        found.push((tables.start, tag.text, is_alone.then_some(name)));
+    }
+    found.sort_by_key(|(table, ..)| *table);
+    for (number, (_, end, name)) in found.into_iter().enumerate() {
+        changes.push((end, format!("<p {BEHIND_TABLE}=\"{number}\"></p>")));
+        changes.extend(name.map(|at| (at..at, format!(" {ONLY_A_TABLE}=\"{number}\""))));
     }
     if changes.is_empty() || !open.is_empty() {
         return None;
@@ -592,10 +599,13 @@ const ENDS_PARAGRAPH: &[&str] = &[
 
 /// Marks a frame that Obsidian has not filled yet, so that its address is not there.
 const NOT_SEEN: &str = "not-seen";
-/// Marks the empty paragraph that a `</p>` makes behind a table. No note has this attribute on Obsidian's page.
+/// Marks the empty paragraph that a `</p>` makes behind a table, with the number of the first table among all such. No
+/// note has this attribute on Obsidian's page.
 const BEHIND_TABLE: &str = "behind-table";
-/// Marks the paragraph around a table that is all there is in it.
+/// Marks the paragraph around a table that is all there is in it, with the same number.
 const ONLY_A_TABLE: &str = "only-a-table";
+/// Marks one that Obsidian lets scroll.
+const SCROLLED: &str = "scrolled";
 
 /// Whether the candidate has such a paragraph, which may have the direction of any other or not. Obsidian's may have
 /// the one of the table in it, and says nothing for the candidate's, which is empty. Not if the
@@ -603,7 +613,10 @@ const ONLY_A_TABLE: &str = "only-a-table";
 fn is_around_table(theirs: &Node, ours: &Node, is_from_note: impl Fn() -> bool) -> bool {
     let is_marked = theirs.attr(BEHIND_TABLE).is_some() || theirs.attr(ONLY_A_TABLE).is_some();
     let plain = |node: &Node, directions: &[&str]| {
-        let mut node = without(&without(node, BEHIND_TABLE), ONLY_A_TABLE);
+        let mut node = without(
+            &without(&without(node, BEHIND_TABLE), ONLY_A_TABLE),
+            SCROLLED,
+        );
         if let Data::Element { attrs, .. } = &mut node.data
             && let Some(style) = attrs.get_mut("style")
         {
@@ -619,31 +632,137 @@ fn is_around_table(theirs: &Node, ours: &Node, is_from_note: impl Fn() -> bool) 
     is_marked && (is_same(&["auto"]) || is_same(&["auto", "ltr", "rtl"]) && !is_from_note())
 }
 
-/// Whether the candidate has the direction that the note gives such a paragraph. Obsidian writes the one of the table over
+/// Whether the candidate has the direction that the note gives this paragraph. Obsidian writes the one of the table over
 /// it. The candidate's paragraph is empty, so that it does nothing.
-fn has_own_direction(tags: &[Node], theirs: &Node, ours: &Node) -> bool {
+fn has_own_direction(of_note: &Node, theirs: &Node, ours: &Node) -> bool {
     let direction = ours.attr("dir").filter(|value| is_direction(value));
-    let is_written = |tag: &Node| tag.name() == "p" && tag.attr("dir") == direction;
     theirs.attr(ONLY_A_TABLE).is_some()
         && direction.is_some()
-        && tags.iter().any(is_written)
-        && without(&without(theirs, ONLY_A_TABLE), "dir") == without(ours, "dir")
+        && of_note.attr("dir") == direction
+        && without(&without(&without(theirs, ONLY_A_TABLE), SCROLLED), "dir")
+            == without(ours, "dir")
 }
 
-/// The tables of the note that end a paragraph of HTML, as a browser reads it: where that ends, and where the table is.
-fn after_paragraphs(note: &Tree) -> Vec<Range<usize>> {
+/// This paragraph of Obsidian's page with the style that the note gives it, if the candidate has that, and if Obsidian lets
+/// the paragraph scroll, so that its browser has written the same style anew.
+fn with_own_style(of_note: &Node, theirs: &Node, ours: &Node) -> Option<Node> {
+    let style = ours.attr("style")?;
+    let (before, after) = (theirs.attr("style")?, declarations(style));
+    let is_same = theirs.attr(SCROLLED).is_some()
+        && before != style
+        && declarations(of_note.attr("style")?) == after
+        && are_anew(&declarations(before), &after);
+    let mut new = theirs.clone();
+    if let Data::Element { attrs, .. } = &mut new.data {
+        attrs.insert("style".to_string(), style.to_string());
+    }
+    is_same.then_some(new)
+}
+
+/// What the note says of the page, collected once.
+struct Evidence {
+    tags: Vec<Node>,
+    /// By the numbers in `BEHIND_TABLE` and `ONLY_A_TABLE`.
+    paragraphs: Vec<Option<Paragraph>>,
+    /// Whether every frame of the note is one of the page, so that none is in code, and none of the page is written by hand.
+    are_all_frames_on_page: bool,
+}
+
+/// One of HTML in the note that a table ends, as a browser reads it.
+struct Paragraph {
+    paragraph: Node,
+    /// What is between it and the table, because it is in the table, but in no cell.
+    moved: Vec<String>,
+    /// Whether a `</p>` behind the table makes an empty paragraph.
+    has_end: bool,
+}
+
+impl Evidence {
+    fn of(notes: &Notes, obsidian: &Tree) -> Self {
+        let tags = notes.tags(obsidian);
+        let written = parse(&notes.note).unwrap_or_default();
+        let frames = frames_in_details(obsidian);
+        let count = notes.note.to_ascii_lowercase().matches("<iframe").count();
+        let is_by_hand = |tag: &Node| tag.has_class("webview-frame");
+        Self {
+            paragraphs: paragraphs_of(&written, obsidian).unwrap_or_default(),
+            are_all_frames_on_page: count == frames.len()
+                && frames == frames_in_details(&written)
+                && !obsidian.iter().any(|node| node.has_class("internal-embed"))
+                && !tags.iter().any(is_by_hand),
+            tags,
+        }
+    }
+
+    /// The paragraph of the note that this one of Obsidian's page is, or that it is behind.
+    fn around(&self, node: Option<&Node>) -> Option<&Paragraph> {
+        let node = node?;
+        let number = node.attr(BEHIND_TABLE).or(node.attr(ONLY_A_TABLE))?;
+        self.paragraphs.get(number.parse::<usize>().ok()?)?.as_ref()
+    }
+}
+
+/// Of all frames, in their order, whether each is in details.
+fn frames_in_details(tree: &Tree) -> Vec<bool> {
+    let frames = (0..tree.len()).filter(|&at| tree[at].name() == "iframe");
+    let is_in = |at| around(tree, at, |node| node.name() == "details").is_some();
+    frames.map(is_in).collect()
+}
+
+/// The paragraphs around tables on Obsidian's page, in the order of the tables, as the note has them. None if the
+/// note has more or fewer, and none for one with other elements or another text up to the end of the table.
+fn paragraphs_of(note: &Tree, obsidian: &Tree) -> Option<Vec<Option<Paragraph>>> {
+    let behind: Vec<usize> = (0..obsidian.len())
+        .filter(|&at| obsidian[at].attr(BEHIND_TABLE).is_some())
+        .collect();
+    if behind.is_empty() {
+        return None;
+    }
     let ends = subtree_ends(note);
     let tables = (0..note.len()).filter(|&at| note[at].name() == "table");
-    let all = tables.filter_map(|table| {
-        let depth = note[table].depth;
-        let mut others = (0..table).rev();
-        let start = others.find(|&at| {
-            note[at].depth < depth
-                || note[at].depth == depth && matches!(note[at].name(), "p" | "table")
-        })?;
-        (note[start].name() == "p").then(|| ends[start]..table)
-    });
-    all.collect()
+    let of_note: Vec<(usize, usize)> = tables
+        .filter_map(|table| {
+            let start = sibling_before(note, table, &["p", "table"])?;
+            (note[start].name() == "p").then_some((start, table))
+        })
+        .collect();
+    if of_note.len() != behind.len() {
+        return None;
+    }
+    let their_ends = subtree_ends(obsidian);
+    let mut all: Vec<Option<Paragraph>> = of_note.iter().map(|_| None).collect();
+    for end in behind {
+        let number: usize = obsidian[end].attr(BEHIND_TABLE)?.parse().ok()?;
+        let (start, table) = *of_note.get(number)?;
+        let theirs = sibling_before(obsidian, end, &["p"])?;
+        let first =
+            siblings(obsidian, &their_ends, theirs).find(|&at| obsidian[at].name() == "table")?;
+        let is_same = names_and_texts(&note[start + 1..ends[table]]).concat()
+            == names_and_texts(&obsidian[theirs + 1..their_ends[first]]).concat();
+        let next = siblings(note, &ends, table).find(|&at| note[at].name() == "p");
+        all[number] = is_same.then(|| Paragraph {
+            paragraph: note[start].clone(),
+            moved: names_and_texts(&note[ends[start]..table]),
+            has_end: next.is_some_and(|next| ends[next] == next + 1),
+        });
+    }
+    Some(all)
+}
+
+/// The next one before this with one of these names, in the same element.
+fn sibling_before(tree: &Tree, at: usize, names: &[&str]) -> Option<usize> {
+    let depth = tree[at].depth;
+    let mut before = (0..at).rev().take_while(|&at| tree[at].depth >= depth);
+    before.find(|&at| tree[at].depth == depth && names.contains(&tree[at].name()))
+}
+
+/// All behind this one in the same element.
+fn siblings<'a>(tree: &'a Tree, ends: &'a [usize], at: usize) -> impl Iterator<Item = usize> + 'a {
+    let depth = tree[at].depth;
+    let next = move |at: usize| {
+        Some(ends[at]).filter(|&at| tree.get(at).is_some_and(|node| node.depth == depth))
+    };
+    std::iter::successors(next(at), move |&at| next(at))
 }
 
 fn names_and_texts(nodes: &[Node]) -> Vec<String> {
@@ -654,31 +773,14 @@ fn names_and_texts(nodes: &[Node]) -> Vec<String> {
     all.filter(|part: &String| !part.is_empty()).collect()
 }
 
-/// Whether the paragraphs around tables that Obsidian's page has are all of HTML in the note, and end with something other
-/// than a `</p>`. So a browser makes no empty ones behind the tables.
-fn are_without_end(note: &str, obsidian: &Tree) -> bool {
-    let Ok(note) = parse(note) else {
-        return false;
-    };
-    let has_empty = |table: usize| {
-        let mut behind =
-            (table + 1..note.len()).take_while(|&at| note[at].depth >= note[table].depth);
-        behind.any(|at| {
-            let next = note.get(at + 1);
-            note[at].depth == note[table].depth
-                && note[at].name() == "p"
-                && next.is_none_or(|next| next.depth <= note[at].depth)
-        })
-    };
-    let marked = |node: &&Node| node.attr(BEHIND_TABLE).is_some();
-    let tables = after_paragraphs(&note);
-    obsidian.iter().filter(marked).count() <= tables.len()
-        && !tables.iter().any(|before| has_empty(before.end))
-}
-
 /// What is in a table but in no cell comes before the table. In Obsidian that is in the paragraph around the table, and
 /// here behind it. Only if a browser that reads the note has just that between the two.
-fn move_out_of_table(note: &str, obsidian: &mut Tree, candidate: &Tree, at: usize) -> Option<()> {
+fn move_out_of_table(
+    evidence: &Evidence,
+    obsidian: &mut Tree,
+    candidate: &Tree,
+    at: usize,
+) -> Option<()> {
     let paragraph = around(obsidian, at, |node| node.name() == "p")?;
     let depth = obsidian[paragraph].depth;
     let end = subtree_ends(obsidian)[paragraph];
@@ -687,7 +789,7 @@ fn move_out_of_table(note: &str, obsidian: &mut Tree, candidate: &Tree, at: usiz
         .take_while(|node| node.depth >= depth)
         .filter(|node| node.depth == depth);
     let next = behind.find(|node| node.name() == "p")?;
-    next.attr(BEHIND_TABLE)?;
+    let between = &evidence.around(Some(next))?.moved;
     let ours = subtree_ends(candidate).get(paragraph).copied()?;
     let table = (ours..candidate.len())
         .take_while(|&at| candidate[at].depth >= depth)
@@ -699,12 +801,7 @@ fn move_out_of_table(note: &str, obsidian: &mut Tree, candidate: &Tree, at: usiz
         node.depth += 1;
     }
     join_texts(&mut inside, seam);
-    let is_right = !moved.is_empty()
-        && inside == obsidian[paragraph + 1..end]
-        && parse(note).is_ok_and(|note| {
-            let mut between = after_paragraphs(&note).into_iter();
-            between.any(|between| names_and_texts(&note[between]) == moved)
-        });
+    let is_right = !moved.is_empty() && moved == *between && inside == obsidian[paragraph + 1..end];
     is_right.then(|| {
         obsidian.splice(
             paragraph + 1..end,
@@ -766,45 +863,41 @@ fn first_difference(obsidian: &Tree, candidate: &Tree) -> Option<usize> {
 /// Changes the pages where they part, if a rule is about that.
 fn at_place(
     notes: &Notes,
-    tags: &[Node],
+    evidence: &Evidence,
     obsidian: &mut Tree,
     candidate: &mut Tree,
     at: usize,
 ) -> Option<String> {
     let note = &*notes.note;
+    let tags = &*evidence.tags;
     if let Some(select) = around(obsidian, at, |node| node.name() == "select") {
         if keep_choices(obsidian, select) {
             return why("select with more than choices");
         }
     }
-    // The texts around it are one in Obsidian.
-    let data = |tree: &Tree| match &tree.get(at)?.data {
-        Data::Text(text) => Some(text.clone()),
-        _ => None,
-    };
-    let (theirs, ours) = (data(obsidian), data(candidate));
-    let is_part = theirs.is_some_and(|theirs| ours.is_some_and(|ours| theirs.starts_with(&ours)));
-    let behind = at + usize::from(is_part);
-    if is_frame_without_end(note, tags, candidate, behind) {
-        remove(candidate, behind);
-        return why("iframe");
-    }
     let is_there = candidate.get(at).is_some_and(|ours| ours.name() == "p");
     if obsidian.get(at)?.attr(BEHIND_TABLE).is_some()
         && !is_there
-        && are_without_end(note, obsidian)
+        && evidence
+            .around(obsidian.get(at))
+            .is_some_and(|it| !it.has_end)
     {
         remove(obsidian, at);
         return why("table in a paragraph");
     }
-    if move_out_of_table(note, obsidian, candidate, at).is_some() {
+    if move_out_of_table(evidence, obsidian, candidate, at).is_some() {
         return why("table in a paragraph");
     }
     let theirs = obsidian.get(at)?;
     if let Some(ours) = candidate.get(at) {
-        if has_own_direction(tags, theirs, ours) {
+        let of_note = evidence.around(Some(theirs)).map(|it| &it.paragraph);
+        if of_note.is_some_and(|of_note| has_own_direction(of_note, theirs, ours)) {
             obsidian[at] = ours.clone();
             return why("table in a paragraph");
+        }
+        if let Some(new) = of_note.and_then(|of_note| with_own_style(of_note, theirs, ours)) {
+            obsidian[at] = new;
+            return why(ANEW);
         }
         let is_from_note = || notes.any_at(obsidian, at, may_have_direction);
         if is_around_table(theirs, ours, is_from_note) {
@@ -841,7 +934,7 @@ fn at_place(
         if theirs.name() == "iframe"
             && theirs.depth == ours.depth
             && is_link_of(
-                tags,
+                evidence,
                 &candidate[at..subtree_ends(candidate)[at]],
                 obsidian,
                 at,
@@ -1081,35 +1174,15 @@ fn is_link_to(link: &[Node], frame: &Node) -> bool {
 
 /// Whether this links to the frame that Obsidian has at this place. If that has no address yet, only if all frames of the
 /// note have this one.
-fn is_link_of(tags: &[Node], link: &[Node], obsidian: &Tree, at: usize) -> bool {
+fn is_link_of(evidence: &Evidence, link: &[Node], obsidian: &Tree, at: usize) -> bool {
     let frame = &obsidian[at];
     if frame.attr(NOT_SEEN).is_none() {
         return is_link_to(link, frame);
     }
-    around(obsidian, at, |node| node.name() == "details").is_some() && is_of_all_frames(tags, link)
-}
-
-fn is_of_all_frames(tags: &[Node], link: &[Node]) -> bool {
-    let mut frames = tags.iter().filter(|tag| tag.name() == "iframe").peekable();
-    frames.peek().is_some() && frames.all(|frame| is_link_to(link, frame))
-}
-
-/// Whether the candidate has a link here for a frame that is not closed, and that has another one with the same address in
-/// it, as text. Obsidian shows nothing for both.
-fn is_frame_without_end(note: &str, tags: &[Node], candidate: &Tree, at: usize) -> bool {
-    if candidate.get(at).is_none_or(|node| node.name() != "a") {
-        return false;
-    }
-    let count = |what: &str| note.to_ascii_lowercase().matches(what).count();
-    let link = &candidate[at..subtree_ends(candidate)[at]];
-    let is_same = |node: &&Node| node.attr("href") == link[0].attr("href");
-    let is_real =
-        |node: &Node| matches!(&node.data, Data::Element { name, .. } if name == "iframe");
-    count("<iframe") == 2
-        && count("</iframe") == 1
-        && is_of_all_frames(tags, link)
-        && candidate.iter().filter(is_same).count() == 1
-        && parse(note).is_ok_and(|note| note.iter().filter(|node| is_real(node)).count() == 1)
+    let mut frames = evidence.tags.iter().filter(|tag| tag.name() == "iframe");
+    around(obsidian, at, |node| node.name() == "details").is_some()
+        && evidence.are_all_frames_on_page
+        && frames.all(|frame| is_link_to(link, frame))
 }
 
 /// Whether a frame shows no other page: it has no address, which Obsidian also takes away if it is not allowed, or
@@ -1661,10 +1734,12 @@ const ANEW: &str = "style that a browser writes anew";
 /// `rgb(136, 136, 136)`. Whether both say the same, one by one.
 fn is_written_anew(theirs: &str, ours: &str) -> bool {
     let (theirs, ours) = (declarations(theirs), declarations(ours));
-    let mut pairs = theirs.iter().zip(&ours);
-    lets_scroll(&theirs)
-        && theirs.len() == ours.len()
-        && pairs.all(|(theirs, ours)| is_anew_of(theirs, ours))
+    lets_scroll(&theirs) && are_anew(&theirs, &ours)
+}
+
+fn are_anew(theirs: &[Declaration], ours: &[Declaration]) -> bool {
+    let mut pairs = theirs.iter().zip(ours);
+    theirs.len() == ours.len() && pairs.all(|(theirs, ours)| is_anew_of(theirs, ours))
 }
 
 fn lets_scroll(style: &[Declaration]) -> bool {
@@ -1724,6 +1799,7 @@ fn length_of_colour(css: &[Css], colour: &str) -> Option<usize> {
             is_negative: false,
             number,
             unit,
+            ..
         }) = css.next()
         else {
             return None;
@@ -1776,6 +1852,11 @@ fn declarations(style: &str) -> Vec<Declaration> {
     rest.pop();
     all.extend(declaration_of(rest));
     all
+}
+
+fn has_declaration(style: &str) -> bool {
+    let is_readable = |it: &Declaration| !it.name.is_empty() && !it.value.is_empty();
+    declarations(style).iter().any(is_readable)
 }
 
 fn declaration_of(mut parts: Vec<Css>) -> Option<Declaration> {
@@ -1876,7 +1957,9 @@ impl Declaration {
             parts.any(|part| matches!(part, Css::Sign(sign) if signs.contains(sign)))
         };
         // A browser can go on right behind a `}` there, so that more than this one would go.
-        if has(&['{']) {
+        // Nor does the document say what is right if a missing quote takes the next declaration with it.
+        let takes_more = |part: &Css| matches!(part, Css::Unclosed(text) if has_declaration(text));
+        if has(&['{']) || self.value.iter().any(takes_more) {
             return Fate::Open;
         }
         // Such as `-moz-columns`. All of these go.
@@ -1954,16 +2037,22 @@ const OF_THE_TEXT: &[&str] = &["em", "ex", "ch", "lh"];
 /// `columns` with a plain number from 1 to 4, and a width if there is one, and `column-count` with only the number.
 fn are_few_columns(style: &str, value: &[Css]) -> bool {
     let is_count = |part: &&Css| {
-        matches!(part, Css::Number { number, unit, .. }
-            if unit.is_empty() && [1.0, 2.0, 3.0, 4.0].contains(number))
+        matches!(part, Css::Number { number, unit, written: Digits(true), .. }
+            if unit.is_empty() && (1.0..=4.0).contains(number))
     };
     let is_width = |part: &&Css| match part {
-        Css::Number { unit, .. } => !matches!(&**unit, "" | "%"),
+        Css::Number { unit, .. } => {
+            !matches!(&**unit, "" | "%") && SIZES.iter().any(|(name, _)| name == unit)
+        }
         Css::Word(word) => word.eq_ignore_ascii_case("auto"),
         _ => false,
     };
-    let end = value.iter().position(|part| *part == Css::Sign('!'));
-    let value = &value[..end.unwrap_or(value.len())];
+    let value = match value {
+        [value @ .., Css::Sign('!'), Css::Word(word)] if word.eq_ignore_ascii_case("important") => {
+            value
+        }
+        _ => value,
+    };
     let widths = value.iter().filter(is_width).count();
     value.iter().any(|part| is_count(&part))
         && value.len() == 1 + widths
@@ -2026,7 +2115,7 @@ fn is_bad_value(style: &str, value: &[Css]) -> bool {
                 word == "-webkit-fill-available"
                     || is_slow && matches!(style, "text-wrap" | "text-wrap-style")
             }
-            Css::Text(text) => {
+            Css::Text(text) | Css::Unclosed(text) => {
                 matches!(style, "list-style" | "list-style-type") && text.chars().count() > 20
             }
             Css::Function(name) if COLOURS.contains(&&*name.to_ascii_lowercase()) => {
@@ -2086,11 +2175,24 @@ enum Css {
         number: f64,
         /// In small letters.
         unit: String,
+        written: Digits,
     },
+    /// A text that goes on to the end of the style, because its quote is missing.
+    Unclosed(String),
     /// What is behind a `#`.
     Hash(String),
     /// Anything else, also a quote of a text that does not end on its line.
     Sign(char),
+}
+
+/// Whether a number has nothing but digits. `2.0` is the same size as `2`, but no number of columns.
+#[derive(Debug)]
+struct Digits(bool);
+
+impl PartialEq for Digits {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
 }
 
 fn css_of(style: &str) -> Vec<Css> {
@@ -2119,6 +2221,8 @@ fn css_of(style: &str) -> Vec<Css> {
             css.push(Css::Sign('@'));
             (Css::Word(word), behind)
         } else if let Some((number, behind)) = css_number(rest) {
+            let written = &rest[..rest.len() - behind.len()];
+            let written = Digits(written.bytes().all(|byte| byte.is_ascii_digit()));
             let (unit, behind) = match behind.strip_prefix('%') {
                 Some(behind) => ("%".to_string(), behind),
                 None if starts_word(behind) => css_name(behind),
@@ -2128,6 +2232,7 @@ fn css_of(style: &str) -> Vec<Css> {
                 is_negative: first == '-',
                 number,
                 unit: unit.to_ascii_lowercase(),
+                written,
             };
             (number, behind)
         } else if starts_word(rest) {
@@ -2254,7 +2359,7 @@ fn css_text(css: &str, quote: char) -> (Css, &str) {
         }
         rest = &rest[char.len_utf8()..];
         if char == quote {
-            break;
+            return (Css::Text(text), rest);
         }
         if char != '\\' {
             text.push(char);
@@ -2266,7 +2371,7 @@ fn css_text(css: &str, quote: char) -> (Css, &str) {
             rest = rest.strip_prefix('\n').unwrap_or(rest);
         }
     }
-    (Css::Text(text), rest)
+    (Css::Unclosed(text), rest)
 }
 
 /// The character that is written behind a `\`, itself or as its number, and what is behind that. None at the end of a line.

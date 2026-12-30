@@ -130,9 +130,9 @@ Of styles that count, these values go:
 | units that go by a container, such as `cqw`, `cqh`, `cqi`, `cqb`, `cqmin` and `cqmax` | without a container they go by the window |
 | the units `cap`, `ic`, `rlh`, `rcap`, `rch`, `rex` and `ric` | rare, and how large they are depends on the font |
 | `-webkit-fill-available`, and gradients with such a start, such as `-webkit-linear-gradient` | old spellings, with others that count |
-| what no browser can read, such as `color: #ggg`, `width: 1fr` or a `"` alone | it has no effect in Obsidian either |
+| what no browser can read, such as `color: #ggg`, `width: 1fr`, or a `"` alone with no readable declaration behind it | it has no effect in Obsidian either |
 
-A declaration with a comment or a `\` in it counts by what a browser reads in it, so `color: r\65 d` is `color: red`.
+A declaration with a comment or a `\` in it counts by what a browser reads in it, so `color: r\65 d` is `color: red`. Not decided is what is right for a quote that is not closed and takes a readable declaration with it, as in `";color: red`.
 
 Gradients count, but at most four in one `background`, and on one page about 200, or 20 that repeat or are laid as tiles: they are painted again and again where they lie over one another, and WebKit then takes seconds.
 
