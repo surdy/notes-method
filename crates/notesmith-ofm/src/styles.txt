@@ -293,3 +293,8 @@
 - background: \linear-gradient(red, blue)
 = background: linear-gradient(red, blue), linear-gradient(red, blue), linear-gradient(red, blue), linear-gradient(red, blue)
 - background: linear-gradient(red, blue), linear-gradient(red, blue), linear-gradient(red, blue), linear-gradient(red, blue), linear-gradient(red, blue)
+= background: linear-gradient(red, blue 1000%) 0 0 / 1000% 1000%; background-image: linear-gradient(red, blue 1000%)
+- background: red 0 0 / 1001%
+- background-image: linear-gradient(red, blue 1001%)
+- background: linear-gradient(red 1001, blue)
+= background: linear-gradient(1000deg, rgb(1001 1001% 0), blue)

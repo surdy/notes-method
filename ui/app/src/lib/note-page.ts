@@ -1232,8 +1232,8 @@ const FUNCTION =
 const GRADIENT = /^(?:repeating-)?(?:linear|radial|conic)-gradient$/i;
 /** In one declaration. They lie over one another, and each is painted: with forty, WebKit takes half a minute. */
 const MOST_GRADIENTS = 4;
-/** Also of an angle in a gradient. */
-const UNIT_OF_COLOUR = /^(?:%|deg|grad|rad|turn)?$/i;
+/** Of an angle in a colour or a gradient. It goes round, so it has no limit. */
+const ANGLE = /^(?:deg|grad|rad|turn)$/i;
 /** The parts of a value, each read where the last one ends. So there is one way to read it, and it takes no longer than it is long. */
 const SPACE = /[ \t\n\r\f]*/y;
 const SIGN = /[,!]/y;
@@ -1313,8 +1313,10 @@ function isStyle(property: string, value: string, hasHeight: boolean): boolean {
 		if (!number) return false;
 		const unit = read(UNIT);
 		if (unit === undefined) return false;
-		if (depth > 0 && UNIT_OF_COLOUR.test(unit)) continue;
+		if (depth > 0 && ANGLE.test(unit)) continue;
 		const isLength = depth === 0 || (depth === 1 && isInGradient);
+		// Of a colour. A browser takes the most that there is for more.
+		if (!isLength && /^%?$/.test(unit)) continue;
 		if (!isLength || !isSize(property, Number(number), unit, isLine)) return false;
 	}
 }

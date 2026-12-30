@@ -138,17 +138,15 @@ const GRADIENTS: [&str; 6] = [
 ];
 /// In one declaration. They lie over one another, and each is painted: with forty, WebKit takes half a minute.
 const MOST_GRADIENTS: usize = 4;
-/// What a number in a colour can have, and an angle in a gradient.
-const UNITS_OF_COLOURS: [&str; 6] = ["", "%", "deg", "grad", "rad", "turn"];
+/// Of an angle in a colour or a gradient. It goes round, so it has no limit.
+const ANGLES: [&str; 4] = ["deg", "grad", "rad", "turn"];
 
 /// What can have a gradient.
 const BACKGROUNDS: [&str; 2] = ["background", "background-image"];
 
 /// The most of each unit. More would move the rest of the note out of sight.
-const UNITS: [(&str, f64); 15] = [
+const UNITS: [(&str, f64); 14] = [
     ("", 1000.0),
-    // Of a size or a space. Of the size of text it is as much as in `em`, and elsewhere it is no size.
-    ("%", 100.0),
     ("px", 1000.0),
     ("pt", 750.0),
     ("pc", 62.0),
@@ -307,8 +305,14 @@ fn is_value(name: &str, value: &str) -> bool {
                 let is_known = !after.starts_with(goes_on)
                     && digits.parse().is_ok_and(|it| {
                         let is_length = depth == 0 || depth == 1 && is_in_gradient;
-                        depth > 0 && is_one_of(&UNITS_OF_COLOURS, unit)
-                            || is_length && is_size(name, it, unit, is_line)
+                        if depth > 0 && is_one_of(&ANGLES, unit) {
+                            true
+                        } else if is_length {
+                            is_size(name, it, unit, is_line)
+                        } else {
+                            // Of a colour. A browser takes the most that there is for more.
+                            matches!(unit, "" | "%")
+                        }
                     });
                 (length + unit.len(), is_known)
             }
@@ -375,6 +379,7 @@ fn is_size(name: &str, number: f64, unit: &str, is_line: bool) -> bool {
         return false;
     }
     if is_unit("%") {
+        // Of the size of text it is as much as in `em`, and elsewhere it is no size.
         let is_no_size = ["opacity", "font-stretch", "border-radius"];
         let most = if is_it("font") || is_it("font-size") {
             6000.0

@@ -983,6 +983,8 @@ fn names_that_the_viewer_acts_on() {
         "id=\"FnRef-1\"",
         "id=\"NotesmithCaptures\"",
         "id=\"requestidlecallback\"",
+        // Not at the start.
+        "id=\"my-fn-1__\"",
     ] {
         check_paragraph(&format!("<b {kept}>c</b>"), &format!("<b {kept}>c</b>"));
     }
