@@ -1222,7 +1222,10 @@ function prepareMedia(element: Element, address: MediaAddress) {
 	}
 }
 
-/** Text, colour, size and space, as in `style.rs`. Nothing that lays an element over others or loads something. */
+/**
+ * Text, colour, size and space, as in `style.rs`. Nothing that lays an element over others or loads something. The library writes
+ * styles without `\` and comments, so what has one here goes.
+ */
 const STYLES = new RegExp(
 	`^(?:${[
 		'background(?:-color|-image)?|box-sizing|tab-size|(?:accent-)?color|direction|unicode-bidi|hyphens|opacity|(?:row-|column-)?gap|column(?:s|-count)|object-fit',

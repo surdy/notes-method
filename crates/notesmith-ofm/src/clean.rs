@@ -2178,7 +2178,12 @@ impl<'p> Cleaner<'p> {
     }
 
     /// None at all if there are no parts.
-    fn push_parts<'v>(&mut self, name: &str, parts: impl Iterator<Item = &'v str>, between: &str) {
+    fn push_parts(
+        &mut self,
+        name: &str,
+        parts: impl Iterator<Item = impl AsRef<str>>,
+        between: &str,
+    ) {
         let mut is_any = false;
         for part in parts {
             if is_any {
@@ -2189,7 +2194,7 @@ impl<'p> Cleaner<'p> {
                 self.html.push("=\"");
             }
             is_any = true;
-            self.html.push_value(part);
+            self.html.push_value(part.as_ref());
         }
         if is_any {
             self.html.push("\"");

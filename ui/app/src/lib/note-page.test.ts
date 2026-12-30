@@ -818,6 +818,13 @@ describe('the rules for a part', () => {
 			for (const tag of ['img', 'video', 'audio', 'hr', 'input', 'progress', 'meter']) expect(style(text, tag), text).toBe(text);
 			expect(style(text), text).toBeNull();
 		}
+		// The library reads these, and writes them without `\` and comments. The app takes only what is written then.
+		const read = listed('~ ').map((it) => it.split(' => '));
+		expect(read.length).toBeGreaterThan(50);
+		for (const [text, written] of read) {
+			expect(style(written), text).toBe(written || null);
+			expect(style(text) ?? '', text).not.toContain('\\');
+		}
 		// The library takes this one from a note, but writes it itself.
 		const goes = go.filter((it) => it !== 'display: none');
 		for (const text of [...goes, "font-family: 'a\nb'", 'color: \u212a', 'c\u212aolor: red', 'mar\u0131gin: 0', 'color: \u00a0red']) {

@@ -1,5 +1,6 @@
 # Styles that stay and that go, one in each line. `style.rs` reads this for its tests, and so does `note-page.test.ts` for
 # the cleaner of the app, so that both have the same rules. `=`: stays, `-`: goes, `^`: stays only where a height does.
+# `~`: the library writes what is behind the ` => ` for it, and the app takes that. Without anything there, it goes.
 = color: red
 = color:red;
 =  COLOR : #F00 !important ; background-color:rgb(1 2 3 / 50%)
@@ -156,8 +157,6 @@
 - font: 12px/11 serif
 - font: 12px/-1 serif
 - font: 1001px/1 serif
-- font: 12px/**/ serif
-- font: 12px//* a */1 serif
 - font-family: url(a)
 - font-family: é(a)
 - font-family: aé(a)
@@ -169,7 +168,6 @@
 - text-decoration: underline 9px
 - color: "red"
 - font-family: 'a
-- font-family: 'a\'
 - font-family: "a'
 - color: red}
 - color: {red
@@ -180,11 +178,8 @@
 - color: @a
 - color: <
 - color: a:b
-- color/**/: red
-- color: re/**/d
 - color:
 - color
-- c\6flor: red
 - list-style: url(a)
 - list-style-image: url(https://example.com/a)
 - list-style: "a
@@ -299,7 +294,6 @@
 - background: rgb(1 1 1) linear-gradient(red, rgb(1 1 1) 1vw)
 - background: linear-gradient(red, blue) rgb(1px 1 1)
 - background: -webkit-linear-gradient(red, blue)
-- background: \linear-gradient(red, blue)
 = background: linear-gradient(red, blue), linear-gradient(red, blue), linear-gradient(red, blue), linear-gradient(red, blue)
 - background: linear-gradient(red, blue), linear-gradient(red, blue), linear-gradient(red, blue), linear-gradient(red, blue), linear-gradient(red, blue)
 = background: linear-gradient(red, blue 1000%) 0 0 / 1000% 1000%; background-image: linear-gradient(red, blue 1000%)
@@ -394,3 +388,139 @@
 - color: -red
 - text-align: -webkit-center
 - list-style-type: -a
+~ color: red /* a */ => color: red
+~ color: red /* ; position: fixed */; color: blue => color: red; color: blue
+~ /* a */ color: red; /* position: fixed */ => color: red
+~ color/**/: /**/red/**//**/ => color : red
+~ /* a => 
+~ color: red /* a => color: red
+~ color: red /*/; color: blue; /* a */ => color: red
+~ color: /**/ => 
+~ color: re/**/d => color: re d
+~ re/**/d: red => 
+~ co/**/lor: red => 
+~ font: 12px/**/ serif => font: 12px  serif
+~ font: 12px//* a */1 serif => font: 12px/ 1 serif
+~ font: 12px//**/.5 serif => 
+~ margin: 1/**/px => margin: 1 px
+~ margin: 1px/**/-1px => 
+~ color: rgb/**/(1 2 3) => 
+~ color: rgb(1/**/2/**/3) => color: rgb(1 2 3)
+~ position/**/: fixed; color: red => color: red
+~ pos/**/ition: fixed => 
+~ /**/position: fixed => 
+~ position:/**/fixed => 
+~ background: url/**/(a) => 
+~ background: url(/**/a); color: red => color: red
+~ background: ur/**/l(a) => 
+~ background: url(/*); color: red; /*) */ width: 1px => color: red; width: 1px
+~ background: url(a;color:red;/**/b); width: 1px => width: 1px
+~ background: URL( a"b;/**/' ); color: red => color: red
+~ background: url(a\);color:red;b); width: 1px => width: 1px
+~ background: url( 'a;/**/)' ;) ; color: red => color: red
+~ color: rgb(1 2 3; color: blue /**/ ; width: 1px => 
+~ color: [a; width: 1px /**/]; color: red => color: red
+~ a{color: red; /**/ width: 1px}; color: red => color: red
+~ color: red)/**/; color: blue => color: blue
+~ c\6flor: red => color: red
+~ c\6f lor: red => color: red
+~ \63 olor: r\65 d => color: red
+~ \000063olor: \72 ed => color: red
+~ \0000063olor: red => 
+~ COL\4fr: red => COLOr: red
+~ co\lor: r\ed => 
+~ c\olor: red => color: red
+~ color\3a red => 
+~ color\:red: red => 
+~ color: red\3b position: fixed => 
+~ color: red\; position: fixed => 
+~ position\3a fixed => 
+~ p\6fsition: fixed => 
+~ p\6f sition: fixed; color: red => color: red
+~ z-\69ndex: 9 => 
+~ \2d-a: 1; color: red => color: red
+~ background: u\72l(a) => 
+~ background: u\72 l(https://example.com/a); color: red => color: red
+~ background: \75\72\6c('a') => 
+~ background: \55RL(a;color:blue); color: red => color: red
+~ background: url\28 a) => 
+~ background: ur\l(a) => 
+~ background: i\6dage-set('a' 1x) => 
+~ background: \linear-gradient(red, blue) => background: linear-gradient(red, blue)
+~ background: linear-gradient(red, u\72l(a)) => 
+~ background: linear-gradient(red, blue 1\76w) => 
+~ color: v\61r(--a) => 
+~ color: \76 ar(--a) => 
+~ color: a\74tr(b) => 
+~ width: c\61lc(1px + 2px) => 
+~ width: expres\73ion(alert(1)) => 
+~ width: 1\76w => 
+~ width: 1p\78 => width: 1px
+~ width: 1\70 x => width: 1px
+~ width: 1001\70 x => 
+~ width: 1\32 px => 
+~ width: 1\65 3 => 
+~ width: 1\65 3px => 
+~ width: 1\65+3px => 
+~ width: 1\65-3px => 
+~ width: 1e\33px => 
+~ width: 1\65m => width: 1em
+~ width: 1.\35 px => 
+~ width: .\35 px => 
+~ width: 1\25 => 
+~ width: \31px => 
+~ margin: \2d 1px => 
+~ margin: -\31px => 
+~ margin: \2b 1px => 
+~ font-family: 1\61 => 
+~ font-family: \31 a => 
+~ font-family: -\31 a => 
+~ font-family: \-a, -\61 => font-family: -a, -a
+~ font-family: Fira\20 Code => 
+~ font-family: Caf\e9, \65b0宋 => font-family: Café, 新宋
+~ font-family: \1F389 a => 
+~ font-family: \0 a, b => 
+~ font-family: \d800 a => 
+~ font-family: \110000 a => 
+~ color: #\66\30 0 => color: #f00
+~ color: #\31 23 => color: #123
+~ color: #\67 00 => 
+~ color: red !\69mportant => color: red !important
+~ color: red \!important => 
+~ color: red\ => 
+~ color: \ => 
+~ display\3a none => 
+~ dis\70lay: none => 
+~ line-height: \31 => 
+~ text-wrap: bal\61nce => 
+~ text-shadow: 0 0 2\65m red => 
+~ column\73: 2 /* two */ => columns: 2
+~ column\73: 9 => 
+~ object-fit: co\76 er => object-fit: cover
+~ list-style-type: "\2192  " => list-style-type: "→ "
+~ list-style-type: "\2022"; color: red => list-style-type: "•"; color: red
+~ list-style-type: "\61\61\61\61\61\61\61\61\61\61\61\61\61\61\61\61\61\61\61\61" => list-style-type: "aaaaaaaaaaaaaaaaaaaa"
+~ list-style-type: "\61\61\61\61\61\61\61\61\61\61\61\61\61\61\61\61\61\61\61\61\61" => 
+~ font-family: "a\"b" => font-family: 'a"b'
+~ font-family: 'a\27 b' => font-family: "a'b"
+~ font-family: "a\"b'" => 
+~ font-family: "a\\b" => 
+~ font-family: "a\3b color: red" => 
+~ font-family: "a\;b"; color: red => color: red
+~ font-family: "a;position:fixed;/**/b"; color: red => color: red
+~ font-family: "a\a b" => 
+~ font-family: "a\0 b" => font-family: "a�b"
+~ font-family: "a\7f b" => 
+~ font-family: "a\2f* b"; color: red => font-family: "a/* b"; color: red
+~ font-family: 'a\' => 
+~ font-family: 'a\'; color: red => 
+~ font-family: 'a /**/; color: red => 
+~ font-family: "/*"; color: red /* " */ => font-family: "/*"; color: red
+~ font-family: "\5c 22;color:red" => 
+~ font-family: "</p>\3c/p>" => font-family: "</p></p>"
+~ color: "r\65 d" => 
+~ @\69mport "a"; color: red => color: red
+~ color: red; <!--/**/ width: 1px => color: red
+~ color: [a; width: 1px /**/; b]; color: red => color: red
+~ color: #/**/\31 23 => 
+~ font-family: "a' 'b\"" => 

@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import type * as NotePage from '../src/lib/note-page';
 import { Busy, LONGEST_GAP, type Load } from './busy';
@@ -36,6 +38,18 @@ const HOSTILE_IN_PARTS = [
 	`<label for="outside">label</label><button popovertarget="outside">popover</button>`,
 	`<div style="position: fixed; inset: 0; z-index: 9999; background: red" class="sidebar fixed">cover</div>`,
 	`<p style="margin: -500px; width: 9999px">over</p>`,
+	...[
+		'background: u\\72l(https://other.example/a)',
+		"background: \\75\\72\\6c('https://other.example/b')",
+		'background: url(/**/https://other.example/c)',
+		"list-style: \\55RL('https://other.example/d') inside; display: list-item",
+		'p\\6fsition: fixed; inse\\74: 0',
+		'position/**/: fixed; /**/inset: 0; z-index/**/: 9',
+		"font-family: '\\27; position: fixed; inset: 0; a: '",
+		'color: red/*; */; position: fixed',
+		'm\\61rgin: -500px; margin-left: \\2d 500px; transform/**/: scale(9)',
+		'width: 9999\\70x; columns: 99 1px; columns: 4 9999px'
+	].map((style) => `<p style="${style}">escaped</p>`),
 	`<math><mi href="https://other.example/math">x</mi></math>`,
 	`<input type="checkbox" class="box" data-ns-mark="key 1"><input type="checkbox" class="box" data-ns-mark="other 1">`,
 	ask(1),
@@ -155,6 +169,33 @@ test('the rules hold without the look at the text before', async ({ page }) => {
 			note.append(section);
 		}
 	}, [...HOSTILE, ...HOSTILE_IN_PARTS]);
+	await expectHarmless(page, outside);
+});
+
+test('a style that the library wrote without comments and escapes is what the browser read', async ({ page }) => {
+	const outside = await open(page);
+	const list = readFileSync(join(process.cwd(), '../../crates/notesmith-ofm/src/styles.txt'), 'utf8');
+	const lines = list.split('\n').filter((it) => it.startsWith('~ '));
+	const pairs = lines.map((it) => it.slice(2).split(' => '));
+	const { others, count } = await page.evaluate((pairs) => {
+		let count = 0;
+		const others = pairs.filter(([style, written]) => {
+			const [before, after] = [style, written].map((it) => {
+				const element = document.createElement('p');
+				element.setAttribute('style', it);
+				return element.style;
+			});
+			count += after.length;
+			return [...after].some((name) => after.getPropertyValue(name) !== before.getPropertyValue(name));
+		});
+		return { others, count };
+	}, pairs);
+	expect(others).toEqual([]);
+	expect(count).toBeGreaterThan(50);
+	const signs: Record<string, string> = { '&': '&amp;', '"': '&quot;', '<': '&lt;', '>': '&gt;' };
+	const escaped = (it: string) => it.replace(/[&"<>]/g, (sign) => signs[sign]);
+	await show(page, [pairs.flat().map((it) => `<p style="${escaped(it)}">a</p>`).join('')]);
+	await expect(page.locator('.note-html p')).toHaveCount(2 * pairs.length);
 	await expectHarmless(page, outside);
 });
 

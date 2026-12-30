@@ -725,6 +725,9 @@ is a difference from a capture, and so a class of waivers (#322).
    No number has a `-` there either. `tab-size` and `box-sizing` stay. What goes (decided on 2026-12-30), and what each of these did in a browser, is in `docs/obsidian-differences.md`. `+1px` and `1e1px` are read as a browser does, and the limits are for the number that they stand for.
    Decided on 2026-12-30: `columns` and `column-count` stay with a plain number from 1 to 4, and `columns` also with a width beside it, and `object-fit` with its five words.
    The app lets only two elements with columns be in one another, by measurements: browsers lay each out several times with all that is in it, and twelve take Chromium half a minute.
+   A style with a comment or a `\` is read as a browser reads it (`declarations.rs`, by CSS Syntax) and written without them, each comment as a space, and then checked by all these rules.
+   So a fault there can change a value, but let nothing through. A declaration goes if its text cannot be written plainly: `1\65 3` is a number with the unit `e3`, not `1e3`. Only such a style is written anew, all others stand as the author wrote them.
+   The app refuses `\` and comments, as the library writes none.
    Logical names (`margin-inline`, `inline-size`) stay too. Only an image, a sound, a video and a few fields can say how high they are: elsewhere the content would run out, and be over an
    embedded note behind it with its title. A `%` of a size or a space ends at 100, as more of it can be far over 1,000 pixels, and one of the
    size of text at 6000, as 60 `em`. A shadow of text is at most 20 pixels away and as blurred. An underline can have a colour and a kind, but no size, and is not moved.

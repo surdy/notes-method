@@ -2,8 +2,13 @@
 //! maintainer decided on 2026-12-26 (`plans/ofm-parser-design.md`, "HTML in notes").
 //!
 //! Nothing can lay an element over others, move it out of the note or load something. So all is refused that is not
-//! known, and no value has a character that means more than it says: no `\` or comment, and no `;` in quotes. `note-page.ts` in the
-//! app reads a style again by the same rules, and both have `styles.txt` for their tests.
+//! known, and no value has a character that means more than it says: no `\` or comment, and no `;` in quotes. A style that has
+//! a `\` or a comment is read as a browser does and written without them first (`declarations.rs`). `note-page.ts` in the app
+//! reads a style again by the same rules, and both have `styles.txt` for their tests.
+
+use std::borrow::Cow;
+
+use crate::declarations::Declarations;
 
 /// Besides these, what [`is_of_box`] says, and [`HEIGHTS`].
 const NAMES: [&str; 73] = [
@@ -173,20 +178,37 @@ const UNITS: [(&str, f64); 14] = [
     ("deg", 360.0),
 ];
 
-/// Only the declarations that are allowed. If all are, the style as it stands. `has_height` is for an element whose
-/// content cannot run out of it, such as an image: only that can say how high it is.
-pub(crate) fn allowed(style: &str, has_height: bool) -> impl Iterator<Item = &str> {
-    let is_allowed = move |it: &str| is_allowed(it, has_height);
-    let all = Some(style).filter(|it| it.split(';').all(is_allowed));
-    let some = style.split(';').filter(|it| !is_blank(it));
-    let some = some
-        .filter(move |it| is_allowed(it))
-        .map(|it| it.trim_matches(is_space));
-    let count = if all.is_some() { 0 } else { usize::MAX };
-    all.into_iter().chain(some.take(count))
+/// Only the declarations that are allowed. If all are and none was written anew, the style as it stands. `has_height` is for an
+/// element whose content cannot run out of it, such as an image: only that can say how high it is.
+pub(crate) fn allowed(style: &str, has_height: bool) -> impl Iterator<Item = Cow<'_, str>> {
+    let is_allowed = |it: &str| is_allowed(it, has_height);
+    let mut parts: Vec<_> = if style.contains('\\') || style.contains("/*") {
+        Declarations::new(style).collect()
+    } else {
+        let parts = style.split(';');
+        parts.map(|it| Some(Cow::Borrowed(it))).collect()
+    };
+    if parts
+        .iter()
+        .all(|it| matches!(it, Some(Cow::Borrowed(it)) if is_allowed(it)))
+    {
+        parts = vec![Some(Cow::Borrowed(style))];
+    } else {
+        parts.retain(|it| {
+            it.as_ref()
+                .is_some_and(|it| !is_blank(it) && is_allowed(it))
+        });
+        for part in parts.iter_mut().flatten() {
+            *part = match part {
+                Cow::Borrowed(it) => Cow::Borrowed(it.trim_matches(is_space)),
+                Cow::Owned(it) => Cow::Owned(it.trim_matches(is_space).to_owned()),
+            };
+        }
+    }
+    parts.into_iter().flatten()
 }
 
-fn is_space(character: char) -> bool {
+pub(crate) fn is_space(character: char) -> bool {
     matches!(character, ' ' | '\t' | '\n' | '\r' | '\u{c}')
 }
 
@@ -214,7 +236,7 @@ fn is_one_of(names: &[&str], name: &str) -> bool {
 }
 
 /// What is behind `start`, in any case.
-fn behind<'n>(name: &'n str, start: &str) -> Option<&'n str> {
+pub(crate) fn behind<'n>(name: &'n str, start: &str) -> Option<&'n str> {
     let (before, after) = name.split_at_checked(start.len())?;
     before.eq_ignore_ascii_case(start).then_some(after)
 }
@@ -403,7 +425,7 @@ fn is_value(name: &str, value: &str) -> bool {
 }
 
 /// Of the number at the start, as a browser reads it, such as `1`, `.5`, `+1.5` and `1e3`. None has a `-`, but the power can.
-fn length_of_number(text: &str) -> usize {
+pub(crate) fn length_of_number(text: &str) -> usize {
     let bytes = text.as_bytes();
     let digits = |from: usize| {
         let rest = bytes.get(from..).unwrap_or_default();
@@ -524,11 +546,155 @@ mod tests {
         // The `;` is in the text for a browser, which reads no other declaration.
         check("font-family: 'a; position: fixed; color: red'", "");
         check("font-family: 'a;color:red;b'", "color:red");
-        check(
-            "color: red /* ; position: fixed */; color: blue",
-            "color: blue",
-        );
         check("a{color: red; position: fixed; color: blue", "color: blue");
         check("color: red\u{a0}; width: 1px", "width: 1px");
+    }
+
+    #[test]
+    fn comments_and_escapes_are_read_as_a_browser_does() {
+        let mut count = 0;
+        for line in listed("~ ") {
+            let (style, written) = line.split_once(" => ").expect("both are there");
+            check(style, written);
+            let has_any = |it: &str| allowed(it, false).any(|it| !it.is_empty());
+            assert_eq!(has_any(written), !written.is_empty(), "{style}");
+            count += 1;
+        }
+        assert!(count > 50);
+        for (style, written) in [
+            // A line ending behind a `\` is nothing in a text, and broken without it.
+            (
+                "font-family: 'a\\\nb\\\r\nc\\\u{c}d\\\re'",
+                "font-family: 'abcde'",
+            ),
+            ("font-family: 'a\\\n\nb'; color: red", ""),
+            (
+                "font-family: 'a\n; color: red /**/; b'; width: 1px",
+                "color: red",
+            ),
+            ("font-family: 'a\nb /**/; color: red", "color: red"),
+            ("color: r\\\ned; width: 1px", "width: 1px"),
+            ("col\\6f\r\nr: red", "color: red"),
+            ("col\\6f\u{c}r: red", "color: red"),
+            ("col\\6f\n\nr: red", ""),
+            (
+                "background: url(a\\\n;color: red) ; width: 1px",
+                "width: 1px",
+            ),
+            ("color: r\\\u{e9}d", ""),
+            ("font-family: 'a\\", ""),
+            ("color: red;\\", "color: red"),
+            // No other declaration changes.
+            (
+                "color:red ;\n\\77idth:  1px; margin:0",
+                "color:red; width:  1px; margin:0",
+            ),
+        ] {
+            check(style, written);
+        }
+        // Nothing is written anew, so it stands as it is.
+        check(
+            "color:red;font-family:'/*' ;",
+            "color:red;font-family:'/*' ;",
+        );
+        assert!(allowed("h\\65ight: 1px", true).eq(["height: 1px"]));
+        check("h\\65ight: 1px", "");
+    }
+
+    /// Whatever is written has no `\` and no comment, and is the same when it is read again.
+    #[test]
+    fn what_is_written_is_read_the_same_again() {
+        let parts = [
+            "\\",
+            "/*",
+            "*/",
+            "'",
+            "\"",
+            ";",
+            ":",
+            "(",
+            ")",
+            "[",
+            "{",
+            "}",
+            "\n",
+            " ",
+            "a",
+            "65 ",
+            "3",
+            "1",
+            "e",
+            "+",
+            "-",
+            ".",
+            "#",
+            "@",
+            "!",
+            ",",
+            "/",
+            "url",
+            "u\\72l",
+            "rgb",
+            "color",
+            "width",
+            "font-family",
+            "position",
+            "px",
+            "red",
+            "é",
+            "\\3b ",
+            "\\27 ",
+            "\\5c ",
+            "\\0",
+            "color: red",
+            "font-family: 'a'",
+            "width: 1px",
+        ];
+        let mut state = 1_u64;
+        let mut some = 0;
+        for _ in 0..200_000 {
+            let mut style = String::new();
+            for _ in 0..12 {
+                state = state
+                    .wrapping_mul(6_364_136_223_846_793_005)
+                    .wrapping_add(1_442_695_040_888_963_407);
+                let at = usize::try_from(state >> 33).unwrap_or_default() % parts.len();
+                style.push_str(parts.get(at).copied().unwrap_or_default());
+            }
+            let written = allowed(&style, false).collect::<Vec<_>>().join("; ");
+            assert!(!written.contains('\\'), "{style:?} {written:?}");
+            some += usize::from(style.contains('\\') && !written.is_empty());
+            check(&written, &written);
+            let again = Declarations::new(&written).all(|it| matches!(it, Some(Cow::Borrowed(_))));
+            assert!(
+                again || !style.contains('\\') && !style.contains("/*"),
+                "{style:?} {written:?}"
+            );
+        }
+        assert!(some > 1000, "{some}");
+    }
+
+    #[test]
+    fn long_styles_take_no_longer_than_they_are() {
+        for part in [
+            "/*",
+            "/**/",
+            "\\",
+            "\\6",
+            "\\\n",
+            "(",
+            "url(",
+            "'",
+            "'\\",
+            "a\\61",
+            "1\\65",
+            "[;",
+            "a:\\62;",
+            "color:/**/red;",
+        ] {
+            let start = std::time::Instant::now();
+            allowed(&part.repeat(1_000_000 / part.len()), false).for_each(drop);
+            assert!(start.elapsed().as_secs() < 5, "{part}");
+        }
     }
 }
