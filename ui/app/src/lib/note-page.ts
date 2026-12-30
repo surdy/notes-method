@@ -1082,7 +1082,7 @@ function prepare(element: Element, address: MediaAddress, prefix: string) {
 	if (!/^(?:0|-1)$/.test(element.getAttribute('tabindex') ?? '')) element.removeAttribute('tabindex');
 	const style = take(element, 'style');
 	const { localName } = element;
-	const allowed = style && allowedStyle(style, ['img', 'video'].includes(localName));
+	const allowed = style && allowedStyle(style, HIGH.has(localName));
 	if (allowed) element.setAttribute('style', allowed);
 
 	if (localName === 'a') prepareLink(element);
@@ -1183,68 +1183,114 @@ const STYLES = new RegExp(
 		'border-(?:collapse|spacing|(?:(?:top|bottom)-(?:left|right)-|(?:start|end)-(?:start|end)-)?radius)',
 		'text-(?:align(?:-last)?|indent|justify|shadow|transform|wrap(?:-mode|-style)?|underline-(?:offset|position))',
 		'text-decoration(?:-(?:color|line|skip-ink|style|thickness))?|vertical-align|line-(?:break|height)',
-		'white-space(?:-collapse)?|word-(?:break|spacing|wrap)|overflow-wrap|letter-spacing'
+		'list-style(?:-(?:image|position|type))?|white-space(?:-collapse)?|word-(?:break|spacing|wrap)|overflow-wrap|letter-spacing'
 	].join('|')})$`
 );
+/** What says how high it is, as in `clean.rs`. */
+const HIGH = new Set(['img', 'video', 'audio', 'hr', 'input', 'progress', 'meter']);
 /** Only for what no content can run out of: elsewhere that would be over an embedded note and its title. */
 const HEIGHT = /^(?:max-)?(?:height|block-size)$/;
 /** Whose numbers would lay a line or text over what is around it. */
 const MOVED = /^(?:vertical-align|text-decoration(?:-thickness)?|text-underline-offset)$/;
 /** Of these a `%` is no size. */
 const NO_SIZE = /^(?:opacity|font-stretch|background|border-.*radius)$/;
-/** Words, numbers without a minus, colours, and names of fonts, also in quotes. No bracket or quote stays open. */
-const STYLE_VALUE =
-	/^(?:[\s,!/]|#[0-9a-f]+(?![\w-])|[a-z][a-z0-9-]*(?![\p{Alphabetic}\w(-])|(?:\d+(?:\.\d+)?|\.\d+)(?:[a-z]+|%)?(?![\p{Alphabetic}\w.%-])|(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch)\([\w\s,.%/+-]*\))+$/iu;
-/** The same for `font` and `font-family`. In quotes is all but what could end them, for which `\` and a line ending count. */
-const FONT_VALUE = new RegExp(
-	STYLE_VALUE.source
-		// Not beside it: with two ways to read a word, a long value that is refused would take for ever.
-		.replace('[a-z][a-z0-9-]*', String.raw`[\p{Alphabetic}_][\p{Alphabetic}\w-]*`)
-		.replace('^(?:', String.raw`^(?:"[^"\\\p{Cc}]*"|'[^'\\\p{Cc}]*'|`),
-	'iu'
-);
 const LONGEST_STYLE = 2000;
 /** About a thousand pixels. */
 const MOST = new Map(
 	Object.entries({
 		...{ '': 1000, '%': 100, px: 1000, pt: 750, pc: 62, em: 60, rem: 60, ex: 120, ch: 120 },
-		...{ lh: 40, cm: 26, mm: 260, q: 1040, in: 10 }
+		...{ lh: 40, cm: 26, mm: 260, q: 1040, in: 10, deg: 360 }
 	})
 );
+
+const FUNCTION =
+	/^(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color|color-mix|contrast-color|device-cmyk|light-dark)$/i;
+const UNIT_OF_COLOUR = /^(?:%|deg|grad|rad|turn)?$/i;
+/** The parts of a value, each read where the last one ends. So there is one way to read it, and it takes no longer than it is long. */
+const SPACE = /[ \t\n\r\f]*/y;
+const SIGN = /[,!]/y;
+const HEX = /#[0-9A-Fa-f]*(?![A-Za-z0-9-])/y;
+/** In quotes is all but what could end them, for which `\` and a line ending count. */
+const QUOTED = /"[^"\\\p{Cc}]*"|'[^'\\\p{Cc}]*'/uy;
+const WORD = /[A-Za-z][A-Za-z0-9-]*/y;
+const FONT_WORD = /[\p{Alphabetic}_][\p{Alphabetic}\w-]*/uy;
+/** None has a `-`, but the power can. */
+const NUMBER = /\+?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?/y;
+/** Nothing if it goes on with what no unit has. */
+const UNIT = /[A-Za-z%]*(?![\p{Alphabetic}\w%-])/uy;
+/** What a browser trims, and no other spaces. */
+const trimmed = (text: string) => text.replace(/^[ \t\n\r\f]+/, '').replace(/[ \t\n\r\f]+$/, '');
 
 function allowedStyle(style: string, hasHeight: boolean): string {
 	if (style.length > LONGEST_STYLE) return '';
 	const isAllowed = (declaration: string) => {
-		const [name, ...rest] = declaration.split(':');
-		const [property, value] = [name.trim().toLowerCase(), rest.join(':')];
 		// The library itself writes these two, for a callout that is closed and for wide tables.
 		if (/^\s*(?:display:\s*none|overflow-x:\s*auto)\s*$/.test(declaration)) return true;
-		if (!STYLES.test(property) && !(hasHeight && HEIGHT.test(property))) return false;
-		if (!value.trim() || !(/^font(?:-family)?$/.test(property) ? FONT_VALUE : STYLE_VALUE).test(value)) return false;
-		// Larger ones would move the rest of the page out of sight, and lower lines be over others.
-		const plain = value.replace(/[a-z]+\([^)]*\)|[\p{Alphabetic}_#][\p{Alphabetic}\w-]*|"[^"]*"|'[^']*'/giu, (it, at) =>
-			// A unit is part of its number.
-			/[\d.]/.test(value[at - 1] ?? '') ? it : ' '
-		);
-		const numbers = [...plain.matchAll(/([\d.]+)([a-z%]*)/gi)];
-		return numbers.every(({ 1: number, 2: unit, index }) => {
-			if (MOVED.test(property)) return false;
-			const size = Number(number);
-			const most = MOST.get(unit.toLowerCase()) ?? -1;
-			// In `font` it is behind the `/`. By the size of the text, and else no lower than small text is.
-			if (property === 'line-height' || (property === 'font' && plain.slice(0, index).includes('/'))) {
-				if (/^(?:em|lh)?$/i.test(unit)) return size >= 1 && size <= 10;
-				return unit === '%' ? size >= 100 && size <= 1000 : size >= most / 100 && size <= most;
-			}
-			if (unit === '%') return size <= (/^font(?:-size)?$/.test(property) ? 6000 : NO_SIZE.test(property) ? 1000 : most);
-			// It is beside its text, and over other text there.
-			return size <= (property === 'text-shadow' ? most / 50 : most);
-		});
+		const [name, ...rest] = declaration.split(':');
+		const property = trimmed(name);
+		// Some other letters are ASCII in small letters.
+		if (!/^[A-Za-z-]+$/.test(property)) return false;
+		return isStyle(property.toLowerCase(), rest.join(':'), hasHeight);
 	};
-	return style
-		.split(';')
-		.filter(isAllowed)
-		.map((declaration) => declaration.trim())
-		.join('; ');
+	return style.split(';').filter(isAllowed).map(trimmed).join('; ');
+}
+
+/** Words, numbers, colours, and texts in quotes for a font or a list. No bracket or quote stays open. As `is_value` in `style.rs`. */
+function isStyle(property: string, value: string, hasHeight: boolean): boolean {
+	if (!STYLES.test(property) && !(hasHeight && HEIGHT.test(property))) return false;
+	const isFont = /^font(?:-family)?$/.test(property);
+	const hasText = isFont || /^list-style(?:-type)?$/.test(property);
+	let isLine = property === 'line-height';
+	let [at, depth, hasAny] = [0, 0, false];
+	const read = (part: RegExp) => {
+		part.lastIndex = at;
+		const found = part.exec(value)?.[0];
+		at += found?.length ?? 0;
+		return found;
+	};
+	for (;;) {
+		read(SPACE);
+		if (at >= value.length) return hasAny && depth === 0;
+		hasAny = true;
+		if (read(SIGN) || read(HEX) || (hasText && read(QUOTED))) continue;
+		if (value[at] === '/') {
+			// In `font`, what is behind it is the height of a line.
+			isLine ||= depth === 0 && property === 'font';
+			at++;
+			continue;
+		}
+		if (value[at] === ')' && depth > 0) {
+			depth--;
+			at++;
+			continue;
+		}
+		const isName = isFont && (depth === 0 || /[A-Za-z]/.test(value[at]));
+		const word = read(isName ? FONT_WORD : WORD);
+		if (word) {
+			if (value[at] !== '(') continue;
+			if (!FUNCTION.test(word)) return false;
+			depth++;
+			at++;
+			continue;
+		}
+		const number = read(NUMBER);
+		if (!number) return false;
+		const unit = read(UNIT);
+		if (unit === undefined || !(depth > 0 ? UNIT_OF_COLOUR.test(unit) : isSize(property, Number(number), unit, isLine))) return false;
+	}
+}
+
+/** Larger ones would move the rest of the page out of sight, and lower lines be over others. */
+function isSize(property: string, size: number, unit: string, isLine: boolean): boolean {
+	const most = MOST.get(unit.toLowerCase()) ?? -1;
+	// By the size of the text, and else no lower than small text is.
+	if (isLine) {
+		if (/^(?:em|lh)?$/i.test(unit)) return size >= 1 && size <= 10;
+		return unit === '%' ? size >= 100 && size <= 1000 : size >= most / 100 && size <= most;
+	}
+	if (MOVED.test(property)) return false;
+	if (unit === '%') return size <= (/^font(?:-size)?$/.test(property) ? 6000 : NO_SIZE.test(property) ? 1000 : most);
+	// It is beside its text, and over other text there.
+	return size <= (property === 'text-shadow' ? most / 50 : most);
 }
 

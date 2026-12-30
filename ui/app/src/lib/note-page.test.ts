@@ -751,70 +751,38 @@ describe('the rules for a part', () => {
 
 	it('are not slow to refuse a style', () => {
 		const start = performance.now();
-		for (const part of ['a ', 'é ', '"a" ', '1px ', 'a/', "'a'"]) {
+		for (const part of ['a ', 'é ', '"a" ', '1px ', 'a/', "'a'", '1e1', '+1', 'color(']) {
 			expect(cleaned(`<p style="font: ${part.replaceAll('"', '&quot;').repeat(300)}(">`).firstElementChild!.hasAttribute('style')).toBe(false);
 		}
 		expect(performance.now() - start).toBeLessThan(1000);
 	});
 
-	it('keep styles for text, colour, size and space', async () => {
+	it('keep the same styles as the library', () => {
 		const style = (text: string, tag = 'p') =>
 			cleaned(`<${tag} style="${text.replaceAll('"', '&quot;')}">`).firstElementChild!.getAttribute('style');
-		for (const text of [
-			'color: red; background-color: rgb(1 2 3 / 50%)',
-			"font-family: 'Fira Code', \"a b\", serif; font: bold 12px serif",
-			'margin: 0 auto 1.5em; padding-left: 20px; WIDTH: 1px !important',
-			'border: 1px solid #ccc; line-height: 1.5; max-width: 1000px; opacity: .5',
-			'text-decoration: underline wavy #f00; vertical-align: middle; background: hsla(120deg, 50%, 50%, .5)',
-			'min-height: 100%; min-block-size: 0; Inline-Size: 2em; max-inline-size: 60em',
-			'margin-inline: 1px auto; padding-block-start: 2lh; MARGIN-Inline-End: 1040Q; gap: 1px 2px; row-gap: 40lh',
-			'border-top-left-radius: 5px / 10px; border-start-end-radius: 1000%; border-inline-start-color: red',
-			'border-width: 1px; border-top: 0; border-left-style: solid; border-block: 1px solid',
-			'text-shadow: 0 0 2px red, 1px 20px .4pc rgb(0 0 0 / 50%)',
-			'text-decoration-color: red; text-decoration-line: underline; text-decoration-thickness: from-font',
-			'text-underline-offset: auto; direction: rtl; unicode-bidi: isolate; font-variant-caps: small-caps',
-			'overflow-wrap: anywhere; word-wrap: break-word; hyphens: auto; accent-color: red; font-stretch: 200%',
-			'font-size: 6000%; font: 6000%/1000% a; opacity: 150%; width: 100%; text-indent: 100%',
-			'line-height: 1lh; line-height: 10LH; line-height: 11q',
-			'line-height: 150%; line-height: 1.5em; line-height: 24px; line-height: 18PT; line-height: 1rem',
-			'font: 12px/1.5 serif; font: 12px / 150% serif; font: 1em/normal a; font: 12px/1000px a; border-radius: 5px / 10px',
-			"font-family: 'Café', \"a: b\", 'a\"b', \"a's\", '新宋体', Café, 新宋, Fira_Code, _a",
-			"font-family: 'url(a) /* {} </p> <!--'; color: lab(50% -20 30 / .5); color: hsl(-20deg 50% 50%)"
-		]) {
-			expect(style(text)).toBe(text);
-			expect(style(`${text};position:fixed`)).toBe(text);
+		const lines = readFileSync(join(process.cwd(), '../../crates/notesmith-ofm/src/styles.txt'), 'utf8').split('\n');
+		const listed = (start: string) => lines.filter((it) => it.startsWith(start)).map((it) => it.slice(start.length));
+		// The declarations are the same, but the app always writes `; ` between them.
+		const plain = (text: string) => text.split(';').map((it) => it.trim()).filter(Boolean).join('; ');
+		const [stay, high, go] = ['= ', '^ ', '- '].map(listed);
+		expect(stay.length + high.length + go.length).toBeGreaterThan(200);
+		for (const text of stay) {
+			expect(style(text), text).toBe(plain(text));
+			expect(style(`${text};position:fixed`), text).toBe(plain(text));
 		}
-		for (const text of ['height: 0', 'max-height: 1000px', 'block-size: 2em', 'max-block-size: 100%']) {
-			expect(style(text, 'img')).toBe(text);
-			expect(style(text)).toBeNull();
+		for (const text of high) {
+			for (const tag of ['img', 'video', 'audio', 'hr', 'input', 'progress', 'meter']) expect(style(text, tag), text).toBe(text);
+			expect(style(text), text).toBeNull();
 		}
-		expect(style('height: 1001px', 'img')).toBeNull();
-		for (const text of [
-			...['position: fixed', 'z-index: 9', 'inset: 0', 'transform: none', 'float: left', 'display: block'],
-			...['display: none; x', 'overflow-x: scroll', '--a: 1', 'color: var(--a)', 'width: calc(1px)'],
-			...['background: url(https://site.example/)', "background: url('a')", 'background: u\\72l(a)'],
-			...["background: image-set('a' 1x)", 'background-image: none', 'margin: -1px', 'margin: 0 -1px'],
-			...['margin: 1e9px', 'margin: 1001px', 'margin: 61em', 'margin: 1vw', 'margin: 1px2', 'line-height: 0'],
-			...['line-height: 90%', 'line-height: 1001%', 'line-height: .9em', 'line-height: 11em', 'line-height: 1px'],
-			...['line-height: 1001px', 'line-height: 61rem', 'line-height: 11', 'line-height: 2vh', 'line-height: -2em'],
-			...['font: 12px/1px serif', 'font: 12px/1001px serif', 'font: 12px/11 serif', 'font: 12px/-1 serif'],
-			...['font: 1001px/1 serif', 'font: 12px/**/ serif', 'font: 12px//* a */1 serif', 'margin: 1px / -1px'],
-			...['font-family: url(a)', 'font-family: é(a)', 'font-family: aé(a)', "font-family: 'a\\'", 'color: "red"'],
-			...["font-family: 'a\nb'", "font-family: 'a; b'", 'color: é', 'color: a_b'],
-			...['vertical-align: 9px', 'text-decoration: underline 9px'],
-			...['min-height: 101%', 'width: 101%', 'margin: 101%', 'padding-inline: 0 101%', 'gap: 101%'],
-			...['text-indent: 101%', 'font-size: 6001%', 'font: 6001% a', 'border-top-left-radius: 1001%', 'margin-block: -1px'],
-			...['margin-inline-start: 1001px', 'padding: 41lh', 'padding: 1041q', 'border-top-middle-radius: 1px'],
-			...['border-left-radius: 1px', 'border-top-image: none', 'border-topcolor: red', 'text-shadow: 21px 0 red'],
-			...['text-shadow: 0 0 2em red', 'text-shadow: -1px 0 red', 'text-decoration-thickness: 9px'],
-			...['text-underline-offset: 9px', 'line-height: .9lh', 'line-height: 11lh', 'line-height: 9q'],
-			...['aspect-ratio: 1 / 1000', 'zoom: 9', 'font-size-adjust: 9'],
-			...["font-family: 'a", 'color: red}', 'color: rgb(1', 'color: a:b', 'color: re/**/d', 'color:', 'color'],
-			...['font: 12px/0 serif', 'color: rgb(1))', 'margin: 1.2.3px', 'margin: 1000.5px', 'font: 9999px b']
-		]) {
-			expect(style(`${text}`.replace('; x', ' x')), text).toBeNull();
+		// The library takes this one from a note, but writes it itself.
+		const goes = go.filter((it) => it !== 'display: none');
+		for (const text of [...goes, "font-family: 'a\nb'", 'color: \u212a', 'c\u212aolor: red', 'mar\u0131gin: 0', 'color: \u00a0red']) {
+			expect(style(text), text).toBeNull();
+			expect(style(text, 'img'), text).toBeNull();
+			expect(style(`color: red; ${text}`), text).toBe('color: red');
 		}
 	});
+
 });
 
 describe('links', () => {

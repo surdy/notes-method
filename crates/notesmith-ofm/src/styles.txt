@@ -1,0 +1,253 @@
+# Styles that stay and that go, one in each line. `style.rs` reads this for its tests, and so does `note-page.test.ts` for
+# the cleaner of the app, so that both have the same rules. `=`: stays, `-`: goes, `^`: stays only where a height does.
+= color: red
+= color:red;
+=  COLOR : #F00 !important ; background-color:rgb(1 2 3 / 50%)
+= background: hsla(120deg, 50%, 50%, .5)
+= font-family: 'Fira Code', "a b", serif
+= font: bold 12px serif
+= margin: 0 auto 1.5em; padding-left:20px
+= MARGIN-Top: 1px
+= border: 1px solid #ccc; border-radius: 4px
+= text-decoration: underline wavy #f00
+= line-height: 1.5; line-height: normal
+= width: 50%; max-width: 1000px
+= vertical-align: middle
+= min-height: 100%; min-block-size: 0; Inline-Size: 2em; max-inline-size: 60em
+= margin-inline: 1px auto; padding-block-start: 2lh; MARGIN-Inline-End: 1040Q; gap: 1px 2px; row-gap: 40lh
+= border-top-left-radius: 5px / 10px; border-start-end-radius: 1000%; border-inline-start-color: red
+= border-width: 1px; border-top: 0; border-left-style: solid; border-block: 1px solid
+= text-shadow: 0 0 2px red, 1px 20px .4pc rgb(0 0 0 / 50%)
+= text-decoration-color: red; text-decoration-line: underline; text-decoration-thickness: from-font
+= text-underline-offset: auto; direction: rtl; unicode-bidi: isolate; font-variant-caps: small-caps
+= overflow-wrap: anywhere; word-wrap: break-word; hyphens: auto; accent-color: red; font-stretch: 200%
+= font-size: 6000%; font: 6000%/1000% a; opacity: 150%; width: 100%; text-indent: 100%
+= line-height: 1lh; line-height: 10LH; line-height: 11q
+= line-height: 150%; line-height: 1.5em; line-height: 24px; line-height: 18PT; line-height: 1rem
+= font: 12px/1.5 serif; font: 12px / 150% serif; font: 1em/normal a; font: 12px/1000px a
+= border-radius: 5px / 10px
+= font-family: 'Café', "a: b", 'a"b', "a's", '新宋体'
+= font-family: 'url(a) /* {} </p> <!--'
+= font-family: Café, 新宋, Fira_Code, _a
+= list-style: none
+= list-style: square inside
+= list-style-type: upper-roman; list-style-position: outside; list-style-image: none
+= list-style-type: "→ "; list-style: '✓: ' inside
+= color: color-mix(in srgb, red 50%, #00f); background: color-mix(in oklch longer hue, rgb(1 2 3 / 50%), transparent)
+= color: color(display-p3 1 .5 0 / 50%); background-color: light-dark(white, hsl(20deg 5% 5%))
+= color: rgb(from red r g b / .5); color: contrast-color(red); color: device-cmyk(0 1 1 0); color: hsl(.5turn 1% 1%); color: lab(50% 20 30 / .5)
+= border: 1px solid light-dark(color-mix(in srgb, red, blue), COLOR(srgb 1 +1 1e0))
+= margin: +1px; margin: +0; margin: +.5em; padding: 1e1px 1E1em; width: 1e+3px; width: 1000e-1px; width: 1e-400px
+= font-size: 1e1em; line-height: 1e1; line-height: +1.5; font: 1e1px/1e1 serif
+= margin: 1.2.3px
+^ height: 0
+^ height: 2em
+^ height: 1000px
+^ height: 100%
+^ height: +1e1px
+^ max-height: 0
+^ max-height: 2em
+^ max-height: 1000px
+^ max-height: 100%
+^ max-height: +1e1px
+^ Block-Size: 0
+^ Block-Size: 2em
+^ Block-Size: 1000px
+^ Block-Size: 100%
+^ Block-Size: +1e1px
+^ max-block-size: 0
+^ max-block-size: 2em
+^ max-block-size: 1000px
+^ max-block-size: 100%
+^ max-block-size: +1e1px
+- position: fixed
+- position:absolute
+- z-index: 9
+- inset: 0
+- top: 0
+- transform: none
+- float: left
+- display: none
+- content: 'a'
+- animation: a 1s
+- transition: all
+- filter: none
+- clip-path: none
+- outline: 9px solid
+- box-shadow: 0 0 9px red
+- cursor: none
+- all: unset
+- min-height: 101%
+- width: 101%
+- margin: 101%
+- padding-inline: 0 101%
+- gap: 101%
+- text-indent: 101%
+- font-size: 6001%
+- font: 6001% a
+- border-top-left-radius: 1001%
+- margin-block: -1px
+- margin-inline-start: 1001px
+- padding: 41lh
+- padding: 1041q
+- border-top-middle-radius: 1px
+- border-left-radius: 1px
+- border-top-image: none
+- border-topcolor: red
+- text-shadow: 21px 0 red
+- text-shadow: 0 0 2em red
+- text-shadow: -1px 0 red
+- text-decoration-thickness: 9px
+- text-underline-offset: 9px
+- line-height: .9lh
+- line-height: 11lh
+- line-height: 9q
+- aspect-ratio: 1 / 1000
+- zoom: 9
+- font-size-adjust: 9
+- --a: 1
+- color: var(--a)
+- color: attr(b)
+- width: calc(1px + 2px)
+- width: min(1px, 2px)
+- width: env(a)
+- background: url(https://example.com/a)
+- background: url('a')
+- background: URL(a)
+- background: image-set('a' 1x)
+- background: linear-gradient(red, blue)
+- background: u\72l(a)
+- background-image: none
+- border-image: none
+- width: expression(alert(1))
+- behavior: none
+- -moz-binding: none
+- margin: -1px
+- margin: 0 -1px
+- margin: 1e9px
+- margin: 1001px
+- margin: 1vw
+- margin: .px
+- margin-: 1px
+- letter-spacing: -1em
+- text-indent: -999px
+- line-height: 0
+- line-height: .9
+- line-height: 90%
+- line-height: 1001%
+- line-height: .9em
+- line-height: 11em
+- line-height: 1px
+- line-height: 1001px
+- line-height: 61rem
+- line-height: 11
+- line-height: 2vh
+- line-height: -2em
+- font: 12px/0 serif
+- font: 12px/1px serif
+- font: 12px/1001px serif
+- font: 12px/11 serif
+- font: 12px/-1 serif
+- font: 1001px/1 serif
+- font: 12px/**/ serif
+- font: 12px//* a */1 serif
+- font-family: url(a)
+- font-family: é(a)
+- font-family: aé(a)
+- color: é
+- color: a_b
+- margin: 1px / -1px
+- font-size: 1001px
+- vertical-align: 9px
+- text-decoration: underline 9px
+- color: "red"
+- font-family: 'a
+- font-family: 'a\'
+- font-family: "a'
+- color: red}
+- color: {red
+- color: rgb(1
+- color: rgb(1))
+- color: (1)
+- color: [a]
+- color: @a
+- color: <
+- color: a:b
+- color/**/: red
+- color: re/**/d
+- color:
+- color
+- c\6flor: red
+- list-style: url(a)
+- list-style-image: url(https://example.com/a)
+- list-style: "a
+- list-style-type: symbols("a" "b")
+- list-style-position: "a"
+- color: color-mix(in srgb, var(--a), red)
+- color: light-dark(red, url(a))
+- color: color(display-p3 calc(1) 0 0)
+- color: color-mix(in srgb, red env(a), blue)
+- color: light-dark(red, blue
+- color: light-dark(red, blue))
+- color: lab(50% -20 30 / .5)
+- color: hsl(-20deg 50% 50%)
+- color: color(srgb -1 0 0)
+- color: rgb(1vw 1 1)
+- color: rgb(1 1vh 1)
+- color: rgb(1px 1 1)
+- color: color(--a 1 0 0)
+- color: attr(a)
+- color: if(a)
+- margin: 1e4px
+- margin: 1e400px
+- margin: +1e9px
+- margin: +1001px
+- margin: -0
+- margin: -1e1px
+- margin: +-1px
+- margin: -+1px
+- margin: + 1px
+- margin: ++1px
+- margin: 1.px
+- margin: 1e1vw
+- margin: 1.e1px
+- margin: 1e
+- margin: 1e-
+- margin: 1e9%
+- font-size: 1e4%
+- line-height: 1e-1
+- line-height: 1e2
+- line-height: 1e400
+- line-height: +0
+- line-height: 1e-400
+- font: 1px/1e-1 a
+- vertical-align: +1px
+- text-decoration-thickness: 1e1px
+- text-shadow: 1e2px 0 red
+- font: 1e4px a
+- margin: 1px2
+- width: 1e1calc(1px)
+- display: block
+- overflow-x: scroll
+- margin: 61em
+- margin: 1000.5px
+- font: 9999px b
+- height: -1px
+- height: 1001px
+- height: 101%
+- height: 41lh
+- height: 1e4px
+- max-block-size: -1px
+- max-block-size: 1001px
+- max-block-size: 101%
+- max-block-size: 41lh
+- max-block-size: 1e4px
+- margin: 1px-2
+- margin: 1px-2px
+- font: 1px_a
+- font: 1é
+- font: 1pxé
+- font-family: 1a2
+= font-style: oblique 14deg
+- font-style: oblique 361deg
+- font-style: oblique -14deg
