@@ -74,7 +74,6 @@ impl Reader<'_> {
         self.start = self.text.len();
         self.is_bad = false;
         self.last = None;
-        self.open.clear();
         while let Some(first) = self.rest.chars().next() {
             match first {
                 ';' if self.open.is_empty() => return,
@@ -196,7 +195,7 @@ impl Reader<'_> {
             if text.contains(quote) {
                 end = if quote == '"' { '\'' } else { '"' };
             }
-            self.is_bad |= text.contains(|it: char| it == end || it == '\\' || it.is_control());
+            self.is_bad |= text.contains(end);
         }
         if end != quote {
             let end = if end == '"' { "\"" } else { "'" };

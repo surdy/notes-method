@@ -384,7 +384,15 @@
 - font-family: --a(b)
 - font-family: - apple
 - font-family: -"a"
-- font: 12px -apple-system
+= font: 12px -apple-system, sans-serif; font: bold 1em/1.5 -webkit-body, "a"
+- font: 12px -
+- font: 12px -1a
+- font: 12px -a(b)
+- font: -1px -a
+- font: 1001px -a
+- font: 12px/-1 -a
+- font: 12px/20px -a
+- font-style: -a
 - color: -red
 - text-align: -webkit-center
 - list-style-type: -a
@@ -525,4 +533,4 @@
 ~ color: #/**/\31 23 => 
 ~ font-family: "a' 'b\"" => 
 ~ font-family: "a;color: blue;/**/b"; color: red => color: red
-~ color: #; url(a'b;color: blue;/**/); color: red => color: #; color: red
+~ #;url(a'b;color: blue;/**/); color: red => color: red

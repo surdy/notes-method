@@ -1363,7 +1363,7 @@ function isStyle(property: string, value: string, hasHeight: boolean): boolean {
 			at++;
 			continue;
 		}
-		if (property === 'font-family' && depth === 0 && read(OWN_FONT)) continue;
+		if (isFont && depth === 0 && read(OWN_FONT)) continue;
 		const isName = isFont && (depth === 0 || /[A-Za-z]/.test(value[at]));
 		const word = read(isName ? FONT_WORD : WORD);
 		if (word) {

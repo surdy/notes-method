@@ -359,7 +359,7 @@ fn is_value(name: &str, value: &str) -> bool {
                 (length + 2, is_ended && has_text && (is_font || is_short()))
             }
             // Such as `-apple-system`.
-            '-' if is_it("font-family") && depth == 0 => {
+            '-' if is_font && depth == 0 => {
                 let is_part = |it: char| is_word(it) || is_letter(it);
                 let length = rest.len() - rest.trim_start_matches(is_part).len();
                 let word = rest.get(..length).unwrap_or_default();
