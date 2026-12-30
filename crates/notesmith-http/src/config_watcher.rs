@@ -1922,6 +1922,9 @@ mod tests {
             reconcile_vaults(&state, &watchers).await;
             let _watcher = follow_for_real(&state).await;
             assert_eq!(notes_status(&state, "work").await, 200);
+            // The request is not to wait for the configuration. The watcher of the old name would
+            // get to the settings first, and hold up all of this one thread.
+            tokio::time::sleep(CONFIG_DEBOUNCE_WINDOW * 2).await;
             let held = HeldLoad::of(&config.vaults["work"].path);
             let mut events = state.read().await.event_tx.subscribe();
             let name = UrlPath("work".to_string());
