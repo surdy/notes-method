@@ -1084,9 +1084,13 @@ mod tests {
             .with_max_level(tracing::Level::TRACE)
             .with_writer(move || writer.clone())
             .finish();
+        let _second = crate::test_log::second_listener();
         let _guard = tracing::subscriber::set_default(subscriber);
         let mut router = GuardedRouter::new(Router::new(), Arc::new(local()));
         let asked = request("GET", "/api/some/path?k=secret", &[]);
+        // As another test can do it at any time: the first to be here is a thread that nobody listens to.
+        let other = std::thread::spawn(|| drop(span(&request("GET", "/", &[]))));
+        other.join().unwrap();
         router.call(asked).await.unwrap();
         let log = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
         assert!(log.contains("/api/some/path"), "{log}");
