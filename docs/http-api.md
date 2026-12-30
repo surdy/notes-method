@@ -2407,7 +2407,7 @@ Lists all registered vaults with default indicator.
 
 `problem` is the reason why the daemon does not serve the vault now, or `null`. Requests for such a vault, `/api/v/{vault}/…`, `/mcp/{vault}`, `/mcp-ro/{vault}` and its reindex, get `503` with `"error": "vault_unavailable"` and the reason as `message`. See [When the folder of a vault is missing](vault-configuration.md#when-the-folder-of-a-vault-is-missing).
 
-After the daemon starts, a large vault can take a while [to load](vault-configuration.md#when-a-vault-takes-long-to-load). Until then the answer is `503` with `"error": "vault_loading"` and `Retry-After`. Nothing was done with the request, so any can be sent again, for example with `curl --retry 100`. Requests for `/mcp/{vault}` and `/mcp-ro/{vault}` wait for the vault for up to 20 seconds before they get this answer.
+After the daemon starts, and after a vault is added or renamed, a large vault can take a while [to load](vault-configuration.md#when-a-vault-takes-long-to-load). Until then the answer is `503` with `"error": "vault_loading"` and `Retry-After`. Nothing was done with the request, so any can be sent again, for example with `curl --retry 100`. Requests for `/mcp/{vault}` and `/mcp-ro/{vault}` wait for the vault for up to 20 seconds before they get this answer.
 
 ### `GET /api/app/kits`
 
@@ -2488,10 +2488,15 @@ the CLI — see [`notesmith kit apply`](cli.md#kit-apply).
 - `422 unknown_kit` — `kit` is not a known kit id; the response lists the
   `available` ids and the vault is **not** registered
 - `422 path_not_directory` — path exists but is not a directory
+- `503 config_not_whole` — `config.toml` is missing, empty, or being changed by another
+  program, and the list of vaults was not changed; `message` says what to do. If that happens
+  only after the folder was made, the folder stays, and the same request adds it later
 
 ### `PUT /api/app/vaults/{name}`
 
-Renames a vault. Its folder cannot be changed with the API, only in `config.toml`.
+Renames a vault. Its folder cannot be changed with the API, only in `config.toml`. When the
+answer comes, requests with the old name get `404`, and the vault is
+[loaded](vault-configuration.md#when-a-vault-takes-long-to-load) with the new one.
 
 **Body:**
 ```json
@@ -2506,10 +2511,12 @@ Renames a vault. Its folder cannot be changed with the API, only in `config.toml
 **Errors:**
 - `404` — vault not found
 - `409` — new name conflicts with existing vault
+- `503 config_not_whole` — as for `POST /api/app/vaults`
 
 ### `DELETE /api/app/vaults/{name}`
 
-Unregisters a vault. Does not delete files by default.
+Unregisters a vault. Does not delete files by default. When the answer comes, requests for the
+vault get `404`.
 
 **Query parameters:**
 - `delete_files` (optional, default `false`) — when `true`, recursively deletes
@@ -2523,6 +2530,7 @@ Unregisters a vault. Does not delete files by default.
 - `404` — vault not found
 - `422` — file deletion failed, or the registered path is not a directory when
   `delete_files=true`
+- `503 config_not_whole` — as for `POST /api/app/vaults`
 
 ### `PUT /api/app/default-vault`
 
@@ -2540,6 +2548,7 @@ Sets the default vault.
 
 **Errors:**
 - `404` — vault not found
+- `503 config_not_whole` — as for `POST /api/app/vaults`
 
 ### `POST /api/app/vaults/{name}/reindex`
 
