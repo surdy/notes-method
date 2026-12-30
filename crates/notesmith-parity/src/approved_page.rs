@@ -1080,8 +1080,8 @@ fn attributes(tags: &[Node], theirs: &Node, ours: &Node) -> Option<(&'static str
                     gone.all(|class| are_words_of(class, written))
                 }
                 "style" => {
-                    // A browser writes all of it anew if Obsidian lets the element scroll, such as `flex: 1` as
-                    // `flex: 1 1 0%`, but it leaves the names.
+                    // A browser writes all of it anew if Obsidian lets the element scroll, such as `left: 0` as
+                    // `left: 0px`, but it leaves the names.
                     let ours = declarations(ours.map_or("", String::as_str));
                     let theirs = declarations(value);
                     let mut gone = theirs.iter().filter(|it| !ours.contains(it));
@@ -1539,26 +1539,17 @@ const STYLES: &str = "\
     text-emphasis-position text-emphasis-style text-orientation text-overflow text-rendering \
     text-size-adjust text-spacing-trim text-underline-offset";
 
-/// These go: the ones that docs/obsidian-differences.md names, and those that are only about places, layers, movement or
-/// what a click does. All others that are not in `STYLES` are open.
+/// These go: the ones that docs/obsidian-differences.md names, and those that only say in which place or layer something
+/// is, or what a click does. One that can also change a size or a look, such as `flex` or `transform`, is open, like all
+/// others that are not in `STYLES`.
 const GOES: &str = "\
     aspect-ratio box-shadow display float font-size-adjust outline outline-color outline-offset \
     outline-style outline-width writing-mode zoom \
     \
-    align-content align-items align-self animation animation-delay animation-direction \
-    animation-duration animation-fill-mode animation-iteration-count animation-name \
-    animation-play-state animation-timing-function appearance backface-visibility bottom break-after \
-    break-before break-inside clear clip clip-path contain content cursor flex flex-direction flex-flow \
-    flex-grow flex-shrink flex-wrap grid grid-area grid-auto-columns grid-auto-flow grid-auto-rows \
-    grid-column grid-column-end grid-column-start grid-row grid-row-end grid-row-start grid-template \
-    grid-template-areas grid-template-columns grid-template-rows inset inset-block inset-block-end \
-    inset-block-start inset-inline inset-inline-end inset-inline-start isolation justify-content \
-    justify-items justify-self left object-fit object-position order overflow overflow-x overflow-y \
-    page-break-after page-break-before page-break-inside perspective perspective-origin place-content \
-    place-items place-self pointer-events position resize right rotate scale scroll-behavior top \
-    touch-action transform transform-origin transform-style transition transition-delay \
-    transition-duration transition-property transition-timing-function translate user-select \
-    visibility will-change z-index";
+    bottom break-after break-before break-inside clear inset inset-block inset-block-end \
+    inset-block-start inset-inline inset-inline-end inset-inline-start isolation left order \
+    page-break-after page-break-before page-break-inside pointer-events position right scroll-behavior \
+    top touch-action user-select will-change z-index";
 
 /// These only stay for images, sound, video, lines and some fields.
 const HEIGHTS: &[&str] = &["height", "max-height", "block-size", "max-block-size"];
@@ -1577,6 +1568,10 @@ impl Declaration {
     fn fate_on(&self, element: &str) -> Fate {
         let is_in = |names: &str, name: &str| names.split(' ').any(|it| it == name);
         let name = &*self.name;
+        // A browser can go on right behind a `}` there, so that more than this one would go.
+        if name.is_empty() || self.value.contains(&Css::Sign('{')) {
+            return Fate::Open;
+        }
         let plain = ["-webkit-", "-moz-", "-ms-", "-o-"]
             .iter()
             .find_map(|start| name.strip_prefix(start))
@@ -1802,6 +1797,16 @@ fn css_of(style: &str) -> Vec<Css> {
         } else if let Some(comment) = rest.strip_prefix("/*") {
             rest = comment.split_once("*/").map_or("", |(_, behind)| behind);
             continue;
+        } else if let Some(behind) = rest.strip_prefix("<!--") {
+            // The `--` is no part of a word.
+            css.extend("<!--".chars().map(Css::Sign));
+            rest = behind;
+            continue;
+        } else if let Some(word) = rest.strip_prefix('@').filter(|rest| starts_word(rest)) {
+            // Also `@url`, so that no address begins there.
+            let (word, behind) = css_name(word);
+            css.push(Css::Sign('@'));
+            (Css::Word(word), behind)
         } else if let Some((number, behind)) = css_number(rest) {
             let (unit, behind) = match behind.strip_prefix('%') {
                 Some(behind) => ("%".to_string(), behind),
@@ -1830,10 +1835,7 @@ fn css_of(style: &str) -> Vec<Css> {
                 None => (Css::Word(word), behind),
             }
         } else if matches!(first, '\'' | '"') {
-            match css_text(&rest[1..], first) {
-                Some((text, behind)) => (Css::Text(text), behind),
-                None => (Css::Sign(first), &rest[1..]),
-            }
+            css_text(&rest[1..], first)
         } else {
             let behind = &rest[first.len_utf8()..];
             match css_name(behind) {
@@ -1930,21 +1932,22 @@ fn css_address(css: &str) -> (String, &str) {
     (address, rest)
 }
 
-/// What a text has up to this quote or to the end, and what is behind it. None if its line ends before that.
-fn css_text(css: &str, quote: char) -> Option<(String, &str)> {
+/// A text up to this quote or to the end, and what is behind it. If its line ends before that, no browser can read it, and
+/// goes on in the next line.
+fn css_text(css: &str, quote: char) -> (Css, &str) {
     let mut text = String::new();
     let mut rest = css;
     while let Some(char) = rest.chars().next() {
+        if char == '\n' {
+            return (Css::Sign(quote), rest);
+        }
         rest = &rest[char.len_utf8()..];
         if char == quote {
             break;
         }
-        if char == '\n' {
-            return None;
-        }
         if char != '\\' {
             text.push(char);
-        } else if let Some((escaped, behind)) = css_escaped(rest) {
+        } else if let Some((escaped, behind)) = css_escaped(rest).filter(|_| !rest.is_empty()) {
             text.push(escaped);
             rest = behind;
         } else {
@@ -1952,7 +1955,7 @@ fn css_text(css: &str, quote: char) -> Option<(String, &str)> {
             rest = rest.strip_prefix('\n').unwrap_or(rest);
         }
     }
-    Some((text, rest))
+    (Css::Text(text), rest)
 }
 
 /// The character that is written behind a `\`, itself or as its number, and what is behind that. None at the end of a line.
@@ -1963,8 +1966,10 @@ fn css_escaped(css: &str) -> Option<(char, &str)> {
         .take_while(u8::is_ascii_hexdigit)
         .count();
     if digits == 0 {
-        let char = css.chars().next().filter(|char| *char != '\n')?;
-        return Some((char, &css[char.len_utf8()..]));
+        let Some(char) = css.chars().next() else {
+            return Some((char::REPLACEMENT_CHARACTER, css));
+        };
+        return (char != '\n').then(|| (char, &css[char.len_utf8()..]));
     }
     let char = u32::from_str_radix(&css[..digits], 16)
         .ok()
