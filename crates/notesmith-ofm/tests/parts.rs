@@ -1,6 +1,9 @@
 //! The page of a note in parts. `notesmith-ofm-browser` puts them together, as the app does.
 
-use notesmith_ofm::html::{MOST_PARTS, Options, Page, Part, write, write_parts, write_parts_at};
+use notesmith_ofm::html::{
+    Asked, At, LONGEST_HEADING, MOST_HEADINGS, MOST_PARTS, Options, Page, Part, write, write_parts,
+    write_parts_at, write_parts_for,
+};
 use notesmith_ofm::{Files, Refusal, Resolver, parse};
 use std::borrow::Cow;
 use std::cell::RefCell;
@@ -1010,4 +1013,136 @@ fn a_table_behind_a_comment_in_an_embedded_note() {
     assert!(page[1].html.contains("<td>b</td>"), "{page:?}");
     let page = vault.text("![[b]]", Options::default());
     assert!(page.contains("<td>b</td>"), "{page}");
+}
+
+fn asked(source: &str, asked: Asked) -> Page {
+    let vault = Vault::new(&[("b.md", "# Inner\n\nrocket\n")]);
+    let note = parse(source).unwrap();
+    write_parts_for(&note, "a.md", &Options::default(), KEY, &vault, asked).unwrap()
+}
+
+#[test]
+fn the_headings_are_listed_as_they_are_shown() {
+    let source = "---\na: b\n---\n# One *two* `a  b` $x$ ==c== [[b|link]] [d](e) \\* &amp; %%no%% <b>f</b>\n\n\
+        One\n===\n\n## Same\n\n## Same\n\n> # Quote #tag\n\n- # Item\n\n> [!note]- T\n> ## Callout\n\n\
+        ![[b]]\n\n<h2>html</h2>\n\n#\n\n```\n# code\n```\n\na[^1]\n\n[^1]: # Foot\n\n# [[b#c]]\n";
+    let page = asked(
+        source,
+        Asked {
+            has_headings: true,
+            ..Asked::default()
+        },
+    );
+    let found: Vec<_> = page
+        .headings
+        .iter()
+        .map(|it| (it.level, it.text.as_str()))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            (1, "One two a  b x c link d * &  f"),
+            (1, "One"),
+            (2, "Same"),
+            (2, "Same"),
+            (1, "Quote #tag"),
+            (1, "Item"),
+            (2, "Callout"),
+            (1, ""),
+            (1, "Foot"),
+            (1, "b > c"),
+        ]
+    );
+    let mut html = page.parts[0].html.clone();
+    for heading in &page.headings {
+        let mark = format!(" data-ns-heading=\"00000000000000ab {}\"", heading.start);
+        assert!(html.contains(&mark), "{heading:?}");
+        html = html.replace(&mark, "");
+        assert!(source.is_char_boundary(heading.start));
+    }
+    // All else is the same, and embedded notes have none.
+    let plain = asked(source, Asked::default());
+    assert_eq!(html, plain.parts[0].html);
+    assert_eq!(page.parts[1..], plain.parts[1..]);
+    assert!(plain.headings.is_empty());
+}
+
+#[test]
+fn many_and_long_headings_have_a_limit() {
+    let source = format!("# {}\n\n{}", "ä".repeat(5_000), "# a\n".repeat(12_000));
+    let page = asked(
+        &source,
+        Asked {
+            has_headings: true,
+            ..Asked::default()
+        },
+    );
+    assert_eq!(page.headings.len(), MOST_HEADINGS);
+    assert_eq!(page.headings[0].text, "ä".repeat(LONGEST_HEADING / 2));
+}
+
+/// The start of the element for the first `rocket`, and how much text is before it there.
+fn hit(source: &str) -> (String, Option<usize>) {
+    let at = source.find("rocket").unwrap();
+    let page = asked(
+        source,
+        Asked {
+            at: Some(At::Byte(at)),
+            has_headings: false,
+        },
+    );
+    assert_eq!(page.at, Some(at));
+    let plain = asked(source, Asked::default());
+    let mark = " data-ns-at=\"00000000000000ab\"";
+    let html = &page.parts[0].html;
+    let without = html.replace("<span data-ns-at=\"00000000000000ab\"></span>", "");
+    assert_eq!(without.replace(mark, ""), plain.parts[0].html, "{source:?}");
+    let tag = html.split_once(mark).map(|(before, _)| {
+        let (_, tag) = before.rsplit_once('<').unwrap();
+        tag.to_string()
+    });
+    (tag.unwrap_or_default(), page.before)
+}
+
+#[test]
+fn a_place_in_the_text_is_found() {
+    for (source, tag, before) in [
+        ("a rocket", "p", Some(2)),
+        (
+            "one\n\ntwo\n\n*x* 😀 &amp; \\* a rocket\n\nb",
+            "p",
+            Some(11),
+        ),
+        ("one\ntwo rocket", "p", Some(8)),
+        ("# a rocket", "h1", Some(2)),
+        ("> [!note]- T\n> a\n>\n> b rocket", "p", Some(2)),
+        ("> [!note]- a rocket\n> b", "div", Some(2)),
+        ("- a\n- b\n  - [ ] c rocket", "li", Some(2)),
+        ("|a|b|\n|-|-|\n|c|d rocket|", "table", Some(15)),
+        ("```js\nlet a;\nrocket()\n```", "pre", Some(7)),
+        ("```\na\u{a0}<b>\nrocket\n```", "pre", Some(6)),
+        ("    a\n    rocket", "pre", Some(2)),
+        ("a `b rocket`", "p", Some(4)),
+        ("$$\na rocket\n$$", "div", Some(2)),
+        ("a [[b|my rocket]]", "p", Some(5)),
+        ("a #rocket", "p", Some(3)),
+        ("a [[b#rocket]]", "p", Some(2)),
+        ("a [[rocket|b]]", "p", None),
+        // In HTML of the note it is only about right.
+        ("a <b title='>'>x</b> rocket", "p", Some(6)),
+        ("a[^1]\n\nb\n\n[^1]: c rocket", "p", Some(2)),
+        // In what the page does not show: the block before it or around it.
+        ("a\n\nb %%rocket%% c", "p", None),
+        ("a\n\n%%\nrocket\n%%\n\nb", "p", None),
+        ("a [b](rocket)", "p", None),
+        ("a\n\n[b]: rocket\n", "p", None),
+        ("%%rocket%%", "p", None),
+        ("---\na: rocket\n---\n\nb", "", None),
+        // Not in the note that is embedded.
+        ("![[b]]\n\nrocket", "p", Some(0)),
+        ("a\n\n<div>b <i>rocket</i></div>", "span", Some(2)),
+        ("a\n\n<!-- rocket -->\n\nb", "span", None),
+    ] {
+        assert_eq!(hit(source), (tag.to_string(), before), "{source:?}");
+    }
 }

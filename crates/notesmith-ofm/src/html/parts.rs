@@ -21,6 +21,46 @@ pub struct Page {
     pub parts: Vec<Part>,
     /// Where the place of [`write_parts_at`] starts, in bytes from the start of the note. Also if no element on the page has it.
     pub at: Option<usize>,
+    /// Of [`Asked::has_headings`], in the order of the note.
+    pub headings: Vec<Heading>,
+    /// If a [`At::Byte`] is in what the page shows: how much text the element with the place has before it, without embedded notes. In UTF-16
+    /// code units, as in browsers.
+    pub before: Option<usize>,
+}
+
+/// A heading of the note itself, wherever it stands: in a quote or in a list too, but not one that is HTML.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Heading {
+    /// Where it starts, in bytes from the start of the note. Its element has `data-ns-heading="{key} {start}"`, if it is on the page.
+    pub start: usize,
+    /// From 1 to 6.
+    pub level: u8,
+    /// What the page shows of it, without tags and numbers of footnotes. No more than about [`LONGEST_HEADING`].
+    pub text: String,
+}
+
+/// In bytes.
+pub const LONGEST_HEADING: usize = 1_000;
+/// The headings behind these are not in the list. They are on the page as always.
+pub const MOST_HEADINGS: usize = 10_000;
+
+/// Where the reader wants to be.
+#[derive(Clone, Copy, Debug)]
+pub enum At<'a> {
+    /// What a link says after its first `#`.
+    Link(&'a str),
+    /// A place in the text, in bytes from the start of the note, such as that of a word that was searched for. The element is that of
+    /// the last block that starts there or before, so it is near also if that text is not on the page, such as a comment.
+    Byte(usize),
+}
+
+/// What an app can ask for besides the page.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Asked<'a> {
+    /// Where the reader wants to be.
+    pub at: Option<At<'a>>,
+    /// Whether the page is to come with a list of its headings.
+    pub has_headings: bool,
 }
 
 /// One note on a page, or the card of a file. **Each of the two texts is read alone**, as a fragment, and never joined with another one: what is good in
@@ -72,27 +112,76 @@ pub fn write_parts_at(
     resolver: &dyn Resolver,
     at: Option<&str>,
 ) -> Result<Page, Refusal> {
+    let asked = Asked {
+        at: at.map(At::Link),
+        has_headings: false,
+    };
+    write_parts_for(note, path, options, key, resolver, asked)
+}
+
+/// The same for a place of any kind, and with a list of the headings if that is asked for.
+pub fn write_parts_for(
+    note: &Document,
+    path: &str,
+    options: &Options,
+    key: u64,
+    resolver: &dyn Resolver,
+    asked: Asked,
+) -> Result<Page, Refusal> {
     let mut parts = Parts::new(path, key)?;
     // A page without the place is better than none, if there is too much in the note to look for it.
-    parts.at = match at.map(|name| part::place(note, name)) {
-        Some(Err(Refusal::OutOfMemory)) => return Err(Refusal::OutOfMemory),
-        found => found.and_then(Result::ok).flatten(),
+    parts.at = match asked.at {
+        Some(At::Link(name)) => match part::place(note, name) {
+            Err(Refusal::OutOfMemory) => return Err(Refusal::OutOfMemory),
+            found => found.ok().flatten().map(Wanted::Node),
+        },
+        Some(At::Byte(byte)) => Some(Wanted::Byte { byte, last: None }),
+        None => None,
     };
-    let at = parts.at.map(|id| note.span(id).start);
+    parts.has_headings = asked.has_headings;
+    let at = parts.at.map(|at| match at {
+        Wanted::Node(id) => note.span(id).start,
+        Wanted::Byte { byte, .. } => byte,
+    });
     let (html, parts) = write_with(note, path, options, resolver, Some(parts))?;
-    let mut parts = parts.map(|it| it.all).unwrap_or_default();
+    let (mut parts, mut headings, before) = parts
+        .map(|it| (it.all, it.headings, it.before))
+        .unwrap_or_default();
     if let Some(first) = parts.first_mut() {
         first.html = html;
     }
     let parts = without_lost(parts)?;
-    Ok(Page { parts, at })
+    // Those in footnotes come last on the page, and can be there twice.
+    headings.sort_unstable_by_key(|it| it.start);
+    headings.dedup_by_key(|it| it.start);
+    Ok(Page {
+        parts,
+        at,
+        headings,
+        before,
+    })
+}
+
+/// The place of the reader in the first part.
+#[derive(Clone, Copy)]
+pub(super) enum Wanted {
+    Node(NodeId),
+    /// `last` is where the block starts that is the nearest so far.
+    Byte {
+        byte: usize,
+        last: Option<usize>,
+    },
 }
 
 /// What is there beside the page that is written now. All embedded notes hand it on.
 pub(super) struct Parts {
     key: Number,
     /// Where the reader wants to be, in the first part.
-    pub(super) at: Option<NodeId>,
+    pub(super) at: Option<Wanted>,
+    pub(super) has_headings: bool,
+    pub(super) headings: Vec<Heading>,
+    /// See [`Page::before`].
+    pub(super) before: Option<usize>,
     /// Each is there from its start on, so one in another has a higher number.
     all: Vec<Part>,
     /// The pages that go on after the embedded note in them, the innermost last.
@@ -114,6 +203,9 @@ impl Parts {
         let mut parts = Self {
             key: Number::hexadecimal(key),
             at: None,
+            has_headings: false,
+            headings: Vec::new(),
+            before: None,
             all: Vec::new(),
             waiting: Vec::new(),
             others: 0,

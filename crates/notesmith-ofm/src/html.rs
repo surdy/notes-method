@@ -29,7 +29,10 @@ pub use embed::media_type;
 
 use embed::Embeds;
 use parts::Parts;
-pub use parts::{MOST_PARTS, Page, Part, write_parts, write_parts_at};
+pub use parts::{
+    Asked, At, Heading, LONGEST_HEADING, MOST_HEADINGS, MOST_PARTS, Page, Part, write_parts,
+    write_parts_at, write_parts_for,
+};
 
 /// The settings of Obsidian that change a page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -130,7 +133,14 @@ fn write_with(
         parts,
     };
     let mut writer = Writer::new(note, &footnotes, context, Html::new(text.len(), most));
+    if let Some(parts::Wanted::Byte { byte, .. }) = writer.parts.as_ref().and_then(|it| it.at) {
+        writer.html.hit = text.get(byte..).map(|rest| rest.as_ptr() as usize);
+    }
     writer.write_all();
+    let before = writer.html.before_hit();
+    if let Some(parts) = &mut writer.parts {
+        parts.before = before;
+    }
     let at = writer.html.place();
     let mark = match writer.parts.as_ref().filter(|_| at.is_some()) {
         Some(parts) => parts.place()?,
@@ -844,7 +854,13 @@ impl Writer<'_> {
             Kind::Wikilink => {
                 self.leave_link(id);
                 match Wikilink::of(self.note, id) {
-                    Ok(link) => self.wikilink(&link),
+                    Ok(link) => {
+                        // The name with its headings is put together, so it is only about there.
+                        if matches!(link.shown, Cow::Owned(_)) {
+                            self.html.hit_within(text);
+                        }
+                        self.wikilink(&link);
+                    }
                     Err(refusal) => self.html.refusal = Some(refusal),
                 }
                 self.trim = Trim::No;
@@ -950,6 +966,13 @@ impl Writer<'_> {
                 self.open(id, digit(level));
                 let content = self.note.content(id);
                 self.html.push_attribute("data-heading", content);
+                let is_listed = !self.embeds.is_embedded();
+                if let Some(parts) = self.parts.as_ref().filter(|_| is_listed) {
+                    if parts.has_headings && parts.headings.len() < parts::MOST_HEADINGS {
+                        parts.push_mark(&mut self.html, "heading", self.note.span(id).start);
+                        self.html.said = Some(String::new());
+                    }
+                }
                 self.html.push(r#" dir="auto">"#);
             }
             Kind::ThematicBreak => {
@@ -1024,16 +1047,44 @@ impl Writer<'_> {
     /// The start of the tag of a block. It says so if the reader wants to be there.
     fn open(&mut self, id: NodeId, tag: &str) {
         self.html.push(tag);
-        // An item of a footnote can come twice.
-        if self.html.place.is_none() && self.is_place(id) {
+        if self.is_place(id) {
             self.html.place = Some(offset(self.html.text.len()));
         }
     }
 
-    /// Embedded notes have nodes with the same number.
-    fn is_place(&self, id: NodeId) -> bool {
-        let at = self.parts.as_ref().and_then(|it| it.at);
-        at == Some(id) && !self.embeds.is_embedded()
+    fn is_place(&mut self, id: NodeId) -> bool {
+        // Embedded notes have nodes with the same number.
+        let parts = self.parts.as_mut().filter(|_| !self.embeds.is_embedded());
+        match parts.and_then(|it| it.at.as_mut()) {
+            // An item of a footnote can come twice.
+            Some(parts::Wanted::Node(at)) => *at == id && self.html.place.is_none(),
+            Some(parts::Wanted::Byte { byte, last }) => {
+                let start = self.note.span(id).start;
+                // The blocks of footnotes come last, wherever they stand.
+                let is_nearer = start <= *byte && last.is_none_or(|last| last <= start);
+                let is_it = is_nearer && self.html.found.is_none();
+                if is_it {
+                    *last = Some(start);
+                }
+                is_it
+            }
+            None => false,
+        }
+    }
+
+    fn end_heading(&mut self, id: NodeId, level: u8) {
+        let (Some(said), Some(parts)) = (self.html.said.take(), &mut self.parts) else {
+            return;
+        };
+        if parts.headings.try_reserve(1).is_err() {
+            self.html.refusal = Some(Refusal::OutOfMemory);
+            return;
+        }
+        parts.headings.push(parts::Heading {
+            start: self.note.span(id).start,
+            level,
+            text: said,
+        });
     }
 
     fn child(&self, id: NodeId, kind: Kind) -> Option<NodeId> {
@@ -1645,6 +1696,7 @@ impl Writer<'_> {
                 self.html.push("</h");
                 self.html.push(digit(level));
                 self.html.push(">");
+                self.end_heading(id, level);
             }
             Kind::IndentedCode | Kind::FencedCode => {
                 self.code = Code::No;
@@ -2152,6 +2204,12 @@ pub(crate) struct Html {
     place: Option<u32>,
     /// It has what only [`clean`] takes off, see [`mark_of_embed`](crate::clean::mark_of_embed).
     has_marks: bool,
+    /// The text of the heading that is written now, if somebody wants to have it.
+    said: Option<String>,
+    /// Where a text of the note is that somebody looks for: its address in memory, by which it is known in whatever slice it comes.
+    hit: Option<usize>,
+    /// Where that is on the page.
+    found: Option<u32>,
 }
 
 impl Html {
@@ -2166,6 +2224,9 @@ impl Html {
             embedded: Vec::new(),
             place: None,
             has_marks: false,
+            said: None,
+            hit: None,
+            found: None,
         };
         html.reserve((note + note / 8 + 512).min(most));
         html
@@ -2200,6 +2261,9 @@ impl Html {
     /// HTML of the note.
     fn push_note(&mut self, html: &str) {
         let start = offset(self.text.len());
+        let (before, html) = self.at_hit(html);
+        self.push(before);
+        self.note_hit(html);
         self.push(html);
         let end = offset(self.text.len());
         if let Some(last) = self.notes.last_mut().filter(|it| it.1 == start) {
@@ -2226,6 +2290,14 @@ impl Html {
 
     /// As a browser writes text. It drops a NUL when it reads one, which some programs do not.
     pub(crate) fn push_text(&mut self, text: &str) {
+        self.say(text);
+        let (before, text) = self.at_hit(text);
+        self.push_plain(before);
+        self.note_hit(text);
+        self.push_plain(text);
+    }
+
+    fn push_plain(&mut self, text: &str) {
         self.push_escaped(text, |character| match character {
             '&' => Some("&amp;"),
             '<' => Some("&lt;"),
@@ -2234,6 +2306,62 @@ impl Html {
             '\0' => Some(""),
             _ => None,
         });
+    }
+
+    /// The same text in the list of headings. A heading has no line endings.
+    fn say(&mut self, text: &str) {
+        let Some(said) = &mut self.said else {
+            return;
+        };
+        let left = parts::LONGEST_HEADING.saturating_sub(said.len());
+        let end = text.char_indices().map(|(at, it)| at + it.len_utf8());
+        let end = end.take_while(|end| *end <= left).last().unwrap_or(0);
+        let text = text.get(..end).unwrap_or_default();
+        if let Err(refusal) = wikilink::push(said, text) {
+            self.refusal = Some(refusal);
+        }
+    }
+
+    /// The text up to what is looked for, and from there on. The second is all of it if that is not in it.
+    fn at_hit<'t>(&self, text: &'t str) -> (&'t str, &'t str) {
+        let start = text.as_ptr() as usize;
+        let at = self.hit.and_then(|hit| hit.checked_sub(start));
+        at.filter(|at| *at < text.len())
+            .and_then(|at| text.split_at_checked(at))
+            .unwrap_or(("", text))
+    }
+
+    /// What is looked for counts as found if it is in this text, though something else goes on the page for that.
+    fn hit_within(&mut self, text: &str) {
+        let (_, found) = self.at_hit(text);
+        self.note_hit(found);
+    }
+
+    /// Before the second of these goes on the page.
+    fn note_hit(&mut self, text: &str) {
+        if !text.is_empty() && self.hit == Some(text.as_ptr() as usize) {
+            // A definition can be there twice. The first is the one that counts.
+            self.hit = None;
+            self.found = Some(offset(self.text.len()));
+        }
+    }
+
+    /// See [`Page::before`].
+    fn before_hit(&self) -> Option<usize> {
+        let (place, found) = (self.place? as usize, self.found? as usize);
+        let start = self.text.get(..place)?;
+        let between = self.text.get(place..found)?;
+        let is_open = |text: &str| text.rfind('<') > text.rfind('>');
+        // The place is in a tag, but not before HTML of the note.
+        let between = match is_open(start) {
+            true => between.split_once('>')?.1,
+            false => between,
+        };
+        // In a tag of the note.
+        if is_open(between) {
+            return None;
+        }
+        Some(length_shown(between))
     }
 
     /// The colours have cost code each U+00A0, by `code-blocks/unicode-nbsp-in-coloured-code` and
@@ -2448,6 +2576,28 @@ impl Html {
             ))),
         }
     }
+}
+
+/// Of the text between the tags, in UTF-16 code units.
+fn length_shown(html: &str) -> usize {
+    let mut pieces = html.split('<');
+    let first = pieces.next().unwrap_or_default();
+    let others = pieces.map(|it| it.split_once('>').map_or("", |(_, text)| text));
+    let length = |text: &str| {
+        let mut length = 0;
+        let mut rest = text;
+        while let Some((before, after)) = rest.split_once('&') {
+            length += before.encode_utf16().count() + 1;
+            let name = after.bytes().take_while(u8::is_ascii_alphanumeric).count();
+            rest = after.get(name..).unwrap_or_default();
+            match rest.strip_prefix(';') {
+                Some(behind) => rest = behind,
+                None => rest = after,
+            }
+        }
+        length + rest.encode_utf16().count()
+    };
+    length(first) + others.map(length).sum::<usize>()
 }
 
 fn with_place(mut page: String, at: Option<usize>, mark: &str) -> Result<String, Refusal> {
