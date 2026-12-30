@@ -2709,9 +2709,36 @@ fn a_style_that_stays_as_it_was_written() {
         format!("<div style=\"{style}\"><table><tbody><tr><td>a</td></tr></tbody></table></div>")
     };
     let anew = "style that a browser writes anew";
-    let others = "style with other properties";
     for (note, theirs, why) in [
         ("color:red", "color: red;", anew),
+        ("border-top-width: 0", "border-top-width: 0px;", anew),
+        ("border-radius: 0 5px", "border-radius: 0px 5px;", anew),
+        ("padding-left:0", "padding-left: 0px;", anew),
+        ("max-width: 0", "max-width: 0px;", anew),
+        ("column-gap: 0", "column-gap: 0px;", anew),
+        ("tab-size: 2.0", "tab-size: 2;", anew),
+        ("opacity: 0", "opacity: 0px;", ""),
+        ("line-height: 0", "line-height: 0px;", ""),
+        ("tab-size: 0", "tab-size: 0px;", ""),
+        ("border-color: 0", "border-color: 0px;", ""),
+        ("color: rgb(0,0,0)", "color: rgb(0px, 0px, 0px);", ""),
+        (
+            "border: 0 solid rgb(0, 0, 0)",
+            "border: 0px solid rgb(0px, 0, 0);",
+            "",
+        ),
+        ("margin: 1.0em", "margin: -1em;", ""),
+        ("margin: -1.0em", "margin: 1em;", ""),
+        ("font-family: Aa", "font-family: aa;", ""),
+        ("list-style-type: Aa", "list-style-type: aa;", ""),
+        ("columns: 2.0", "columns: 2;", ""),
+        ("a  b", "a b;", ""),
+        ("--a: Red", "--a: red;", ""),
+        (
+            "background: linear-gradient(RED, blue)",
+            "background: linear-gradient(red, blue);",
+            "",
+        ),
         ("COLOR: Red", "color: red;", anew),
         ("color: #888", "color: rgb(136, 136, 136);", anew),
         ("color: #8a0C1f", "color: rgb(138, 12, 31);", anew),
@@ -2761,8 +2788,9 @@ fn a_style_that_stays_as_it_was_written() {
             assert_counts(&tag, &theirs, &ours);
         } else {
             assert_approved(&tag, &theirs, &ours, why);
-            // The author has to have written this, and only what scrolls is written anew.
-            assert_counts("<div style=\"margin: 5px\"><table>", &theirs, &ours);
+            // Only what scrolls is written anew, and only Obsidian may let it.
+            let own = format!("{tag}</table></div><p style=\"overflow: auto\">b</p>");
+            assert_counts(&own, &theirs, &ours);
             let still = |page: &str| page.replace("overflow-x: auto;", "");
             assert_counts(&tag, &theirs, &still(&ours));
             assert_counts(&tag, &still(&theirs), &still(&ours));
@@ -2774,21 +2802,66 @@ fn a_style_that_stays_as_it_was_written() {
         &page("color: rgb(136, 136, 136); overflow-x: auto;"),
         &page("color: #888"),
     );
-    // With one that goes.
-    let note = "<div style=\"color: #888; float: left; margin: 0\"><table>";
-    let theirs = page("color: rgb(136, 136, 136); float: left; margin: 0px; overflow-x: auto;");
-    let ours = page("color: #888; margin: 0; overflow-x: auto;");
-    assert_approved(note, &theirs, &ours, others);
-    assert_counts(note, &theirs, &page("color: #888; overflow-x: auto;"));
-    let same = "<div style=\"color: rgb(136, 136, 136); float: left; margin: 0\"><table>";
-    assert_counts(same, &theirs, &ours);
-    let still = |page: &str| page.replace("overflow-x: auto;", "");
-    assert_counts(note, &still(&theirs), &still(&ours));
+    // Not together with one that goes.
     assert_counts(
-        note,
-        &theirs,
-        &page("color: #889; margin: 0; overflow-x: auto;"),
+        "<div style=\"color: #888; float: left\"><table>",
+        &page("color: rgb(136, 136, 136); float: left; overflow-x: auto;"),
+        &page("color: #888; overflow-x: auto;"),
     );
+    // The table has to be right inside, at the same place on both pages.
+    let tag = "<div style=\"color: #888\">";
+    let theirs = "<div style=\"color: rgb(136, 136, 136); overflow-x: auto;\">";
+    let ours = "<div style=\"color: #888; overflow-x: auto;\">";
+    let around = |start: &str, inside: &str| format!("{start}{inside}</div>");
+    for inside in [format!("b{TABLE}"), format!("<b>b</b>{TABLE}c")] {
+        let (theirs, ours) = (around(theirs, &inside), around(ours, &inside));
+        assert_approved(tag, &theirs, &ours, anew);
+    }
+    for inside in ["b".to_string(), format!("<ul><li>{TABLE}</li></ul>")] {
+        assert_counts(tag, &around(theirs, &inside), &around(ours, &inside));
+        let next = |page: String| format!("{page}{TABLE}");
+        assert_counts(
+            tag,
+            &next(around(theirs, &inside)),
+            &next(around(ours, &inside)),
+        );
+    }
+    let (with, without) = (around(theirs, &format!("b{TABLE}")), around(ours, TABLE));
+    assert_counts(tag, &with, &without);
+    let (theirs, ours) = (around(theirs, TABLE), around(ours, TABLE));
+    assert_counts(tag, &theirs, &ours.replace("div", "section"));
+    // Not on something of the app, and only if both let it scroll.
+    let of_the_app =
+        |page: &str| page.replacen("<div", "<div class=\"internal-embed\" src=\"b\"", 1);
+    assert_counts(tag, &of_the_app(&theirs), &of_the_app(&ours));
+    let other = |page: &str| page.replace("overflow-x: auto", "margin: 1px");
+    assert_counts(tag, &other(&theirs), &ours);
+    assert_counts(tag, &theirs, &other(&ours));
+}
+
+/// The spelling of another element is no proof, nor is it that the author lets something scroll.
+#[test]
+fn a_style_like_the_one_of_another_element() {
+    let two = |tag: &str, inside: &str, first: &str, second: &str| {
+        format!(
+            "<{tag} style=\"{first}\">{inside}</{tag}><{tag} style=\"{second}\">{inside}</{tag}>"
+        )
+    };
+    for (first, second) in [
+        ("opacity:0px;overflow-x:auto", "opacity:0"),
+        ("color:rgb(136,136,136);overflow-x:auto", "color:#888"),
+        ("color:rgb(0px,0px,0px);overflow-x:auto", "color:rgb(0,0,0)"),
+        ("margin:-1.0em;overflow-x:auto", "margin:1em"),
+        ("margin:0px;overflow-x:auto", "margin:0"),
+    ] {
+        for inside in ["a", TABLE] {
+            let page = two("div", inside, first, second);
+            let scrolls = format!("{second};overflow-x:auto");
+            for ours in [second, &scrolls] {
+                assert_left(&page, &page, &two("div", inside, ours, second));
+            }
+        }
+    }
 }
 
 /// Difference 26.

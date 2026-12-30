@@ -179,12 +179,24 @@ pub fn reconcile(
 ) -> Reconciled {
     let mut approved = written.approved.clone();
     let tags = notes.tags(&obsidian);
+    // Then nobody can tell what of it is Obsidian's.
+    let scrolls_by_itself = tags.iter().any(|tag| {
+        let style = declarations(tag.attr("style").unwrap_or_default());
+        style.iter().any(|it| it.name.starts_with("overflow"))
+    });
     // Every rule takes something away, so this ends. It only must not take long.
     for _ in 0..MOST_CHANGES {
         let Some(at) = first_difference(&obsidian, &candidate) else {
             break;
         };
-        let Some(why) = at_place(notes, &tags, &mut obsidian, &mut candidate, at) else {
+        let Some(why) = at_place(
+            notes,
+            &tags,
+            scrolls_by_itself,
+            &mut obsidian,
+            &mut candidate,
+            at,
+        ) else {
             break;
         };
         approved.insert(why);
@@ -664,6 +676,7 @@ fn first_difference(obsidian: &Tree, candidate: &Tree) -> Option<usize> {
 fn at_place(
     notes: &Notes,
     tags: &[Node],
+    scrolls_by_itself: bool,
     obsidian: &mut Tree,
     candidate: &mut Tree,
     at: usize,
@@ -680,6 +693,16 @@ fn at_place(
         if is_around_table(theirs, ours, is_from_note) {
             obsidian[at] = ours.clone();
             return why("table in a paragraph");
+        }
+        if theirs.attr("style") != ours.attr("style")
+            && !scrolls_by_itself
+            && is_written_anew(&obsidian[at..], &candidate[at..])
+        {
+            let style = ours.attr("style").unwrap_or_default().to_string();
+            if let Data::Element { attrs, .. } = &mut obsidian[at].data {
+                attrs.insert("style".to_string(), style);
+            }
+            return why(ANEW);
         }
         if let Some(found) = attributes(tags, theirs, ours) {
             let (name, new) = found;
@@ -1046,7 +1069,6 @@ fn attributes(tags: &[Node], theirs: &Node, ours: &Node) -> Option<(&'static str
         let of_the_app = "names of the app";
         let is_gone = ours.is_none();
         let why = match attribute.as_str() {
-            "style" if is_free && ours.is_some_and(|ours| is_written_anew(value, ours)) => ANEW,
             "style"
                 if is_free && is_allowed_style(name, value, ours.map_or("", String::as_str)) =>
             {
@@ -1091,12 +1113,7 @@ fn attributes(tags: &[Node], theirs: &Node, ours: &Node) -> Option<(&'static str
                     let theirs = declarations(value);
                     let mut gone = theirs.iter().filter(|it| !ours.contains(it));
                     let written = declarations(written);
-                    let is_anew = why == ANEW;
-                    let mut other = ours
-                        .iter()
-                        .filter(|it| is_anew && !is_scrolling(it) || !theirs.contains(it));
                     gone.all(|gone| written.iter().any(|it| it.name == gone.name))
-                        && other.all(|it| written.contains(it))
                 }
                 _ => written == value,
             })
@@ -1473,75 +1490,130 @@ fn is_made_by_the_app(node: &Node) -> bool {
 /// Whether the candidate has nothing but declarations of Obsidian's, in the same order, and all that the library keeps.
 fn is_allowed_style(element: &str, theirs: &str, ours: &str) -> bool {
     let (theirs, ours) = (declarations(theirs), declarations(ours));
-    let is_anew = lets_scroll(&theirs) && lets_scroll(&ours);
-    let is_same = |it: &Declaration, our: &Declaration| it == our || is_anew && is_anew_of(it, our);
     // The last one of a property wins, also of one that is a part of another, such as `margin-top`.
     let mut rest = ours.iter().peekable();
-    let is_right = theirs.iter().all(|it| {
-        rest.next_if(|our| is_same(it, our)).is_some() || it.fate_on(element) == Fate::Goes
-    });
+    let is_right = theirs
+        .iter()
+        .all(|it| rest.next_if(|next| *next == it).is_some() || it.fate_on(element) == Fate::Goes);
     is_right && rest.next().is_none() && ours.len() < theirs.len()
 }
 
 const ANEW: &str = "style that a browser writes anew";
 
-/// Obsidian lets what is around a table scroll. With that a browser writes the whole style anew, such as `#888` as
-/// `rgb(136, 136, 136)`. Whether both say the same, one by one.
-fn is_written_anew(theirs: &str, ours: &str) -> bool {
-    let (theirs, ours) = (declarations(theirs), declarations(ours));
-    lets_scroll(&theirs) && are_anew(&theirs, &ours)
+/// Obsidian lets what is right around a table scroll. With that its browser writes the whole style anew, such as `#888` as
+/// `rgb(136, 136, 136)`. Whether both have a table at the same place in this element, and if their styles say the same,
+/// one by one, with the scrolling at the end of both.
+fn is_written_anew(obsidian: &[Node], candidate: &[Node]) -> bool {
+    let table = |tree: &[Node]| {
+        let mut inside = tree[1..].iter().take_while(|it| it.depth > tree[0].depth);
+        inside.position(|it| it.depth == tree[0].depth + 1 && it.name() == "table")
+    };
+    let place = table(obsidian);
+    let styles =
+        [obsidian, candidate].map(|tree| declarations(tree[0].attr("style").unwrap_or("")));
+    let [[theirs @ .., last], [ours @ .., our_last]] = [&*styles[0], &*styles[1]] else {
+        return false;
+    };
+    place.is_some()
+        && place == table(candidate)
+        && obsidian[0].name() == candidate[0].name()
+        && !is_made_by_the_app(&obsidian[0])
+        && is_scrolling(last)
+        && is_scrolling(our_last)
+        && theirs.len() == ours.len()
+        && theirs
+            .iter()
+            .zip(ours)
+            .all(|(theirs, ours)| is_anew_of(theirs, ours))
 }
 
-fn are_anew(theirs: &[Declaration], ours: &[Declaration]) -> bool {
-    let mut pairs = theirs.iter().zip(ours);
-    theirs.len() == ours.len() && pairs.all(|(theirs, ours)| is_anew_of(theirs, ours))
+/// Where a length may be, so that a 0 is one, too.
+fn takes_length(style: &str) -> bool {
+    let is_side =
+        style.starts_with("border") && (style.ends_with("-width") || style.ends_with("-radius"));
+    is_side
+        || style.starts_with("margin")
+        || style.starts_with("padding")
+        || HEIGHTS.contains(&style)
+        || LENGTHS.contains(&style)
 }
 
-fn lets_scroll(style: &[Declaration]) -> bool {
-    style.last().is_some_and(is_scrolling)
-}
+const LENGTHS: &[&str] = &[
+    "border",
+    "border-block",
+    "border-block-end",
+    "border-block-start",
+    "border-bottom",
+    "border-inline",
+    "border-inline-end",
+    "border-inline-start",
+    "border-left",
+    "border-right",
+    "border-spacing",
+    "border-top",
+    "column-gap",
+    "font-size",
+    "gap",
+    "inline-size",
+    "letter-spacing",
+    "max-inline-size",
+    "max-width",
+    "min-block-size",
+    "min-height",
+    "min-inline-size",
+    "min-width",
+    "row-gap",
+    "text-indent",
+    "text-shadow",
+    "width",
+    "word-spacing",
+];
 
-/// Only for colours with a `#`, for a 0 without a unit, and for capitals. A browser also makes other values shorter or
-/// longer, which counts.
+/// Only for colours with a `#`, for a 0 without a unit that is a length, for numbers of another spelling, and for capitals of
+/// words that are no names of the author. A browser also makes other values shorter or longer, which counts.
 fn is_anew_of(theirs: &Declaration, ours: &Declaration) -> bool {
     if theirs == ours {
-        return true;
+        return !ours.name.is_empty();
     }
+    let style = &*ours.name;
+    let has_names = style.starts_with("font") || style.starts_with("list-style");
+    // What is in brackets has its own rules.
+    let mut depth = 0;
     let mut rest = &*theirs.value;
     let mut all = ours.value.iter();
     let is_same = all.all(|part| {
+        match part {
+            Css::Function(_) => depth += 1,
+            Css::Sign(')') => depth -= 1,
+            _ => {}
+        }
         let length = match part {
             Css::Hash(colour) => length_of_colour(rest, colour),
-            Css::Word(word) => match rest.first() {
+            Css::Word(word) if depth == 0 && !has_names => match rest.first() {
                 Some(Css::Word(anew)) => (*anew == word.to_ascii_lowercase()).then_some(1),
                 _ => None,
             },
-            Css::Number { number, unit, .. } if *number == 0.0 && unit.is_empty() => {
-                let is_zero = |anew: &Css| {
-                    matches!(anew, Css::Number { number, unit, .. }
-                        if *number == 0.0 && matches!(&**unit, "" | "px"))
-                };
-                rest.first().is_some_and(is_zero).then_some(1)
-            }
             Css::Number {
                 is_negative,
                 number,
                 unit,
                 ..
-            } if !ours.name.starts_with("column") => {
-                // `1.0em` is `1em`.
+            } => {
+                let is_length = *number == 0.0 && unit.is_empty() && depth == 0 && takes_length(style);
                 let is_same = |anew: &Css| {
+                    // `1.0em` is `1em`, but `2.0` is no number of columns.
                     matches!(anew, Css::Number { is_negative: sign, number: size, unit: of, .. }
-                        if sign == is_negative && size == number && of == unit)
+                        if sign == is_negative && size == number && (of == unit || is_length && of == "px"))
                 };
-                rest.first().is_some_and(is_same).then_some(1)
+                let is_right = !matches!(style, "columns" | "column-count") || rest.first() == Some(part);
+                (is_right && rest.first().is_some_and(is_same)).then_some(1)
             }
             part => (rest.first() == Some(part)).then_some(1),
         };
         rest = &rest[length.unwrap_or(0)..];
         length.is_some()
     });
-    is_same && rest.is_empty() && theirs.name == ours.name && !ours.name.starts_with("--")
+    is_same && rest.is_empty() && theirs.name == ours.name && !style.starts_with("--")
 }
 
 /// How many parts are this colour, written with `rgb` or `rgba`.
