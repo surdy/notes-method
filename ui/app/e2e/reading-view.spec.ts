@@ -937,7 +937,7 @@ test('a link to a place of a note that is not open leads there in the editor, bu
 	await expect(heading).toHaveCount(0);
 });
 
-const FAR = [...Array(200).fill('line'), '## Far', ...Array(200).fill('line')];
+const FAR = [...Array(199).fill('line'), '', '## Far', ...Array(200).fill('line')];
 const far = (page: Page) => page.locator('.cm-line', { hasText: 'Far' });
 
 test('a link to a place finds it in a text that is not saved, or stays at the top', async ({ page }) => {
@@ -967,7 +967,7 @@ test('a link to a place finds it in a text that is not saved, or stays at the to
 		['in the heading', [...above, '## Farther', ...below], null],
 		['above and below', [...more, ...FAR, ...more], null],
 		['no heading', [...above, ...more, ...below], null],
-		['another one above', [...more, '## Far', ...FAR], null]
+		['another heading above', [...more, '## Other', ...FAR], null]
 	];
 	for (const [name, lines, line] of texts) {
 		await test.step(name, async () => {
