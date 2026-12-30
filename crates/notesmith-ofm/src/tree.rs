@@ -3,6 +3,7 @@
 use crate::chars::is_white_space;
 use crate::definition::{Name, Names, Taken};
 use crate::source::Steps;
+use std::cell::Cell;
 use std::fmt;
 use std::num::NonZeroU32;
 use std::ops::Range;
@@ -422,6 +423,7 @@ pub(crate) struct Nodes {
     footnotes: Vec<(u32, u32)>,
     /// Of several definitions with the same label the last, and the first.
     first_footnotes: Vec<(u32, u32)>,
+    is_cut_off: bool,
 }
 
 /// A parsed note, together with its text.
@@ -448,6 +450,12 @@ impl<'s> Document<'s> {
 
     fn node(&self, id: NodeId) -> Option<&Node> {
         self.nodes.nodes.get(id.0)
+    }
+
+    /// Whether something was, or may have been, too deep to be read, see [`DEEPEST_BLOCK`] and [`DEEPEST_INLINE`]. Then it is text or
+    /// a node without children, and what the note says there, such as a link, may be missing in the tree.
+    pub fn is_cut_off(&self) -> bool {
+        self.nodes.is_cut_off
     }
 
     /// Whether it has any HTML.
@@ -554,6 +562,8 @@ pub(crate) struct Builder {
     refusal: Option<Refusal>,
     /// From the document to the node that is being filled.
     open: Vec<Open>,
+    /// Whether there was no room for something.
+    is_cut_off: Cell<bool>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -600,6 +610,7 @@ impl Builder {
             most,
             refusal,
             open,
+            is_cut_off: Cell::new(false),
         }
     }
 
@@ -612,17 +623,23 @@ impl Builder {
         self.refusal.is_some()
     }
 
-    /// Whether one more can be opened. Blocks and inlines count apart.
+    /// Whether one more can be opened. Blocks and inlines count apart. Who asks wants to open one, so a no is remembered.
     pub(crate) fn has_room(&self, kind: Kind) -> bool {
         let inlines = self.inlines();
-        if kind.is_part() || kind.is_in_table() {
+        let has_room = if kind.is_part() || kind.is_in_table() {
             true
         } else if kind.is_inline() {
             inlines <= DEEPEST_INLINE
         } else {
             // One more for the document.
             self.depth() - inlines <= DEEPEST_BLOCK + 1
-        }
+        };
+        self.remember(has_room)
+    }
+
+    fn remember(&self, has_room: bool) -> bool {
+        self.is_cut_off.set(self.is_cut_off.get() || !has_room);
+        has_room
     }
 
     fn inlines(&self) -> usize {
@@ -638,10 +655,10 @@ impl Builder {
         self.open.last().map_or(0, |open| open.titles)
     }
 
-    /// Whether so many containers can be opened in one another, and a block in the last one.
+    /// Whether so many containers can be opened in one another, and a block in the last one. The same goes for this.
     pub(crate) fn has_room_for(&self, containers: usize) -> bool {
         // One more for the document.
-        self.depth() + containers <= DEEPEST_BLOCK + 1
+        self.remember(self.depth() + containers <= DEEPEST_BLOCK + 1)
     }
 
     /// Adds a node without children.
@@ -790,6 +807,7 @@ impl Builder {
             definitions,
             footnotes,
             first_footnotes,
+            is_cut_off: self.is_cut_off.get(),
         })
     }
 }
@@ -829,6 +847,42 @@ mod tests {
         let note = Document::new("a", tree.finish().unwrap());
         assert_eq!(note.walk().count(), opened + 3);
         assert_eq!(note.children(note.root()).count(), 2);
+    }
+
+    #[test]
+    fn says_that_something_is_cut_off() {
+        let is_cut_off = |source: &str| crate::parse(source).unwrap().is_cut_off();
+        let deep = |start: &str, inside: &str, end: &str, count: usize| {
+            format!("{}{inside}{}", start.repeat(count), end.repeat(count))
+        };
+        // Links can be in links behind a `</a>`.
+        let in_links = |inside: &str, count| is_cut_off(&deep("[a </a> ", inside, "](b)", count));
+        let most = DEEPEST_INLINE;
+        for inside in [
+            "[[a]]",
+            "`a`",
+            "[a](b)",
+            "https://a.b",
+            "<b>",
+            "$a$",
+            "^[a]",
+            "%%a%%",
+            "*a*",
+        ] {
+            let of = |count| in_links(inside, count);
+            assert_eq!((of(most), of(most + 1)), (false, true), "{inside}");
+        }
+        // Tags have no room of their own, and text needs none.
+        assert!(!in_links("#a b & c", most));
+        for (start, inside, most) in [
+            ("> ", "a", DEEPEST_BLOCK),
+            ("- ", "a", DEEPEST_BLOCK / 2),
+            ("> ", "[^a]: b", DEEPEST_BLOCK - 1),
+            ("> ", "[!a]", DEEPEST_BLOCK - 2),
+        ] {
+            let of = |count| is_cut_off(&deep(start, inside, "", count));
+            assert_eq!((of(most), of(most + 1)), (false, true), "{start}{inside}");
+        }
     }
 
     #[test]

@@ -720,6 +720,18 @@ impl LocalOps {
             title_by_path.insert(p.clone(), t.clone().unwrap_or_else(|| stem_of(p)));
         }
 
+        // Without these, a note seems to have fewer links than it has.
+        let links_unknown: Option<String> = conn.query_row(
+            "SELECT links_unknown FROM notes WHERE vault_name = ?1 AND path = ?2",
+            params![&self.vault_name, &active_full],
+            |row| row.get(0),
+        )?;
+        let unknown_notes: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM notes WHERE links_unknown IS NOT NULL AND path <> ?1",
+            [&active_full],
+            |row| row.get(0),
+        )?;
+
         // Link graph. `target_path` holds the wikilink target (a stem), while
         // `source_path` is a full note path, so targets are compared by stem.
         let mut out_stems: HashMap<String, HashSet<String>> = HashMap::new();
@@ -840,6 +852,8 @@ impl LocalOps {
         Ok(json!({
             "path": active_full,
             "embeddings_used": embeddings_used,
+            "links_unknown": links_unknown,
+            "unknown_notes": unknown_notes,
             "related": related_json,
         }))
     }
@@ -2200,8 +2214,10 @@ impl Ops for LocalOps {
         let orphan_count = scalar(
             "SELECT COUNT(*) FROM notes \
              WHERE path NOT IN (SELECT src FROM resolved_links) \
-               AND path NOT IN (SELECT dst FROM resolved_links)",
+               AND path NOT IN (SELECT dst FROM resolved_links) \
+               AND links_unknown IS NULL",
         )?;
+        let unknown_count = scalar("SELECT COUNT(*) FROM notes WHERE links_unknown IS NOT NULL")?;
 
         let mut tag_stmt = conn.prepare(
             "SELECT tag, COUNT(*) AS c FROM tags \
@@ -2235,6 +2251,7 @@ impl Ops for LocalOps {
             "SELECT path, title FROM notes \
              WHERE path NOT IN (SELECT src FROM resolved_links) \
                AND path NOT IN (SELECT dst FROM resolved_links) \
+               AND links_unknown IS NULL \
              ORDER BY path ASC LIMIT ?1",
         )?;
         let orphans = orphan_stmt
@@ -2245,7 +2262,22 @@ impl Ops for LocalOps {
                 }))
             })?
             .collect::<std::result::Result<Vec<_>, _>>()?;
-        drop((tag_stmt, backlink_stmt, orphan_stmt));
+
+        // They count above only with what stands in their properties.
+        let mut unknown_stmt = conn.prepare(
+            "SELECT path, title, links_unknown FROM notes WHERE links_unknown IS NOT NULL \
+             ORDER BY path ASC LIMIT ?1",
+        )?;
+        let unknown = unknown_stmt
+            .query_map([top], |row| {
+                Ok(json!({
+                    "path": row.get::<_, String>(0)?,
+                    "title": row.get::<_, Option<String>>(1)?,
+                    "reason": row.get::<_, String>(2)?,
+                }))
+            })?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        drop((tag_stmt, backlink_stmt, orphan_stmt, unknown_stmt));
         conn.execute_batch("DROP TABLE temp.resolved_links;")?;
 
         Ok(json!({
@@ -2257,10 +2289,12 @@ impl Ops for LocalOps {
                 "tasks": total_tasks,
                 "words": total_words,
                 "orphans": orphan_count,
+                "unknown": unknown_count,
             },
             "tags": tags,
             "backlinks": backlinks,
             "orphans": orphans,
+            "unknown": unknown,
         }))
     }
 
@@ -6735,6 +6769,34 @@ mod tests {
         let orphans = stats["orphans"].as_array().unwrap();
         assert_eq!(orphans.len(), 1);
         assert_eq!(orphans[0]["path"], "Notes/Lonely.md");
+    }
+
+    #[test]
+    fn a_note_whose_links_nobody_knows_is_told_as_such() {
+        let dir = TempDir::new().unwrap();
+        let many = "\n".repeat((1 << 22) + 1);
+        // The save pipeline takes away the empty lines at the end.
+        let large = format!("[[Small]] #tag{many}");
+        write_note_verbatim(dir.path(), "Large.md", &large);
+        write_note(dir.path(), "Small.md", "text");
+        let ops = build_test_ops(dir.path());
+
+        let stats = ops.vault_stats(None).unwrap();
+        let unknown = stats["unknown"].as_array().unwrap();
+        assert_eq!(stats["totals"]["unknown"], 1);
+        assert_eq!(unknown[0]["path"], "Large.md");
+        let reason = "the note has too many lines to be parsed";
+        assert_eq!(unknown[0]["reason"], reason);
+        // It is not one without links.
+        assert_eq!(stats["totals"]["orphans"], 1);
+        assert_eq!(stats["orphans"][0]["path"], "Small.md");
+
+        let related = ops.related_notes("Large.md", 5).unwrap();
+        assert_eq!(related["links_unknown"], reason);
+        assert_eq!(related["unknown_notes"], 0);
+        let related = ops.related_notes("Small.md", 5).unwrap();
+        assert_eq!(related["links_unknown"], Value::Null);
+        assert_eq!(related["unknown_notes"], 1);
     }
 
     #[test]
