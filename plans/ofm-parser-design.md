@@ -764,11 +764,9 @@ More of the same day:
 - **`svg`, `math`, `template`, `noscript`, `xmp` and `plaintext` go with their content.** Why is above, under "How it is made safe".
 - **Broken HTML** in three cases is not what a browser makes of the note, by the table under "How it is made safe":
   a heading directly in a heading, a link in a link with a table between them, and more than 8 blocks in a link that is not closed.
-- **A value that goes on over a blank line** ends otherwise, `raw-html/malformed-element-attribute-with-blank-line`.
-  The `<p>` that the writer starts behind the blank line is in the value then. Obsidian's has no `dir="auto"` yet,
-  because it adds that later, and ours has, with a quote that ends the value: `<div title="a`, blank line, `b">c</div>` shows
-  `b">c`. It is one capture alone, and does no harm: `>` is escaped, and what stays is
-  an attribute.
+- **A value that goes on over a blank line** ended otherwise, `raw-html/malformed-element-attribute-with-blank-line`, as the direction of the `<p>`
+  that the writer starts behind the blank line had a quote that ended the value. Since the round of 2026-12-30 (#323) it is as in Obsidian, see
+  "A value that goes on behind its block" above.
 
 Decided on **2026-12-27**, all known from trial captures (batch 16, 467 texts that are not in the corpus):
 
