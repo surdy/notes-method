@@ -256,7 +256,7 @@ fn attributes_that_go() {
         ("<b style=\"color: var(--x)\">", "<b>", style),
         (
             "<b style=\"font-family: 'a\\'; zoom: 1'; color: red; float: left\">",
-            "<b style=\"font-family: 'a\\'; zoom: 1'; color: red\">",
+            "<b style=\"font-family: &quot;a'; zoom: 1&quot;; color: red\">",
             style,
         ),
         (
@@ -1958,16 +1958,6 @@ fn columns_and_other_late_decisions() {
             "object-fit: contain",
             "font-family: -apple-system",
             "font-family: --a, 'b'",
-            "list-style-type: '\\2022'",
-            "font-family: a\\ b",
-            "color: r\\65 d",
-            "color:/* a */red",
-            "c\\6flor: red",
-            "/* a */color: red",
-            "C\\4fLOR: red",
-            "color: red/* a -1px",
-            "background: \\72 gb(1 2 3)",
-            "background: \\000072gb(1 2 3)",
         ],
     );
     assert_styles(
@@ -2017,6 +2007,81 @@ fn columns_and_other_late_decisions() {
             "fl\\6f at: left",
         ],
     );
+}
+
+/// Difference 28. They have to go, but what a browser reads has to stay.
+#[test]
+fn comments_and_backslashes_in_a_style() {
+    let page = |style: &str| format!("<b style=\"{}\">x</b>", style.replace('"', "&quot;"));
+    let plain = "style without its comments and backslashes";
+    for (note, ours) in [
+        ("color: red/* x */", "color: red"),
+        ("color: red/* a -1px", "color: red"),
+        ("/* a */color: red", "color:red"),
+        ("color/* a */:/* b */red", "color : red"),
+        (
+            "color: /*; float: left */red; margin: 0",
+            "color: red; margin: 0",
+        ),
+        ("color: r\\65 d", "color: red"),
+        ("c\\6flor: red", "color: red"),
+        ("C\\4fLOR: red", "color: red"),
+        ("color: red !\\69mportant", "color: red !important"),
+        ("color: #f\\66", "color: #ff"),
+        ("width: 1\\70x", "width: 1px"),
+        ("margin: 1px/**/2px", "margin: 1px 2px"),
+        ("background: \\72 gb(1 2/**/3)", "background: rgb(1 2 3)"),
+        ("background: \\000072gb(1 2 3)", "background: rgb(1 2 3)"),
+        ("list-style-type: '\\2022'", "list-style-type: '•'"),
+        ("font-family: 'a\\\nb'", "font-family: 'ab'"),
+        ("font-family: 'a\\'b'", "font-family: \"a'b\""),
+        ("font-family: '/*'/* a */", "font-family: '/*'"),
+        ("color: r\\65 d; color: blue", "color: red; color: blue"),
+    ] {
+        let with = page(note);
+        assert_approved(&with, &with, &page(ours), plain);
+        assert_counts("<b>x</b>", &with, &page(ours));
+        assert_counts(&page(ours), &with, &page(ours));
+        assert_counts(&with, &with, &page(""));
+        assert_counts(&with, &with, &page(&format!("{ours}; margin: 5px")));
+        assert_left(&with, &with, &with);
+    }
+    for (note, ours) in [
+        ("color: red/* x */", "color: blue"),
+        ("color: red/* x */", "color: red/* y */"),
+        ("color: red/* x */; margin: 0", "color: red"),
+        ("color: red/* x */; margin: 0", "margin: 0"),
+        ("color: red/* x */; margin: 0", "margin: 0; color: red"),
+        ("color: red/* x */; color: blue", "color: blue"),
+        ("color: red/* ; */; margin: 0", "color: red; */; margin: 0"),
+        ("margin: 1/**/px", "margin: 1px"),
+        ("margin: 1px/**/2px", "margin: 1px2px"),
+        ("color: rgb/**/(1, 2, 3)", "color: rgb(1, 2, 3)"),
+        ("color: #/**/fff", "color: #fff"),
+        ("color: \\#fff", "color: #fff"),
+        ("width: \\31px", "width: 1px"),
+        ("font-family: a\\ b", "font-family: a b"),
+        ("font-family: a\\ b", "font-family: 'a b'"),
+        ("font-family: a\\,b", "font-family: a,b"),
+        ("font-family: 'a\\\\b'", "font-family: 'ab'"),
+        ("font-family: '/* a */b'", "font-family: 'b'"),
+        ("font-family: '/* a */b'", "font-family: b"),
+        ("columns: 2.0/**/", "columns: 2"),
+        ("color: red !/**/important", "color: red"),
+    ] {
+        let with = page(note);
+        assert_counts(&with, &with, &page(ours));
+    }
+    // One of the reasons to go is another one.
+    assert_approved(
+        &page("color: r\\65 d; float: left"),
+        &page("color: r\\65 d; float: left"),
+        &page("color: red"),
+        "style with other properties",
+    );
+    // In quotes it is a text, and stays.
+    let text = page("font-family: '/* a */'");
+    assert_eq!(compared(&text, &text, &text).1, None);
 }
 
 /// All that the document names in groups.
@@ -2117,7 +2182,7 @@ fn styles_that_nobody_has_decided() {
     assert_styles(
         true,
         &[
-            "font-family: 'a\\'b'",
+            "font-family: \"a'b\"",
             "font-family: 'a(b'",
             "font-family: 'a<b'",
             "font-family: 'a;b'",
@@ -2163,7 +2228,7 @@ fn parts_of_a_style() {
     for (note, rest) in [
         ("color: red; float: left", "color: red"),
         ("float: left; color: red", "color:red;"),
-        ("float: left; font-family: 'a\\", "font-family: 'a\\"),
+        ("float: left; font-family: 'a\\", "font-family: 'a"),
         ("float: left; font-family: a\\", "font-family: a\u{fffd}"),
         ("float: '(\n;color: red", "color: red"),
         ("float: \"{&#13;\n;color: red", "color: red"),
@@ -2178,8 +2243,6 @@ fn parts_of_a_style() {
             "font-family: \"a';b\"; float: left",
             "font-family: \"a';b\"",
         ),
-        ("font-family: a\\;b; float: left", "font-family: a\\;b"),
-        ("font-family: \\41  B; float: left", "font-family: \\41  B"),
         ("font-family: \\41  B; float: left", "font-family: A B"),
         ("margin:1px   2px;;float: left", "margin: 1px 2px"),
         ("background: url(a;b); color: red", "color: red"),
@@ -2236,8 +2299,8 @@ fn a_marker_over_several_lines() {
         format!("list-style-type: '{text}\\{end}'")
     };
     for end in ["\n", "&#13;", "&#13;\n", "&#12;"] {
-        assert!(is_style_kept("b", &marker(20, end)), "{end:?}");
-        assert!(!is_style_kept("b", &marker(21, end)), "{end:?}");
+        assert!(how_style_stays("b", &marker(20, end)).1, "{end:?}");
+        assert!(!how_style_stays("b", &marker(21, end)).1, "{end:?}");
     }
 }
 

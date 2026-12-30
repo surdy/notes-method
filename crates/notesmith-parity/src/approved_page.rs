@@ -266,7 +266,8 @@ fn kept_of(
                     .any(is_scrolling)
             };
             let mut tags = tags.iter();
-            !scrolls.is_empty() && tags.any(|tag| has_it(tag) && is_of_tag(node, tag))
+            has_comment_or_escape(value) && !is_right(is_made)
+                || !scrolls.is_empty() && tags.any(|tag| has_it(tag) && is_of_tag(node, tag))
                 || rest
                     .iter()
                     .any(|declaration| declaration.fate_on(name) != Fate::Stays)
@@ -1075,6 +1076,7 @@ fn attributes(
         let of_the_app = "names of the app";
         let is_gone = ours.is_none();
         let why = match attribute.as_str() {
+            "style" if is_free && ours.is_some_and(|ours| is_plain_of(value, ours)) => PLAIN,
             "style"
                 if is_free
                     && is_allowed_style(name, value, ours.map_or("", String::as_str))
@@ -1114,6 +1116,7 @@ fn attributes(
                     let mut gone = classes.filter(|class| is_name_of_the_app(class));
                     gone.all(|class| are_words_of(class, written))
                 }
+                "style" if why == PLAIN => written == value,
                 "style" => {
                     // A browser writes all of it anew if Obsidian lets the element scroll, such as `outline-offset: 0` as
                     // `outline-offset: 0px`, but it leaves the names.
@@ -1507,6 +1510,32 @@ fn is_allowed_style(element: &str, theirs: &str, ours: &str) -> bool {
 }
 
 const ANEW: &str = "style that a browser writes anew";
+
+const PLAIN: &str = "style without its comments and backslashes";
+
+/// Whether ours has the same declarations without the comments and the `\` of theirs. Each part has to be the same for a
+/// browser, so that `a\ b` is not `a b`, and `1/**/px` not `1px`.
+fn is_plain_of(theirs: &str, ours: &str) -> bool {
+    has_comment_or_escape(theirs)
+        && !has_comment_or_escape(ours)
+        && declarations(theirs) == declarations(ours)
+}
+
+/// A `/*` in quotes is a text.
+fn has_comment_or_escape(style: &str) -> bool {
+    let mut quote = None;
+    for (at, char) in style.char_indices() {
+        match quote {
+            _ if char == '\\' => return true,
+            Some(open) if char == open => quote = None,
+            Some(_) => {}
+            None if style[at..].starts_with("/*") => return true,
+            None if matches!(char, '"' | '\'') => quote = Some(char),
+            None => {}
+        }
+    }
+    false
+}
 
 /// Obsidian lets what is right around a table scroll. With that its browser writes the whole style anew, such as `#888` as
 /// `rgb(136, 136, 136)`. Whether both have a table at the same place in this element, and if their styles say the same,
