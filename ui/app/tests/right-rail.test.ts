@@ -7,7 +7,9 @@ import {
 	buildOutgoingLinksQuery,
 	buildRailMetadata,
 	escapeSqlLiteral,
-	isDashboardNote
+	isDashboardNote,
+	unknownBacklinks,
+	unknownOutgoing
 } from '../src/lib/right-rail.ts';
 
 const note: NoteSummary = {
@@ -54,4 +56,16 @@ test('isDashboardNote checks frontmatter type', () => {
 	assert.equal(isDashboardNote({ type: 'dashboard' }), true);
 	assert.equal(isDashboardNote({ type: 'meeting' }), false);
 	assert.equal(isDashboardNote(null), false);
+});
+
+test('links that nobody knows are told', () => {
+	assert.equal(unknownOutgoing(null), null);
+	assert.equal(unknownOutgoing({ links_unknown: null }), null);
+	assert.match(unknownOutgoing({ links_unknown: 'it is long' }) ?? '', /unknown, because it is long\.$/);
+	assert.equal(unknownBacklinks(null), null);
+	// An older daemon.
+	assert.equal(unknownBacklinks({}), null);
+	assert.equal(unknownBacklinks({ unknown_notes: 0 }), null);
+	assert.match(unknownBacklinks({ unknown_notes: 1 }) ?? '', /^1 note could/);
+	assert.match(unknownBacklinks({ unknown_notes: 2 }) ?? '', /^2 notes could/);
 });

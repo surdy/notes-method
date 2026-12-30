@@ -1,7 +1,7 @@
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior};
 
 /// Whoever raises it gets a file of its own for the cache, see [`crate::versions`].
-pub(crate) const SCHEMA_VERSION: i64 = 7;
+pub(crate) const SCHEMA_VERSION: i64 = 8;
 
 /// Create the tables and views, or replace those of another schema version.
 ///
@@ -67,6 +67,8 @@ fn create_schema_in(conn: &Connection) -> rusqlite::Result<()> {
             mtime_unix INTEGER NOT NULL,
             content_hash TEXT NOT NULL,
             body_excerpt TEXT NOT NULL DEFAULT '',
+            -- Why nobody knows the links, tags and inline fields of the note. Else NULL.
+            links_unknown TEXT,
             PRIMARY KEY (vault_name, path)
         );
 
@@ -183,7 +185,7 @@ fn create_schema_in(conn: &Connection) -> rusqlite::Result<()> {
 
         DROP VIEW IF EXISTS v_notes;
         CREATE VIEW v_notes AS
-        SELECT vault_name, path, title, created_at, updated_at, word_count
+        SELECT vault_name, path, title, created_at, updated_at, word_count, links_unknown
         FROM notes;
 
         DROP VIEW IF EXISTS v_fields;

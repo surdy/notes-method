@@ -125,8 +125,10 @@ impl ParseWarnings {
     }
 }
 
-/// The stage of a note whose tasks nobody knows, because the parser refused it.
+/// The stage of a note whose tasks nobody knows, because the parser refused it. Its links, tags and inline fields are unknown too.
 const TASKS: &str = "tasks";
+/// The stage of a note of which only the links, tags and inline fields are unknown.
+const LINKS: &str = "links";
 
 /// Detect whether a parsed note degraded, returning a [`NoteWarning`] if so.
 ///
@@ -150,14 +152,18 @@ pub fn note_parse_warning(note: &Note, now: DateTime<Utc>) -> Option<NoteWarning
                 .err()
                 .map_or("malformed frontmatter".to_string(), |e| e.to_string())
         });
-    let of_tasks = note
-        .tasks_unknown
-        .as_deref()
-        .map(|reason| format!("its tasks are in no list, because {reason}"));
-    let (stage, reason) = match (of_frontmatter, of_tasks) {
+    let of_tasks = note.tasks_unknown.as_deref().map(|reason| {
+        let what = "its tasks, links, tags and inline fields are in no list";
+        (TASKS, format!("{what}, because {reason}"))
+    });
+    let of_links = note.links_unknown.as_deref().map(|reason| {
+        let what = "some or all of its links, tags and inline fields are in no list";
+        (LINKS, format!("{what}, because {reason}"))
+    });
+    let (stage, reason) = match (of_frontmatter, of_tasks.or(of_links)) {
         (Some(reason), None) => ("frontmatter", reason),
-        (Some(reason), Some(tasks)) => ("frontmatter", format!("{reason}; {tasks}")),
-        (None, Some(tasks)) => (TASKS, tasks),
+        (Some(reason), Some((_, unknown))) => ("frontmatter", format!("{reason}; {unknown}")),
+        (None, Some(unknown)) => unknown,
         (None, None) => return None,
     };
     Some(NoteWarning {
@@ -204,7 +210,12 @@ mod tests {
         let both = warning(&format!("{MALFORMED}- [ ] a\n{many}"));
         assert_eq!(both.stage, "frontmatter");
         assert!(both.reason.ends_with(&of_tasks.reason), "{both:?}");
-        // Nothing in it could be a task, so nothing is missing.
+        let mut of_links = note("a.md", "[[a]]");
+        of_links.links_unknown = Some("of a reason".to_string());
+        let of_links = note_parse_warning(&of_links, now()).unwrap();
+        assert_eq!(of_links.stage, "links");
+        assert!(!of_links.reason.contains("tasks"), "{of_links:?}");
+        // Nothing in it could be a task or a link, so nothing is missing.
         assert!(note_parse_warning(&note("a.md", &many), now()).is_none());
     }
 
