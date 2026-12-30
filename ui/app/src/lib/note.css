@@ -11,6 +11,12 @@
 	overflow-wrap: break-word;
 }
 
+/* The text that a search has found, see `note-find.ts`. */
+.note-page ::highlight(note-hit) {
+	background-color: var(--accent-bg);
+	text-decoration: underline 2px var(--accent);
+}
+
 .note-page p {
 	margin: 0 0 var(--paragraph-spacing);
 }

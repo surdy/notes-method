@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { Text } from '@codemirror/state';
 import { describe, expect, it } from 'vitest';
-import { followLine } from './follow-line';
+import { followLine, followText } from './follow-line';
 
 const SAVED = ['top', '', '## Far', 'b', '', 'end'];
 const follow = (now: string[], name = 'Far', saved = SAVED, line = saved.indexOf('## Far') + 1) => followLine(Text.of(saved), Text.of(now), line, name);
@@ -52,5 +52,28 @@ describe('followLine', () => {
 		if (process.env.FOLLOWED_LINES) console.log(cases.length, 'kept', kept, 'followed', followed, 'wrong', wrong.length, wrong.sort((a, b) => JSON.stringify(a).length - JSON.stringify(b).length).slice(0, 15).map((it) => JSON.stringify(it)).join('\n'));
 		expect(wrong.slice(0, 5)).toEqual([]);
 		expect(followed).toBeGreaterThan(cases.length / 10);
+	});
+});
+
+describe('followText', () => {
+	const saved = ['top', 'a rocket, a rocket', 'end'];
+	const at = (now: string[]) => {
+		const text = Text.of(now);
+		const from = followText(Text.of(saved), text, 2, 12, 'rocket');
+		return from === null ? null : [text.lineAt(from).number, from - text.lineAt(from).from];
+	};
+
+	it('goes with what is new above and below', () => {
+		expect(at(saved)).toEqual([2, 12]);
+		expect(at(['new', ...saved])).toEqual([3, 12]);
+		expect(at([...saved, 'new'])).toEqual([2, 12]);
+		expect(at(['top', 'more: a rocket, a rocket', 'end'])).toEqual([2, 18]);
+	});
+
+	it('finds none if the text is another one', () => {
+		expect(at(['top', 'a rocket, a racket', 'end'])).toBeNull();
+		expect(at(['top'])).toBeNull();
+		expect(at(['new', ...saved, 'new'])).toBeNull();
+		expect(followText(Text.of(saved), Text.of(saved), 9, 0, 'top')).toBeNull();
 	});
 });

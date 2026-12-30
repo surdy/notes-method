@@ -20,6 +20,7 @@ getLinesBelow,
 getNote,
 toggleTaskStatus,
 type NoteDetail,
+type NotePlace,
 type TaskMutationStatus
 } from '$lib/api';
 import { classifyError, isNoteGone } from '$lib/api/error-classify';
@@ -27,7 +28,7 @@ import ErrorBanner from '$lib/components/ErrorBanner.svelte';
 import { countWords, editorStatus, getCursorPosition } from '$lib/editor-status.svelte';
 import { registerOpenEditor } from '$lib/open-editor';
 import { DiskChanges, type DiskNotice } from '$lib/editor/disk-changes';
-import { followLine } from '$lib/editor/follow-line';
+import { followLine, followText } from '$lib/editor/follow-line';
 import { findActiveHeadingIndex, parseHeadings } from '$lib/editor/headings';
 import { createLineNumberExtensions } from '$lib/editor/line-numbers';
 import { createLivePreviewExtension } from '$lib/editor/live-preview';
@@ -369,8 +370,7 @@ createOFMDecorations({
 notes: () => vaultStore.notes,
 taskHashes: () => currentTaskHashes,
 taskGroups: hasNewBoxes ? () => currentTaskGroups : undefined,
-// The open note is not loaded again, so nothing would take the place.
-onNavigate: (path, at) => tabStore.selectNote(path, path === currentPath ? null : at),
+onNavigate: (path, at) => tabStore.selectNote(path, at),
 onTaskToggle: handleTaskToggle,
 onUnresolvedWikilink: (info) => {
 	wikilinkPopup = info;
@@ -517,7 +517,7 @@ activeLoadToken = null;
  * Goes where a link leads to in the note that was just opened, unless the reader has done something by then. `saved` is the text of
  * the file, which the place is counted in. The editor can have a newer one that was kept.
  */
-async function goToPlace(vault: string, path: string, at: string, saved: Text) {
+async function goToPlace(vault: string, path: string, at: NotePlace, saved: Text, isOpened = true) {
 	const editor = view;
 	const before = editor?.state;
 	const hash = openNote?.hash;
@@ -527,13 +527,33 @@ async function goToPlace(vault: string, path: string, at: string, saved: Text) {
 		const below = await getLinesBelow(vault, path, at);
 		if (!below || below.hash !== hash) return;
 		const { doc, selection } = editor.state;
-		const isSame = view === editor && doc === before.doc && selection.eq(before.selection) && editor.scrollDOM.scrollTop === 0;
+		const isSame = view === editor && doc === before.doc && selection.eq(before.selection) && (!isOpened || editor.scrollDOM.scrollTop === 0);
 		// From the end, as the properties can have fewer lines here than in the file.
-		const line = isSame ? followLine(saved, doc, saved.lines - below.lines, at) : null;
+		const savedLine = saved.lines - below.lines;
+		if (typeof at !== 'string') {
+			const from = isSame ? followText(saved, doc, savedLine, below.column, at.text) : null;
+			if (from !== null) scrollTo(from, from + at.text.length);
+			return;
+		}
+		const line = isSame ? followLine(saved, doc, savedLine, at) : null;
 		if (line !== null) scrollTo(doc.line(line).from);
 	} catch (cause) {
 		console.error('The place of a link could not be found', cause);
 	}
+}
+
+/** Goes to a place in the note that is open. It is saved for that, as only the daemon knows the places. */
+async function goToPlaceHere(path: string) {
+	const note = openNote;
+	const at = tabStore.takePlace(path);
+	if (!view || !note || at === null) return;
+	try {
+		await flushSave();
+	} catch {
+		// The editor says why.
+		return;
+	}
+	if (view && note === openNote && !note.isUnsaved()) await goToPlace(note.vault, path, at, view.state.doc, false);
 }
 
 async function handleTaskToggle(taskHash: string, status: TaskMutationStatus) {
@@ -661,13 +681,22 @@ function handleScrollTo(event: CustomEvent<{ from: number }>) {
 	scrollTo(event.detail.from);
 }
 
-function scrollTo(from: number) {
+/** With `to`, it is a text that is selected then. */
+function scrollTo(from: number, to = from) {
 	view?.dispatch({
-		selection: { anchor: from },
+		selection: { anchor: from, head: to },
 		scrollIntoView: true,
-		effects: EditorView.scrollIntoView(from, { y: 'start' })
+		effects: EditorView.scrollIntoView(from, { y: to > from ? 'center' : 'start' })
 	});
 }
+
+$effect(() => {
+	const { place } = tabStore;
+	// `loadNote` takes it for any other note.
+	untrack(() => {
+		if (place && place.path === currentPath && loadingPath === null && openNote?.path === place.path) void goToPlaceHere(place.path);
+	});
+});
 
 $effect(() => {
 const path = tabStore.selectedPath;
@@ -798,7 +827,7 @@ async function createNoteFromWikilink(target: string) {
 	onNavigate={(path) => {
 		const at = wikilinkPopup?.at;
 		wikilinkPopup = null;
-		tabStore.selectNote(path, path === currentPath ? null : at);
+		tabStore.selectNote(path, at);
 	}}
 	onCreate={() => createNoteFromWikilink(wikilinkPopup?.target ?? '')}
 	onClose={() => (wikilinkPopup = null)}

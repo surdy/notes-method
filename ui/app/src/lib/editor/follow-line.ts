@@ -65,3 +65,16 @@ function endsProperties(old: string[], line: number, changed: string[]): boolean
 	const isMark = (it: string) => /^\s*---/.test(it);
 	return isMark(old[0]) && !old.slice(1, line - 1).some((it) => /^---[ \t]*$/.test(it)) && changed.some(isMark);
 }
+
+/** The same for a `text` in a line of the saved text, by its column there. The place in the text of the editor, or null. */
+export function followText(saved: Text, now: Text, line: number, column: number, text: string): number | null {
+	if (line < 1 || line > saved.lines) return null;
+	const place = saved.line(line).from + column;
+	const most = Math.min(saved.length, now.length);
+	const [old, current] = [saved.toString(), now.toString()];
+	let above = 0;
+	while (above < most && old[above] === current[above]) above += 1;
+	const at = place + text.length <= above ? place : place + now.length - saved.length;
+	// If it was changed itself, the same text can be there by chance only.
+	return at >= 0 && now.sliceString(at, at + text.length) === text ? at : null;
+}

@@ -1073,16 +1073,21 @@ test('a link in the source leads to the place in the other note', async ({ page 
 	await page.route(/\/notes\/Third\.md/, (route) => route.fulfill({ json: { path: 'Third.md', frontmatter: null, tasks: [], ...third } }));
 	await page.locator('.note-html').getByRole('link', { name: 'other', exact: true }).click();
 	await expect(page.locator('.cm-line').first()).toHaveText('line');
-	// The open note is not loaded again: the place must not wait for a later load.
+	// In the open note, which is not loaded again: it goes there, and not once more with a later load.
 	// The end, on Linux and for the WebKit that says it is on a Mac.
 	await page.locator('.cm-content').press('Control+End');
 	await page.locator('.cm-content').press('Meta+ArrowDown');
 	await page.locator('[data-wikilink-target]').click();
+	await expect(page.getByText(/Ln 201, Col 1\b/)).toBeVisible();
+	await expect(far(page).first()).toBeInViewport();
+	await page.locator('.cm-content').press('Control+End');
+	await page.locator('.cm-content').press('Meta+ArrowDown');
 	Object.assign(third, { body: third.body.replace('line', 'changed'), hash: 'h2' });
 	await tell(page, 'note.updated', 'Third.md', { hash: 'h2' });
 	await expect(page.locator('.cm-line').first()).toHaveText('changed');
 	await page.waitForTimeout(300);
-	expect(asked.filter((url) => url.includes('?at='))).toHaveLength(0);
+	expect(asked.filter((url) => url.includes('?at='))).toHaveLength(1);
+	await expect(page.getByText(/Ln 201, Col 1\b/)).toHaveCount(0);
 
 	await page.addInitScript(() => {
 		const tabs = [{ path: 'Note.md', title: 'Note', viewMode: 'source' }];
@@ -1092,5 +1097,185 @@ test('a link in the source leads to the place in the other note', async ({ page 
 	await page.locator('[data-wikilink-target]').click();
 	await expect(page.getByText(/Ln 201, Col 1\b/)).toBeVisible();
 	await expect(far(page).first()).toBeInViewport();
-	expect(asked.filter((url) => url.endsWith('/Third.md?at=Far'))).toHaveLength(1);
+	expect(asked.filter((url) => url.endsWith('/Third.md?at=Far'))).toHaveLength(2);
+});
+
+const lines = (count: number, name = 'line') => Array.from({ length: count }, (_, at) => `<p>${name} ${at}</p>`).join('');
+const folded = (html: string) =>
+	`<div class="callout is-collapsible is-collapsed" data-callout="tip" data-callout-fold="-"><div class="callout-title"><div class="callout-title-inner">Tip</div><div class="callout-fold is-collapsed"></div></div><div class="callout-content" style="display: none;">${html}</div></div>`;
+const heading = (mark: number, level: number, text: string) => ({ mark, level, text });
+const title = ({ mark, level, text }: ReturnType<typeof heading>) => `<h${level} data-ns-heading="${KEY} ${mark}">${text}</h${level}>`;
+const inOutline = (page: Page) => page.locator('.toc-item');
+/** How far below the top of the window the element is. */
+const below = (page: Page, selector: string, at = 0) =>
+	page.locator(selector).nth(at).evaluate((it) => it.getBoundingClientRect().top - it.closest('.note-viewer')!.getBoundingClientRect().top);
+
+async function withOutline(page: Page) {
+	await page.addInitScript(() => localStorage.setItem('notesmith:rail-tab:made-up', 'toc'));
+}
+
+test('the outline has the headings of the page, and a click goes there', async ({ page }) => {
+	await withOutline(page);
+	const all = [heading(0, 1, 'Note'), heading(10, 2, 'Same'), heading(20, 3, 'In a tip'), heading(30, 2, 'Same'), heading(40, 2, 'In a list'), heading(50, 2, 'Lost'), heading(60, 2, '')];
+	const [note, same, tip, again, item, , empty] = all.map(title);
+	const html = `${note}<p>text</p>${same}${lines(100)}${folded(tip)}${lines(100)}<blockquote>${again}</blockquote>${lines(100)}<ul><li>${item}</li></ul>${EMBED}${lines(3)}${empty}`;
+	let answer = { ...PAGE, parts: [{ file: 'Note.md', frame: '', html }, { ...PAGE.parts[1], html: '<h1>Inner</h1>' }], tasks: [], headings: all };
+	await openWithEvents(page, { page: (route) => route.fulfill({ json: answer }) });
+	// Not one that the page has lost or that says nothing, and none of the embedded note.
+	await expect(inOutline(page)).toHaveText(['Note', 'Same', 'In a tip', 'Same', 'In a list']);
+	const isAtTop = (selector: string, at = 0) => expect.poll(async () => Math.abs(await below(page, selector, at))).toBeLessThan(30);
+
+	await inOutline(page).nth(3).click();
+	await isAtTop('.note-html h2', 1);
+	await expect(inOutline(page).nth(3)).toHaveClass(/active/);
+	await inOutline(page).nth(1).click();
+	await isAtTop('.note-html h2', 0);
+	await inOutline(page).nth(2).click();
+	await isAtTop('.note-html h3');
+	await expect(page.locator('.note-html h3')).toBeVisible();
+	// It cannot come to the top, but it is the one that was chosen.
+	await inOutline(page).nth(4).click();
+	await expect(page.locator('.note-html li h2')).toBeInViewport();
+	await page.waitForTimeout(100);
+	await expect(inOutline(page).nth(4)).toHaveClass(/active/);
+	// The title is above the page and not on it.
+	await inOutline(page).nth(0).click();
+	await expect.poll(() => page.locator('.note-viewer').evaluate((it) => it.scrollTop)).toBe(0);
+
+	// The outline goes with the reader.
+	await page.locator('.note-viewer').dispatchEvent('wheel');
+	await page.locator('.note-html h2').nth(1).evaluate((it) => it.scrollIntoView());
+	await expect(inOutline(page).nth(3)).toHaveClass(/active/);
+
+	await inOutline(page).nth(3).click();
+	const changed = [heading(5, 2, 'New'), heading(25, 2, 'Same')];
+	answer = { ...answer, hash: 'file 2', headings: changed, parts: [{ file: 'Note.md', frame: '', html: `${lines(50)}${title(changed[0])}${lines(100)}${title(changed[1])}${lines(100)}` }] };
+	await tell(page, 'note.updated', 'Note.md', { hash: 'file 2' });
+	await expect(inOutline(page)).toHaveText(['New', 'Same']);
+	// Where the reader is now, and not what was chosen before.
+	await expect(page.locator('.toc-item.active')).toHaveCount(1);
+	await inOutline(page).nth(1).click();
+	await isAtTop('.note-html h2', 1);
+
+	// The other note has none, and the editor has its own.
+	answer = { ...PAGE, headings: [] };
+	await page.locator('.tab', { hasText: 'Other' }).click();
+	await expect(page.getByText('No headings found')).toBeVisible();
+});
+
+test('the outline leads to a heading that is not drawn yet', async ({ page }) => {
+	await withOutline(page);
+	test.setTimeout(180_000);
+	const last = heading(9, 2, 'Last');
+	const html = `${title(heading(1, 2, 'First'))}${lines(60_000)}${title(last)}${lines(30_000, 'end')}`;
+	// Clicks as soon as it can.
+	await page.addInitScript(() => {
+		const look = setInterval(() => {
+			const button = document.querySelectorAll<HTMLElement>('.toc-item')[1];
+			if (!button || !document.querySelector('.note-html p')) return;
+			clearInterval(look);
+			(window as unknown as { wasThere: boolean }).wasThere = document.querySelectorAll('.note-html h2').length > 1;
+			button.click();
+			const element = document.querySelector('.note-viewer')!;
+			element.addEventListener('scroll', () => ((window as unknown as { hadAll: boolean }).hadAll ??= document.querySelector('.note-html')!.lastElementChild?.textContent === 'end 29999'));
+		}, 5);
+	});
+	await openWithEvents(page, { page: (route) => route.fulfill({ json: { ...PAGE, parts: [{ file: 'Note.md', frame: '', html }], tasks: [], headings: [heading(1, 2, 'First'), last] } }) });
+	await page.waitForFunction(() => document.querySelector('.note-html')?.lastElementChild?.textContent === 'end 29999', undefined, { timeout: 120_000, polling: 200 });
+	expect(await page.evaluate(() => (window as unknown as { wasThere: boolean }).wasThere)).toBe(false);
+	// It did not wait for the rest.
+	expect(await page.evaluate(() => (window as unknown as { hadAll: boolean }).hadAll)).toBe(false);
+	await expect.poll(async () => Math.abs(await below(page, '.note-html h2', 1))).toBeLessThan(30);
+});
+
+/** What is marked on the page, and whether all of it can be seen. */
+const marked = (page: Page) =>
+	page.evaluate(() => {
+		const [range] = [...(CSS.highlights.get('note-hit') ?? [])] as Range[];
+		if (!range) return null;
+		const { left, right, top, bottom } = range.getBoundingClientRect();
+		const isSeen = [left + 1, right - 1].every((x) => {
+			const element = document.elementFromPoint(x, (top + bottom) / 2);
+			return !!element && !!range.startContainer.parentElement && (element.contains(range.startContainer) || range.commonAncestorContainer.contains(element));
+		});
+		return { text: range.toString(), before: range.startContainer.textContent!.slice(0, range.startOffset).slice(-4), isSeen };
+	});
+
+const HITS: Record<string, { html: string; before: number | null; expected: string | null; shown?: string }> = {
+	'a paragraph': { html: `<p data-ns-at="${KEY}">a rocket and a rocket</p>`, before: 15, expected: 'd a ' },
+	'a folded callout': { html: folded(`<p data-ns-at="${KEY}">in rocket</p>`), before: 3, expected: 'in ' },
+	'code with colours': { html: `<pre class="language-js" data-ns-at="${KEY}"><code class="language-js">${'let a = 1;\n'.repeat(300)}let rocket = 1;\n${'let a = 1;\n'.repeat(300)}</code></pre>`, before: 3304, expected: '' },
+	'a wide table': {
+		html: `<table data-ns-at="${KEY}"><tbody><tr>${Array.from({ length: 60 }, (_, at) => `<td>number${at}</td>`).join('')}<td>a rocket</td></tr></tbody></table>`,
+		before: Array.from({ length: 60 }, (_, at) => `number${at}`).join('').length + 2,
+		expected: 'a '
+	},
+	'HTML of the note': { html: `<span data-ns-at="${KEY}"></span><div>in <i>rocket</i></div>`, before: 3, expected: '' },
+	'a table in HTML': { html: '<table><tbody><tr><td>a rocket</td></tr></tbody></table>', before: 5, expected: 'a ' },
+	// The place is that of the block around it or before it.
+	'a comment': { html: `<p data-ns-at="${KEY}">the nearest</p>`, before: null, expected: null, shown: 'the nearest' }
+};
+
+async function search(page: Page, path: string, hit?: object) {
+	await page.route(/\/search\?/, (route) => route.fulfill({ json: [{ path, title: 'Found', snippet: 'a <b>rocket</b>', hit }] }));
+	await page.getByLabel('Search notes').fill('rocket');
+	await page.locator('.content-match').click();
+}
+
+for (const [name, { html, before, expected, shown }] of Object.entries(HITS)) {
+	test(`a search result leads to its text in ${name}`, async ({ page }) => {
+		const asked: string[] = [];
+		const answer = (file: string) => ({ ...PAGE, parts: [{ file, frame: '', html: `${lines(200)}${html}${lines(200)}` }], hash: file, tasks: [], hit: { column: 0, before } });
+		await openWithEvents(page, {
+			page: (route) => {
+				const { pathname, search } = new URL(route.request().url());
+				asked.push(pathname.split('/').at(-1)! + search);
+				return route.fulfill({ json: answer(pathname.split('/').at(-1)!) });
+			}
+		});
+		// In another note, and then in the one that is open.
+		for (const again of [false, true]) {
+			await page.locator('.note-viewer').evaluate((it) => (it.scrollTop = 0));
+			await search(page, 'Other.md', { rest: 12, text: 'rocket' });
+			await expect.poll(() => asked.filter((it) => it === 'Other.md?hit_rest=12&hit_text=rocket').length).toBe(again ? 2 : 1);
+			if (expected === null) {
+				await expect(page.getByText(shown!, { exact: true })).toBeInViewport();
+				expect(await marked(page)).toBeNull();
+			} else {
+				await expect.poll(() => marked(page)).toEqual({ text: 'rocket', before: expected, isSeen: true });
+			}
+		}
+		// It is gone with the note.
+		await page.locator('.tab', { hasText: 'Note' }).click();
+		await expect.poll(() => marked(page)).toBeNull();
+	});
+}
+
+test('a search result leads to its text in the editor', async ({ page }) => {
+	const source = [...Array(200).fill('line'), 'ä 😀 a rocket and a rocket', ...Array(200).fill('line')].join('\n');
+	await openWithEvents(page, {
+		body: () => source,
+		page: (route) => route.fulfill({ json: { ...PAGE, hash: 'h', tasks: [], lines_below: 200, hit: { column: 20, before: 20 } } })
+	});
+	const selected = () => page.locator('.cm-content').evaluate(() => getSelection()?.toString());
+	for (const again of [false, true]) {
+		await search(page, 'Third.md', { rest: 1006, text: 'rocket' });
+		// The end of the text, as that is where the cursor is.
+		await expect(page.getByText(/Ln 201, Col 27\b/)).toBeVisible();
+		await expect(page.locator('.cm-line', { hasText: 'rocket' })).toBeInViewport();
+		await page.locator('.cm-content').focus();
+		expect(await selected()).toBe('rocket');
+		if (!again) {
+			await page.locator('.cm-content').press('Control+Home');
+			await page.locator('.cm-content').press('Meta+ArrowUp');
+			await expect(page.getByText(/Ln 1, Col 1\b/)).toBeVisible();
+		}
+	}
+});
+
+test('a link at the very start of a note in the editor needs one click', async ({ page }) => {
+	const asked = await openWithEvents(page, { body: (path) => (path.endsWith('/Third.md') ? '[[Other|to it]]' : 'other') });
+	await search(page, 'Third.md');
+	await page.locator('[data-wikilink-target]').click();
+	await expect.poll(() => asked.filter((path) => path.endsWith('/page/Other.md')).length).toBeGreaterThan(0);
 });

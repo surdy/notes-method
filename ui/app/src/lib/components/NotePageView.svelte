@@ -1,11 +1,13 @@
 <!-- A note as the page that `notesmith-ofm` writes, in parts. `note.css` has its look. -->
 <script lang="ts">
-	import { getNote, getNotePage, togglePlacedTask } from '$lib/api';
+	import { getNote, getNotePage, togglePlacedTask, type NotePlace } from '$lib/api';
 	import { ApiError, reasonOr } from '$lib/api/core';
 	import '$lib/note.css';
 	import NoteLinks from '$lib/components/NoteLinks.svelte';
 	import TitleHeader from '$lib/components/TitleHeader.svelte';
 	import { displayTitleFor } from '$lib/display-title';
+	import { headingStore } from '$lib/heading-store.svelte';
+	import { findText, markText, scrollToText } from '$lib/note-find';
 	import { untrack } from 'svelte';
 	import { applySyntaxHighlighting, MOST_CODE } from '$lib/editor/code-highlighting';
 	import { daemonHasNewPage, forgetDaemon } from '$lib/new-page';
@@ -44,7 +46,12 @@
 	let files: ShownPage['files'] = new WeakMap();
 	let loading = new AbortController();
 	/** Where the reader wants to be, until the page is there. */
-	let wanted: string | null = null;
+	let wanted: NotePlace | null = null;
+	/** A page of which only the start is there. */
+	let started: ShownPage | null = null;
+	/** The heading that was chosen in the outline, until the page has it, and until the reader goes on to something else. */
+	let goal: number | null = null;
+	let chosen: number | null = null;
 	/** A click on a task that is on its way. */
 	let toggling: Promise<void> = Promise.resolve();
 	let changes: VaultChange[] = [];
@@ -57,6 +64,9 @@
 		stage = 'loading';
 		page = null;
 		wanted = null;
+		started = null;
+		headingStore.clear();
+		goal = chosen = null;
 		changed += 1;
 		element.replaceChildren();
 		void untrack(() => load(element, notePath));
@@ -64,6 +74,8 @@
 			loading.abort();
 			reloads.forget();
 			changes = [];
+			headingStore.clear();
+			markText(null);
 		};
 	});
 
@@ -72,6 +84,12 @@
 		const { place } = tabStore;
 		// `load` takes it.
 		if (place && noteElement && place.path === path) void untrack(() => load(noteElement!, path!));
+	});
+
+	/** From the outline. */
+	$effect(() => {
+		window.addEventListener('notesmith:scroll-to', handleScrollTo);
+		return () => window.removeEventListener('notesmith:scroll-to', handleScrollTo);
 	});
 
 	export function handleVaultChange(change: VaultChange) {
@@ -128,7 +146,10 @@
 			const hidesTitle = settingsStore.draftConfig?.editor.hide_duplicate_h1 ?? true;
 			const title = displayTitleFor({ path: notePath, frontmatter });
 			let isStart = true;
+			const headings = 'headings' in answer ? (answer.headings ?? []) : [];
+			const outline = headings.filter(({ text }) => text).map(({ mark, level, text }) => ({ from: mark, level, text }));
 			if (element.firstChild) kept = keepReader(element, scroller, page, click);
+			else headingStore.update(outline);
 			const again = kept && {
 				swap(change: () => void) {
 					changed += 1;
@@ -141,8 +162,10 @@
 			};
 			const shown = await showPage(element, answer, {
 				...{ vault, source: note.body, signal, again },
+				poured: () => void goToGoal(),
 				async dress(nodes, shown, pause) {
 					files = shown.files;
+					if (!kept) started = shown;
 					if (isStart && hidesTitle) startsWithTitle(nodes, title)?.remove();
 					if (nodes.firstElementChild) isStart = false;
 					await dressNote(nodes, { shown, groups }, pause);
@@ -152,8 +175,17 @@
 			kept?.end();
 			if (!kept) await applySyntaxHighlighting(element, { signal, most: MOST_CODE });
 			wanted = null;
+			started = null;
+			// Some are not on the page, such as one in a `select`.
+			headingStore.update(outline.filter(({ from }) => shown.headings.has(from)));
+			markText(null);
 			// Whoever has scrolled while the note was loaded wants to be there.
-			if (at !== null && (kept || scroller.scrollTop === 0)) goTo(shown.place);
+			if (at !== null && (kept || scroller.scrollTop === 0)) goTo(shown.place, at, answer);
+			goToGoal();
+			goal = null;
+			// In another page the outline can have other entries.
+			if (kept) chosen = null;
+			followOutline();
 		} catch (cause) {
 			const isChanged = kept?.isBegun();
 			kept?.end();
@@ -165,17 +197,80 @@
 			if (isGone) forgetDaemon();
 			// The page is as good as it was. When the daemon is there again, it is loaded once more.
 			if (isByItself && page && !page.isUsed && !isGone && !isChanged) return;
+			started = null;
+			headingStore.clear();
 			stage = 'failed';
 			error = cause instanceof Error ? cause.message : 'Failed to load note';
 		}
 	}
 
-	function goTo(place: Element | null) {
-		if (!place) return;
+	function goTo(place: Element | null, at: NotePlace, answer: PageAnswer) {
+		const before = 'hit' in answer ? answer.hit?.before : null;
+		if (typeof at !== 'string' && noteElement && typeof before === 'number') {
+			const isOther = (element: Element) => files.has(element);
+			// In a table that the note has as HTML there can be no place. Then it is the first such text.
+			const text = place
+				? noteElement.contains(place) && findText(noteElement, place, at.text, before, isOther)
+				: findText(noteElement, noteElement, at.text, 0, isOther, Infinity);
+			if (text) {
+				unfoldAround(text.startContainer);
+				markText(text);
+				scrollToText(scroller, text);
+				return;
+			}
+		}
+		if (place) goToElement(place);
+	}
+
+	function goToElement(place: Element) {
 		unfoldAround(place);
 		// The title of the note can be hidden on the page, as it is above it.
 		if (place.isConnected) place.scrollIntoView({ block: 'start' });
 		else scroller.scrollTop = 0;
+	}
+
+	/** Goes to the heading that was chosen, if it is there. */
+	function goToGoal() {
+		if (goal === null) return;
+		const element = (started ?? page)?.headings.get(goal);
+		// Until all is there, one that is not on the page can still come.
+		if (element && (element.isConnected || !started)) goToElement(element);
+	}
+
+	function handleScrollTo(event: Event) {
+		const { from } = (event as CustomEvent<{ from: number }>).detail;
+		if (!path || stage !== 'shown') return;
+		goal = chosen = from;
+		headingStore.setActive(headingStore.headings.findIndex((heading) => heading.from === from));
+		goToGoal();
+		if (!started) goal = null;
+	}
+
+	/** The reader goes on by hand. */
+	function forgetGoal() {
+		goal = chosen = null;
+	}
+
+	let following = 0;
+
+	/** The outline shows where the reader is: at the last heading that is above the start of the window. */
+	function followOutline() {
+		cancelAnimationFrame(following);
+		following = requestAnimationFrame(() => {
+			const shown = started ?? page;
+			if (chosen !== null || !shown || !scroller) return;
+			const start = scroller.getBoundingClientRect().top + 48;
+			let [active, last] = [-1, -Infinity];
+			for (const [index, { from }] of headingStore.headings.entries()) {
+				const element = shown.headings.get(from);
+				// Not one that is folded away.
+				if (!element?.getClientRects().length) continue;
+				const { top } = element.getBoundingClientRect();
+				// The headings of footnotes are at the end, wherever they stand in the note.
+				if (top <= start && top >= last) [active, last] = [index, top];
+			}
+			headingStore.setActive(active);
+		});
 	}
 
 	/** How often the page was changed, and how often it was when the key or button that is held now was pressed. */
@@ -187,6 +282,7 @@
 	let focused: Element | null = null;
 
 	function handlePress(event: Event) {
+		if (scroller?.contains(event.target as Node)) forgetGoal();
 		clearTimeout(release);
 		if (!(event instanceof KeyboardEvent) || event.key === 'Tab') focused = null;
 		if (!(event instanceof KeyboardEvent && event.repeat)) pressed = changed;
@@ -312,7 +408,7 @@
 <svelte:window onkeydowncapture={handlePress} onpointerdowncapture={handlePress} onkeyupcapture={handleRelease} onpointerupcapture={handleRelease} onpointercancelcapture={handleRelease} />
 <svelte:document oncopy={(event) => copyWhole(event, noteElement)} onvisibilitychange={() => reloads.wake()} onfullscreenchange={() => reloads.wake()} />
 
-<div class="note-viewer" bind:this={scroller}>
+<div class="note-viewer" bind:this={scroller} onscroll={followOutline} onwheel={forgetGoal}>
 	{#if !path}
 		<div class="message">Select a note from the sidebar to view it</div>
 	{:else}
