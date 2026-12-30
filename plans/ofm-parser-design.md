@@ -630,9 +630,11 @@ a browser does and writes a new one:
   before the table. Therefore a document that has the page in it must not be written as HTML and read again (below, `<div><h1><table><h1>x`). Also there, nothing around the page can be closed, and nothing of
   it is open behind it, also if the page is put into a longer text, with the limit in the next point. That holds whether or not `open.rs` is right about a browser. If it is wrong, a page looks different.
 - **White space beside text in a table (#323).** A browser moves text out of a table, but not white space, and decides that for all of a text up to the next tag or comment. In
-  `<table><tr><td>a</td></tr>`, line ending, `<!-- c -->b</table>` the line ending stays and `b` moves. The comment is not on our page, so there the two would be one text that moves. Therefore a `</col>` is between them,
-  the only end tag without a start: in any part of a table a browser drops it and leaves nothing, but ends the text before it. A comment would stay in the tree. White space in an element that is not on our page, such as `<x>`, moves with that.
-  **Known, and not as in Obsidian:** if there is only white space in such an element, or only behind another element in it, it stays in the table, as no HTML says that it moves.
+  `<table><tr><td>a</td></tr>`, line ending, `<!-- c -->b</table>` the line ending stays and `b` moves. The comment is not on our page, so there the two would be one text that moves. Therefore text that moves is written
+  where it ends up, right before the table, and white space that stays in the table. White space in an element that is not on our page, such as `<x>`, moves with that.
+  **Known, and not as in Obsidian:** behind an element that moves out of the same table, such as a `<b>`, text is still left to the browser, because before the table it would come before that element. So white space beside
+  it can move with it, or the other way round. All text is there and in the right order.
+  An end tag without a start between the two texts, such as `</col>`, was tried and given up: that all tags have their partner is what makes a page safe inside another one.
 - **Where a page can go (#325).** It can begin with `<li>x`, as in Obsidian. So whoever puts it somewhere has a rule to keep, which the docs of
   `html::write` have too:
   - into the tree of an element, by `innerHTML` or as a fragment: always safe

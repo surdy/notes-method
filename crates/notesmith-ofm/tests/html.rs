@@ -2797,8 +2797,8 @@ fn tables_alone_in_an_element() {
         ),
         (
             "<div><table>b<tr><td>a</td></tr></table></div>",
-            // A browser moves the text before the table.
-            "<div><table>b<tbody><tr><td>a</td></tr></tbody></table></div>",
+            // The text moves before the table, as in a browser.
+            "<div>b<table><tbody><tr><td>a</td></tr></tbody></table></div>",
         ),
         (
             "<table><tr><td dir=\"auto\">a",
@@ -5642,39 +5642,43 @@ fn items_around_a_lone_table_have_its_direction() {
 #[test]
 fn white_space_beside_text_that_moves_out_of_a_table() {
     let row = "<tr><td>a</td></tr>";
-    // The `</col>` has no start, so a browser drops it. What is before and after it stays two texts.
-    for (inside, expected) in [
-        ("\n<!-- c --> b", "\n</col> b"),
-        ("b<!-- c -->\n", "b</col>\n"),
-        ("b<!-- c -->\n<!-- c -->d", "b</col>\n</col>d"),
-        ("\n</td>b", "\n</col>b"),
-        ("b</td>\n", "b</col>\n"),
-        ("\n<script>x</script>b", "\n</col>b"),
-        ("\n<?a?>b", "\n</col>b"),
+    // If something is gone that was between them, a browser would take both for one text. So what moves is written before the table.
+    for (inside, before, stays) in [
+        ("\n<!-- c --> b", " b", "\n"),
+        ("b<!-- c -->\n", "b", "\n"),
+        ("b<!-- c -->\n<!-- c -->d", "bd", "\n"),
+        ("\n</td>b", "b", "\n"),
+        ("b</td>\n", "b", "\n"),
+        ("\n<script>x</script>b", "b", "\n"),
+        ("\n<?a?>b", "b", "\n"),
         // One text, or two that go to the same place.
-        ("\nb\n", "\nb\n"),
-        ("b\n<!-- c -->d", "b\nd"),
-        ("b <!-- c --> d", "b  d"),
-        (" <!-- c --> ", "  "),
-        // An element between them is enough.
-        ("\n<!-- c --><b>b</b>", "\n<b>b</b>"),
+        ("\nb\n", "\nb\n", ""),
+        ("b\n<!-- c -->d", "b\nd", ""),
+        ("b <!-- c --> d", "b  d", ""),
+        (" <!-- c --> ", "", "  "),
+        // An element moves by itself, and what comes behind it cannot be written before it.
+        ("\n<!-- c --><b>b</b>", "", "\n<b>b</b>"),
+        ("c<!-- c -->\n<b>b</b> d", "c", "\n<b>b</b> d"),
+        ("</p>\n<!-- c -->b", "", "<p dir=\"auto\"></p>\nb"),
+        ("<b>b</td></b>\n<!-- c -->d", "", "<b>b</b>\nd"),
         // A `<` that starts no tag is text.
-        (" < b", " &lt; b"),
-        (" <!-- c --> < b", " </col> &lt; b"),
-        (" < <!-- c --> ", " &lt; </col> "),
+        (" < b", " &lt; b", ""),
+        (" <!-- c --> < b", " &lt; b", " "),
+        (" < <!-- c --> ", " &lt; ", " "),
         // White space in an element that is gone moves with that.
-        ("<x>\n</x>b", "\nb"),
-        ("<x>b\n</x>", "b\n"),
-        ("b<x>\n</x>", "b\n"),
-        ("<x>b</x>\n", "b</col>\n"),
-        ("<x>\n<X>\n</x>\n</x>b", "\n\n\nb"),
-        ("<x>\n</y>b</x>\n", "\nb</col>\n"),
-        ("<x>b</td>\n</x>", "b\n"),
+        ("<x>\n</x>b", "\nb", ""),
+        ("<x>\n</x>", "\n", ""),
+        ("<x>b\n</x>", "b\n", ""),
+        ("b<x>\n</x>", "b\n", ""),
+        ("<x>b</x>\n", "b", "\n"),
+        ("<x>\n<X>\n</x>\n</x>b", "\n\n\nb", ""),
+        ("<x>\n</y>b</x>\n", "\nb", "\n"),
+        ("<x>b</td>\n</x>", "b\n", ""),
         // These are over at once, or not even there.
-        ("<form>\n</td>b</form>", "\n</col>b"),
-        ("<param>\n</td>b", "\n</col>b"),
+        ("<form>\n</td>b</form>", "b", "\n"),
+        ("<param>\n</td>b", "b", "\n"),
     ] {
-        let expected = format!("<table><tbody>{row}{expected}</tbody></table>")
+        let expected = format!("{before}<table><tbody>{row}{stays}</tbody></table>")
             .replace("<td>", "<td dir=\"ltr\">");
         let found = page(&format!("<div><table>{row}{inside}</table></div>"), false);
         // Whether the table is alone in the element is not asked here.
@@ -5685,30 +5689,58 @@ fn white_space_beside_text_that_moves_out_of_a_table() {
     for (source, expected) in [
         (
             "<table><tr><td>a</td>b</td>\n<td>c</td></tr></table>",
-            "<table><tbody><tr><td>a</td>b</col>\n<td>c</td></tr></tbody></table>",
+            "b<table><tbody><tr><td>a</td>\n<td>c</td></tr></tbody></table>",
         ),
         (
             "<table>\n<tr>\n<td<b>a</b></td>\n</tr>\n</table>",
-            "<table>\n<tbody><tr>\n</col>a\n</tr>\n</tbody></table>",
+            "a\n<table>\n<tbody><tr>\n</tr>\n</tbody></table>",
         ),
         (
             "<table><tr><x>\nb</x>\n<td>a</td></tr></table>",
-            "<table><tbody><tr>\nb</col>\n<td>a</td></tr></tbody></table>",
+            "\nb<table><tbody><tr>\n<td>a</td></tr></tbody></table>",
         ),
         // Another row ends what does not belong there.
         (
             "<table><tr><x>b</tr>\n</td>c<tr><td>a</td></tr></table>",
-            "<table><tbody><tr>b</tr>\n</col>c<tr><td>a</td></tr></tbody></table>",
+            "bc<table><tbody><tr></tr>\n<tr><td>a</td></tr></tbody></table>",
         ),
         // And a row that starts, too.
         (
             "<table><tr><td>a</td></tr><x>b<tr>\n<!-- c -->d<td>e</td></tr></table>",
-            "<table><tbody><tr><td>a</td></tr>b<tr>\n</col>d<td>e</td></tr></tbody></table>",
+            "bd<table><tbody><tr><td>a</td></tr><tr>\n<td>e</td></tr></tbody></table>",
         ),
-        // The one without a start ends nothing, so the cells around it are as ever.
+        // It moves before the innermost table.
+        (
+            "<table><tr><td>z<table><tr><td>a</td></tr>\n<!-- c --> b</table></td><td>x</td></tr>y</table>",
+            "y<table><tbody><tr><td>z b<table><tbody><tr><td>a</td></tr>\n</tbody></table></td><td>x</td></tr></tbody></table>",
+        ),
+        // The cells around it are as ever.
         (
             "<table><tr><td>z<table><tr><td>a</td></tr>\n<!-- c --> b</table></td><td>x</td></tr></table>",
-            "<table><tbody><tr><td dir=\"ltr\">z<table><tbody><tr><td dir=\"ltr\">a</td></tr>\n</col> b</tbody></table></td><td dir=\"ltr\">x</td></tr></tbody></table>",
+            "<table><tbody><tr><td dir=\"ltr\">z b<table><tbody><tr><td dir=\"ltr\">a</td></tr>\n</tbody></table></td><td dir=\"ltr\">x</td></tr></tbody></table>",
+        ),
+        // Something else in one of them says nothing of the other.
+        (
+            "<table><tr><td><table><i>a</i></table></td></tr>\n<!-- c -->b</table>",
+            "b<table><tbody><tr><td><table><i>a</i></table></td></tr>\n</tbody></table>",
+        ),
+        // What starts again before a text is an element, too.
+        (
+            "<p><b>a</p><table>c</b>d<tr><td>e</td></tr></table>",
+            "<p dir=\"auto\"><b>a</b></p><table><b>c</b>d<tbody><tr><td>e</td></tr></tbody></table>",
+        ),
+        (
+            "<table><b>b</b><tr><td><table><i>a</i></table><table><i>a</i></table></td></tr>\n<!-- c -->d</table>",
+            "<table><b>b</b><tbody><tr><td><table><i>a</i></table><table><i>a</i></table></td></tr>\nd</tbody></table>",
+        ),
+        (
+            "<table><tr><td><table><i>a</i></table><table><i>a</i></table></td></tr><b>b</b>\n<!-- c -->d</table>",
+            "<table><tbody><tr><td><table><i>a</i></table><table><i>a</i></table></td></tr><b>b</b>\nd</tbody></table>",
+        ),
+        // An empty paragraph in a cell stays there.
+        (
+            "<table><tr><td></p></td></tr>\n<!-- c -->b</table>",
+            "b<table><tbody><tr><td><p dir=\"auto\"></p></td></tr>\n</tbody></table>",
         ),
         // In a cell and a caption nothing moves.
         (
@@ -5720,7 +5752,7 @@ fn white_space_beside_text_that_moves_out_of_a_table() {
     }
 }
 
-/// The end tag without a start is none of what is around it.
+/// What moves before a table in a cell says nothing of the element around the outer one.
 #[test]
 fn an_element_around_such_a_table_is_as_ever() {
     for text in [" b", "\n<!-- c --> b"] {
@@ -5744,7 +5776,7 @@ fn an_element_around_such_a_table_is_as_ever() {
 #[test]
 fn a_table_with_a_sign_beside_it_is_not_alone() {
     let source = "<table><tr><td>a</td></tr> < </table>";
-    let expected = "<table><tbody><tr><td>a</td></tr> &lt; </tbody></table>";
+    let expected = " &lt; <table><tbody><tr><td>a</td></tr></tbody></table>";
     assert_eq!(page(source, false), expected);
 }
 

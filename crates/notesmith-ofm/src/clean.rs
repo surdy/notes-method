@@ -886,10 +886,6 @@ fn with_what_is_inside(page: String, most: usize, all: All) -> Result<String, Re
             .filter(|_| element.is_cell())
             .and_then(|it| it.strip_suffix(OWN_CELL));
         let tag = (start, start + own_cell.map_or(length, str::len));
-        if is_end && element.is_void() {
-            // See [`NOTHING`].
-            continue;
-        }
         if is_end {
             let Some(last) = open.pop() else {
                 continue;
@@ -1225,7 +1221,12 @@ fn find(page: &[u8], from: usize, what: &[u8]) -> Option<usize> {
 pub(crate) type FindFile<'f> = &'f dyn Fn(&str) -> Result<Option<Option<String>>, Refusal>;
 
 /// The page with these tags too.
-fn with_tags(page: &str, mut insertions: Vec<Insertion>, most: usize) -> Result<String, Refusal> {
+fn with_tags(
+    page: &str,
+    mut insertions: Vec<Insertion>,
+    moved: &str,
+    most: usize,
+) -> Result<String, Refusal> {
     insertions.sort_unstable_by_key(|it| (it.at, it.order));
     let mut html = Html::new(page.len(), most);
     let mut from = 0;
@@ -1242,6 +1243,9 @@ fn with_tags(page: &str, mut insertions: Vec<Insertion>, most: usize) -> Result<
                 html.push("<");
                 html.push(element.name);
                 html.push(">");
+            }
+            open::Tag::Text(start, end) => {
+                html.push(moved.get(start as usize..end as usize).unwrap_or_default());
             }
             open::Tag::Copy(start, end) => {
                 html.push(page.get(start as usize..end as usize).unwrap_or_default());
@@ -1288,8 +1292,8 @@ struct Cleaner<'p> {
     tables: usize,
     own_tables: usize,
     others: usize,
-    /// Where the last text ends that was written, there and in `page`, and whether it stays in a table: see [`Cleaner::text`].
-    last_text: Option<(usize, usize, bool)>,
+    /// Where the last text of the note ends: see [`Cleaner::text`].
+    last_text: usize,
     /// The name of an element of the note that is right in a table and does not go on the page, and how deep it is. A browser moves
     /// it before the table with all that is in it, white space too. Of others in it only those with the same name count: how many are open.
     gone: Option<(Range<usize>, usize, usize)>,
@@ -1314,10 +1318,6 @@ struct InParagraph {
 /// paragraph has.
 const FIRST: &str = " ";
 const LONE: &str = "\t";
-
-/// Between two texts in a table that must not be one. It leaves nothing on a page: a `col` has no end tag, so a browser drops this one
-/// wherever it is, but takes what is before and after it for two texts. The only end tag that has no start.
-const NOTHING: &str = "</col>";
 
 /// At the end of the tag of a cell for which the note says the direction, until then too. Those of the writer have none.
 const OWN_CELL: &str = " ";
@@ -1401,7 +1401,7 @@ impl<'p> Cleaner<'p> {
             tables: 0,
             own_tables: 0,
             others: 0,
-            last_text: None,
+            last_text: 0,
             gone: None,
             coloured: Vec::new(),
             in_paragraph: Vec::new(),
@@ -1443,7 +1443,7 @@ impl<'p> Cleaner<'p> {
         self.html.refusal = self.html.refusal.or(self.open.refusal);
         let (mut html, most) = (self.html.finish()?, self.most);
         if !self.open.insertions.is_empty() {
-            html = with_tags(&html, self.open.insertions, most)?;
+            html = with_tags(&html, self.open.insertions, &self.open.moved, most)?;
         }
         Ok((html, all))
     }
@@ -1605,25 +1605,36 @@ impl<'p> Cleaner<'p> {
         if self.is_behind_table() || !is_blank && self.is_beside_table() {
             self.lone_in_paragraph(false);
         }
+        let is_beside_cells = self.open.is_beside_own_cells();
         self.before_text(is_blank);
         // White space in a table stays there.
         if self.open.depth() == 0 || !is_blank && self.is_outermost() {
             self.others += 1;
         }
-        // In a table, white space stays, and all else moves before it. That goes for all of the text up to the next tag or comment.
-        // If one is gone that was between this text and the last one, there has to be another, or they would be one text.
-        // What is in an element that is gone has moved with that.
-        // A `<` that starts no tag is a part of it.
-        let last = self
-            .last_text
-            .filter(|(end, ..)| *end == self.html.text.len());
-        let goes_on = last.is_some_and(|(_, end, _)| end == self.at);
-        let stays = is_blank && self.gone.is_none() && !goes_on && !self.is_sign(self.at + length);
-        if self.open.is_beside_own_cells() && last.is_some_and(|it| it.2 != stays) {
-            self.html.push(NOTHING);
-        }
+        // In a table, white space stays, and all else moves before it. That goes for all of the text up to the next tag or comment, and a `<`
+        // that starts no tag is a part of it. What is in an element that is gone has moved with that.
+        let goes_on = self.last_text == self.at;
+        self.last_text = self.at + length;
+        let stays = is_blank && self.gone.is_none() && !goes_on && !self.is_sign(self.last_text);
+        self.push_beside_cells(text, is_beside_cells && !stays);
+    }
+
+    /// Text, of which it is known whether it was right in a table and does not stay there. If one is gone that was between this text and the
+    /// last one, a browser would take both for one text, and move all or nothing of it. So it is written where it would move.
+    fn push_beside_cells(&mut self, text: &str, leaves: bool) {
+        let from = self.html.text.len();
         self.push_plain(text);
-        self.last_text = Some((self.html.text.len(), self.at + length, stays));
+        if !leaves {
+            return;
+        }
+        if !self.open.can_move_text() {
+            // Or something started again before it.
+            self.open.leaves_table();
+            return;
+        }
+        let text = self.html.text.get(from..).unwrap_or_default();
+        self.open.move_text(text);
+        self.html.text.truncate(from);
     }
 
     /// Whether what comes now is in nothing, or in a table that is, and in no cell, from where a browser moves it.
@@ -1646,13 +1657,15 @@ impl<'p> Cleaner<'p> {
         }
     }
 
-    /// Before a `<` that is only a sign, which is text as any other.
-    fn before_sign(&mut self) {
+    /// A `<` that is only a sign, which is text as any other.
+    fn sign(&mut self, text: &str) {
         if self.is_beside_table() {
             self.lone_in_paragraph(false);
         }
+        let is_beside_cells = self.open.is_beside_own_cells();
         self.before_text(false);
         self.others += usize::from(self.is_outermost());
+        self.push_beside_cells(text, is_beside_cells);
     }
 
     /// Whether here is a `<` of the note that is only a sign, as in [`Cleaner::note_tag`].
@@ -1683,6 +1696,8 @@ impl<'p> Cleaner<'p> {
                     self.html.push_again((start as usize, end as usize));
                 }
                 open::Tag::End(element) => self.push_end(element),
+                // It is never here, but in the insertions.
+                open::Tag::Text(..) => {}
             }
         }
         // For the next ones, without a new request for memory.
@@ -1840,6 +1855,9 @@ impl<'p> Cleaner<'p> {
         self.before_start(element);
         let is_table = is_of_note && element.name == "table";
         let in_paragraph = is_table.then(|| self.open.last_in_paragraph()).flatten();
+        if !element.is_part() && self.open.is_beside_own_cells() {
+            self.open.leaves_table();
+        }
         let is_there = self.open.start(element, is_of_note);
         let is_first = |end: &usize| *end == self.html.text.len();
         if let Some((name, _)) = in_paragraph.filter(|(_, end)| is_there && is_first(end)) {
@@ -1895,6 +1913,9 @@ impl<'p> Cleaner<'p> {
         if end == End::Paragraph && !self.open.is_in_select() {
             // The first one ends the paragraph that the table is in for Obsidian. A second one makes an empty one there too.
             let is_of_table = self.open.take_table_in_paragraph();
+            if self.open.is_beside_own_cells() {
+                self.open.leaves_table();
+            }
             self.html.push("<p");
             if is_of_note || !is_of_table {
                 self.push_direction_by_parent(None, self.open.depth());
@@ -1934,17 +1955,15 @@ impl<'p> Cleaner<'p> {
             }
         } else if after == "/" {
             // Nothing is behind it, so it is text.
-            self.before_sign();
-            self.html.push("&lt;/");
+            self.sign("&lt;/");
             self.at = page.len();
         } else if after.starts_with(['!', '?', '/']) {
             // For a browser this is a comment, whatever it is for others.
             self.at += rest.find('>').map_or(rest.len(), |at| at + 1);
         } else {
-            self.before_sign();
-            self.html.push("&lt;");
+            self.sign("&lt;");
             self.at += 1;
-            self.last_text = Some((self.html.text.len(), self.at, false));
+            self.last_text = self.at;
         }
     }
 

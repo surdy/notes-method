@@ -3,7 +3,7 @@
 //! A browser repairs a page as a whole. An element of a note can close one of the writer, and one that is not
 //! closed takes in all that comes after it. [`Elements`] follows that and writes it out, so that nothing is left to repair:
 //!
-//! **On the page each end tag belongs to the last start tag that has none yet.** Only a `</col>` between two texts in a table has none, and a browser drops it. What a browser closes by itself has its
+//! **On the page each end tag belongs to the last start tag that has none yet.** What a browser closes by itself has its
 //! end tag, and what it starts again has a start tag. So whatever the note says, a browser that reads the page has each
 //! element open only as long as the page says, also `<b>` and the others that start again in the next
 //! block, which it keeps in a list of its own. It never comes to the parts of its rules that stop after so many
@@ -14,6 +14,7 @@
 //! MathML, which a page does not have but for the writer's icons, and what a second and later `<body>` or `<html>` adds.
 
 use crate::Refusal;
+use crate::source::offset;
 
 /// What the rules ask about an element.
 #[derive(Debug)]
@@ -250,6 +251,8 @@ pub(crate) enum Tag {
     /// The same as one that is there.
     Copy(u32, u32),
     End(&'static Element),
+    /// No tag, but a text of [`Elements::moved`].
+    Text(u32, u32),
 }
 
 /// A tag at a place that is written already.
@@ -300,6 +303,10 @@ pub(crate) struct Elements {
     /// What comes before the tag that was asked about, or instead of it.
     pub(crate) tags: Vec<Tag>,
     pub(crate) insertions: Vec<Insertion>,
+    /// The texts of insertions, one behind the other.
+    pub(crate) moved: String,
+    /// Where the tags of the tables start in which something is that a browser moves before them. The last one is the innermost.
+    leaving: Vec<u32>,
     copied: usize,
     pub(crate) refusal: Option<Refusal>,
 }
@@ -825,6 +832,57 @@ impl Elements {
     pub(crate) fn is_beside_own_cells(&self) -> bool {
         let last = self.open.last().map(|it| it.element);
         last.is_some_and(|it| it.is_part() && !it.is(SCOPE) || it.name == "table")
+    }
+
+    /// Where the tag of the innermost table starts.
+    fn table(&self) -> Option<u32> {
+        let table = self.open.iter().rev().find(|it| it.element.name == "table");
+        table.map(|it| it.tag.0)
+    }
+
+    /// Something comes in the innermost table that a browser moves before it.
+    pub(crate) fn leaves_table(&mut self) {
+        let Some(table) = self.table() else {
+            return;
+        };
+        // Those that start behind it have ended. It can be there itself.
+        let around = self.leaving.partition_point(|it| *it < table);
+        self.leaving.truncate(around);
+        if self.leaving.try_reserve(1).is_err() {
+            self.refusal = Some(Refusal::OutOfMemory);
+            return;
+        }
+        self.leaving.push(table);
+    }
+
+    /// Whether a text right in a table can be written before it, where a browser would have it. Behind something else that a browser
+    /// moves it cannot, as it would come before that.
+    pub(crate) fn can_move_text(&self) -> bool {
+        self.is_beside_own_cells()
+            && self
+                .table()
+                .is_some_and(|it| self.leaving.binary_search(&it).is_err())
+    }
+
+    /// Writes a text before the innermost table.
+    pub(crate) fn move_text(&mut self, text: &str) {
+        let Some(table) = self.table() else {
+            return;
+        };
+        let start = self.moved.len();
+        if self.moved.try_reserve(text.len()).is_err() {
+            self.refusal = Some(Refusal::OutOfMemory);
+            return;
+        }
+        self.moved.push_str(text);
+        let end = offset(self.moved.len());
+        if let Some(last) = self.insertions.last_mut().filter(|it| it.at == table) {
+            if let Tag::Text(_, last) = &mut last.tag {
+                *last = end;
+                return;
+            }
+        }
+        self.insert(table, false, Tag::Text(offset(start), end));
     }
 
     /// The innermost element that a table here would be in, if that is in a paragraph, or is one, and where its tag ends on the page.
