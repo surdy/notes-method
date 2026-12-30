@@ -300,6 +300,11 @@ impl GlobalConfig {
     /// `None` if there is no file, or nothing in it. So it is for a moment while a program saves
     /// it, and for longer when the disk is full.
     pub fn load_if_written(path: &Path) -> Result<Option<Self>, ConfigError> {
+        Ok(Self::load_with_text(path)?.map(|(config, _)| config))
+    }
+
+    /// As [`Self::load_if_written`], with the text that it was read from.
+    pub fn load_with_text(path: &Path) -> Result<Option<(Self, String)>, ConfigError> {
         let content = match std::fs::read_to_string(path) {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             content => content.map_err(|source| ConfigError::ReadError {
@@ -314,7 +319,14 @@ impl GlobalConfig {
             path: path.to_path_buf(),
             message: error.to_string(),
         })?;
-        Ok(Some(config))
+        Ok(Some((config, content)))
+    }
+
+    /// What [`Self::save_to`] writes.
+    pub fn to_text(&self) -> Result<String, ConfigError> {
+        toml::to_string_pretty(self).map_err(|error| ConfigError::SerializeError {
+            message: error.to_string(),
+        })
     }
 
     pub fn load() -> Result<Self, ConfigError> {

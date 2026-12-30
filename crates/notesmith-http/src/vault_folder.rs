@@ -251,15 +251,15 @@ pub struct VaultProblems {
     held_deletions: Arc<Mutex<HashMap<String, HeldDeletions>>>,
     /// The last load that was begun of each name.
     newest_loads: Arc<Mutex<HashMap<String, BegunLoad>>>,
-    config: Arc<tokio::sync::Mutex<Option<FileStamp>>>,
+    config: Arc<tokio::sync::Mutex<Option<String>>>,
     pub(crate) loads: Loads,
     #[cfg(test)]
     pub(crate) answer_time: Option<Duration>,
 }
 
 /// To be kept while the list of vaults in the configuration is changed or followed. It has the
-/// configuration file as a request has left it, which is whole.
-pub(crate) type ConfigTurn = OwnedMutexGuard<Option<FileStamp>>;
+/// text that a request wrote last, which is whole.
+pub(crate) type ConfigTurn = OwnedMutexGuard<Option<String>>;
 
 #[derive(Debug, Clone)]
 struct BegunLoad {

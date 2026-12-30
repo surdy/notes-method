@@ -7,7 +7,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use notesmith_config::GlobalConfig;
-use notesmith_vault::{FileStamp, InFolder, notes_in_folder};
+use notesmith_vault::{InFolder, notes_in_folder};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -62,7 +62,7 @@ pub struct ReindexVaultQuery {
 
 /// A change of the list of vaults. Until this is dropped, nobody else changes it or starts to
 /// follow it.
-struct ConfigChange {
+pub(crate) struct ConfigChange {
     config: GlobalConfig,
     config_path: std::path::PathBuf,
     watchers: SharedVaultWatchers,
@@ -70,7 +70,7 @@ struct ConfigChange {
 }
 
 impl ConfigChange {
-    async fn begin(state: &SharedAppState) -> Result<Self, (StatusCode, Json<Value>)> {
+    pub(crate) async fn begin(state: &SharedAppState) -> Result<Self, (StatusCode, Json<Value>)> {
         let (config, turn) = config_to_change(state).await.map_err(|error| {
             let body = json!({ "error": "config_not_whole", "message": format!("{error:#}") });
             (StatusCode::SERVICE_UNAVAILABLE, Json(body))
@@ -85,9 +85,19 @@ impl ConfigChange {
     }
 
     fn save(&mut self) -> Result<(), (StatusCode, Json<Value>)> {
+        self.save_with(|| {})
+    }
+
+    /// [`Self::save`], which calls `after` when the file is written.
+    pub(crate) fn save_with(
+        &mut self,
+        after: impl FnOnce(),
+    ) -> Result<(), (StatusCode, Json<Value>)> {
         let saved = self.config.save_to(&self.config_path);
         saved.map_err(internal_error)?;
-        *self.turn = FileStamp::of(&self.config_path);
+        after();
+        // Nothing about the file itself, as it can be the one of another program by now.
+        *self.turn = Some(self.config.to_text().map_err(internal_error)?);
         Ok(())
     }
 

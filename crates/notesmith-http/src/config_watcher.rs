@@ -930,7 +930,8 @@ const CONFIG_LOOK_INTERVAL: Duration = Duration::from_millis(50);
 ///
 /// With all vaults, it can still end too early: the rest that the other program writes would end
 /// up in the middle of what is written here. So nobody else may have changed the file for a
-/// moment. A program that pauses for longer in the middle of a save is not noticed.
+/// moment. A program that pauses for longer in the middle of a save is not noticed, and neither is
+/// one that has written the same as the last request so far, and goes on.
 ///
 /// Some drives tell the watcher nothing. So a file that nobody writes any more is followed here,
 /// too.
@@ -949,7 +950,10 @@ pub(crate) async fn config_to_change(
     loop {
         // Not kept while this waits, as the watcher needs it.
         let turn = problems.config_turn().await;
-        let config = GlobalConfig::load_if_written(&config_path);
+        let read = GlobalConfig::load_with_text(&config_path);
+        // That is whole, whoever wrote it. Whoever adds several vaults does not wait for each.
+        let is_own = matches!(&read, Ok(Some((_, text))) if turn.as_ref() == Some(text));
+        let config = read.map(|read| read.map(|(config, _)| config));
         let mut known = problems.names();
         known.extend(state.read().await.vaults.keys().cloned());
         let was_still = stillness.look(&config_path) > CONFIG_DEBOUNCE_WINDOW;
@@ -964,8 +968,6 @@ pub(crate) async fn config_to_change(
         // at it for a while tells then whether somebody still writes it.
         let age = stamp.and_then(|stamp| stamp.age());
         let is_settled = was_still || age.is_some_and(|age| age > CONFIG_DEBOUNCE_WINDOW);
-        // Whoever adds several vaults does not wait for each.
-        let is_own = stamp == *turn;
         let may_grow = stamp.is_some() && !is_settled && !is_own && followed != Some(stamp);
         if has_all && !may_grow || is_late {
             let config = match config? {
@@ -2105,6 +2107,46 @@ mod tests {
         assert_eq!(names_in(&config_path), ["a", "b", "new", "other"]);
     }
 
+    /// What another program has written so far, with the vaults `a` and `b`.
+    fn begin_to_save(root: &Path, config_path: &Path) -> fs::File {
+        use std::io::Write;
+
+        let mut file = fs::File::create(config_path).unwrap();
+        for name in ["a", "b"] {
+            let path = root.join("vaults").join(name);
+            writeln!(file, "[vaults.{name}]\npath = {path:?}").unwrap();
+        }
+        file
+    }
+
+    /// It begins when the file of the request is written, and nobody has looked at it since.
+    #[tokio::test]
+    async fn what_another_program_writes_right_after_a_request_is_not_taken_for_its_own() {
+        use crate::routes::vaults::ConfigChange;
+        use std::io::Write;
+
+        let temp_dir = tempfile::tempdir().unwrap();
+        let root = temp_dir.path();
+        let (state, _watcher) = followed_vaults(root, &["a", "b"]).await;
+        let config_path = state.read().await.global_config_path.clone();
+        let mut change = ConfigChange::begin(&state).await.unwrap();
+        let mut file = None;
+        let begin = || file = Some(begin_to_save(root, &config_path));
+        change.save_with(begin).unwrap();
+        drop(change);
+        let mut file = file.unwrap();
+        let adding = tokio::spawn(add_other(state.clone(), root.to_path_buf()));
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        file.write_all(b"\n[mcp.companion_memory]\nenabled = true\n")
+            .unwrap();
+        drop(file);
+        assert_eq!(adding.await.unwrap(), (201, String::new()));
+        assert_eq!(names_in(&config_path), ["a", "b", "other"]);
+        let saved = fs::read_to_string(&config_path).unwrap();
+        assert_eq!(saved.matches("[mcp.companion_memory]").count(), 1);
+        assert!(saved.contains("enabled = true"), "{saved}");
+    }
+
     /// A program that saves the file in two pieces, the first of which has all vaults.
     #[tokio::test]
     async fn a_request_waits_for_the_rest_of_the_configuration() {
@@ -2114,11 +2156,7 @@ mod tests {
         let root = temp_dir.path();
         let (state, _watcher) = followed_vaults(root, &["a", "b"]).await;
         let config_path = state.read().await.global_config_path.clone();
-        let mut file = fs::File::create(&config_path).unwrap();
-        for name in ["a", "b"] {
-            let path = root.join("vaults").join(name);
-            writeln!(file, "[vaults.{name}]\npath = {path:?}").unwrap();
-        }
+        let mut file = begin_to_save(root, &config_path);
         let adding = tokio::spawn(add_other(state.clone(), root.to_path_buf()));
         tokio::time::sleep(Duration::from_millis(200)).await;
         file.write_all(b"\n[mcp.companion_memory]\nenabled = true\n")
