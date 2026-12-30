@@ -1126,10 +1126,12 @@ fn a_place_in_the_text_is_found() {
         ("$$\na rocket\n$$", "div", Some(2)),
         ("a [[b|my rocket]]", "p", Some(5)),
         ("a #rocket", "p", Some(3)),
-        ("a [[b#rocket]]", "p", Some(2)),
+        ("a [[b#rocket]]", "p", Some(6)),
+        ("a [[ro#ro#rocket]]", "p", Some(12)),
+        ("a [[b# c # rocket]] b", "p", Some(13)),
+        ("a [[b#rocket|c]]", "p", None),
         ("a [[rocket|b]]", "p", None),
-        // In HTML of the note it is only about right.
-        ("a <b title='>'>x</b> rocket", "p", Some(6)),
+        ("a <b title='>'>x</b> rocket", "p", Some(4)),
         ("a[^1]\n\nb\n\n[^1]: c rocket", "p", Some(2)),
         // In what the page does not show: the block before it or around it.
         ("a\n\nb %%rocket%% c", "p", None),
@@ -1137,12 +1139,156 @@ fn a_place_in_the_text_is_found() {
         ("a [b](rocket)", "p", None),
         ("a\n\n[b]: rocket\n", "p", None),
         ("%%rocket%%", "p", None),
-        ("---\na: rocket\n---\n\nb", "", None),
+        // From the start of the page, as no element has the place.
+        ("---\na: rocket\n---\n\nb", "", Some(3)),
         // Not in the note that is embedded.
         ("![[b]]\n\nrocket", "p", Some(0)),
         ("a\n\n<div>b <i>rocket</i></div>", "span", Some(2)),
         ("a\n\n<!-- rocket -->\n\nb", "span", None),
     ] {
         assert_eq!(hit(source), (tag.to_string(), before), "{source:?}");
+    }
+}
+
+/// Where the length in the note is another one than on the page.
+#[test]
+fn the_text_before_a_place_counts_as_it_is_shown() {
+    let entities = "&#65;".repeat(20);
+    let mut wrong = Vec::new();
+    for (source, tag, before) in [
+        (
+            format!("<p>{entities}rocket then rocket</p>"),
+            "span",
+            Some(20),
+        ),
+        (format!("{entities}rocket"), "p", Some(20)),
+        // Without a `;`, one that is none, one of two characters, and one that makes one again.
+        ("<p>&amp &#x1F600 &nbspx rocket</p>".into(), "span", Some(8)),
+        ("<p>&nix; &a rocket</p>".into(), "span", Some(9)),
+        (
+            "<p>&fjlig; &NotEqualTilde; rocket</p>".into(),
+            "span",
+            Some(6),
+        ),
+        ("<p>&amp;lt; rocket</p>".into(), "span", Some(5)),
+        ("<p>&<x>lt;</x> rocket</p>".into(), "span", Some(5)),
+        ("<p>&#0; &#128; rocket</p>".into(), "span", Some(4)),
+        // It is a part of the name in the note, but on the page it is behind an `&`.
+        ("<p>&rocket</p>".into(), "span", Some(1)),
+        ("<p>&notinrocket</p>".into(), "span", Some(3)),
+        // In a character reference, which is not shown.
+        ("<p>a &rocket; b</p>".into(), "span", Some(3)),
+        // Code with colours is read again.
+        (
+            "<pre><code class=\"language-js\">\n&#13;\r\na<b>&amp;</b> rocket</code></pre>".into(),
+            "span",
+            Some(5),
+        ),
+        // Signs of two units, and one that is made of several.
+        (
+            "<p>\u{1f600}\u{1f469}\u{200d}\u{1f680} rocket</p>".into(),
+            "span",
+            Some(8),
+        ),
+        // Line endings.
+        ("<p>a\r\nb\r\nrocket</p>".into(), "span", Some(4)),
+        ("a\r\nb rocket".into(), "p", Some(4)),
+        ("<pre>\nab\nrocket</pre>".into(), "span", Some(3)),
+        ("<pre>\r\nab\r\nrocket</pre>".into(), "span", Some(3)),
+        ("<pre>&#10;ab rocket</pre>".into(), "span", Some(3)),
+        ("<pre>&#13;ab rocket</pre>".into(), "span", Some(4)),
+        ("<textarea>\na</textarea>rocket".into(), "span", Some(1)),
+        // What is not on the page, or has another tag there.
+        (
+            "<p>a<!-- <b>x</b> & -->b rocket</p>".into(),
+            "span",
+            Some(3),
+        ),
+        ("<p>a<!-- > -->b rocket</p>".into(), "span", Some(3)),
+        (
+            "<div><style>p > a { }</style>b rocket</div>".into(),
+            "span",
+            Some(2),
+        ),
+        (
+            "<div><script>'<p>'</script>b rocket</div>".into(),
+            "span",
+            Some(2),
+        ),
+        (
+            "<p>a<x-y title=\"a > b\">b</x-y> rocket</p>".into(),
+            "span",
+            Some(3),
+        ),
+        ("<p title='&#65;>'>a\0b rocket</p>".into(), "span", Some(3)),
+        ("<p>a < b > c rocket</p>".into(), "span", Some(10)),
+        (
+            "<p>a<svg><text>xyz</text></svg> rocket</p>".into(),
+            "span",
+            Some(2),
+        ),
+        ("<p><b>a<p>b rocket".into(), "span", Some(3)),
+        ("a <b title='rocket'>x</b>".into(), "p", None),
+        ("a <script>rocket</script>".into(), "p", None),
+        ("<div>a <!-- rocket --></div>".into(), "span", None),
+        // A browser moves text that is in a table and in none of its cells.
+        (
+            "<table><tr><td>a</td><td>rocket</td></tr></table>".into(),
+            "span",
+            Some(1),
+        ),
+        (
+            "<table>x<tr><td>a</td><td>rocket</td></tr></table>".into(),
+            "span",
+            None,
+        ),
+        (
+            "<table><tr><td>a</td><td>rocket</td></tr>x</table>".into(),
+            "span",
+            None,
+        ),
+        (
+            "<table><tr><td>a</td></tr>rocket</table>".into(),
+            "span",
+            None,
+        ),
+        (
+            "<table><tr><td>rocket</td></tr><textarea>x</textarea></table>".into(),
+            "span",
+            None,
+        ),
+        (
+            "<table><tr><td>rocket</td></tr> < </table>".into(),
+            "span",
+            None,
+        ),
+        ("<table>x</table><p>rocket</p>".into(), "span", Some(1)),
+        (
+            "ab\n\n<table><tr>\n\nb rocket\n\n</tr></table>".into(),
+            "p",
+            None,
+        ),
+    ] {
+        let found = hit(&source);
+        if found != (tag.to_string(), before) {
+            wrong.push((source, found));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[test]
+fn a_text_in_a_character_reference_is_not_on_the_page() {
+    for source in ["<p>&amp; amp</p>", "&amp; amp", "<p>&ampx amp</p>"] {
+        let at = Some(At::Byte(source.find("amp").unwrap()));
+        let page = asked(
+            source,
+            Asked {
+                at,
+                has_headings: false,
+            },
+        );
+        assert_eq!(page.before, None, "{source:?}");
+        assert!(!page.parts[0].html.contains('\0'), "{source:?}");
     }
 }

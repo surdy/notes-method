@@ -71,8 +71,9 @@ pub(crate) struct Hit {
 }
 
 impl Hit {
-    /// Where it is in the text. That can be newer than what was searched, so it is the same text that is the nearest.
-    fn find(&self, text: &str) -> Option<usize> {
+    /// Where it is in the text, and whether that is sure. The text can be newer than what was searched, so it is the same text that is the
+    /// nearest, and if there are several, it can be another one.
+    fn find(&self, text: &str) -> Option<(usize, bool)> {
         if self.text.is_empty() {
             return None;
         }
@@ -81,10 +82,11 @@ impl Hit {
             .get(at..)
             .is_some_and(|rest| rest.starts_with(&self.text))
         {
-            return Some(at);
+            return Some((at, true));
         }
-        let all = text.match_indices(&self.text).map(|(at, _)| at);
-        all.min_by_key(|it| it.abs_diff(at))
+        let all = || text.match_indices(&self.text).map(|(at, _)| at);
+        let nearest = all().min_by_key(|it| it.abs_diff(at))?;
+        Some((nearest, all().nth(1).is_none()))
     }
 }
 
@@ -109,11 +111,11 @@ struct Heading {
     text: String,
 }
 
-/// Where the text of a search is.
+/// Where the text of a search is. Both are only there if it is sure that it is this one.
 #[derive(Serialize)]
 struct Place {
     /// How much its line has before it, in UTF-16 code units.
-    column: usize,
+    column: Option<usize>,
     /// How much text the element with the place has before it, if the page shows it.
     before: Option<usize>,
 }
@@ -182,7 +184,9 @@ impl NotePage {
         let vault = Embedded::new(self);
         let hit = self.hit.as_ref().and_then(|it| it.find(text));
         let asked = Asked {
-            at: hit.map(At::Byte).or(self.at.as_deref().map(At::Link)),
+            at: hit
+                .map(|(at, _)| At::Byte(at))
+                .or(self.at.as_deref().map(At::Link)),
             has_headings: true,
         };
         let page = write_parts_for(&note, path, &options, key, &vault, asked);
@@ -224,9 +228,9 @@ impl NotePage {
                     text: it.text.trim().to_string(),
                 })
                 .collect(),
-            hit: hit.map(|at| Place {
-                column: column(text, at),
-                before: page.before,
+            hit: hit.map(|(at, is_sure)| Place {
+                column: is_sure.then(|| column(text, at)),
+                before: page.before.filter(|_| is_sure),
             }),
         };
         let json = json(&answer).map_err(|error| error.to_string())?;

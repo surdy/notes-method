@@ -330,9 +330,17 @@ async fn a_page_has_the_place_that_a_search_has_found() {
     let page = ask(rest, "Rocket%20launch").await;
     assert_eq!(page["hit"], json!({ "column": 10, "before": 8 }));
     assert_eq!(page["lines_below"], 3);
+    // Of several it can be another one, but not if it is where it was.
+    let several = format!("{note}\na Rocket launch\n");
+    server.put("n.md", several.clone());
+    let page = ask(rest, "Rocket%20launch").await;
+    assert_eq!(page["hit"], json!({ "column": null, "before": null }));
+    assert_eq!(page["lines_below"], 1);
+    let page = ask("Rocket launch\n".len(), "Rocket%20launch").await;
+    assert_eq!(page["hit"], json!({ "column": 2, "before": 2 }));
     // In the properties, gone, and nothing.
     let page = ask(9_999, "Moon").await;
-    assert_eq!(page["hit"], json!({ "column": 7, "before": null }));
+    assert_eq!(page["hit"], json!({ "column": 7, "before": 7 }));
     assert!(!html(&page, 0).contains("data-ns-at"));
     for (rest, text) in [(rest, "Nowhere"), (9_999, ""), (usize::MAX, "\u{e4}x")] {
         let page = ask(rest, text).await;

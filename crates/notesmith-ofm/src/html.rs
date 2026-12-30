@@ -8,7 +8,7 @@ use crate::address::{file_in_vault, in_vault, meaning, part, shows, trim};
 use crate::bare::{self, missing_scheme};
 use crate::callout;
 use crate::chars::is_white_space;
-use crate::clean::{Place, clean, leaves_nothing};
+use crate::clean::{Place, Reader, clean, leaves_nothing};
 use crate::entity::{self, Rules};
 use crate::footnote::{self, Footnotes, Number, lower_case};
 use crate::maths;
@@ -137,21 +137,28 @@ fn write_with(
         writer.html.hit = text.get(byte..).map(|rest| rest.as_ptr() as usize);
     }
     writer.write_all();
-    let before = writer.html.before_hit();
-    if let Some(parts) = &mut writer.parts {
-        parts.before = before;
-    }
     let at = writer.html.place();
     let mark = match writer.parts.as_ref().filter(|_| at.is_some()) {
         Some(parts) => parts.place()?,
         None => String::new(),
     };
-    let html = if writer.html.notes.is_empty() && !writer.html.has_marks {
-        with_place(writer.html.finish()?, at, &mark)?
+    let (html, before) = if writer.html.notes.is_empty() && !writer.html.has_marks {
+        let html = &writer.html;
+        let found = html.found.map(|it| it as usize);
+        let start = html.place.map_or(0, |it| it as usize);
+        let before = found.and_then(|it| length_shown(&html.text, start, it));
+        (with_place(writer.html.finish()?, at, &mark)?, before)
     } else {
-        let at = at.map(|at| (at, mark.as_str()));
-        writer.html.cleaned(path, resolver, place, at)?
+        let hit = writer.html.found.map(|it| writer.html.finished(it));
+        let reader = Reader {
+            place: at.map(|at| (at, mark.as_str())),
+            hit,
+        };
+        writer.html.cleaned(path, resolver, place, reader)?
     };
+    if let Some(parts) = &mut writer.parts {
+        parts.before = before;
+    }
     Ok((html, writer.parts))
 }
 
@@ -855,11 +862,12 @@ impl Writer<'_> {
                 self.leave_link(id);
                 match Wikilink::of(self.note, id) {
                     Ok(link) => {
-                        // The name with its headings is put together, so it is only about there.
-                        if matches!(link.shown, Cow::Owned(_)) {
-                            self.html.hit_within(text);
-                        }
+                        let is_new = matches!(link.shown, Cow::Owned(_));
+                        let is_in_it = is_new && self.html.move_hit(text, &link.shown);
                         self.wikilink(&link);
+                        if is_in_it {
+                            self.html.hit = None;
+                        }
                     }
                     Err(refusal) => self.html.refusal = Some(refusal),
                 }
@@ -2331,10 +2339,27 @@ impl Html {
             .unwrap_or(("", text))
     }
 
-    /// What is looked for counts as found if it is in this text, though something else goes on the page for that.
-    fn hit_within(&mut self, text: &str) {
-        let (_, found) = self.at_hit(text);
-        self.note_hit(found);
+    /// If what is looked for is in the `source` of a link, it is at the same place of the name that is `shown` for that from now on. The
+    /// name has the same letters, but ` > ` for each `#`. Until that name is gone, it has to be taken back.
+    fn move_hit(&mut self, source: &str, shown: &str) -> bool {
+        let Some(at) = self
+            .hit
+            .and_then(|hit| hit.checked_sub(source.as_ptr() as usize))
+            .filter(|at| *at < source.len())
+        else {
+            return false;
+        };
+        let is_name = |it: &char| !it.is_whitespace() && !matches!(it, '#' | '>' | '[');
+        let before = source.get(..at).unwrap_or_default();
+        let count = before.chars().filter(is_name).count();
+        let mut names = shown.char_indices().filter(|(_, it)| is_name(it));
+        let is_same = |(at, _): &(usize, char)| {
+            let rest = source.get(before.len()..).unwrap_or_default();
+            shown.get(*at..).and_then(|it| it.chars().next()) == rest.chars().next()
+        };
+        let place = names.nth(count).filter(is_same);
+        self.hit = place.map(|(at, _)| shown.as_ptr() as usize + at);
+        true
     }
 
     /// Before the second of these goes on the page.
@@ -2344,24 +2369,6 @@ impl Html {
             self.hit = None;
             self.found = Some(offset(self.text.len()));
         }
-    }
-
-    /// See [`Page::before`].
-    fn before_hit(&self) -> Option<usize> {
-        let (place, found) = (self.place? as usize, self.found? as usize);
-        let start = self.text.get(..place)?;
-        let between = self.text.get(place..found)?;
-        let is_open = |text: &str| text.rfind('<') > text.rfind('>');
-        // The place is in a tag, but not before HTML of the note.
-        let between = match is_open(start) {
-            true => between.split_once('>')?.1,
-            false => between,
-        };
-        // In a tag of the note.
-        if is_open(between) {
-            return None;
-        }
-        Some(length_shown(between))
     }
 
     /// The colours have cost code each U+00A0, by `code-blocks/unicode-nbsp-in-coloured-code` and
@@ -2489,21 +2496,25 @@ impl Html {
         self.push(text.get(start..).unwrap_or_default());
     }
 
-    /// Where `place` is when the page has its directions, each of which makes it a letter shorter.
+    /// Where [`Self::place`] is when the page is finished.
     fn place(&self) -> Option<usize> {
-        let place = self.place?;
-        let before = self.directions.iter().filter(|it| *it / 2 < place).count();
-        (place as usize).checked_sub(before)
+        self.place.map(|it| self.finished(it))
     }
 
-    /// The page with the HTML of the note, as far as it is allowed. `mark` is what it says at the place of the reader.
+    /// Where this place is when the page has its directions, each of which makes it a letter shorter.
+    fn finished(&self, place: u32) -> usize {
+        let before = self.directions.iter().filter(|it| *it / 2 < place).count();
+        (place as usize).saturating_sub(before)
+    }
+
+    /// The page with the HTML of the note, as far as it is allowed, and [`Page::before`].
     fn cleaned(
         mut self,
         path: &str,
         resolver: &dyn Resolver,
         place: Place,
-        mark: Option<(usize, &str)>,
-    ) -> Result<String, Refusal> {
+        reader: Reader,
+    ) -> Result<(String, Option<usize>), Refusal> {
         let (mut notes, mut embedded) = (
             std::mem::take(&mut self.notes),
             std::mem::take(&mut self.embedded),
@@ -2518,7 +2529,7 @@ impl Html {
         let most = self.most;
         let page = self.finish()?;
         let file = |address: &str| file_by_address(path, resolver, address);
-        clean(&page, &notes, &embedded, most, place, mark, &file)
+        clean(&page, &notes, &embedded, most, place, reader, &file)
     }
 
     /// Takes all from this place on into one of its own.
@@ -2578,26 +2589,45 @@ impl Html {
     }
 }
 
-/// Of the text between the tags, in UTF-16 code units.
-fn length_shown(html: &str) -> usize {
-    let mut pieces = html.split('<');
-    let first = pieces.next().unwrap_or_default();
-    let others = pieces.map(|it| it.split_once('>').map_or("", |(_, text)| text));
-    let length = |text: &str| {
-        let mut length = 0;
-        let mut rest = text;
-        while let Some((before, after)) = rest.split_once('&') {
-            length += before.encode_utf16().count() + 1;
-            let name = after.bytes().take_while(u8::is_ascii_alphanumeric).count();
-            rest = after.get(name..).unwrap_or_default();
-            match rest.strip_prefix(';') {
-                Some(behind) => rest = behind,
-                None => rest = after,
-            }
-        }
-        length + rest.encode_utf16().count()
-    };
-    length(first) + others.map(length).sum::<usize>()
+/// How much text a browser shows between two places of this page, in UTF-16 code units. The first can be in a tag: then it is the start of that
+/// element. All `<` and `>` that the page has are those of its tags.
+pub(crate) fn length_shown(page: &str, from: usize, to: usize) -> Option<usize> {
+    let before = page.get(..from)?;
+    let tag = before
+        .rfind('<')
+        .filter(|tag| before.rfind('>') < Some(*tag));
+    let between = page.get(tag.unwrap_or(from)..to)?;
+    let mut pieces = between.split('<');
+    let first = length_of_text(pieces.next().unwrap_or_default(), false);
+    let others = pieces.map(|piece| {
+        let (tag, text) = piece.split_once('>').unwrap_or_default();
+        let name = tag.split(' ').next().unwrap_or_default();
+        length_of_text(text, matches!(name, "pre" | "textarea" | "listing"))
+    });
+    Some(first + others.sum::<usize>())
+}
+
+/// Without the line ending at the start, if `is_cut`: a browser drops it there.
+fn length_of_text(text: &str, is_cut: bool) -> usize {
+    // Each line ending is a line feed for a browser.
+    let plain = |text: &str| text.encode_utf16().count() - text.matches("\r\n").count();
+    let mut starts_with_line = text.starts_with(['\r', '\n']);
+    let (mut length, mut start, mut at) = (0, 0, 0);
+    while let Some(found) = text.get(at..).and_then(|rest| rest.find('&')) {
+        at += found;
+        let rest = text.get(at..).unwrap_or_default();
+        let Some((end, meaning)) = entity::find(rest, Rules::Text, &mut Steps::default()) else {
+            at += 1;
+            continue;
+        };
+        starts_with_line |= at == 0 && meaning.characters().eq(['\n']);
+        length += plain(text.get(start..at).unwrap_or_default());
+        length += meaning.characters().map(char::len_utf16).sum::<usize>();
+        at += end;
+        start = at;
+    }
+    length += plain(text.get(start..).unwrap_or_default());
+    length - usize::from(is_cut && starts_with_line)
 }
 
 fn with_place(mut page: String, at: Option<usize>, mark: &str) -> Result<String, Refusal> {

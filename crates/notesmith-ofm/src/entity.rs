@@ -98,6 +98,17 @@ pub(crate) fn open_end(text: &str) -> Option<(usize, bool)> {
     Some(found.map_or((start + 1, false), |(length, _)| (start + length, true)))
 }
 
+/// Whether this place of a text is in an entity, and not at the start or the end of one.
+pub(crate) fn is_in_entity(text: &str, place: usize) -> bool {
+    let start = text.get(..place).and_then(|it| it.rfind('&'));
+    let rest = start.and_then(|start| Some((start, text.get(start..)?)));
+    let found = rest.and_then(|(start, rest)| {
+        let (length, _) = find(rest, Rules::Text, &mut Steps::default())?;
+        Some(start + length)
+    });
+    found.is_some_and(|end| place < end)
+}
+
 /// Some are not those of Unicode but of Windows-1252, as browsers have it.
 fn number(digits: &str, radix: u32) -> char {
     let digits = digits.chars().filter_map(|digit| digit.to_digit(radix));
