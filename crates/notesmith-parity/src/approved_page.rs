@@ -636,8 +636,7 @@ fn is_around_table(theirs: &Node, ours: &Node, is_from_note: impl Fn() -> bool) 
 /// it. The candidate's paragraph is empty, so that it does nothing.
 fn has_own_direction(of_note: &Node, theirs: &Node, ours: &Node) -> bool {
     let direction = ours.attr("dir").filter(|value| is_direction(value));
-    theirs.attr(ONLY_A_TABLE).is_some()
-        && direction.is_some()
+    direction.is_some()
         && of_note.attr("dir") == direction
         && without(&without(&without(theirs, ONLY_A_TABLE), SCROLLED), "dir")
             == without(ours, "dir")
@@ -672,7 +671,7 @@ struct Evidence {
 struct Paragraph {
     paragraph: Node,
     /// What is between it and the table, because it is in the table, but in no cell.
-    moved: Vec<String>,
+    moved: String,
     /// Whether a `</p>` behind the table makes an empty paragraph.
     has_end: bool,
 }
@@ -682,12 +681,10 @@ impl Evidence {
         let tags = notes.tags(obsidian);
         let written = parse(&notes.note).unwrap_or_default();
         let frames = frames_in_details(obsidian);
-        let count = notes.note.to_ascii_lowercase().matches("<iframe").count();
         let is_by_hand = |tag: &Node| tag.has_class("webview-frame");
         Self {
             paragraphs: paragraphs_of(&written, obsidian).unwrap_or_default(),
-            are_all_frames_on_page: count == frames.len()
-                && frames == frames_in_details(&written)
+            are_all_frames_on_page: frames == frames_in_details(&written)
                 && !obsidian.iter().any(|node| node.has_class("internal-embed"))
                 && !tags.iter().any(is_by_hand),
             tags,
@@ -737,8 +734,8 @@ fn paragraphs_of(note: &Tree, obsidian: &Tree) -> Option<Vec<Option<Paragraph>>>
         let theirs = sibling_before(obsidian, end, &["p"])?;
         let first =
             siblings(obsidian, &their_ends, theirs).find(|&at| obsidian[at].name() == "table")?;
-        let is_same = names_and_texts(&note[start + 1..ends[table]]).concat()
-            == names_and_texts(&obsidian[theirs + 1..their_ends[first]]).concat();
+        let is_same = names_and_texts(&note[start + 1..ends[table]])
+            == names_and_texts(&obsidian[theirs + 1..their_ends[first]]);
         let next = siblings(note, &ends, table).find(|&at| note[at].name() == "p");
         all[number] = is_same.then(|| Paragraph {
             paragraph: note[start].clone(),
@@ -765,12 +762,14 @@ fn siblings<'a>(tree: &'a Tree, ends: &'a [usize], at: usize) -> impl Iterator<I
     std::iter::successors(next(at), move |&at| next(at))
 }
 
-fn names_and_texts(nodes: &[Node]) -> Vec<String> {
+/// In one text, without white space and comments.
+fn names_and_texts(nodes: &[Node]) -> String {
     let all = nodes.iter().map(|node| match &node.data {
         Data::Text(text) => text.split_whitespace().collect(),
-        _ => format!("<{}>", node.name()),
+        Data::Comment(_) => String::new(),
+        Data::Element { name, .. } => format!("<{name}>"),
     });
-    all.filter(|part: &String| !part.is_empty()).collect()
+    all.collect()
 }
 
 /// What is in a table but in no cell comes before the table. In Obsidian that is in the paragraph around the table, and
@@ -900,7 +899,9 @@ fn at_place(
             return why(ANEW);
         }
         let is_from_note = || notes.any_at(obsidian, at, may_have_direction);
-        if is_around_table(theirs, ours, is_from_note) {
+        let is_behind = theirs.attr(BEHIND_TABLE).is_some();
+        let is_too_many = is_behind && evidence.around(Some(theirs)).is_some_and(|it| !it.has_end);
+        if !is_too_many && is_around_table(theirs, ours, is_from_note) {
             obsidian[at] = ours.clone();
             return why("table in a paragraph");
         }
@@ -1161,7 +1162,7 @@ fn is_link_to(link: &[Node], frame: &Node) -> bool {
     let is_right = |(name, value): (&String, &String)| match name.as_str() {
         "href" => {
             let address = read(value);
-            text.trim_ascii() == value.trim_ascii()
+            (text == value || text == value.trim_ascii())
                 && (address == src || Some(address.as_str()) == host || in_ascii(&address) == src)
         }
         "class" => value == "external-link",

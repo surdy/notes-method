@@ -132,7 +132,7 @@ The rules are in `src/approved_page.rs` of the crate for pages and in `src/appro
   tables in it, any direction may be missing, as Obsidian takes that one from the table, unless a `<p>` in the note, or in the embedded one that it is in, may have a `dir`. A table that is in a `<b>` in the `<p>` counts.
   What follows needs the paragraph of the note: the first one with a table on the page is the first one in the note, and so on. That only holds if a browser that reads the note
   finds as many, and if this one has the same elements and text up to the end of its table. The empty paragraph before the table may have the direction that the note gives it, and its style as the author wrote it.
-  What is in the table but in no cell comes before the table, in Obsidian in the paragraph. It may be behind the paragraph if the note has just that in its table. The empty paragraph behind the table may be missing if
+  What is in the table but in no cell comes before the table, in Obsidian in the paragraph. It may be behind the paragraph if the note has just that in its table. The empty paragraph behind the table has to be missing if
   the note has no `</p>` there.
 - **An embedded base** is compared as the card of a file, and **a block with a base** as the code of any other
   language, with exactly the text that it has in the note. That only if its fence begins a line outside of any

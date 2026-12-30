@@ -2084,6 +2084,7 @@ fn styles_that_no_browser_can_read() {
             "\"",
             "color",
             "' a",
+            "\"color:",
             "a b: red",
             "@a url(b)",
             "color:",
@@ -2262,6 +2263,7 @@ fn a_frame_with_spaces_around_its_address() {
             assert_approved(&note, &frame, &link(written, written.trim()), "iframe");
             for wrong in [
                 link(written, "a"),
+                link(written, &format!("\n{written}")),
                 link(written, ""),
                 link(written, &format!("{written}b")),
                 link("https://example.com/b ", "https://example.com/b"),
@@ -2897,6 +2899,9 @@ fn what_leaves_a_table_in_a_paragraph() {
         if other != inside {
             assert_left(&note, &theirs(inside), &ours(&other));
         }
+        // Obsidian leaves out comments.
+        let comment = in_table(&format!("{inside}<!-- d -->"));
+        assert_approved(&comment, &theirs(inside), &ours(inside), table);
         // Without the table in it, this is another page.
         let apart = format!("<p dir=\"auto\">x{inside}</p>{TABLE}<p></p>");
         assert_left(&note, &apart, &ours(inside));
@@ -2940,6 +2945,10 @@ fn a_paragraph_that_only_a_table_ends() {
         &twice(&theirs),
         &twice(&ours),
     );
+    // Nor may it be there then.
+    let more = ours.replace("\n</li>", "\n<p></p></li>");
+    assert_left(note, &theirs, &more);
+    assert_approved(&format!("{note}</p>"), &theirs, &more, table);
     // A `</p>` in a cell has nothing to do with it.
     let note = "- <p>\n    <table><tr><td><p>a</p></td></tr></table>";
     let cell = |page: &str| page.replace("<td>a</td>", "<td><p>a</p></td>");
@@ -3036,6 +3045,10 @@ fn a_div_like_a_frame() {
         let ours = format!("<details>{link}</details>{code}");
         assert_left(&format!("{div}\n\n`{tag}`"), &theirs, &ours);
         assert_left(&format!("`{tag}`"), &theirs, &ours);
+        let inside = |page: &str| page.replace("</details>", &format!("{code}</details>"));
+        let note = format!("<details><div class=\"{class}\"></div>\n\n`{tag}`\n\n</details>");
+        let [theirs, ours] = [&theirs, &ours].map(|page| inside(page.strip_suffix(&code).unwrap()));
+        assert_left(&note, &theirs, &ours);
     }
     let theirs = "<details><div class=\"webview-frame\"></div></details>";
     let note = format!("<details>{tag}</details>");
@@ -3085,6 +3098,18 @@ fn each_paragraph_with_a_table_for_itself() {
     let page = theirs("y") + &theirs("x");
     assert_approved(&note, &page, &(moves("y") + &stays("x")), table);
     assert_left(&note, &page, &(moves("y") + &moves("x")));
+    // The first one is only written about.
+    let code = second.replace('y', "x");
+    let page = |inside: &str| {
+        let code = code.replace('<', "&lt;").replace('>', "&gt;");
+        format!("<p><code>{code}</code></p>{inside}")
+    };
+    let note = format!("`{code}`\n\n{first}");
+    assert_left(&note, &page(&theirs("x")), &page(&moves("x")));
+    // Two tables in one.
+    let note = second.replace("</p>", &format!("{tag}</p>"));
+    let two = |page: &str| page.replace(TABLE, &TABLE.repeat(2));
+    assert_approved(&note, &two(&theirs("y")), &two(&moves("y")), table);
     // In a cell of another one, whose table begins first.
     let note = format!("<p>z<table><tr><td>{second}</td></tr></table></p>");
     let around = |inside: &str| format!("<table><tbody><tr><td>{inside}</td></tr></tbody></table>");
