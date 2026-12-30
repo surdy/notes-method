@@ -717,7 +717,7 @@ is a difference from a capture, and so a class of waivers (#322).
    lay an element over others or move it out of the note, and nothing that can load something: no `position`,
    `transform`, `z-index`, `inset`, `content` or `animation`, no negative margins, no `url()`, no `var()`.
    A `line-height`, also behind the `/` in `font`, is only `normal` or a plain number from 1 to 10. With a unit or a `%` it is handed down as a length, so larger text inside would
-   hang over its neighbours. Text can have a `padding` with a colour, so the head of the note and the title of an embedded one are laid over the text (`note.css`). Nothing is cut off there: letters are
+   hang over its neighbours. Text can have a `padding` with a colour, so the head of the note and the title of an embedded one are laid over the text (`note.css`). Such a title has a class from the app for that, `embed-name`, which a note cannot have. Nothing is cut off there: letters are
    higher than their line in many scripts, also in a heading without a style. A text in place of the bullets of a list has 20 letters at most, by measurements with 10,000 items in WebKit: with 1,500 letters these took 26 seconds in place of 3. A `text-shadow` has four shadows at most, and `text-wrap` no `balance` or `pretty`, for the same reason. A `text-shadow` has no unit that goes by the size of the text,
    as it is handed down as a length too, and `lh` ends at 6, as a line can have 10 `em`. The name of a font can have every letter, and in quotes every sign but `\`, a control character and `;`.
    The app reads styles again by the same rules (`note-page.ts`), and both have the list in `styles.txt` for their tests. `list-style` and its parts stay, also with a text for the bullet, but without `url()`,

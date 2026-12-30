@@ -80,34 +80,53 @@ test('a note is shown with what is embedded in it', async ({ page }) => {
 	await expect.poll(() => asked.some((path) => path.endsWith('/notes/Third.md'))).toBe(true);
 });
 
-test('no text covers the head of the note or the title of an embedded one', async ({ page }) => {
-	const styles = [
-		['padding: 300px', ''],
-		['font-size: 400px', 'line-height: 1'],
-		['font-size: 60px; text-shadow: 0 0 20px red', '']
-	];
-	const over = styles.map(([style, around]) => `<p style="${around}"><span style="${style}; background: red">over</span></p>`).join('');
-	const places = [1, 2].map((part) => EMBED.replace(`${KEY} 1`, `${KEY} ${part}`)).join('');
-	const parts = [
-		{ file: 'Note.md', frame: '', html: `${over}${places}${over}` },
-		{ file: 'Other.md', frame: FRAME, html: '<p>first</p>' },
-		{ file: 'Third.md', frame: FRAME, html: over }
-	];
-	await open(page, { page: (route) => route.fulfill({ json: { ...PAGE, parts, tasks: [] } }) });
-	const titles = page.locator('.title-header--viewer, .markdown-embed-title');
-	await expect(titles).toHaveCount(3);
-	for (const title of await titles.all()) {
-		await title.scrollIntoViewIfNeeded();
-		const isOnTop = await title.evaluate((element) => {
-			const range = document.createRange();
-			range.selectNodeContents(element);
-			const { left, top, width, height } = range.getBoundingClientRect();
-			const places = [0.1, 0.5, 0.9].map((part) => document.elementFromPoint(left + width * part, top + height * part));
-			return places.every((it) => element.contains(it));
-		});
-		expect(isOnTop, await title.innerText()).toBe(true);
-	}
-});
+/** Whether a click on the text of this one, or on it if it has none, is a click on it. */
+const isOnTop = (element: Element) => {
+	const range = document.createRange();
+	range.selectNodeContents(element);
+	const { left, top, width, height } = (element.textContent ? range : element).getBoundingClientRect();
+	const places = [0.1, 0.5, 0.9].map((part) => document.elementFromPoint(left + width * part, top + height * part));
+	return places.every((it) => element.contains(it));
+};
+
+const COVER = '<span style="padding: 300px; background: red">over</span>';
+const COVERS = {
+	'large text': `<p>${COVER}</p><p style="line-height: 1"><span style="font-size: 400px; background: red">over</span></p>
+		<p><span style="font-size: 60px; text-shadow: 0 0 20px red; background: red">over</span></p>`,
+	// Each of these is a name that the page has a style for. The note has it in its own HTML.
+	'names of the page': [
+		...['markdown-embed-title', 'embed-title markdown-embed-title', 'embed-name', 'embed-open', 'title-header--viewer', 'markdown-embed'],
+		...['internal-embed markdown-embed', 'markdown-embed-content', 'code-box', 'copy-code-button', 'callout-fold is-collapsed', 'svg-icon', 'note-page']
+	]
+		.map((name) => `<p class="${name}" role="link">${COVER}</p>`)
+		.join(''),
+	'a title in an embed of its own': `<span class="internal-embed markdown-embed" src="Other"><div class="embed-title markdown-embed-title">${COVER}</div></span>`,
+	opacity: `<p style="opacity: 0.99">${COVER}</p><p class="markdown-embed-title" style="opacity: 0.99">${COVER}</p>`,
+	code: `<pre><code>${COVER}</code></pre>`
+};
+for (const [name, over] of Object.entries(COVERS)) {
+	test(`no text covers the head of the note or the title of an embedded one: ${name}`, async ({ page }) => {
+		const embed = (part: number) => EMBED.replace(`${KEY} 1`, `${KEY} ${part}`);
+		const parts = [
+			{ file: 'Note.md', frame: '', html: `${over}${embed(1)}${embed(2)}${embed(4)}${over}` },
+			{ file: 'Other.md', frame: FRAME, html: '<p>first</p>' },
+			// One in another, and one of a section, which has a button in place of a title.
+			{ file: 'Third.md', frame: FRAME, html: `${over}${embed(3)}${over}` },
+			{ file: 'Inner.md', frame: FRAME, html: over },
+			{ file: 'Part.md', frame: FRAME.replace('>Other<', '><'), html: over }
+		];
+		await open(page, { page: (route) => route.fulfill({ json: { ...PAGE, parts, tasks: [] } }) });
+		const titles = page.locator('.title-header--viewer, .internal-embed[data-probe] > .embed-title[role=link], .internal-embed[data-probe] .embed-open');
+		await expect(page.locator('.embed-open')).toHaveCount(1);
+		// The real ones, by where they are and not by the class that is tested.
+		await page.locator('p[dir=auto] > .internal-embed.markdown-embed').evaluateAll((embeds) => embeds.forEach((it) => it.setAttribute('data-probe', '')));
+		await expect(titles).toHaveCount(5);
+		for (const title of await titles.all()) {
+			await title.scrollIntoViewIfNeeded();
+			expect(await title.evaluate(isOnTop), await title.innerText()).toBe(true);
+		}
+	});
+}
 
 test('letters that are higher than their line are not cut off', async ({ page }) => {
 	const heading = '<h1 style="line-height: 1">\u1ea4\u0e35\u0e49g\u0621</h1>';
