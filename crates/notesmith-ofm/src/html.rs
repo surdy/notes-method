@@ -136,7 +136,7 @@ fn write_with(
         Some(parts) => parts.place()?,
         None => String::new(),
     };
-    let html = if writer.html.notes.is_empty() {
+    let html = if writer.html.notes.is_empty() && !writer.html.has_marks {
         with_place(writer.html.finish()?, at, &mark)?
     } else {
         let at = at.map(|at| (at, mark.as_str()));
@@ -1489,6 +1489,7 @@ impl Writer<'_> {
 
     /// For the direction of a cell, an embed is the text that a link in its place would show, and one with an address none, whatever the
     /// page has there. By captures that are not in the corpus yet.
+    /// In a table of HTML the cleaner does it, see [`clean::mark_of_embed`](crate::clean::mark_of_embed).
     fn embed_in_cell(&mut self, shown: &str, write: impl FnOnce(&mut Self)) {
         self.find_direction();
         let table = &mut self.table;
@@ -1946,7 +1947,7 @@ pub(crate) fn is_from_right(html: &str) -> Option<bool> {
 }
 
 /// Nothing if it is no letter.
-fn is_letter_from_right(character: char) -> Option<bool> {
+pub(crate) fn is_letter_from_right(character: char) -> Option<bool> {
     let is_from_right = matches!(
         character,
         '\u{590}'..='\u{8ff}'
@@ -2149,6 +2150,8 @@ pub(crate) struct Html {
     /// Where it has to say that the reader wants to be there: in a tag behind the name, or before HTML of the note. That is not in `text`, so
     /// that all else is the same with it and without it.
     place: Option<u32>,
+    /// It has what only [`clean`] takes off, see [`mark_of_embed`](crate::clean::mark_of_embed).
+    has_marks: bool,
 }
 
 impl Html {
@@ -2162,6 +2165,7 @@ impl Html {
             notes: Vec::new(),
             embedded: Vec::new(),
             place: None,
+            has_marks: false,
         };
         html.reserve((note + note / 8 + 512).min(most));
         html

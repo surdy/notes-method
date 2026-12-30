@@ -195,6 +195,11 @@ impl Element {
         matches!(self.name, "td" | "th")
     }
 
+    /// Whether it ends a paragraph.
+    pub(crate) fn is_block(&self) -> bool {
+        self.is(BLOCK)
+    }
+
     /// Whether nothing starts again in it that was open around it.
     fn has_place(&self) -> bool {
         self.is_cell() || matches!(self.name, "caption" | "marquee")
@@ -808,6 +813,24 @@ impl Elements {
     pub(crate) fn is_before_cells(&self) -> bool {
         let last = self.open.last().map(|it| it.element);
         last.is_some_and(Element::is_part) && self.places == 0
+    }
+
+    /// The innermost element that a table here would be in, if that is in a paragraph, or is one, and where its tag ends on the page.
+    pub(crate) fn last_in_paragraph(&self) -> Option<(&'static str, usize)> {
+        self.paragraph()?;
+        // Outside of the cells of a table, another one ends that, and is behind it.
+        if self.is_among_cells() {
+            return None;
+        }
+        let last = self.open.last()?;
+        Some((last.element.name, last.tag.1 as usize))
+    }
+
+    /// Whether this place is in the table at this depth, and in no cell or caption of it.
+    pub(crate) fn is_beside_cells(&self, table: usize) -> bool {
+        let mut inside = self.open.iter().skip(table).map(|it| it.element);
+        self.open.len() > table
+            && inside.all(|it| it.is_part() && !it.is(SCOPE) || it.name == "table")
     }
 
     /// Whether nothing would be left between two headings without the element at `open`. A browser has one in the other

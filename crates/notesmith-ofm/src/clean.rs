@@ -14,7 +14,8 @@
 
 use crate::chars::is_white_space;
 use crate::entity::{Rules, decoded, open_end};
-use crate::html::{COPY_BUTTON, Html, is_from_right, is_program, move_back, without_blanks};
+use crate::html::{COPY_BUTTON, Html, is_letter_from_right, is_program, move_back, without_blanks};
+use crate::maths;
 use crate::open::{self, Element, Elements, End, Insertion};
 use crate::source::offset;
 use crate::{Refusal, style};
@@ -470,8 +471,8 @@ pub(crate) fn clean(
     cleaner.mark = mark;
     cleaner.open.is_embedded = place == Place::Embedded;
     cleaner.is_part = place == Place::Part;
-    let (cleaned, is_table) = cleaner.clean(embedded)?;
-    with_directions_by_parents(with_what_is_inside(cleaned, most, is_table)?)
+    let (cleaned, all) = cleaner.clean(embedded)?;
+    with_directions_by_parents(with_what_is_inside(cleaned, most, all)?)
 }
 
 /// Whether a browser has nothing on the page yet after this start of one, such as only a comment or a `<style>` and white space.
@@ -608,12 +609,23 @@ struct Around {
     language: Option<(usize, usize)>,
     /// For a `code`, whether it has a language.
     is_coloured: bool,
+    embed: Option<InEmbed>,
+}
+
+/// An embed that is open in [`with_what_is_inside`]: what was there before it.
+struct InEmbed {
+    in_embed: usize,
+    ends: usize,
+    changes: usize,
+    copies: usize,
 }
 
 struct Cell {
     tag: (usize, usize),
     is_from_right: Option<bool>,
-    /// For how many elements with a lone table it is the first one.
+    /// The writer has given it a direction, and not the note.
+    has_direction: bool,
+    /// For how many lone tables, or elements with one, it is the first one.
     lone: usize,
 }
 
@@ -628,6 +640,8 @@ struct Change {
 enum New {
     /// Beside a lone table. None if the table has no cells.
     Direction(Option<&'static str>),
+    /// For a cell of the writer.
+    NoDirection,
     /// For a `pre`, see [`Around::language`].
     Language((usize, usize)),
     /// At the end of a `pre`.
@@ -653,6 +667,7 @@ impl Change {
                 " dir=\"rtl\"",
                 " dir=\"ltr\" ",
                 " dir=\"rtl\" ",
+                OWN_AUTO,
             ];
             all.into_iter().find_map(written)
         };
@@ -726,6 +741,39 @@ fn add_child(open: &mut [Around], child: Option<&Element>, is_blank: bool) {
     }
 }
 
+/// By the first letter of a text of the page, which can be a character reference of the note.
+fn direction_of(text: &str) -> Result<Option<bool>, Refusal> {
+    let text = decoded(text, Rules::Text)?;
+    Ok(text.chars().find_map(is_letter_from_right))
+}
+
+/// All cells that wait for a letter, up to the embed that this is in, have one now.
+fn letter(
+    is_from_right: Option<bool>,
+    in_embed: usize,
+    waiting: &mut Vec<usize>,
+    cells: &mut [Cell],
+) {
+    if is_from_right.is_none() {
+        return;
+    }
+    for cell in waiting.drain(in_embed.min(waiting.len())..) {
+        if let Some(cell) = cells.get_mut(cell) {
+            cell.is_from_right = is_from_right;
+        }
+    }
+}
+
+/// What an embed has in it. In a paragraph a browser takes these `div`s out of the `span`, which ends before them. No note can have the
+/// classes of the first two, and the third is right behind the first.
+const TITLE_OF_EMBED: &str = r#"<div class="embed-title"#;
+const CARD_OF_EMBED: &str = r#"<div class="file-embed-title""#;
+const CONTENT_OF_EMBED: &str = r#"<div class="markdown-embed-content">"#;
+
+/// How the writer starts a formula in a line. No note can have this class.
+const MATHS: &str = r#"<span class="math math-inline is-loaded">"#;
+const MATHS_BLOCK: &str = r#"<span class="math math-block is-loaded">"#;
+
 fn name_of_direction(is_from_right: Option<bool>) -> &'static str {
     match is_from_right {
         Some(true) => "rtl",
@@ -735,8 +783,9 @@ fn name_of_direction(is_from_right: Option<bool>) -> &'static str {
 }
 
 /// Obsidian makes an element scroll that has a table and nothing else, not even white space, and gives it and all cells in it a direction, by
-/// captures that are not in the corpus yet. If the page itself is a lone table, which `is_table` says, only its cells have directions, by
-/// `raw-html/boundary-table` and `html-blocks/f4b69d8dac`.
+/// captures that are not in the corpus yet. If the page itself is a lone table, which `all` says, only its cells have directions, by
+/// `raw-html/boundary-table` and `html-blocks/f4b69d8dac`. Then all cells of tables in them have one too, whatever is beside those, and
+/// so it is if the page is a table of Markdown. A table that is all of its paragraph is not in there on our page, but its cells have them.
 ///
 /// A `pre` gets the language of the `code` that is directly in it, and the button that copies it, by captures too.
 ///
@@ -745,7 +794,7 @@ fn name_of_direction(is_from_right: Option<bool>) -> &'static str {
 ///
 /// As [`with_directions_by_parents`], this reads the tags that the cleaner wrote. It adds nothing but `dir`, one fixed style, the class
 /// of a language, which the cleaner wrote too, and the writer's button.
-fn with_what_is_inside(page: String, most: usize, is_table: bool) -> Result<String, Refusal> {
+fn with_what_is_inside(page: String, most: usize, all: All) -> Result<String, Refusal> {
     if !page.contains("<table") && !page.contains("<pre") && !page.contains("<code") {
         return Ok(page);
     }
@@ -754,6 +803,10 @@ fn with_what_is_inside(page: String, most: usize, is_table: bool) -> Result<Stri
     // The open cells that have no letter yet.
     let mut waiting: Vec<usize> = Vec::new();
     let mut changes: Vec<Change> = Vec::new();
+    // Which of these is the first that is in the same embed as this place.
+    let mut in_embed = 0;
+    // Behind the last embed, or the title of one.
+    let mut title_end = usize::MAX;
     // How many are open, also of the code with a language.
     let (mut buttons, mut codes) = (0, 0);
     // How long the buttons are that this adds.
@@ -764,14 +817,8 @@ fn with_what_is_inside(page: String, most: usize, is_table: bool) -> Result<Stri
     while let Some(length) = page.get(at..).and_then(|rest| rest.find('<')) {
         let start = at + length;
         let text = page.get(at..start).unwrap_or_default();
-        if !waiting.is_empty() {
-            if let Some(is_from_right) = is_from_right(text) {
-                for cell in waiting.drain(..) {
-                    if let Some(cell) = cells.get_mut(cell) {
-                        cell.is_from_right = Some(is_from_right);
-                    }
-                }
-            }
+        if waiting.len() > in_embed {
+            letter(direction_of(text)?, in_embed, &mut waiting, &mut cells);
         }
         if !text.is_empty() {
             add_child(&mut open, None, text.chars().all(is_space));
@@ -788,21 +835,35 @@ fn with_what_is_inside(page: String, most: usize, is_table: bool) -> Result<Stri
             break;
         };
         at = start + length + 1;
-        let tag = (start, at - 1);
         let is_end = rest.starts_with("</");
         let name = rest
             .get(1 + usize::from(is_end)..length)
             .unwrap_or_default();
-        let name = name.split(' ').next().unwrap_or_default();
+        let name = name.split([' ', '\t']).next().unwrap_or_default();
         let Some(element) = Element::find(name) else {
             continue;
         };
+        // An item or a paragraph can end with a space too, which says something else there.
+        let own_cell = rest
+            .get(..length)
+            .filter(|_| element.is_cell())
+            .and_then(|it| it.strip_suffix(OWN_CELL));
+        let tag = (start, start + own_cell.map_or(length, str::len));
         if is_end {
             let Some(last) = open.pop() else {
                 continue;
             };
             if last.element.is_cell() && waiting.last().is_some_and(|it| *it + 1 == last.cells) {
                 waiting.pop();
+            }
+            if let Some(embed) = last.embed {
+                // It was read alone before. What is around it says nothing of its cells.
+                in_embed = embed.in_embed;
+                cells.truncate(last.cells);
+                ends.truncate(embed.ends);
+                changes.truncate(embed.changes);
+                copies = embed.copies;
+                title_end = at;
             }
             buttons -= usize::from(last.element.name == "button");
             if last.is_coloured {
@@ -840,17 +901,23 @@ fn with_what_is_inside(page: String, most: usize, is_table: bool) -> Result<Stri
                     what: New::Language(code),
                 });
             }
-            if last.has_table && !last.has_others {
+            let is_around = last.has_table && !last.has_others;
+            // Not the paragraph, because the table is not in there on our page.
+            let is_lone = last.element.name == "table"
+                && page.get(..last.tag.1).is_some_and(|it| it.ends_with(LONE));
+            if is_around || is_lone {
                 let first = cells.get_mut(last.cells);
                 let direction = first.map(|cell| {
                     cell.lone += 1;
                     cell.is_from_right
                 });
-                changes.push(Change {
-                    tag: last.tag,
-                    is_around: true,
-                    what: New::Direction(direction.map(name_of_direction)),
-                });
+                if is_around {
+                    changes.push(Change {
+                        tag: last.tag,
+                        is_around: true,
+                        what: New::Direction(direction.map(name_of_direction)),
+                    });
+                }
                 if direction.is_some() {
                     ends.try_reserve(1).map_err(|_| Refusal::OutOfMemory)?;
                     ends.push(cells.len());
@@ -878,11 +945,38 @@ fn with_what_is_inside(page: String, most: usize, is_table: bool) -> Result<Stri
             cells.try_reserve(1).map_err(|_| Refusal::OutOfMemory)?;
             waiting.try_reserve(1).map_err(|_| Refusal::OutOfMemory)?;
             waiting.push(cells.len());
+            let text = page.get(tag.0..tag.1).unwrap_or_default();
             cells.push(Cell {
                 tag,
                 is_from_right: None,
+                has_direction: own_cell.is_none() && value_of(text, "dir").is_some(),
                 lone: 0,
             });
+        }
+        let is_part_of_embed = rest.starts_with(TITLE_OF_EMBED)
+            || rest.starts_with(CARD_OF_EMBED)
+            || start == title_end && rest.starts_with(CONTENT_OF_EMBED);
+        let direction = rest.get(1..).and_then(embed);
+        let embed = direction
+            .or(is_part_of_embed.then_some(None))
+            .map(|direction| {
+                letter(direction, in_embed, &mut waiting, &mut cells);
+                let embed = InEmbed {
+                    in_embed,
+                    ends: ends.len(),
+                    changes: changes.len(),
+                    copies,
+                };
+                in_embed = waiting.len();
+                embed
+            });
+        if matches!(rest.get(..=length), Some(MATHS | MATHS_BLOCK)) {
+            // In a formula there is only text, of which the letters count that are drawn.
+            let latex = page.get(at..).unwrap_or_default();
+            let latex = latex.split('<').next().unwrap_or_default();
+            let direction = maths::direction(latex, is_letter_from_right);
+            letter(direction, in_embed, &mut waiting, &mut cells);
+            at += latex.len();
         }
         open.try_reserve(1).map_err(|_| Refusal::OutOfMemory)?;
         open.push(Around {
@@ -894,8 +988,18 @@ fn with_what_is_inside(page: String, most: usize, is_table: bool) -> Result<Stri
             has_code: false,
             language: None,
             is_coloured: has_language,
+            embed,
         });
     }
+    // A table that the writer took for a lone one is none if HTML in a cell ends it or puts something before it. What the note says of a
+    // cell stays.
+    let is_no_table = all == All::OwnTableAndOthers;
+    let is_table = match all {
+        All::Table => true,
+        // Its cells have no direction if the writer has seen something else.
+        All::OwnTable => cells.first().is_some_and(|it| it.has_direction),
+        All::OwnTableAndOthers | All::Other => false,
+    };
     let mut lone = usize::from(is_table);
     let mut ends = ends.into_iter().peekable();
     for (index, cell) in cells.iter().enumerate() {
@@ -903,6 +1007,14 @@ fn with_what_is_inside(page: String, most: usize, is_table: bool) -> Result<Stri
             lone -= 1;
         }
         lone += cell.lone;
+        if is_no_table && lone == 0 && cell.has_direction {
+            changes.try_reserve(1).map_err(|_| Refusal::OutOfMemory)?;
+            changes.push(Change {
+                tag: cell.tag,
+                is_around: false,
+                what: New::NoDirection,
+            });
+        }
         if lone > 0 {
             changes.try_reserve(1).map_err(|_| Refusal::OutOfMemory)?;
             changes.push(Change {
@@ -931,6 +1043,11 @@ fn with_what_is_inside(page: String, most: usize, is_table: bool) -> Result<Stri
         let tag = page.get(start..end).unwrap_or_default();
         match change.what {
             New::Direction(direction) => change.write(tag, direction, &mut html),
+            New::NoDirection => {
+                // The writer writes it last.
+                let (before, _) = tag.rsplit_once(" dir=").unwrap_or((tag, ""));
+                html.push(before);
+            }
             New::CopyButton => html.push(COPY_BUTTON),
             New::Language((from, to)) => {
                 let language = page.get(from..to).and_then(language).unwrap_or_default();
@@ -982,7 +1099,10 @@ fn with_directions_by_parents(page: String) -> Result<String, Refusal> {
         }
         let is_end = tag.starts_with(b"/");
         let name = tag.get(usize::from(is_end)..).unwrap_or_default();
-        let name = name.split(|it| *it == b' ').next().unwrap_or_default();
+        let name = name
+            .split(|it| matches!(it, b' ' | b'\t'))
+            .next()
+            .unwrap_or_default();
         let name = std::str::from_utf8(name).unwrap_or_default();
         let Some(element) = Element::find(name).filter(|it| !it.is_void()) else {
             continue;
@@ -994,11 +1114,20 @@ fn with_directions_by_parents(page: String) -> Result<String, Refusal> {
         let is_in_one = open.last().copied().unwrap_or_default();
         let text = std::str::from_utf8(tag).unwrap_or_default();
         let mut has_one = value_of(text, "dir").is_some();
+        let mark = if element.is_cell() && text.ends_with(OWN_CELL) {
+            Some(at - 1 - OWN_CELL.len())
+        } else if element.name == "table" && (text.ends_with(FIRST) || text.ends_with(LONE)) {
+            Some(at - 1 - LONE.len())
+        } else {
+            embed(text).map(|_| start + "<span ".len())
+        };
         if has_direction_by_parent(element.name) {
             let end = at - 1;
             let edit = if tag.ends_with(DIRECTION.as_bytes()) {
                 has_one = !is_in_one;
                 is_in_one.then_some((end - DIRECTION.len(), ""))
+            } else if tag.ends_with(OWN_AUTO.as_bytes()) {
+                Some((end - 1, ""))
             } else if !tag.ends_with(b" ") {
                 None
             } else if is_in_one || tag.ends_with(KEPT_DIRECTION.as_bytes()) {
@@ -1015,6 +1144,11 @@ fn with_directions_by_parents(page: String) -> Result<String, Refusal> {
                 to += instead.len();
                 from = end;
             }
+        }
+        if let Some(mark) = mark {
+            move_back(&mut page, from..mark, to);
+            to += mark - from;
+            from = mark + LONE.len();
         }
         // What does not belong into a table, a browser moves before it. So that is in what is around the table.
         if matches!(element.name, "table" | "tbody" | "thead" | "tfoot" | "tr") {
@@ -1098,9 +1232,63 @@ struct Cleaner<'p> {
     is_part: bool,
     /// What the note says for the tag that is written now.
     own_direction: Option<&'static str>,
-    /// How many tables and how much else is in nothing.
+    /// How many tables of the note, how many of the writer, and how much else is in nothing.
     tables: usize,
+    own_tables: usize,
     others: usize,
+    /// The tables that are in a paragraph for Obsidian and may be all that is in there, the innermost last.
+    in_paragraph: Vec<InParagraph>,
+}
+
+/// A table that has ended its paragraph, and that was the first thing in there, or in an element in there. For Obsidian it is in it, so
+/// its cells have directions if nothing comes behind it, by captures that are not in the corpus yet.
+struct InParagraph {
+    /// What it was in.
+    element: &'static str,
+    /// How deep the table is.
+    depth: usize,
+    /// Where the last character of its tag is on the page, which says it, see [`LONE`].
+    mark: usize,
+}
+
+/// At the end of the tag of a table, until [`with_directions_by_parents`] takes it off: that it can be, and that it is all that its
+/// paragraph has.
+const FIRST: &str = " ";
+const LONE: &str = "\t";
+
+/// At the end of the tag of a cell for which the note says the direction, until then too. Those of the writer have none.
+const OWN_CELL: &str = " ";
+
+/// Behind the `<span ` of an embed, if the page will be cleaned: the direction of the text that a link in its place would show. For
+/// the direction of a cell only that counts, and not what is in the embed. It goes with [`LONE`].
+pub(crate) fn mark_of_embed(is_from_right: Option<bool>) -> &'static str {
+    match is_from_right {
+        None => " ",
+        Some(false) => "\t",
+        Some(true) => "\n",
+    }
+}
+
+/// None if the tag is not that of an embed. No other tag of the page has two spaces.
+fn embed(tag: &str) -> Option<Option<bool>> {
+    match tag.strip_prefix("span ")?.chars().next()? {
+        ' ' => Some(None),
+        '\t' => Some(Some(false)),
+        '\n' => Some(Some(true)),
+        _ => None,
+    }
+}
+
+/// What all of the page is.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum All {
+    /// A single table of the note.
+    Table,
+    /// One of the writer.
+    OwnTable,
+    /// The same, and something beside it.
+    OwnTableAndOthers,
+    Other,
 }
 
 impl<'p> Cleaner<'p> {
@@ -1125,12 +1313,13 @@ impl<'p> Cleaner<'p> {
             is_part: false,
             own_direction: None,
             tables: 0,
+            own_tables: 0,
             others: 0,
+            in_paragraph: Vec::new(),
         }
     }
 
-    /// Also says whether all of the page is a single table of the note.
-    fn clean(mut self, embedded: &[(u32, u32)]) -> Result<(String, bool), Refusal> {
+    fn clean(mut self, embedded: &[(u32, u32)]) -> Result<(String, All), Refusal> {
         let page = self.page;
         // It stays, though a browser drops it: `html-blocks/1c68e2513c`.
         let start = page.len() - page.trim_start_matches(is_space).len();
@@ -1150,15 +1339,23 @@ impl<'p> Cleaner<'p> {
         }
         self.page = page;
         self.read();
+        while !self.in_paragraph.is_empty() {
+            self.lone_in_paragraph(true);
+        }
         self.open.finish();
         self.write_tags();
-        let is_table = (self.tables, self.others) == (1, 0);
+        let all = match (self.tables, self.own_tables, self.others) {
+            (1, 0, 0) => All::Table,
+            (0, 1, 0) => All::OwnTable,
+            (_, 1, _) => All::OwnTableAndOthers,
+            _ => All::Other,
+        };
         self.html.refusal = self.html.refusal.or(self.open.refusal);
         let (mut html, most) = (self.html.finish()?, self.most);
         if !self.open.insertions.is_empty() {
             html = with_tags(&html, self.open.insertions, most)?;
         }
-        Ok((html, is_table))
+        Ok((html, all))
     }
 
     /// Up to the end of `page`.
@@ -1180,6 +1377,48 @@ impl<'p> Cleaner<'p> {
                 self.own_tag();
             }
             self.html.refusal = self.html.refusal.or(self.open.refusal);
+        }
+    }
+
+    /// Whether the last table in a paragraph is over, and this place is right behind it.
+    fn is_behind_table(&mut self) -> bool {
+        // What the paragraph was in can have ended, and the paragraph with it.
+        while self
+            .in_paragraph
+            .last()
+            .is_some_and(|it| self.open.depth() < it.depth)
+        {
+            self.lone_in_paragraph(true);
+        }
+        let last = self.in_paragraph.last();
+        last.is_some_and(|it| self.open.depth() == it.depth)
+    }
+
+    /// The same, or in the table and in none of its cells, from where a browser moves what comes.
+    fn is_beside_table(&mut self) -> bool {
+        let is_behind = self.is_behind_table();
+        let last = self.in_paragraph.last();
+        is_behind || last.is_some_and(|it| self.open.is_beside_cells(it.depth))
+    }
+
+    /// Nothing can come any more that is in the paragraph with the last such table, or something has.
+    fn lone_in_paragraph(&mut self, is_lone: bool) {
+        let Some(table) = self.in_paragraph.pop() else {
+            return;
+        };
+        let mark = table.mark..table.mark + LONE.len();
+        if is_lone && self.html.text.get(mark.clone()) == Some(FIRST) {
+            self.html.text.replace_range(mark, LONE);
+        }
+    }
+
+    /// Before a start tag that is there.
+    fn before_start(&mut self, element: &'static Element) {
+        let is_table = element.name == "table";
+        if element.is_block() && !is_table && self.is_behind_table() {
+            self.lone_in_paragraph(true);
+        } else if (is_table || !element.is_part()) && self.is_beside_table() {
+            self.lone_in_paragraph(false);
         }
     }
 
@@ -1272,6 +1511,9 @@ impl<'p> Cleaner<'p> {
         } else {
             text
         };
+        if self.is_behind_table() || !is_blank && self.is_beside_table() {
+            self.lone_in_paragraph(false);
+        }
         self.before_text(is_blank);
         // White space in a table stays there.
         if self.open.depth() == 0 || !is_blank && self.is_outermost() {
@@ -1437,7 +1679,18 @@ impl<'p> Cleaner<'p> {
     fn start(&mut self, element: &'static Element, is_of_note: bool) -> bool {
         self.is_in_head = false;
         self.others += usize::from(self.open.is_before_cells() && !element.is_part());
+        self.before_start(element);
+        let is_table = is_of_note && element.name == "table";
+        let in_paragraph = is_table.then(|| self.open.last_in_paragraph()).flatten();
         let is_there = self.open.start(element, is_of_note);
+        let is_first = |end: &usize| *end == self.html.text.len();
+        if let Some((name, _)) = in_paragraph.filter(|(_, end)| is_there && is_first(end)) {
+            self.start_in_paragraph(name);
+        }
+        // Another cell can end the one that the paragraph was in.
+        while is_there && !is_table && element.is_part() && self.is_behind_table() {
+            self.lone_in_paragraph(true);
+        }
         self.write_tags();
         if !is_there {
             return false;
@@ -1445,6 +1698,8 @@ impl<'p> Cleaner<'p> {
         if self.open.depth() == usize::from(!element.is_void()) {
             if is_of_note && element.name == "table" {
                 self.tables += 1;
+            } else if element.name == "table" {
+                self.own_tables += 1;
             } else {
                 self.others += 1;
             }
@@ -1452,7 +1707,29 @@ impl<'p> Cleaner<'p> {
         true
     }
 
+    /// A table has started there, as the first thing in this element.
+    fn start_in_paragraph(&mut self, element: &'static str) {
+        if self.in_paragraph.try_reserve(1).is_err() {
+            self.html.refusal = Some(Refusal::OutOfMemory);
+            return;
+        }
+        self.in_paragraph.push(InParagraph {
+            element,
+            depth: self.open.depth_around(),
+            mark: 0,
+        });
+    }
+
     fn end(&mut self, element: &'static Element, is_of_note: bool) {
+        if self.is_behind_table() {
+            let last = self.in_paragraph.last();
+            if last.is_some_and(|it| element.name == "p" || element.name == it.element) {
+                self.lone_in_paragraph(true);
+            }
+        } else if element.name == "p" && self.is_beside_table() {
+            // It makes a paragraph, which goes before the table.
+            self.lone_in_paragraph(false);
+        }
         let end = self.open.end(element, is_of_note);
         self.write_tags();
         if end == End::Paragraph && !self.open.is_in_select() {
@@ -1636,6 +1913,7 @@ impl<'p> Cleaner<'p> {
             self.open.close_columns();
             self.write_tags();
             self.others += usize::from(self.is_outermost());
+            self.before_start(element);
             self.push_start(element);
         }
         let start = self.at;
@@ -1731,15 +2009,23 @@ impl<'p> Cleaner<'p> {
             _ => {
                 if let Some(own) = own {
                     self.html.push_attribute("dir", own);
+                    self.html
+                        .push(if element.is_cell() { OWN_CELL } else { "" });
                 }
             }
+        }
+        let depth = self.open.depth_around();
+        let table = self.in_paragraph.last_mut();
+        if let Some(table) = table.filter(|it| element.name == "table" && it.depth == depth) {
+            table.mark = self.html.text.len();
+            self.html.push(FIRST);
         }
         self.html.push(">");
     }
 
     /// Of a `p` or an `li` at this depth, as the last thing in its tag. What it is to be is said at the end, by
     /// [`with_directions_by_parents`]: one with a space behind it is that of the note, which only counts in an element with a
-    /// `dir`, or [`KEPT_DIRECTION`].
+    /// `dir`, or [`KEPT_DIRECTION`], or [`OWN_AUTO`].
     fn push_direction_by_parent(&mut self, own: Option<&'static str>, depth: usize) {
         if self.open.is_in_left_out(depth) {
             self.html.push(KEPT_DIRECTION);
@@ -1751,7 +2037,7 @@ impl<'p> Cleaner<'p> {
                 self.html.push(" ");
             }
             // With `auto` of the note it stays too.
-            None if own.is_some() => self.html.push(KEPT_DIRECTION),
+            None if own.is_some() => self.html.push(OWN_AUTO),
             None => self.html.push(DIRECTION),
         }
     }
@@ -1956,6 +2242,8 @@ impl<'p> Cleaner<'p> {
 const DIRECTION: &str = r#" dir="auto""#;
 /// Of a `p` or an `li` that has it whatever is around it, until [`with_directions_by_parents`] takes the space off.
 const KEPT_DIRECTION: &str = r#" dir="auto" "#;
+/// The `auto` that the note gives to a `p` or an `li`: it stays, but around a lone table that says the direction, as elsewhere.
+const OWN_AUTO: &str = " dir=\"auto\"\t";
 /// How long ` dir="ltr" ` is.
 const OWN_LENGTH: usize = DIRECTION.len();
 const NEW_WINDOW: &str = r#" target="_blank" rel="noopener nofollow""#;

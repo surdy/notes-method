@@ -923,7 +923,9 @@ fn a_place_changes_nothing_else() {
     ] {
         assert!(!at(note, "^id").is_empty(), "{note:?}");
     }
-    const PIECES: [&str; 46] = [
+    const PIECES: [&str; 48] = [
+        "![[b]]",
+        "$a$",
         ">",
         "\"",
         "\n\n^id\n\n",
