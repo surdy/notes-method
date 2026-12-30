@@ -114,6 +114,8 @@ export function createOFMDecorations(options: OFMDecorationOptions): Extension {
 const plugin = ViewPlugin.fromClass(
 class {
 decorations: DecorationSet;
+/** Where the mouse was pressed on a link. */
+pressed: { link: string; x: number; y: number } | null = null;
 
 constructor(view: EditorView) {
 this.decorations = buildDecorations(view, options);
@@ -129,22 +131,31 @@ this.decorations = buildDecorations(update.view, options);
 {
 decorations: (value) => value.decorations,
 eventHandlers: {
+mousedown(event) {
+const link = event.button === 0 ? linkAt(event) : null;
+this.pressed = link ? { link, x: event.clientX, y: event.clientY } : null;
+},
+// Not `click`: WebKit has none for the first one on a link at the start of a note, as the editor draws the line again meanwhile.
+mouseup(event) {
+const { pressed } = this;
+this.pressed = null;
+const isMoved = !pressed || Math.hypot(event.clientX - pressed.x, event.clientY - pressed.y) > 4;
+if (!isMoved && linkAt(event) === pressed.link) follow(event, pressed.link);
+},
+// Without a mouse, as from a screen reader.
 click(event) {
-const target = event.target;
-if (!(target instanceof HTMLElement)) {
-return;
+const link = event.detail === 0 ? linkAt(event) : null;
+if (link) follow(event, link);
+}
+}
+}
+);
+
+function linkAt({ target }: MouseEvent): string | null {
+return (target instanceof HTMLElement && target.closest<HTMLElement>('[data-wikilink-target]')?.dataset.wikilinkTarget) || null;
 }
 
-const wikilink = target.closest<HTMLElement>('[data-wikilink-target]');
-if (!wikilink) {
-return;
-}
-
-const rawTarget = wikilink.dataset.wikilinkTarget;
-if (!rawTarget) {
-return;
-}
-
+function follow(event: MouseEvent, rawTarget: string) {
 const resolution = resolveWikilink(rawTarget, options.notes());
 event.preventDefault();
 if (resolution.path) {
@@ -159,9 +170,6 @@ x: event.clientX,
 y: event.clientY
 });
 }
-}
-}
-);
 
 const frontmatterGutterField = StateField.define<RangeSet<GutterMarker>>({
 	create(state) {
