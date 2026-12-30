@@ -112,9 +112,8 @@ The rules are in `src/approved_page.rs` of the crate for pages and in `src/appro
   written them for Markdown: a link that it writes has the same in `href` and `data-href`. If it could have, or if the note has no tag of this element with this very attribute, the difference counts. The names and properties are the list
   of the library for [#322](https://github.com/surdy/notes-method/issues/322), and have to follow it.
   The lists follow difference 2 and "Styles that go" in [the list](../../docs/obsidian-differences.md). A style only goes if that names it.
-  All else is told if the library drops it, such as `position`, `columns`, `flex` or `text-emphasis`,
-  units such as `cap` and `cqw`, a `\` or a comment in a style, names of fonts that begin with `-`, shadows of text that are more than 20 pixels away, and what no
-  browser can read. The limits for all gradients of a page are not known here.
+  All else is told, whether the library drops it or not: names that are not in it, and a text in quotes whose line ends too early.
+  Told is also what should count and the library drops, such as a `;` in quotes. The limits for all gradients of a page are not known here.
 - **A style around a table** may be as the author wrote it where Obsidian's browser writes it anew. Only if Obsidian lets the element scroll, and if both have the
   same declarations in the same order. A colour with a `#` may be the same one with `rgb` or `rgba`, a 0 may be `0px`, and words may have other capitals. All else that a browser
   makes shorter or longer counts, such as `rgb(1 2 3)`.

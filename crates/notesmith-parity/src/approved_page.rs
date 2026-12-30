@@ -1790,8 +1790,7 @@ fn declaration_of(mut parts: Vec<Css>) -> Option<Declaration> {
     })
 }
 
-/// The properties of text, colour, size, space and the bullets of lists. Those in the second part are of these too, but
-/// the library drops them, and nobody has decided that. So they count.
+/// The properties of text, colour, size, space, columns and the bullets of lists, and how an image fits.
 const STYLES: &str = "\
     accent-color background background-color background-image border border-block border-block-color \
     border-block-end border-block-end-color border-block-end-style border-block-end-width \
@@ -1805,36 +1804,50 @@ const STYLES: &str = "\
     border-right border-right-color border-right-style border-right-width border-spacing \
     border-start-end-radius border-start-start-radius border-style border-top border-top-color \
     border-top-left-radius border-top-right-radius border-top-style border-top-width border-width \
-    box-sizing color column-gap direction font font-family font-kerning font-size font-stretch font-style \
-    font-variant font-variant-alternates font-variant-caps font-variant-east-asian \
-    font-variant-ligatures font-variant-numeric font-variant-position font-weight gap hyphens \
-    inline-size letter-spacing line-break line-height list-style list-style-image list-style-position \
-    list-style-type margin margin-block margin-block-end margin-block-start margin-bottom margin-inline \
-    margin-inline-end margin-inline-start margin-left margin-right margin-top max-inline-size max-width \
-    min-block-size min-height min-inline-size min-width opacity overflow-wrap padding padding-block \
-    padding-block-end padding-block-start padding-bottom padding-inline padding-inline-end \
-    padding-inline-start padding-left padding-right padding-top row-gap tab-size text-align \
-    text-align-last text-decoration text-decoration-color text-decoration-line text-decoration-skip-ink \
-    text-decoration-style text-indent text-justify text-shadow text-transform text-underline-position \
-    text-wrap text-wrap-mode text-wrap-style unicode-bidi vertical-align white-space \
-    white-space-collapse width word-break word-spacing word-wrap \
-    \
-    -moz-tab-size -webkit-font-smoothing -webkit-hyphens -webkit-text-fill-color -webkit-text-stroke -webkit-text-stroke-color \
-    -webkit-text-stroke-width background-attachment background-blend-mode background-clip \
-    background-origin background-position background-position-x background-position-y background-repeat \
-    background-size caret-color color-scheme font-feature-settings font-language-override \
-    font-optical-sizing font-palette font-synthesis font-synthesis-small-caps font-synthesis-style \
-    font-synthesis-weight font-variant-emoji font-variation-settings font-width grid-column-gap grid-gap \
-    grid-row-gap hanging-punctuation hyphenate-character hyphenate-limit-chars quotes ruby-align \
-    ruby-position text-autospace text-box text-box-edge text-box-trim text-combine-upright \
-    text-decoration-skip text-decoration-thickness text-emphasis text-emphasis-color \
-    text-emphasis-position text-emphasis-style text-orientation text-overflow text-rendering \
-    text-size-adjust text-spacing-trim text-underline-offset";
+    box-sizing color column-count column-gap columns direction font font-family font-kerning font-size \
+    font-stretch font-style font-variant font-variant-alternates font-variant-caps \
+    font-variant-east-asian font-variant-ligatures font-variant-numeric font-variant-position \
+    font-weight gap hyphens inline-size letter-spacing line-break line-height list-style \
+    list-style-image list-style-position list-style-type margin margin-block margin-block-end \
+    margin-block-start margin-bottom margin-inline margin-inline-end margin-inline-start margin-left \
+    margin-right margin-top max-inline-size max-width min-block-size min-height min-inline-size \
+    min-width object-fit opacity overflow-wrap padding padding-block padding-block-end \
+    padding-block-start padding-bottom padding-inline padding-inline-end padding-inline-start \
+    padding-left padding-right padding-top row-gap tab-size text-align text-align-last text-decoration \
+    text-decoration-color text-decoration-line text-decoration-skip-ink text-decoration-style \
+    text-indent text-justify text-shadow text-transform text-underline-position text-wrap text-wrap-mode \
+    text-wrap-style unicode-bidi vertical-align white-space white-space-collapse width word-break \
+    word-spacing word-wrap";
 
-/// These go, because docs/obsidian-differences.md names them. All others that are not in `STYLES` are open.
+/// These go, because docs/obsidian-differences.md names them, with a `*` for all that begin so. All others that are not in
+/// `STYLES` are open.
 const GOES: &str = "\
     aspect-ratio box-shadow display float font-size-adjust outline outline-color outline-offset \
-    outline-style outline-width writing-mode zoom";
+    outline-style outline-width writing-mode zoom \
+    \
+    flex* order grid* justify-* align-* place-* -webkit-box-* column-width column-height column-wrap \
+    column-rule* column-fill column-span text-decoration-thickness text-decoration-skip \
+    text-decoration-inset text-underline-offset text-emphasis* -webkit-text-stroke* \
+    -webkit-text-fill-color font-feature-settings font-variation-settings font-synthesis* font-palette \
+    font-optical-sizing font-language-override font-variant-emoji font-width font-smooth \
+    -webkit-font-smoothing -moz-osx-font-smoothing text-rendering text-size-adjust text-overflow \
+    line-clamp text-orientation text-combine-upright text-box* text-autospace text-spacing-trim \
+    text-align-all hyphenate-* hanging-punctuation ruby-* quotes caret-color color-scheme \
+    scrollbar-color print-color-adjust forced-color-adjust -webkit-tap-highlight-color fill* stroke* \
+    stop-* flood-* lighting-color paint-order color-interpolation* marker* vector-effect shape-rendering \
+    text-anchor dominant-baseline alignment-baseline baseline-shift background-size background-position* \
+    background-repeat* background-clip background-origin background-attachment background-blend-mode \
+    border-image* box-decoration-break caption-side table-layout empty-cells counter-* content \
+    initial-letter* orphans widows object-position image-rendering image-orientation appearance resize \
+    field-sizing cursor scrollbar-width scrollbar-gutter position* top right bottom left inset* z-index \
+    clear isolation transform* translate scale rotate perspective* backface-visibility offset* \
+    shape-outside shape-margin shape-image-threshold margin-trim anchor-* overflow overflow-x overflow-y \
+    overflow-block overflow-inline overflow-clip-margin overflow-anchor overscroll-behavior* clip \
+    clip-path clip-rule visibility content-visibility mask* contain contain-* container* \
+    -webkit-text-security filter backdrop-filter mix-blend-mode transition* animation* scroll-* \
+    timeline-scope view-timeline* view-transition-* will-change all pointer-events user-select \
+    touch-action -webkit-user-drag -webkit-user-modify -webkit-touch-callout break-* page-break-* page \
+    size speak* --* mso-* tab-stops panose-1 ime-mode layout-grid* -webkit-margin-* -webkit-padding-*";
 
 /// These only stay for images, sound, video, lines and some fields.
 const HEIGHTS: &[&str] = &["height", "max-height", "block-size", "max-block-size"];
@@ -1851,28 +1864,42 @@ enum Fate {
 impl Declaration {
     /// By difference 2 and "Styles that go" in docs/obsidian-differences.md. One reason to go is enough.
     fn fate_on(&self, element: &str) -> Fate {
-        let is_in = |names: &str, name: &str| names.split(' ').any(|it| it == name);
+        let is_in = |names: &str, name: &str| {
+            names.split(' ').any(|it| match it.strip_suffix('*') {
+                Some(start) => name.starts_with(start),
+                None => it == name,
+            })
+        };
         let name = &*self.name;
+        let has = |signs: &[char]| {
+            let mut parts = self.value.iter();
+            parts.any(|part| matches!(part, Css::Sign(sign) if signs.contains(sign)))
+        };
         // A browser can go on right behind a `}` there, so that more than this one would go.
-        if name.is_empty() || self.value.contains(&Css::Sign('{')) {
+        if has(&['{']) {
             return Fate::Open;
         }
-        let plain = ["-webkit-", "-moz-", "-ms-", "-o-"]
+        // Such as `-moz-columns`. All of these go.
+        let is_known = |name: &str| is_in(GOES, name) || is_in(STYLES, name);
+        let has_prefix = ["-webkit-", "-moz-", "-ms-", "-o-"]
             .iter()
-            .find_map(|start| name.strip_prefix(start))
-            .unwrap_or(name);
+            .any(|start| name.strip_prefix(start).is_some_and(is_known));
         let is_height = HEIGHTS.contains(&name);
-        let of_name = if is_in(GOES, plain) || is_height && !WITH_HEIGHT.contains(&element) {
+        if is_in(GOES, name)
+            || has_prefix
+            || is_height && !WITH_HEIGHT.contains(&element)
+            || is_bad_value(name, &self.value)
+        {
+            Fate::Goes
+        } else if has(&['\'', '"']) {
+            // The document says nothing about a text that does not end on its line.
+            Fate::Open
+        } else if name.is_empty() {
             Fate::Goes
         } else if is_height || is_in(STYLES, name) {
             Fate::Stays
         } else {
             Fate::Open
-        };
-        match (of_name, fate_of_value(name, &self.value)) {
-            (Fate::Goes, _) | (_, Fate::Goes) => Fate::Goes,
-            (Fate::Open, _) | (_, Fate::Open) => Fate::Open,
-            _ => Fate::Stays,
         }
     }
 }
@@ -1916,27 +1943,32 @@ const SIZES: &[(&str, f64)] = &[
     ("cm", 26.0),
     ("in", 10.0),
     ("lh", 6.0),
-    // The library drops these, but nobody has decided that.
-    ("rlh", 6.0),
-    ("cap", 60.0),
-    ("rcap", 60.0),
-    ("ic", 60.0),
-    ("ric", 60.0),
-    ("rch", 120.0),
-    ("rex", 120.0),
-    ("cqw", 100.0),
-    ("cqh", 100.0),
-    ("cqi", 100.0),
-    ("cqb", 100.0),
-    ("cqmin", 100.0),
-    ("cqmax", 100.0),
 ];
 
 /// Units of the window, each also with `s`, `l` or `d` before it.
 const WINDOW: &[&str] = &["vw", "vh", "vi", "vb", "vmin", "vmax"];
 
 /// Units that go by the size of the text of the element.
-const OF_THE_TEXT: &[&str] = &["em", "ex", "ch", "cap", "ic", "lh"];
+const OF_THE_TEXT: &[&str] = &["em", "ex", "ch", "lh"];
+
+/// `columns` with a plain number from 1 to 4, and a width if there is one, and `column-count` with only the number.
+fn are_few_columns(style: &str, value: &[Css]) -> bool {
+    let is_count = |part: &&Css| {
+        matches!(part, Css::Number { number, unit, .. }
+            if unit.is_empty() && [1.0, 2.0, 3.0, 4.0].contains(number))
+    };
+    let is_width = |part: &&Css| match part {
+        Css::Number { unit, .. } => !matches!(&**unit, "" | "%"),
+        Css::Word(word) => word.eq_ignore_ascii_case("auto"),
+        _ => false,
+    };
+    let end = value.iter().position(|part| *part == Css::Sign('!'));
+    let value = &value[..end.unwrap_or(value.len())];
+    let widths = value.iter().filter(is_width).count();
+    value.iter().any(|part| is_count(&part))
+        && value.len() == 1 + widths
+        && widths <= usize::from(style == "columns")
+}
 
 fn most(style: &str, unit: &str) -> Option<f64> {
     let is_of = |starts: &[&str]| starts.iter().any(|start| style.starts_with(start));
@@ -1952,6 +1984,11 @@ fn most(style: &str, unit: &str) -> Option<f64> {
             Some(100.0)
         }
         unit if ANGLES.contains(&unit) => Some(f64::MAX),
+        // About 20 pixels, a fiftieth of the others.
+        _ if style == "text-shadow" && unit != "%" => SIZES
+            .iter()
+            .find(|(name, _)| *name == unit)
+            .map(|(_, most)| *most / 50.0),
         _ => SIZES
             .iter()
             .find(|(name, _)| *name == unit)
@@ -1959,7 +1996,8 @@ fn most(style: &str, unit: &str) -> Option<f64> {
     }
 }
 
-fn fate_of_value(style: &str, value: &[Css]) -> Fate {
+/// Whether a value lets any style go. One part is enough.
+fn is_bad_value(style: &str, value: &[Css]) -> bool {
     #[derive(PartialEq)]
     enum In {
         Colour,
@@ -1971,79 +2009,67 @@ fn fate_of_value(style: &str, value: &[Css]) -> Fate {
                 .strip_prefix(['s', 'l', 'd'])
                 .is_some_and(|unit| WINDOW.contains(&unit))
     };
-    let goes_if = |goes| if goes { Fate::Goes } else { Fate::Stays };
-    let open_if = |open| if open { Fate::Open } else { Fate::Stays };
     let mut open = Vec::new();
     let (mut gradients, mut shadows) = (0, 1);
     // What is right behind a `/` in `font`.
     let mut is_height = style == "line-height";
-    let mut fate = open_if(value.is_empty());
+    if value.is_empty()
+        || matches!(style, "columns" | "column-count") && !are_few_columns(style, value)
+    {
+        return true;
+    }
     for part in value {
-        let of_part = match part {
+        let is_bad = match part {
             Css::Word(word) => {
                 let word = word.to_ascii_lowercase();
                 let is_slow = matches!(&*word, "balance" | "pretty");
-                goes_if(is_slow && matches!(style, "text-wrap" | "text-wrap-style"))
+                word == "-webkit-fill-available"
+                    || is_slow && matches!(style, "text-wrap" | "text-wrap-style")
             }
-            Css::Text(text) => goes_if(
-                matches!(style, "list-style" | "list-style-type") && text.chars().count() > 20,
-            ),
+            Css::Text(text) => {
+                matches!(style, "list-style" | "list-style-type") && text.chars().count() > 20
+            }
             Css::Function(name) if COLOURS.contains(&&*name.to_ascii_lowercase()) => {
                 open.push(In::Colour);
-                Fate::Stays
+                false
             }
             Css::Function(name) => {
                 let name = name.to_ascii_lowercase();
-                let name = ["-webkit-", "-moz-", "-o-"]
-                    .iter()
-                    .find_map(|start| name.strip_prefix(start))
-                    .unwrap_or(&name);
-                let name = name.strip_prefix("repeating-").unwrap_or(name);
+                let name = name.strip_prefix("repeating-").unwrap_or(&name);
                 open.push(In::Other);
                 gradients += 1;
                 let is_gradient = GRADIENTS.contains(&name)
                     && open.len() == 1
                     && gradients <= 4
                     && matches!(style, "background" | "background-image");
-                goes_if(!is_gradient)
+                !is_gradient
             }
-            Css::Address(_) => Fate::Goes,
+            Css::Address(_) => true,
             Css::Number {
                 is_negative: true, ..
-            } => Fate::Goes,
-            Css::Number { unit, .. } if is_window(unit) => Fate::Goes,
+            } => true,
+            Css::Number { unit, .. } if is_window(unit) => true,
             Css::Number { number, unit, .. } => match open.last() {
-                Some(In::Colour) => {
-                    open_if(!matches!(&**unit, "" | "%") && !ANGLES.contains(&&**unit))
-                }
-                None if is_height => goes_if(!unit.is_empty() || !(1.0..=10.0).contains(number)),
-                None if style == "text-shadow" && OF_THE_TEXT.contains(&&**unit) => Fate::Goes,
-                _ => match most(style, unit) {
-                    Some(most) => goes_if(*number > most),
-                    None => Fate::Open,
-                },
+                Some(In::Colour) => !matches!(&**unit, "" | "%") && !ANGLES.contains(&&**unit),
+                None if is_height => !unit.is_empty() || !(1.0..=10.0).contains(number),
+                None if style == "text-shadow" && OF_THE_TEXT.contains(&&**unit) => true,
+                None if matches!(style, "vertical-align" | "text-decoration") => true,
+                _ => most(style, unit).is_none_or(|most| *number > most),
             },
-            Css::Sign('(') => {
-                open.push(In::Other);
-                Fate::Open
-            }
-            Css::Sign(')') => open_if(open.pop().is_none()),
+            Css::Sign(')') => open.pop().is_none(),
             Css::Sign(',') if open.is_empty() => {
                 shadows += 1;
-                goes_if(style == "text-shadow" && shadows > 4)
+                style == "text-shadow" && shadows > 4
             }
-            Css::Hash(colour) => open_if(!colour.chars().all(|char| char.is_ascii_hexdigit())),
-            Css::Sign(sign) => open_if(!matches!(sign, ',' | '/' | '!')),
+            Css::Hash(colour) => !colour.chars().all(|char| char.is_ascii_hexdigit()),
+            Css::Sign(sign) => !matches!(sign, ',' | '/' | '!' | '\'' | '"'),
         };
-        if of_part == Fate::Goes {
-            return Fate::Goes;
-        }
-        if of_part == Fate::Open {
-            fate = Fate::Open;
+        if is_bad {
+            return true;
         }
         is_height = style == "line-height" || style == "font" && *part == Css::Sign('/');
     }
-    fate
+    false
 }
 
 /// A part of a style, as a browser reads it.
@@ -2263,4 +2289,40 @@ fn css_escaped(css: &str) -> Option<(char, &str)> {
     let behind = &css[digits..];
     let behind = behind.strip_prefix(is_css_space).unwrap_or(behind);
     Some((char.unwrap_or(char::REPLACEMENT_CHARACTER), behind))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// All names in the table of the document, and no others, go. So each has been decided.
+    #[test]
+    fn the_document_names_each_style_that_goes() {
+        let document = include_str!("../../../docs/obsidian-differences.md");
+        let (_, styles) = document.split_once("### Styles that go\n").unwrap();
+        let (styles, _) = styles.split_once("\n## ").unwrap();
+        let (_, table) = styles.split_once("| Group | Styles |").unwrap();
+        let named: Vec<&str> = styles.split('`').skip(1).step_by(2).collect();
+        for name in GOES.split(' ') {
+            let of = name.split_once("outline-").map_or(name, |_| "outline");
+            assert!(named.contains(&of), "{name} is not in the document");
+            assert!(
+                !STYLES
+                    .split(' ')
+                    .any(|it| Some(it) == name.strip_suffix('*')
+                        || it == name
+                        || name
+                            .strip_suffix('*')
+                            .is_some_and(|start| it.starts_with(start))),
+                "{name} stays, too"
+            );
+        }
+        for row in table.lines().filter(|line| line.starts_with("| ")) {
+            let names = row.split(" | ").nth(1).unwrap();
+            for name in names.split('`').skip(1).step_by(2) {
+                let mut known = GOES.split(' ').chain(STYLES.split(' '));
+                assert!(known.any(|it| it == name), "{name}");
+            }
+        }
+    }
 }
