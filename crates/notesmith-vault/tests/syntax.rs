@@ -1,9 +1,10 @@
 //! What `syntax::extract` finds, and how that differs from the regular expressions that `parse_note` had for tasks before #325, and
-//! has for fields until #326. Every difference on
+//! for fields before #326. Every difference on
 //! the notes of the repository and on random ones must have one of the reasons in this file.
 
 use notesmith_core::{InlineField, Note, StatusGroup, TaskStatusMap, VaultName, VaultPath};
 use notesmith_ofm::{Document, Kind, NodeId, parse};
+use notesmith_vault::index_changes::{self, before};
 use notesmith_vault::syntax::{Extracted, PlacedTask, extract, mark_of};
 use notesmith_vault::task_changes::{self, tasks_before};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -323,11 +324,13 @@ impl<'t> Both<'t> {
         let mut old =
             notesmith_vault::parse_note(&VaultName::new("v"), &VaultPath::new("a.md"), text);
         let new = extract(&tree, &TaskStatusMap::default());
-        // It does not even look for the tree of most notes, and must not miss one.
+        // It does not even look for the tree of some notes, and must not miss one.
         let marks: Vec<_> = old.tasks.iter().map(|it| it.mark).collect();
         let expected: Vec<_> = new.tasks.iter().map(|it| it.mark.start).collect();
         assert_eq!(marks, expected, "{text:?}");
         old.tasks = tasks_before(&old.body, &TaskStatusMap::default());
+        assert_eq!(old.inline_fields, new.inline_fields, "{text:?}");
+        old.inline_fields = before::parse_inline_fields(&old.body);
         let body = text.len() - old.body.len();
         Self {
             text,
@@ -418,7 +421,34 @@ impl<'t> Both<'t> {
             .changes
             .iter()
             .find(|it| it.why == task_changes::Why::Unknown);
-        unknown.map_or(Ok(()), |it| Err(format!("no reason: {it:?}")))
+        unknown.map_or(Ok(()), |it| Err(format!("no reason: {it:?}")))?;
+
+        let found = index_changes::compare(self.text);
+        for what in [
+            index_changes::What::Link,
+            index_changes::What::Embed,
+            index_changes::What::MarkdownLink,
+            index_changes::What::ExternalLink,
+            index_changes::What::Tag,
+            index_changes::What::Field,
+        ] {
+            let of_it = found.changes.iter().filter(|it| it.what == what);
+            let (mut new, mut gone) = (0, 0);
+            for change in of_it {
+                new += usize::from(!change.was);
+                gone += usize::from(!change.is);
+                if change.why == index_changes::Why::NotKnown {
+                    return Err(format!("no reason: {change:?}"));
+                }
+            }
+            let count = |counts: &BTreeMap<_, usize>| counts.get(&what).copied().unwrap_or(0);
+            // One that is of another kind now is in both.
+            let is_other = found.changes.iter().any(|it| it.was && it.is);
+            if !is_other && count(&found.before) + new != count(&found.now) + gone {
+                return Err(format!("{what:?} do not add up: {found:?}"));
+            }
+        }
+        Ok(())
     }
 
     fn tasks(&self, found: &mut BTreeSet<Why>) -> Result<(), String> {
@@ -671,7 +701,8 @@ fn differences_on_the_notes_of_the_repository() {
 
 #[test]
 fn differences_on_random_notes() {
-    const PIECES: [&str; 55] = [
+    const PIECES: [&str; 71] = [
+        "---\na: b\n---\n",
         "\u{a0}",
         "\u{c}",
         "\u{b}- [ ] ",
@@ -727,6 +758,21 @@ fn differences_on_random_notes() {
         "# ",
         "> [!n] ",
         "\r",
+        "[[j]]",
+        "![[k#l|m]]",
+        "[[n\\|o]]",
+        "[[",
+        "]]",
+        "[p](q%20r.md)",
+        "[s](https://t \"u\")",
+        "![v](w.png)",
+        "[x](<y z>)",
+        "[",
+        "#tag",
+        "#\u{fc}/1",
+        " #tag ",
+        "(#other)",
+        "^id",
     ];
     let mut state = 0x9E37_79B9_7F4A_7C15_u64;
     let mut next = |below: usize| {

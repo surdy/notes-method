@@ -1,8 +1,14 @@
 <script lang="ts">
 	import { executeSql, getNote, getRelatedNotes, type SqlQueryResult } from '$lib/api';
-	import type { RelatedNote } from '$lib/api';
+	import type { RelatedNotesResult } from '$lib/api';
 	import TocPanel from '$lib/components/TocPanel.svelte';
-	import { buildBacklinksQuery, buildOutgoingLinksQuery, buildRailMetadata } from '$lib/right-rail';
+	import {
+		buildBacklinksQuery,
+		buildOutgoingLinksQuery,
+		buildRailMetadata,
+		unknownBacklinks,
+		unknownOutgoing
+	} from '$lib/right-rail';
 	import type { RailTab } from '$lib/right-dock';
 	import { tabStore } from '$lib/tab-store.svelte';
 	import { vaultStore } from '$lib/stores.svelte';
@@ -13,7 +19,7 @@
 		$props();
 	let backlinks = $state<SqlQueryResult>(emptySqlResult());
 	let outgoingLinks = $state<SqlQueryResult>(emptySqlResult());
-	let relatedNotes = $state<RelatedNote[]>([]);
+	let related = $state<RelatedNotesResult | null>(null);
 	let metadata = $state<Record<string, unknown> | null>(null);
 	let loading = $state(false);
 	let error = $state<string | null>(null);
@@ -21,6 +27,9 @@
 
 	const backlinkItems = $derived.by(() => toRailLinks(backlinks.rows, 'source_path', 'source_title'));
 	const outgoingItems = $derived.by(() => toRailLinks(outgoingLinks.rows, 'target_path', 'target'));
+	const relatedNotes = $derived(related?.related ?? []);
+	const backlinksNote = $derived(unknownBacklinks(related));
+	const outgoingNote = $derived(unknownOutgoing(related));
 	const metadataEntries = $derived.by(() => Object.entries(metadata ?? {}));
 
 	$effect(() => {
@@ -54,7 +63,7 @@
 
 		backlinks = backlinksResult.status === 'fulfilled' ? backlinksResult.value : emptySqlResult();
 		outgoingLinks = outgoingResult.status === 'fulfilled' ? outgoingResult.value : emptySqlResult();
-		relatedNotes = relatedResult.status === 'fulfilled' ? relatedResult.value.related : [];
+		related = relatedResult.status === 'fulfilled' ? relatedResult.value : null;
 		metadata = buildRailMetadata(
 			summary,
 			noteResult.status === 'fulfilled' ? noteResult.value.frontmatter : null
@@ -82,7 +91,7 @@
 		loadToken += 1;
 		backlinks = emptySqlResult();
 		outgoingLinks = emptySqlResult();
-		relatedNotes = [];
+		related = null;
 		metadata = null;
 		loading = false;
 		error = null;
@@ -170,7 +179,10 @@
 					<div class="links-section">
 						<div class="links-group">
 							<h3 class="links-heading">Backlinks ({backlinkItems.length})</h3>
-							{#if backlinkItems.length === 0}
+							{#if backlinksNote}
+								<div class="links-unknown">{backlinksNote}</div>
+							{/if}
+							{#if backlinkItems.length === 0 && !backlinksNote}
 								<div class="section-empty">No backlinks</div>
 							{:else}
 								<div class="link-list">
@@ -186,7 +198,10 @@
 
 						<div class="links-group">
 							<h3 class="links-heading">Outgoing ({outgoingItems.length})</h3>
-							{#if outgoingItems.length === 0}
+							{#if outgoingNote}
+								<div class="links-unknown">{outgoingNote}</div>
+							{/if}
+							{#if outgoingItems.length === 0 && !outgoingNote}
 								<div class="section-empty">No outgoing links</div>
 							{:else}
 								<div class="link-list">
@@ -258,6 +273,7 @@
 	}
 
 	.rail-status,
+	.links-unknown,
 	.section-empty,
 	.rail-empty {
 		color: var(--text-muted);

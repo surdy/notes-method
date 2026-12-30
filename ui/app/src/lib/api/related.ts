@@ -13,6 +13,10 @@ export interface RelatedNote {
 export interface RelatedNotesResult {
 	path: string;
 	embeddings_used: boolean;
+	/** Why nobody knows the links in the text of the note. Older daemons do not say. */
+	links_unknown?: string | null;
+	/** How many other notes that is so for. Older daemons do not say. */
+	unknown_notes?: number;
 	related: RelatedNote[];
 }
 

@@ -245,28 +245,27 @@ fn attributes_that_go() {
     ];
     for (obsidian, candidate, why) in [
         (
-            "<b style=\"color: red; position: fixed\">",
+            "<b style=\"color: red; float: left\">",
             "<b style=\"color:red\">",
             style,
         ),
         ("<b style=\"float:left\">", "<b>", style),
         ("<b style=\"width: 1001px\">", "<b>", style),
-        ("<b style=\"position: fixed !important\">", "<b>", style),
+        ("<b style=\"float: left !important\">", "<b>", style),
         ("<b style=\"color: rgb(-1 2 3)\">", "<b>", style),
         ("<b style=\"color: var(--x)\">", "<b>", style),
-        ("<b style=\"font-family: 'a;b'\">", "<b>", style),
         (
-            "<b style=\"font-family: 'a\\'; top: 1px'; color: red; left: 1px\">",
-            "<b style=\"color: red\">",
+            "<b style=\"font-family: 'a\\'; zoom: 1'; color: red; float: left\">",
+            "<b style=\"font-family: 'a\\'; zoom: 1'; color: red\">",
             style,
         ),
         (
-            "<b style=\"color: red; top: 1px; color:  blue; margin: 1px\">",
+            "<b style=\"color: red; zoom: 1; color:  blue; margin: 1px\">",
             "<b style=\"color:red; color: blue; margin: 1px\">",
             style,
         ),
         (
-            "<b style=\"font-family: 'a  b'; top: 1px\">",
+            "<b style=\"font-family: 'a  b'; zoom: 1\">",
             "<b style=\"font-family: 'a  b'\">",
             style,
         ),
@@ -322,7 +321,7 @@ fn attributes_that_go() {
         ),
         (
             "<b style=\"color: red; float: left\">",
-            "<b style=\"color: red; top: 1px\">",
+            "<b style=\"color: red; zoom: 1\">",
         ),
         ("<b style=\"font: 12px/1.5 'Old Font', serif\">", "<b>"),
         ("<b style=\"background-color: hsla(1 2% 3% / 0.5)\">", "<b>"),
@@ -338,40 +337,40 @@ fn attributes_that_go() {
         ("<b style=\"color: red\">", "<b style=\"color:red\">"),
         // The order means something, and so does how often.
         (
-            "<b style=\"color: red; color: blue; position: fixed;\">",
+            "<b style=\"color: red; color: blue; float: left;\">",
             "<b style=\"color: blue; color: red;\">",
         ),
         (
-            "<b style=\"margin: 1px; top: 1px; margin-top: 2px\">",
+            "<b style=\"margin: 1px; zoom: 1; margin-top: 2px\">",
             "<b style=\"margin-top: 2px; margin: 1px\">",
         ),
         (
-            "<b style=\"color: red; color: blue; color: red; top: 1px\">",
+            "<b style=\"color: red; color: blue; color: red; zoom: 1\">",
             "<b style=\"color: red; color: blue\">",
         ),
         (
-            "<b style=\"color: red; top: 1px\">",
+            "<b style=\"color: red; zoom: 1\">",
             "<b style=\"color: red; color: red\">",
         ),
         (
-            "<b style=\"color: red; top: 1px; left: 1px\">",
+            "<b style=\"color: red; zoom: 1; float: left\">",
             "<b style=\"color: red; color: blue\">",
         ),
         // So do spaces in a text, and a `;` there ends nothing.
         (
-            "<b style=\"font-family: 'a  b'; top: 1px\">",
+            "<b style=\"font-family: 'a  b'; zoom: 1\">",
             "<b style=\"font-family: 'a b'\">",
         ),
         (
-            "<b style=\"font-family: 'a\\'  b'; top: 1px\">",
+            "<b style=\"font-family: 'a\\'  b'; zoom: 1\">",
             "<b style=\"font-family: 'a\\' b'\">",
         ),
         (
-            "<b style=\"font-family: 'a\\62'; top: 1px\">",
+            "<b style=\"font-family: 'a\\62'; zoom: 1\">",
             "<b style=\"font-family: 'a\\72'\">",
         ),
         (
-            "<b style=\"font-family: 'a; top: 1px'; color: red\">",
+            "<b style=\"font-family: 'a; zoom: 1'; color: red\">",
             "<b style=\"font-family: 'a; color: red\">",
         ),
         ("<b class=\"x y\">", "<b class=\"x\">"),
@@ -1442,7 +1441,7 @@ fn what_was_to_go_and_stays_counts() {
         ("<dialog open=\"\">a</dialog>", "dialog: the element"),
         ("<b class=\"x internal-link\">a</b>", "b: attribute class"),
         (
-            "<b style=\"position: fixed; color: red\">a</b>",
+            "<b style=\"float: left; color: red\">a</b>",
             "b: attribute style",
         ),
         (
@@ -1530,18 +1529,21 @@ fn a_cause_is_the_same_value() {
 fn a_style_that_is_written_anew() {
     let table = "<table><tbody><tr><td>b</td></tr></tbody></table>";
     let page = |style: &str| format!("<center style=\"{style}overflow-x: auto;\">{table}</center>");
-    let (theirs, ours) = (page("flex: 1 1 0%; margin: 1px; "), page("margin: 1px; "));
+    let (theirs, ours) = (
+        page("outline-offset: 0px; margin: 1px; "),
+        page("margin: 1px; "),
+    );
     for note in [
-        "<center style=\"flex: 1; margin: 1px\">",
-        "<center style='FLEX:1'>",
+        "<center style=\"outline-offset: 0; margin: 1px\">",
+        "<center style='OUTLINE-OFFSET:0'>",
     ] {
         assert_approved(note, &theirs, &ours, "style with other properties");
         assert_counts(note, &theirs, &page(""));
     }
     for note in [
         "<center style=\"margin: 1px\">",
-        "<b style=\"flex: 1\">",
-        "<center title=\"flex: 1\">",
+        "<b style=\"outline-offset: 0\">",
+        "<center title=\"outline-offset: 0\">",
     ] {
         assert_counts(note, &theirs, &ours);
     }
@@ -1701,70 +1703,466 @@ fn an_image_with_the_address_of_a_file_that_stays() {
     assert_eq!(found.1, is_left);
 }
 
+/// Whether the style may stay on this element, and whether it has to.
+fn how_style_stays(element: &str, style: &str) -> (bool, bool) {
+    let style = style.replace('"', "&quot;");
+    let page = |style: &str| match element {
+        "b" => format!("<b{style}>a</b>"),
+        _ => format!("<{element}{style}>"),
+    };
+    let with = page(&format!(" style=\"{style}\""));
+    let may_stay = compared(&with, &with, &with).1.is_none();
+    let must_stay = compared(&with, &with, &page("")).1.is_some();
+    (may_stay, must_stay)
+}
+
+/// Whether the style has to stay on this element. If not, it has to go.
+fn is_style_kept(element: &str, style: &str) -> bool {
+    let (may_stay, must_stay) = how_style_stays(element, style);
+    assert_eq!(may_stay, must_stay, "{style}");
+    may_stay
+}
+
+#[track_caller]
+fn assert_styles(kept: bool, styles: &[&str]) {
+    for style in styles {
+        assert_eq!(is_style_kept("b", style), kept, "{style}");
+    }
+}
+
 /// The largest sizes that stay, as the library reads "up to about 1,000 pixels".
 #[test]
 fn sizes_of_a_style() {
-    for (unit, most) in [
-        ("", 1000),
-        ("px", 1000),
-        ("%", 1000),
-        ("pt", 750),
-        ("mm", 260),
-        ("ch", 120),
-        ("ex", 120),
-        ("pc", 62),
-        ("em", 60),
-        ("rem", 60),
-        ("cm", 26),
-        ("in", 10),
-        ("vw", 0),
-        ("q", 0),
+    for (name, unit, most) in [
+        ("margin", "", 1000),
+        ("margin", "px", 1000),
+        ("margin", "q", 1040),
+        ("margin", "pt", 750),
+        ("margin", "mm", 260),
+        ("margin", "ch", 120),
+        ("margin", "ex", 120),
+        ("margin", "pc", 62),
+        ("margin", "em", 60),
+        ("margin", "rem", 60),
+        ("margin", "cm", 26),
+        ("margin", "in", 10),
+        ("margin", "lh", 6),
+        ("margin", "%", 100),
+        ("margin-inline-start", "%", 100),
+        ("padding", "%", 100),
+        ("width", "%", 100),
+        ("max-width", "%", 100),
+        ("min-height", "%", 100),
+        ("inline-size", "%", 100),
+        ("min-block-size", "%", 100),
+        ("column-gap", "%", 100),
+        ("letter-spacing", "%", 100),
+        ("text-indent", "%", 100),
+        ("border-radius", "%", 1000),
+        ("font-size", "%", 6000),
+        // Nobody has decided that these go.
+        ("margin", "rlh", 6),
+        ("margin", "cap", 60),
+        ("margin", "rcap", 60),
+        ("margin", "ic", 60),
+        ("margin", "ric", 60),
+        ("margin", "rch", 120),
+        ("margin", "rex", 120),
+        ("margin", "cqw", 100),
+        ("margin", "cqmax", 100),
+        ("text-shadow", "px", 1000),
+        ("text-shadow", "rem", 60),
     ] {
-        for (size, stays) in [(most, most > 0), (most + 1, false)] {
-            let style = format!("margin: 0 {size}{}", unit.to_uppercase());
-            let note = format!("<b style=\"{style}\">");
-            let (with, without) = (format!("{note}a</b>"), "<b>a</b>");
-            assert_eq!(compared(&note, &with, &with).1.is_none(), stays, "{style}");
-            assert_eq!(
-                compared(&note, &with, without).1.is_some(),
-                stays,
-                "{style}"
-            );
+        for unit in [unit.to_string(), unit.to_uppercase()] {
+            for (size, stays) in [(most, true), (most + 1, false)] {
+                let style = format!("{name}: 1px {size}{unit}");
+                assert_eq!(is_style_kept("b", &style), stays, "{style}");
+            }
         }
     }
-    let pair = |style: &str| {
-        let note = format!("<b style=\"{style}\">");
-        let with = format!("{note}a</b>");
-        (
-            compared(&note, &with, &with).1.is_none(),
-            compared(&note, &with, "<b>a</b>").1.is_some(),
-        )
-    };
-    for style in [
-        "color: #fff ! important",
-        "line-height: 150%",
-        "line-height: 1.5em",
-        "font-family: 'a:b'",
-        "font: 900 12px/1.5 'é', serif",
-        "color:rgb(1 2 3/50%)",
-        "color:#",
-        "Width:.5px",
+    assert_styles(
+        true,
+        &[
+            "Width:.5px",
+            "width: +1px",
+            "width: 1e2px",
+            "width: 1E+2px",
+            "width: 1 px",
+        ],
+    );
+    assert_styles(
+        false,
+        &[
+            "margin: -1px",
+            "margin: 1px -.5em",
+            "margin: -0",
+            "width: 1e4px",
+            "width: 1e999px",
+            "width: 1vw",
+            "width: 1dvh",
+        ],
+    );
+}
+
+/// Difference 2 in docs/obsidian-differences.md.
+#[test]
+fn styles_that_go() {
+    assert_styles(
+        false,
+        &[
+            "font-family: \"a\", 1vw",
+            "float: left",
+            "display: none",
+            "zoom: 2",
+            "aspect-ratio: 1",
+            "outline: 1px solid",
+            "outline-color: red",
+            "box-shadow: none",
+            "writing-mode: vertical-rl",
+            "font-size-adjust: 1",
+            "text-wrap: balance",
+            "text-wrap: PRETTY",
+            "text-wrap-style: pretty",
+            "width: calc(1px)",
+            "width: min(1px, 2px)",
+            "color: var(--a)",
+            "color: rgb(var(--a))",
+            "color: rgb(calc(1) 2 3)",
+            "color: hsl(-20deg 50% 50%)",
+            "color: lab(50% -20 30)",
+            "color: rgb(1vw 2 3)",
+            "background: url(a)",
+            "background: url('a')",
+            "background: image-set('a' 1x)",
+            "background: linear-gradient(red -1px, blue)",
+            "background: linear-gradient(red 1001px, blue)",
+            "background: linear-gradient(red 1vw, blue)",
+            "background: linear-gradient(url(a), blue)",
+            "background: linear-gradient(linear-gradient(red, blue), blue)",
+            "background-color: linear-gradient(red, blue)",
+            "list-style-image: linear-gradient(red, blue)",
+            "list-style-type: symbols('a' 'b')",
+            "-moz-box-shadow: none",
+            "outline-offset: 1px",
+            "color: url( a;b:/* )",
+            "background: URL(a\\)b)",
+        ],
+    );
+    let of =
+        |start: &str, one: &str, times: usize| format!("{start}: {}", vec![one; times].join(", "));
+    for (start, one) in [
+        ("background", "linear-gradient(red, blue)"),
+        ("background-image", "repeating-conic-gradient(red, blue)"),
+        ("text-shadow", "1px 1px rgb(1, 2, 3)"),
     ] {
-        assert_eq!(pair(style), (true, true), "{style}");
+        assert!(is_style_kept("b", &of(start, one, 4)), "{one}");
+        assert!(!is_style_kept("b", &of(start, one, 5)), "{one}");
     }
+    for unit in ["em", "ex", "ch", "cap", "ic", "lh"] {
+        assert!(
+            !is_style_kept("b", &format!("text-shadow: 1px .1{unit} red")),
+            "{unit}"
+        );
+    }
+    for style in ["list-style", "list-style-type"] {
+        assert!(is_style_kept(
+            "b",
+            &format!("{style}: '{}'", "é".repeat(20))
+        ));
+        assert!(!is_style_kept(
+            "b",
+            &format!("{style}: '{}'", "é".repeat(21))
+        ));
+        assert!(!is_style_kept(
+            "b",
+            &format!("{style}: '{}'", "\\e9 ".repeat(21))
+        ));
+    }
+}
+
+#[test]
+fn heights_and_lines_of_a_style() {
+    for name in ["height", "max-height", "block-size", "max-block-size"] {
+        let style = format!("{name}: 5px");
+        for element in ["img", "audio", "video", "hr", "input", "progress", "meter"] {
+            assert!(is_style_kept(element, &style), "{element} {style}");
+        }
+        for element in ["b", "p", "textarea", "table"] {
+            assert!(!is_style_kept(element, &style), "{element} {style}");
+        }
+    }
+    assert_styles(
+        true,
+        &[
+            "line-height: 1",
+            "line-height: 1.5 !important",
+            "line-height: 10",
+            "line-height: NORMAL",
+            "line-height: inherit",
+            "font: 24px serif",
+            "font: 900 12px/1.5 'é', serif",
+            "font: 12px / 10 serif",
+            "font: 12px/normal 'a/2px'",
+        ],
+    );
+    assert_styles(
+        false,
+        &[
+            "line-height: 0",
+            "line-height: .9",
+            "line-height: 10.1",
+            "line-height: 24px",
+            "line-height: 150%",
+            "line-height: 1.5em",
+            "font: 12px/.9 serif",
+            "font: 12px/11 serif",
+            "font: 12px/24px serif",
+            "font: 12px / 150% serif",
+        ],
+    );
+}
+
+#[test]
+fn styles_that_stay() {
+    assert_styles(
+        true,
+        &[
+            "color: #fff ! important",
+            "color:rgb(1 2 3/50%)",
+            "color: RGB(1 2 3)",
+            "font-family: a, b, c, d, e, f",
+            "color: rgb(999 1e1 +1)",
+            "color: hsl(1turn 1% 2%)",
+            "color: color-mix(in srgb, red 50%, hsl(1001deg 2% 3%))",
+            "color: color(display-p3 1 0 0)",
+            "color: light-dark(red, blue)",
+            "background: linear-gradient(1001deg, red 10%, rgb(1 2 3)) 0 0 / 10px 10px",
+            "background-image: RADIAL-gradient(circle at 5px 5px, red, blue)",
+            "text-shadow: 1px 1px 2px red",
+            "text-wrap: nowrap",
+            "list-style: square inside",
+            "list-style-type: '- '",
+            "font-family: 'a:b', Möwe, a_b",
+            "box-sizing: border-box",
+            "border-start-start-radius: 1px",
+            "gap: 1em 2em",
+            "direction: rtl",
+        ],
+    );
+}
+
+/// The library drops these, and nobody has decided that. So they have to be told.
+#[test]
+fn styles_that_nobody_has_decided() {
+    assert_styles(
+        true,
+        &[
+            "font-family: 'a\\'b'",
+            "font-family: 'a(b'",
+            "font-family: 'a<b'",
+            "font-family: 'a;b'",
+            "font-family: 'a",
+            "font-family: a\\ b",
+            "font-family: -apple-system",
+            "font-family: --a",
+            "list-style-type: '\\2022'",
+            "width: -webkit-fill-available",
+            "color: r\\65 d",
+            "color:/* a */red",
+            "c\\6flor: red",
+            "/* a */color: red",
+            "color: rgb(1 2 3",
+            "color: red/* a -1px",
+            "C\\4fLOR: red",
+            "background: \\72 gb(1 2 3)",
+            "background: \\000072gb(1 2 3)",
+            "background: -webkit-linear-gradient(red, blue)",
+            "text-shadow: 25px 1px red",
+            "-webkit-text-fill-color: red",
+            "vertical-align: 5px",
+            "text-decoration: underline 1px",
+            "text-decoration-thickness: 1px",
+            "text-underline-offset: 1px",
+            "text-emphasis: dot",
+            "caret-color: red",
+            "font-feature-settings: 'smcp'",
+            "background-size: 5px",
+        ],
+    );
+    // These say the same as others that go.
+    assert_styles(
+        false,
+        &[
+            "background: \\75rl(a)",
+            "width: 1\\76w",
+            "margin: /* a */-1px",
+            "width: 1-5",
+        ],
+    );
+}
+
+/// The document says nothing about these, so they are told if the library drops them, and also if it does not.
+#[test]
+fn styles_that_are_open() {
     for style in [
-        "color: é",
-        "color: #fg",
-        "margin: -1px",
-        "width: calc(1px)",
+        "-webkit-text-size-adjust: 100%",
+        "-moz-osx-font-smoothing: grayscale",
+        "-webkit-text-emphasis: dot",
+        "-webkit-text-emphasis-color: red",
+        "font-synthesis-position: none",
+        "border-image-width: 1px",
+        "border-image-slice: 10%",
+        "column-rule-color: red",
+        "mask-size: 1px",
+        "opacit: 1",
+        "--a: 1",
+        "--A: red",
+        // No browser can read these.
+        "red",
+        ": red",
+        "a b: red",
         "color:",
-        "width: 1.2.3px",
-        "width: +1px",
-        "color: rgb(var(--a))",
-        "color: rgb(1",
-        "color: a_b",
+        "color: #",
+        "color: #fg",
+        "color: #1-",
+        "color: #fff-5",
+        "color: a.b",
+        "color: {a}",
+        "margin: -1px {",
+        "float: {} color: red",
+        "@a{-1px}color: red",
+        "@a url(b)",
+        "color: [a]",
+        "color: red)",
+        "color: (red)",
+        "text-shadow: (1px, 1px, 1px, 1px, 1px)",
+        "color: rgb(1px 2 3)",
+        "margin: 1px - 2px",
+        "margin: 1fr",
+        "margin: 1x",
+        "margin: 1a",
+        "margin: 5.px",
+        "columns: 2",
+        "position: absolute",
+        "top: 0",
+        "inset: 0",
+        "z-index: 1",
+        "order: 1",
+        "clear: both",
+        "isolation: isolate",
+        "break-after: page",
+        "page-break-inside: avoid",
+        "pointer-events: none",
+        "-webkit-user-select: none",
+        "touch-action: none",
+        "scroll-behavior: smooth",
+        "will-change: transform",
+        "content: 'a'",
+        "-webkit-appearance: none",
+        "object-fit: contain",
+        "flex: 1",
+        "flex-direction: column",
+        "grid: 10px / 10px",
+        "grid-template-columns: 10px 20px",
+        "align-items: center",
+        "contain: size",
+        "overflow: hidden",
+        "clip-path: none",
+        "visibility: hidden",
+        "transform: none",
+        "scale: 2",
+        "animation: none",
+        "cursor: pointer",
+        "margin: 1px\\",
+        "list-style: 'a\nb'",
     ] {
-        assert_eq!(pair(style), (false, false), "{style}");
+        assert_eq!(how_style_stays("b", style), (false, true), "{style}");
+    }
+}
+
+/// Where one style ends and the next begins, and which are the same.
+#[test]
+fn parts_of_a_style() {
+    let page = |style: &str| format!("<b style=\"{}\">x</b>", style.replace('"', "&quot;"));
+    // `float: left` goes in all of these.
+    for (note, rest) in [
+        ("color: red; float: left", "color: red"),
+        ("float: left; color: red", "color:red;"),
+        ("float: left; font-family: 'a\\", "font-family: 'a'"),
+        ("float: left; font-family: a\\", "font-family: a\u{fffd}"),
+        ("float: '(\n;color: red", "color: red"),
+        ("float: \"{&#13;\n;color: red", "color: red"),
+        ("float: '\\\n(&#12;;color: red", "color: red"),
+        ("background: url('(\n);color: red", "color: red"),
+        ("background: url(a'(\\)\n;);color: red", "color: red"),
+        ("color: /* ; */red; float: left", "color: red"),
+        ("/* ; */color: red; float: left", "color: red"),
+        ("color: red/* float: right; */; float: left", "color: red"),
+        ("font-family: 'a;b'; float: left", "font-family: 'a;b'"),
+        (
+            "font-family: \"a';b\"; float: left",
+            "font-family: \"a';b\"",
+        ),
+        ("font-family: a\\;b; float: left", "font-family: a\\;b"),
+        ("font-family: \\41  B; float: left", "font-family: \\41  B"),
+        ("font-family: \\41  B; float: left", "font-family: A B"),
+        ("margin:1px   2px;;float: left", "margin: 1px 2px"),
+        ("background: url(a;b); color: red", "color: red"),
+        ("background: url('a;b'); color: red", "color: red"),
+        ("background: URL(a'b); color: red", "color: red"),
+        ("background: url( ')' ); color: red", "color: red"),
+        ("background: url(\")\"); color: red", "color: red"),
+        ("width: [-1px; b: c]; color: red", "color: red"),
+        ("width: [-1px, ; b: c]; color: red", "color: red"),
+        (
+            "font-family: '\\0 a'; float: left",
+            "font-family: '\u{fffd}a'",
+        ),
+    ] {
+        let (with, without) = (page(note), page(rest));
+        assert_approved(&with, &with, &without, "style with other properties");
+        assert_counts(&with, &with, &page(""));
+    }
+    for (note, rest) in [
+        ("font-family: \\41  B; float: left", "font-family: \\41 B"),
+        ("font-family: \\41  B; float: left", "font-family: AB"),
+        ("font-family: 'a  b'; float: left", "font-family: 'a b'"),
+        ("font-family: 'a'; float: left", "font-family: a"),
+        ("color: #ffe; float: left", "color: #fff"),
+        ("margin: 1px 2px; float: left", "margin: 1px"),
+        ("margin: 1px 2px; float: left", "margin: 1px 2em"),
+        ("margin: 1 2px; float: left", "margin: 12px"),
+        ("margin: 1px, 2px; float: left", "margin: 1px 2px"),
+        ("color: red; float: left; color: blue", "color: red"),
+        (
+            "color: red; float: left; color: blue",
+            "color: blue; color: red",
+        ),
+        ("--a: {b;color: red;c}; float: left", "color: red"),
+        ("float: rgb(; color: red", "color: red"),
+        ("float: left; --a: {b;c}", "--a: {b"),
+        ("float: <!--url(a');color: red", ""),
+        ("float: @url(a');float:');color: red", ""),
+        ("float: '(\n;color: red", ""),
+        ("float: \"[\n;color: red", ""),
+        ("float: '/*&#13;;color: red", ""),
+        ("background: url('(\n);color: red", ""),
+    ] {
+        let with = page(note);
+        assert_counts(&with, &with, &page(rest));
+    }
+}
+
+/// A line of a text that ends with a `\` goes on in the next one.
+#[test]
+fn a_marker_over_several_lines() {
+    let marker = |letters: usize, end: &str| {
+        let text = "a".repeat(letters);
+        format!("list-style-type: '{text}\\{end}'")
+    };
+    for end in ["\n", "&#13;", "&#13;\n", "&#12;"] {
+        assert!(is_style_kept("b", &marker(20, end)), "{end:?}");
+        assert!(!is_style_kept("b", &marker(21, end)), "{end:?}");
     }
 }
 
@@ -1916,7 +2314,7 @@ fn an_address_of_data_only_stays_on_an_image_of_html() {
 fn a_style_of_the_note_beside_one_of_the_library() {
     let table = "<table><tbody><tr><td>A</td></tr></tbody></table>";
     for class in ["language-rust", "callout-content", "x"] {
-        for style in ["position: fixed", "color: red; position:fixed"] {
+        for style in ["float: left", "color: red; float:left"] {
             let page =
                 |style: &str| format!("<div class=\"{class}\" style=\"{style}\">{table}</div>");
             let note = page(style);
@@ -1935,7 +2333,7 @@ fn a_style_of_the_note_beside_one_of_the_library() {
     let ours = page(" style=\"overflow-x: auto;\"");
     assert!(compared(&page(""), &ours, &ours).1.is_some());
     // Neither the note nor the library has the other style.
-    let ours = format!("<div style=\"position: fixed; overflow-x: auto;\">{table}</div>");
+    let ours = format!("<div style=\"float: left; overflow-x: auto;\">{table}</div>");
     assert!(compared("A", &ours, &ours).1.is_some());
     // What the app writes, and the note does not.
     let hidden =
@@ -2054,14 +2452,14 @@ fn nothing_near_an_approved_page_is_approved() {
         ),
         (
             "style with other properties",
-            "<b style=\"color: red; position: fixed; width: 60em; margin: 1001px\">",
-            "<b title=\"d\" style=\"color: red; position: fixed; width: 60em; margin: 1001px\">a</b>",
+            "<b style=\"color: red; float: left; width: 60em; margin: 1001px\">",
+            "<b title=\"d\" style=\"color: red; float: left; width: 60em; margin: 1001px\">a</b>",
             "<b title=\"d\" style=\"color: red; width: 60em\">a</b>",
         ),
         (
             "style with other properties",
-            "<b style=\"top: 1px\">",
-            "<b title=\"d\" style=\"top: 1px\">a</b>",
+            "<b style=\"zoom: 1\">",
+            "<b title=\"d\" style=\"zoom: 1\">a</b>",
             "<b title=\"d\">a</b>",
         ),
         (

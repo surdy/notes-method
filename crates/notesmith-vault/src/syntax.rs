@@ -1,11 +1,12 @@
-//! Tasks and inline fields from the tree of `notesmith-ofm`. [`parse_note`](crate::parse_note), and so the index and all lists, has its
-//! tasks from here, and so have the page of a note and everything that changes the status of a task. Fields that are not of a task
-//! come with #326. What differs from the regular expressions of before, and why, is in `tests/syntax.rs` and in "The adapter" of
+//! Tasks, inline fields, links, tags and blocks from the tree of `notesmith-ofm`. [`parse_note`](crate::parse_note), and so the index
+//! and all lists, has them from here, and so have the page of a note and everything that changes the status of a task. What differs from the regular expressions of before, and why, is in `tests/syntax.rs` and in "The adapter" of
 //! `plans/ofm-parser-design.md`.
 
 use crate::parser::{InlineFieldScanner, normalize_whitespace};
-use notesmith_core::{InlineField, Note, SourcePosition, Task, TaskStatusMap};
-use notesmith_ofm::{Document, Kind, NodeId};
+use notesmith_core::{
+    Block, InlineField, Link, LinkType, Note, SourcePosition, Task, TaskStatusMap,
+};
+use notesmith_ofm::{Document, Kind, NoFiles, NodeId, Refusal, metadata};
 use std::{collections::HashMap, ops::Range};
 
 /// What Notesmith has to know of a note, besides what Obsidian knows.
@@ -103,7 +104,140 @@ pub fn extract(note: &Document, statuses: &TaskStatusMap) -> Extracted {
     }
 }
 
-/// Counts the places of its tasks from the start of the text without properties, as those of its links do. So it is what whoever
+/// What a note names, and what can be named in it. All in the order of the note, and positions count from the start of the file.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct References {
+    /// Embeds too. Those in properties are not here.
+    pub links: Vec<Link>,
+    /// Those in properties are not here.
+    pub tags: Vec<PlacedTag>,
+    /// The blocks with an id.
+    pub blocks: Vec<Block>,
+}
+
+/// A tag, and where it stands in the file.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PlacedTag {
+    /// Without its `#`.
+    pub tag: String,
+    /// With its `#`.
+    pub position: SourcePosition,
+}
+
+/// Finds them. Which links lead into the vault, and what they say, is what Obsidian has for them. A Markdown link to anywhere else is
+/// Notesmith's own, and has its address as it stands in the note. `path` is that of the note.
+pub fn references(note: &Document, path: &str) -> Result<References, Refusal> {
+    let found = metadata::extract(note, path, &NoFiles)?;
+    let source = note.source(note.root());
+    // No two of them start at the same place.
+    let in_vault = found.links.iter().chain(&found.embeds);
+    let in_vault: HashMap<usize, &str> = in_vault
+        .map(|it| (it.position.start.byte as usize, &*it.link))
+        .collect();
+    let mut links = Vec::with_capacity(in_vault.len());
+    let mut places = Places::new(source);
+    for id in note.walk() {
+        let kind = note.kind(id);
+        if !matches!(
+            kind,
+            Kind::Wikilink | Kind::Embed | Kind::Link | Kind::Image
+        ) {
+            continue;
+        }
+        let part = |kind| {
+            let part = note.children(id).find(|it| note.kind(*it) == kind)?;
+            Some(note.source(part).to_string())
+        };
+        let span = note.span(id);
+        let link = in_vault.get(&span.start).copied();
+        let (link_type, target, display_text) = match (kind, link) {
+            (Kind::Wikilink, Some(link)) => {
+                let (link_type, target) = kind_of_wikilink(link);
+                (link_type, target.to_string(), part(Kind::Alias))
+            }
+            (Kind::Embed, Some(link)) => (LinkType::Embed, link.to_string(), part(Kind::Alias)),
+            (Kind::Image, Some(link)) => (
+                LinkType::Embed,
+                link.to_string(),
+                Some(part(Kind::Alt).unwrap_or_default()),
+            ),
+            (Kind::Link, Some(link)) => (
+                LinkType::MarkdownLink,
+                link.to_string(),
+                text_of_link(note, id),
+            ),
+            (Kind::Link, None) => (
+                LinkType::ExternalLink,
+                part(Kind::Destination).unwrap_or_default(),
+                text_of_link(note, id),
+            ),
+            _ => continue,
+        };
+        links.push(Link {
+            link_type,
+            target,
+            display_text,
+            is_markdown: matches!(kind, Kind::Link | Kind::Image),
+            position: places.at(span),
+        });
+    }
+
+    let range = |it: &metadata::Position| it.start.byte as usize..it.end.byte as usize;
+    let mut tags: Vec<_> = found.tags.iter().collect();
+    // Those in footnotes with their text in place come last there.
+    tags.sort_by_key(|it| it.position.start.byte);
+    let mut places = Places::new(source);
+    let tags = tags.into_iter().map(|it| PlacedTag {
+        tag: it.tag.trim_start_matches('#').to_string(),
+        position: places.at(range(&it.position)),
+    });
+    let tags = tags.collect();
+    let mut blocks: Vec<_> = found.block_ids.iter().collect();
+    blocks.sort_by_key(|it| it.position.start.byte);
+    let mut places = Places::new(source);
+    let blocks = blocks.into_iter().map(|it| {
+        let place = range(&it.position);
+        let text = source.get(place.clone()).unwrap_or_default().trim_end();
+        let without_id = text
+            .strip_suffix(it.id)
+            .and_then(|it| it.strip_suffix('^'))
+            .unwrap_or(text);
+        Block {
+            content: without_id.trim_end().to_string(),
+            block_id: Some(it.id.to_string()),
+            position: places.at(place),
+        }
+    });
+    Ok(References {
+        links,
+        tags,
+        blocks: blocks.collect(),
+    })
+}
+
+/// What is in the brackets of a Markdown link, as it stands in the note.
+fn text_of_link(note: &Document, id: NodeId) -> Option<String> {
+    let inlines = note.children(id);
+    let inlines = inlines.take_while(|it| note.kind(*it) != Kind::Destination);
+    let Some(end) = inlines.last().map(|it| note.span(it).end) else {
+        return Some(String::new());
+    };
+    let span = note.span(id);
+    let text = note.source(id).get(1..end.checked_sub(span.start)?)?;
+    Some(text.to_string())
+}
+
+/// A link to a part of a note counts as one to the note, and `target` is without that part.
+fn kind_of_wikilink(link: &str) -> (LinkType, &str) {
+    match link.split_once('#') {
+        None => (LinkType::WikiLink, link),
+        Some(("", part)) => (LinkType::Anchor, part),
+        Some((target, part)) if part.starts_with('^') => (LinkType::BlockRef, target),
+        Some((target, _)) => (LinkType::HeadingRef, target),
+    }
+}
+
+/// Counts the places of its tasks, links, fields and blocks from the start of the text without properties. So it is what whoever
 /// asks for a note has always got: the editor looks for the line of a task in the `body`. `content` is the whole file.
 ///
 /// Those above the body are left out, as nobody could find them there. That is so if the properties end sooner for
@@ -112,15 +246,25 @@ pub fn count_from_body(note: &mut Note, content: &str) {
     let start = content.len().saturating_sub(note.body.len());
     // Of the first line of the body. A file whose properties are all of it has none there.
     let above = Lines::new(content).at(start).number - 1;
-    note.tasks.retain_mut(|task| {
-        let is_below = task.position.offset >= start;
+    let move_up = |position: &mut SourcePosition| {
+        let is_below = position.offset >= start;
         if is_below {
-            task.position.offset -= start;
-            task.position.line -= above;
+            position.offset -= start;
+            position.line -= above;
+        }
+        is_below
+    };
+    note.tasks.retain_mut(|task| {
+        let is_below = move_up(&mut task.position);
+        if is_below {
             task.mark -= start;
         }
         is_below
     });
+    note.links.retain_mut(|it| move_up(&mut it.position));
+    note.inline_fields
+        .retain_mut(|it| move_up(&mut it.position));
+    note.blocks.retain_mut(|it| move_up(&mut it.position));
 }
 
 /// Whether the task that was at this place is still there. If so, the character to replace. If not, nothing may be changed.
@@ -226,10 +370,35 @@ impl<'s> Lines<'s> {
     }
 }
 
+/// The places of things that come in the order of the note.
+struct Places<'s> {
+    lines: Lines<'s>,
+    /// Where the last one is, and its column.
+    last: (usize, usize),
+}
+
+impl<'s> Places<'s> {
+    fn new(source: &'s str) -> Self {
+        Self {
+            lines: Lines::new(source),
+            last: (0, 1),
+        }
+    }
+
+    fn at(&mut self, range: Range<usize>) -> SourcePosition {
+        let line = self.lines.at(range.start);
+        if self.last.0 < line.range.start {
+            self.last = (line.range.start, 1);
+        }
+        let between = self.lines.source.get(self.last.0..range.start);
+        let column = self.last.1 + between.unwrap_or_default().chars().count();
+        self.last = (range.start, column);
+        SourcePosition::new(line.number, column, range.start, range.len())
+    }
+}
+
 struct Field {
     range: Range<usize>,
-    line: usize,
-    line_start: usize,
     key: String,
     value: String,
 }
@@ -263,8 +432,6 @@ impl<'s> Fields<'s> {
                     end = close;
                     all.push(Field {
                         range: place..line.range.start + close,
-                        line: line.number,
-                        line_start: line.range.start,
                         key,
                         value,
                     });
@@ -294,25 +461,11 @@ impl<'s> Fields<'s> {
     }
 
     fn placed(self, source: &str) -> Vec<InlineField> {
-        // Of the last one: its line, where it starts, and its column.
-        let mut last = (0, 0, 1);
-        let place = |field: Field| {
-            if last.0 != field.line {
-                last = (field.line, field.line_start, 1);
-            }
-            let between = source.get(last.1..field.range.start).unwrap_or_default();
-            last.1 = field.range.start;
-            last.2 += between.chars().count();
-            InlineField {
-                key: field.key,
-                value: field.value,
-                position: SourcePosition::new(
-                    field.line,
-                    last.2,
-                    field.range.start,
-                    field.range.len(),
-                ),
-            }
+        let mut places = Places::new(source);
+        let place = |field: Field| InlineField {
+            key: field.key,
+            value: field.value,
+            position: places.at(field.range),
         };
         self.all.into_iter().map(place).collect()
     }

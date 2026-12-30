@@ -230,7 +230,7 @@ fn block(
         heading.count
     } else if let Some(count) = html(source, lines, within.end, tree, steps) {
         count
-    } else if tree.has_room_for(1) && footnote::opening(text, steps).is_some() {
+    } else if footnote::opening(text, steps).is_some() && tree.has_room_for(1) {
         let is_ended = within.is_ended;
         let count = footnote::definition(source, pieces, is_ended, &mut within.ahead, steps)?;
         let last = pieces.get(count.checked_sub(1)?)?;

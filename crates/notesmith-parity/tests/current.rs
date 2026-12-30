@@ -33,7 +33,7 @@ fn shown(fields: &Fields, name: &str) -> String {
 #[test]
 fn has_what_the_parser_and_the_index_extract_with_offsets_into_the_file() {
     let fields = metadata(
-        "---\nn: 1.0\nl: \"[[b|é]]\"\ntags: [t]\n---\né [[b#c|x]] [[#d]] ![[z.png]] [s](https://e.org) #u\n- [x] t\ntext ^id\n",
+        "---\nn: 1.0\nl: \"[[b|é]]\"\ntags: [t]\n---\né [[b#c|x]] [[#d]] ![[z.png]] [s](https://e.org) #u\n- [x] t\n\ntext ^id\n",
     );
     assert_eq!(
         shown(&fields, "frontmatter"),
@@ -58,7 +58,7 @@ fn has_what_the_parser_and_the_index_extract_with_offsets_into_the_file() {
     );
     assert_eq!(
         shown(&fields, "blocks"),
-        r#"{id: {id: "id", position: {start: 100, end: 108}}}"#
+        r#"{id: {id: "id", position: {start: 101, end: 109}}}"#
     );
     assert_eq!(shown(&fields, "unresolvedLinks"), "{z.png: 1}");
 }

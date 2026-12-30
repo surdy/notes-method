@@ -925,8 +925,8 @@ What no capture says, with texts that would. `Harbour` has the headings `# Boats
 
 ### The adapter
 
-`notesmith_vault::syntax` finds tasks and inline fields in the tree. The parser knows nothing of either: which character means what is a setting, and `[key:: value]` is only text for Obsidian. **`parse_note` has its tasks from it** since the switch of #325, and with that the index, the lists and toggling.
-Fields that are not of a task it finds with regular expressions until #326. How tasks were found before, `task_changes/before.rs` keeps for comparing:
+`notesmith_vault::syntax` finds tasks, inline fields, links, tags and blocks in the tree. The parser knows nothing of the first two: which character means what is a setting, and `[key:: value]` is only text for Obsidian. **`parse_note` has its tasks from it** since the switch of #325, and with that the index, the lists and toggling.
+Since #326 it has its links, tags, blocks and all fields from it too, see "Links, tags and blocks" below. How tasks were found before, `task_changes/before.rs` keeps for comparing:
 
 | | Before | With the tree |
 |---|---|---|
@@ -954,7 +954,19 @@ For the release note of the switch in #325:
 
 - More tasks are in lists and counts: numbered ones, those with `*` or `+`, in quotes and callouts, and those with code in their text. Fewer are there from comments, HTML and maths, and those with an emoji as their status, or with a no-break space before the marker.
 - `line_number` counts from the start of the file. In notes with properties it was too small. The number of a row, `id`, is another one, as it is made of the path, the place of the box and the hash.
-- `[[a:: b]]` and `\[a:: b]` are no fields of a task any more, and its text keeps them. For the whole note that comes with #326.
+- `[[a:: b]]` and `\[a:: b]` are no fields of a task any more, and its text keeps them. Since #326 that holds for the whole note.
+
+#### Links, tags and blocks
+
+The first step of #326. `syntax::references` takes from `metadata::extract` what Obsidian has: which links lead into the vault, what they name, tags and ids. From the tree it takes the rest: what kind of link it is, the text to show, and links to elsewhere, which Obsidian's metadata lack.
+
+- **All places in a `Note` count from the start of the file**, by the same rule for lines as tasks (a CR alone ends one). `count_from_body` moves them for the editor, which has only the text below the properties.
+- `Link::target` is the link as Obsidian has it, so decoded and without a `\` before a `|`. Of a link to a part of a note it is only the note. Of an embed it is all, and the index leaves the part out of `target_path`.
+- `Note::blocks` were all lines of the note. Nobody used them. Now they are the blocks with an id.
+- Links in properties, `tags:` and where the properties end are as before. They come with the second step, and which note a link leads to with the third.
+- **Refusal.** `links_unknown` of a `Note` says why nobody knows. The library can refuse the metadata alone, for links in links, and then the tasks are known. The index keeps the reason in a column, so that statistics and the panel can say it.
+- The tree of a note is read unless it has none of `[`, `#` and `^`. Without one of these there is nothing to find.
+- `index_changes` compares both ways for the user, as `task_changes` does. A link is the same one if it ends at the same place, because `[a [b](c)` began at the first bracket before. A tag counts once in a note. `tests/syntax.rs` sees to it that each difference has a reason, on all notes of the repository and on random ones, and that the numbers add up.
 
 ### Tags
 
