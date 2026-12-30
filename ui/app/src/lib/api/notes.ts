@@ -105,11 +105,15 @@ const PAGE_TRIES = 4;
 /** As the daemon says, but nobody waits longer for one of them. */
 const MOST_PAUSE_MS = 5_000;
 
-/** The answer with the page of a note, which `readPage` reads. */
-export async function getNotePage(vault: string, path: string, signal?: AbortSignal): Promise<Response> {
+/**
+ * The answer with the page of a note, which `readPage` reads. `at` is what a link has after its first `#`: the page then says where
+ * that is. An older daemon does not.
+ */
+export async function getNotePage(vault: string, path: string, signal?: AbortSignal, at: string | null = null): Promise<Response> {
+	const query = at === null ? '' : `?at=${encodeURIComponent(at)}`;
 	for (let tries = 1; ; tries += 1) {
 		const res = await apiFetch(
-			`${API_BASE}/api/v/${encodeURIComponent(vault)}/page/${encodePath(path)}`,
+			`${API_BASE}/api/v/${encodeURIComponent(vault)}/page/${encodePath(path)}${query}`,
 			{ signal }
 		);
 		if (res.ok) return res;
@@ -118,6 +122,12 @@ export async function getNotePage(vault: string, path: string, signal?: AbortSig
 		const seconds = Number(res.headers.get('Retry-After')) || 1;
 		await pause(Math.min(seconds * 1000, MOST_PAUSE_MS), signal);
 	}
+}
+
+/** How many lines a note has below the one where a place starts, and the hash of what was counted. Null if there is no such place. */
+export async function getLinesBelow(vault: string, path: string, at: string): Promise<{ lines: number; hash: string } | null> {
+	const { lines_below: lines, hash } = await (await getNotePage(vault, path, undefined, at)).json();
+	return Number.isSafeInteger(lines) && lines >= 0 ? { lines, hash } : null;
 }
 
 function pause(ms: number, signal?: AbortSignal): Promise<void> {

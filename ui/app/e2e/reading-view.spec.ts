@@ -26,7 +26,7 @@ const PAGE = {
 	tasks: [task(6), task(20, 'done')]
 };
 
-type Answers = { html?: string; page?: (route: Route, count: number) => Promise<void>; toggle?: (route: Route) => Promise<void> };
+type Answers = { html?: string; body?: (path: string) => string; page?: (route: Route, count: number) => Promise<void>; toggle?: (route: Route) => Promise<void> };
 
 /** The app with an answer for each question, as the daemon gives it (`plans/viewer-switch.md`). */
 async function open(page: Page, { notePage = 1, isNew = true, isShown = true, ...answers }: Answers & { notePage?: number; isNew?: boolean; isShown?: boolean } = {}) {
@@ -54,7 +54,7 @@ async function open(page: Page, { notePage = 1, isNew = true, isShown = true, ..
 			return answers.toggle?.(route) ?? route.fulfill({ json: { path: 'Note.md', hash: 'file 2' } });
 		}
 		if (/\/notes\/.+/.test(path)) {
-			const json = { path: 'Note.md', body: 'the source', frontmatter: null, tasks: [], hash: 'h' };
+			const json = { path: 'Note.md', body: answers.body?.(path) ?? 'the source', frontmatter: null, tasks: [], hash: 'h' };
 			return route.fulfill({ json });
 		}
 		if (path.endsWith('/sidebar-config')) return route.fulfill({ json: { views: [] } });
@@ -793,4 +793,238 @@ test('a line stays a line in a long paragraph, and bullets are next to their tex
 	for (const { room } of items) expect(room).toBeGreaterThan(15);
 	expect(new Set(items.map(({ gap }) => gap)).size).toBe(1);
 	expect(items[0].gap).not.toBe('0px');
+});
+
+test('a link goes to its heading or block, in another note and in the same one', async ({ page }) => {
+	const link = (to: string) => `<a data-href="${to}" href="${to}" class="internal-link">to ${to}</a>`;
+	const lines = (count: number) => Array.from({ length: count }, (_, at) => `<p>line ${at}</p>`).join('');
+	const places: Record<string, string> = { Far: 'h2', Folded: 'h3', '^id': 'p' };
+	const asked: string[] = [];
+	await openWithEvents(page, {
+		page: (route) => {
+			const url = new URL(route.request().url());
+			const [at, name] = [url.searchParams.get('at'), decodeURIComponent(url.pathname).split('/').at(-1)!];
+			asked.push(name + url.search);
+			const start = (place: string) => `<${places[place]}${at === place ? ` data-ns-at="${KEY}"` : ''}>`;
+			const callout = `<div class="callout is-collapsible is-collapsed" data-callout="tip" data-callout-fold="-"><div class="callout-title"><div class="callout-title-inner">Tip</div><div class="callout-fold is-collapsed"></div></div><div class="callout-content" style="display: none;">${start('Folded')}Folded</h3></div></div>`;
+			const links = ['Other#Far', 'Other#Nowhere', '#^id', '#Folded'].map(link).join(' ');
+			const html = `<p>${links}</p>${lines(200)}${start('Far')}Far</h2>${lines(200)}${callout}${lines(200)}${start('^id')}a block</p>${EMBED}${lines(200)}`;
+			const parts = [
+				{ file: name, frame: '', html },
+				{ file: 'Other.md', frame: FRAME, html: `<p>${link('#Far')}</p>` }
+			];
+			return route.fulfill({ json: { ...PAGE, parts, hash: name, tasks: [] } });
+		}
+	});
+	const note = page.locator('.note-html');
+	/** How far below the top of the window it is. The page can be replaced in the meantime. */
+	const below = (text: string) =>
+		note.getByText(text, { exact: true }).evaluate((it) => it.getBoundingClientRect().top - (it.closest('.note-viewer')?.getBoundingClientRect().top ?? Infinity));
+	const isAtTop = async (text: string) => expect.poll(async () => Math.abs(await below(text))).toBeLessThan(30);
+
+	// In the note that is shown. It stays the same page.
+	await note.getByText('to #^id').click();
+	await isAtTop('a block');
+	expect(asked).toEqual(['Note.md', 'Note.md?at=%5Eid']);
+	await page.locator('.note-viewer').evaluate((it) => (it.scrollTop = 0));
+	await note.getByText('to #Folded').click();
+	await isAtTop('Folded');
+	await expect(note.getByText('Folded', { exact: true })).toBeVisible();
+
+	// From an embedded note, whose link means that one.
+	await note.getByText('to #Far', { exact: true }).click();
+	await expect.poll(() => asked.at(-1)).toBe('Other.md?at=Far');
+	await isAtTop('Far');
+
+	// Also if the reader was there before.
+	await page.locator('.note-viewer').evaluate((it) => (it.scrollTop = 0));
+	await note.getByText('to Other#Far').click();
+	await isAtTop('Far');
+	expect(asked.filter((it) => it === 'Other.md?at=Far')).toHaveLength(2);
+
+	// What is not there: the start of the note, as for a link without a place.
+	await page.locator('.note-viewer').evaluate((it) => (it.scrollTop = 0));
+	await note.getByText('to Other#Nowhere').click();
+	await expect.poll(() => asked.at(-1)).toBe('Other.md?at=Nowhere');
+	await page.waitForTimeout(500);
+	expect(await page.locator('.note-viewer').evaluate((it) => it.scrollTop)).toBe(0);
+});
+
+test('a link to the end of a large page does not block the window for long', async ({ page }) => {
+	const callout = (text: string, start = '<p>') =>
+		`<div class="callout is-collapsible is-collapsed" data-callout-fold="-"><div class="callout-title"><div class="callout-title-inner">Title</div><div class="callout-fold is-collapsed"></div></div><div class="callout-content" style="display: none;">${start}${text}</p></div></div>`;
+	const link = '<p><a class="internal-link" data-href="#^id" href="#^id">to the end</a></p>';
+	await openWithEvents(page, {
+		page: (route) => {
+			const at = new URL(route.request().url()).searchParams.get('at');
+			const last = callout('the end', at === '^id' ? `<p data-ns-at="${KEY}">` : '<p>');
+			const html = `${link}<div>${callout('Body').repeat(16_667)}${last}</div>`;
+			return route.fulfill({ json: { ...PAGE, parts: [{ file: 'Note.md', frame: '', html }], tasks: [] } });
+		}
+	});
+	test.setTimeout(300_000);
+	const isThere = () => document.querySelectorAll('.note-html .callout').length === 16_668;
+	await page.waitForFunction(isThere, undefined, { timeout: 90_000, polling: 200 });
+	const busy = new Busy(page);
+	await busy.start();
+	await page.evaluate(() => document.querySelector<HTMLElement>('.note-html .internal-link')!.click());
+	// Whether the place is on the screen is looked at later, as that takes time too.
+	const hasGone = () => document.querySelector('.note-viewer')!.scrollTop > 0;
+	await page.waitForFunction(hasGone, undefined, { timeout: 90_000, polling: 200 });
+	const { gap } = await busy.end('to the end');
+	expect(gap).toBeLessThan(LONGEST_GAP);
+	await expect(page.locator('.note-html .callout:not(.is-collapsed)')).toHaveCount(1);
+	await expect(page.getByText('the end', { exact: true })).toBeInViewport();
+});
+
+test('a link to a diagram goes to its source', async ({ page }) => {
+	const lines = '<p>line</p>'.repeat(200);
+	await openWithEvents(page, {
+		page: (route) => {
+			const at = new URL(route.request().url()).searchParams.has('at') ? ` data-ns-at="${KEY}"` : '';
+			const link = '<p><a data-href="#^chart" href="#^chart" class="internal-link">to the chart</a></p>';
+			const html = `${link}${lines}<div${at} class="mermaid node-insert-event">graph TD; A--&gt;B</div>${lines}`;
+			return route.fulfill({ json: { ...PAGE, parts: [{ file: 'Note.md', frame: '', html }], tasks: [] } });
+		}
+	});
+	await page.locator('.note-html').getByText('to the chart').click();
+	await expect(page.locator('.note-html pre')).toBeInViewport();
+});
+
+test('a link to a place of a note that is not open leads there in the editor, but only once', async ({ page }) => {
+	const text = `${'line\n'.repeat(200)}## Far\n${'line\n'.repeat(200)}`;
+	const asked: string[] = [];
+	let answered = Promise.resolve();
+	await openWithEvents(page, {
+		body: (path) => (path.endsWith('/Third.md') ? text : 'the source'),
+		page: async (route) => {
+			const url = new URL(route.request().url());
+			if (!url.pathname.endsWith('/Third.md')) {
+				const html = '<p><a data-href="Third#Far" href="Third#Far" class="internal-link">to Far</a></p>';
+				return route.fulfill({ json: { ...PAGE, parts: [{ file: 'Note.md', frame: '', html }], tasks: [] } });
+			}
+			asked.push(url.search);
+			await answered;
+			return route.fulfill({ json: { ...PAGE, hash: 'h', tasks: [], lines_below: 201 } });
+		}
+	});
+	await page.locator('.note-html').getByText('to Far').click();
+	const heading = page.locator('.cm-line', { hasText: 'Far' });
+	await expect(heading).toBeInViewport();
+	await expect(page.getByText(/Ln 201, Col 1/)).toBeVisible();
+	expect(asked).toEqual(['?at=Far']);
+
+	// Opened again without a link.
+	await page.locator('.tab', { hasText: 'Other' }).click();
+	await expect(page.locator('.cm-editor')).toHaveCount(0);
+	await page.locator('.tab', { hasText: 'Third' }).click();
+	await expect(page.locator('.cm-line').first()).toHaveText('line');
+	await expect(heading).toHaveCount(0);
+	expect(asked).toHaveLength(1);
+
+	// Whoever is somewhere else by then stays there.
+	let answer = () => {};
+	answered = new Promise((resolve) => (answer = resolve));
+	await page.locator('.tab', { hasText: 'Note' }).click();
+	await page.locator('.note-html').getByText('to Far').click();
+	await expect.poll(() => asked.length).toBe(2);
+	await page.locator('.cm-line').nth(2).click();
+	const response = page.waitForResponse(/Third\.md\?at=/);
+	answer();
+	await (await response).finished();
+	await page.waitForTimeout(300);
+	await expect(page.getByText(/Ln 3, /)).toBeVisible();
+	await expect(heading).toHaveCount(0);
+});
+
+const FAR = [...Array(199).fill('line'), '', '## Far', ...Array(200).fill('line')];
+const far = (page: Page) => page.locator('.cm-line', { hasText: 'Far' });
+
+test('a link to a place finds it in a text that is not saved, or stays at the top', async ({ page }) => {
+	await openWithEvents(page, {
+		body: (path) => (path.endsWith('/Third.md') ? FAR.join('\n') : 'the source'),
+		page: (route) => {
+			const isThird = route.request().url().includes('/Third.md');
+			const html = '<p><a data-href="Third#Far" href="Third#Far" class="internal-link">to Far</a></p>';
+			return route.fulfill({ json: isThird ? { ...PAGE, hash: 'h', tasks: [], lines_below: 200 } : { ...PAGE, parts: [{ file: 'Note.md', frame: '', html }], tasks: [] } });
+		}
+	});
+	// Nothing can be saved.
+	await page.route(/\/notes\/Third\.md/, (route) => (route.request().method() === 'PUT' ? route.fulfill({ status: 500, json: {} }) : route.fallback()));
+	const link = page.locator('.note-html').getByText('to Far');
+	await link.click();
+	await expect(page.getByText(/Ln 201, Col 1\b/)).toBeVisible();
+	await far(page).click();
+	await page.keyboard.type('x');
+
+	const more = Array.from({ length: 100 }, (_, at) => `new ${at}`);
+	const [above, below] = [FAR.slice(0, 200), FAR.slice(201)];
+	const texts: [string, string[], number | null][] = [
+		['below', [...FAR, ...more], 201],
+		['above', [...more, ...FAR], 301],
+		['less above', FAR.slice(150), 51],
+		['in the section', [...above, '## Far', ...more, ...below], 201],
+		['in the heading', [...above, '## Farther', ...below], null],
+		['above and below', [...more, ...FAR, ...more], null],
+		['no heading', [...above, ...more, ...below], null],
+		['another heading above', [...more, '## Other', ...FAR], null]
+	];
+	for (const [name, lines, line] of texts) {
+		await test.step(name, async () => {
+			await page.locator('.tab', { hasText: 'Note' }).click();
+			await expect(link).toBeVisible();
+			const kept = (text: string | null) =>
+				page.evaluate((text) => {
+					const keys = Object.keys(localStorage).filter((key) => key.startsWith('notesmith:kept-text:'));
+					if (text !== null) for (const key of keys) localStorage.setItem(key, JSON.stringify({ ...JSON.parse(localStorage.getItem(key)!), text }));
+					return keys.map((key) => JSON.parse(localStorage.getItem(key)!).text);
+				}, text);
+			const text = lines.join('\n');
+			await expect.poll(() => kept(text)).toEqual([text]);
+			const response = page.waitForResponse(/Third\.md\?at=/);
+			await link.click();
+			await (await response).finished();
+			if (line === null) await page.waitForTimeout(300);
+			await expect(page.getByText(new RegExp(`Ln ${line ?? 1}, Col 1\\b`))).toBeVisible();
+			if (line === null) await expect(page.locator('.cm-line').first()).toHaveText(lines[0]);
+			else await expect(far(page)).toBeInViewport();
+			expect(await kept(null)).toEqual([text]);
+		});
+	}
+});
+
+test('a link in the source leads to the place in the other note', async ({ page }) => {
+	const asked: string[] = [];
+	const third = { body: `${FAR.join('\n')}\nsee [[Third#Far|again]]`, hash: 'h' };
+	await openWithEvents(page, {
+		body: () => 'see [[Third#Far|to Far]]',
+		page: (route) => {
+			asked.push(route.request().url());
+			const isThird = route.request().url().includes('/Third.md');
+			return route.fulfill({ json: isThird ? { ...PAGE, hash: third.hash, tasks: [], lines_below: 201 } : PAGE });
+		}
+	});
+	await page.route(/\/notes\/Third\.md/, (route) => route.fulfill({ json: { path: 'Third.md', frontmatter: null, tasks: [], ...third } }));
+	await page.locator('.note-html').getByRole('link', { name: 'other', exact: true }).click();
+	await expect(page.locator('.cm-line').first()).toHaveText('line');
+	// The open note is not loaded again: the place must not wait for a later load.
+	// The end, on Linux and for the WebKit that says it is on a Mac.
+	await page.locator('.cm-content').press('Control+End');
+	await page.locator('.cm-content').press('Meta+ArrowDown');
+	await page.locator('[data-wikilink-target]').click();
+	Object.assign(third, { body: third.body.replace('line', 'changed'), hash: 'h2' });
+	await tell(page, 'note.updated', 'Third.md', { hash: 'h2' });
+	await expect(page.locator('.cm-line').first()).toHaveText('changed');
+	await page.waitForTimeout(300);
+	expect(asked.filter((url) => url.includes('?at='))).toHaveLength(0);
+
+	await page.addInitScript(() => {
+		const tabs = [{ path: 'Note.md', title: 'Note', viewMode: 'source' }];
+		localStorage.setItem('notesmith:tabs:made-up', JSON.stringify({ tabs, activeIndex: 0 }));
+	});
+	await page.reload();
+	await page.locator('[data-wikilink-target]').click();
+	await expect(page.getByText(/Ln 201, Col 1\b/)).toBeVisible();
+	await expect(far(page).first()).toBeInViewport();
+	expect(asked.filter((url) => url.endsWith('/Third.md?at=Far'))).toHaveLength(1);
 });

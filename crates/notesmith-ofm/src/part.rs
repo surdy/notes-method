@@ -5,7 +5,7 @@
 //! starts with 2. So that is what [`Part::parse`] does.
 
 use crate::container::white_space;
-use crate::metadata::{self, Named};
+use crate::metadata::{self, BlockId, Named};
 use crate::source::{Piece, Steps, offset};
 use crate::wikilink;
 use crate::{Budget, Document, Kind, NodeId, Refusal};
@@ -60,13 +60,18 @@ impl Part {
 /// Each name is looked for behind the one before, by `deepest`, and at a deeper level, by trial captures. It need not be below it, by
 /// `nested-wrong-parent`. Of those with the same name the first counts, by `two-with-one-name`.
 fn section(note: &Document, names: &str) -> Result<Option<Part>, Refusal> {
-    let mut names = names
-        .split('#')
-        .filter(|name| words(name).next().is_some())
-        .peekable();
-    if names.peek().is_none() {
+    Ok(heading(note, names)?.map(|(_, span)| Part {
+        span,
+        ..Part::default()
+    }))
+}
+
+/// And the heading itself.
+fn heading(note: &Document, names: &str) -> Result<Option<(NodeId, Range<usize>)>, Refusal> {
+    let mut names = names.split('#');
+    let Some(mut name) = next_name(&mut names)? else {
         return Ok(None);
-    }
+    };
     let headings = note.children(note.root());
     let mut headings = headings.filter_map(|id| match note.kind(id) {
         Kind::Heading(level) => Some((id, level)),
@@ -78,22 +83,31 @@ fn section(note: &Document, names: &str) -> Result<Option<Part>, Refusal> {
             continue;
         }
         let heading = wikilink::normal(note.content(id))?;
-        if names
-            .next_if(|name| words(name).eq(words(&heading)))
-            .is_none()
-        {
+        if !name.chars().eq(words(&heading)) {
             continue;
         }
         above = level;
-        if names.peek().is_some() {
+        if let Some(next) = next_name(&mut names)? {
+            name = next;
             continue;
         }
         let next = headings.find(|(_, next)| *next <= level);
         let end = next.map_or(note.span(note.root()).end, |(id, _)| note.span(id).start);
-        return Ok(Some(Part {
-            span: note.span(id).start..end,
-            ..Part::default()
-        }));
+        return Ok(Some((id, note.span(id).start..end)));
+    }
+    Ok(None)
+}
+
+/// The [`words`] of the next one that has any. In a text of their own, because each heading is compared with them, and they can be long.
+fn next_name<'a>(names: &mut impl Iterator<Item = &'a str>) -> Result<Option<String>, Refusal> {
+    for name in names {
+        let mut all = String::new();
+        for letter in words(name) {
+            wikilink::push(&mut all, letter.encode_utf8(&mut [0; 4]))?;
+        }
+        if !all.is_empty() {
+            return Ok(Some(all));
+        }
     }
     Ok(None)
 }
@@ -120,11 +134,7 @@ fn words(heading: &str) -> impl Iterator<Item = char> + '_ {
 /// The first item with this id, wherever blocks with it are, by captures that are not in the corpus yet, and else the last block, by
 /// `embed-blocks/two-with-one-id`. Of an item it has what is in it too.
 fn block(note: &Document, id: &str) -> Result<Option<Part>, Refusal> {
-    let ids = metadata::block_ids(note)?;
-    let ids = || ids.iter().filter(|it| it.id.eq_ignore_ascii_case(id));
-    let items = ids().filter(|it| matches!(it.block, Named::Item(_)));
-    let item = items.min_by_key(|it| it.id.as_ptr());
-    let Some(found) = item.or_else(|| ids().max_by_key(|it| it.id.as_ptr())) else {
+    let Some(found) = named(note, id)? else {
         return Ok(None);
     };
     let source = note.source(note.root());
@@ -137,8 +147,7 @@ fn block(note: &Document, id: &str) -> Result<Option<Part>, Refusal> {
             ..Part::default()
         }));
     }
-    let is_it = |id: &NodeId| note.kind(*id) == Kind::Item && note.span(*id).start == start;
-    let Some(item) = note.walk().find(is_it) else {
+    let Some(item) = item_at(note, start) else {
         return Ok(None);
     };
     // All of its first line is shown, also the quotes and the items that start there, by captures that are not in the corpus yet.
@@ -149,6 +158,42 @@ fn block(note: &Document, id: &str) -> Result<Option<Part>, Refusal> {
         span: start - line.len() + blank..note.span(item).end,
         columns: columns(line.get(..blank).unwrap_or_default()),
     }))
+}
+
+/// The block or item with this id.
+fn named<'s>(note: &Document<'s>, id: &str) -> Result<Option<BlockId<'s>>, Refusal> {
+    let mut ids = metadata::block_ids(note)?;
+    ids.retain(|it| it.id.eq_ignore_ascii_case(id));
+    let items = ids
+        .iter()
+        .filter(|it| matches!(it.block, Named::Item(_)))
+        .min_by_key(|it| it.id.as_ptr());
+    Ok(items
+        .or_else(|| ids.iter().max_by_key(|it| it.id.as_ptr()))
+        .copied())
+}
+
+fn item_at(note: &Document, start: usize) -> Option<NodeId> {
+    let is_it = |id: &NodeId| note.kind(*id) == Kind::Item && note.span(*id).start == start;
+    note.walk().find(is_it)
+}
+
+/// The heading, block or item that [`Part::find`] finds, for a page that is to be seen from there on. None for a block that is
+/// in a footnote.
+pub(crate) fn place(note: &Document, name: &str) -> Result<Option<NodeId>, Refusal> {
+    let Some(id) = name.strip_prefix('^') else {
+        return Ok(heading(note, name)?.map(|(id, _)| id));
+    };
+    let Some(found) = named(note, id)? else {
+        return Ok(None);
+    };
+    let start = found.position.start.byte as usize;
+    Ok(match found.block {
+        Named::Item(_) => item_at(note, start),
+        Named::Section(_) => note
+            .children(note.root())
+            .find(|it| note.span(*it).contains(&start)),
+    })
 }
 
 fn columns(text: &str) -> usize {

@@ -1,6 +1,6 @@
 //! The page of a note in parts. `notesmith-ofm-browser` puts them together, as the app does.
 
-use notesmith_ofm::html::{MOST_PARTS, Options, Page, Part, write, write_parts};
+use notesmith_ofm::html::{MOST_PARTS, Options, Page, Part, write, write_parts, write_parts_at};
 use notesmith_ofm::{Files, Refusal, Resolver, parse};
 use std::borrow::Cow;
 use std::cell::RefCell;
@@ -804,6 +804,201 @@ fn the_parts_make_the_page() {
         );
     }
     assert!(count > 1_000, "{count}");
+}
+
+/// The page with the place, and what is there without it.
+fn at(source: &str, name: &str) -> String {
+    let vault = Vault::new(&[("b.md", "# One\n\ntext ^id\n")]);
+    let note = parse(source).unwrap();
+    let options = Options::default();
+    let page = write_parts_at(&note, "a.md", &options, KEY, &vault, Some(name)).unwrap();
+    let mark = " data-ns-at=\"00000000000000ab\"";
+    let plain = vault.page(source);
+    for (number, (part, plain)) in page.parts.iter().zip(&plain).enumerate() {
+        let html = part
+            .html
+            .replace("<span data-ns-at=\"00000000000000ab\"></span>", "");
+        assert_eq!(html.replace(mark, ""), plain.html, "{source:?}");
+        assert!(number == 0 || !part.html.contains("data-ns-at"));
+    }
+    assert_eq!(page.parts.len(), plain.len());
+    let html = &page.parts[0].html;
+    assert!(html.matches(mark).count() < 2, "{html}");
+    let Some(place) = html.find(mark) else {
+        return String::new();
+    };
+    let start = html[..place].rfind('<').unwrap();
+    let text = &html[start..];
+    // The tag without the place, and the start of what is in it.
+    let text = text.replacen(mark, "", 1);
+    text.chars().take(60).collect::<String>().replace('\n', "~")
+}
+
+#[test]
+fn the_place_of_a_link_is_marked() {
+    let note = "# One\n\ntext\n\n## Two\n\n### Deep\n\n## two?\n\n### Deep\n\n> # In a quote\n";
+    for (name, starts) in [
+        ("One", "<h1 data-heading=\"One\""),
+        ("one", "<h1 data-heading=\"One\""),
+        ("Two", "<h2 data-heading=\"Two\""),
+        ("One#Two", "<h2 data-heading=\"Two\""),
+        ("Deep", "<h3 data-heading=\"Deep\""),
+        ("In a quote", ""),
+        ("Three", ""),
+        ("", ""),
+        ("#", ""),
+        ("^one", ""),
+    ] {
+        let found = at(note, name);
+        assert!(found.starts_with(starts), "{name}: {found}");
+        assert_eq!(found.is_empty(), starts.is_empty(), "{name}: {found}");
+    }
+    // The first of two, and the second behind another one.
+    let two = "# A\n\n## X\n\none\n\n# B\n\n## X\n\ntwo\n";
+    assert!(
+        at(two, "X").contains("~<p dir=\"auto\">one"),
+        "{}",
+        at(two, "X")
+    );
+    assert!(at(two, "B#X").contains("~<p dir=\"auto\">two"));
+}
+
+/// It was looked at again for each heading, which took minutes here.
+#[test]
+fn a_long_name_is_read_once() {
+    let note: String = (0..20_000).map(|it| format!("# a {it}\n")).collect();
+    let start = std::time::Instant::now();
+    assert_eq!(at(&note, &"a".repeat(1 << 20)), "");
+    assert_eq!(at(&note, &format!("a 9#{}", "b ".repeat(1 << 19))), "");
+    assert!(!at(&note, "A  19999").is_empty());
+    let seconds = start.elapsed().as_secs();
+    assert!(seconds < 60, "{seconds}");
+}
+
+/// Of each kind of block.
+#[test]
+fn the_place_of_a_block_is_marked() {
+    for (block, starts) in [
+        ("text ^id", "<p dir=\"auto\">text"),
+        ("- a\n- b ^id\n- c", "<li dir=\"auto\">b"),
+        ("- a\n\n- b ^id\n\n- c", "<li dir=\"auto\">"),
+        ("- [ ] a ^id", "<li class=\"task-list-item\""),
+        ("- a\n- b\n\n^id", "<ul>"),
+        ("3. a\n4. b\n\n^id", "<ol start=\"3\""),
+        ("> a\n\n^id", "<blockquote dir=\"auto\">"),
+        ("> [!note] a\n> b\n\n^id", "<div class=\"callout\""),
+        ("|a|\n|-|\n|b|\n\n^id", "<table>"),
+        ("```\na\n```\n\n^id", "<pre><code>"),
+        ("```js\na\n```\n\n^id", "<pre class=\"language-js\">"),
+        ("```c++\na\n```\n\n^id", "<pre class=\"language-none\">"),
+        ("```mermaid\na\n```\n\n^id", "<div class=\"mermaid"),
+        ("$$\na\n$$\n\n^id", "<div class=\"math math-block"),
+        ("---\n\n^id", "<hr>"),
+        ("<div>a</div>\n\n^id", "<span></span>"),
+        // Its text is an embedded note, whose own place does not count.
+        ("![[b]] ^id", "<p dir=\"auto\"><span class=\"internal-embed"),
+        ("a\n\n![[b]]", ""),
+        ("%%a%%\n\n^id", "<p dir=\"auto\"></p>"),
+        ("a[^1]\n\n[^1]: b ^id", ""),
+    ] {
+        let source = format!("before\n\n{block}\n\nafter\n");
+        let found = at(&source, "^id");
+        assert!(found.starts_with(starts), "{block}: {found}");
+        assert_eq!(found.is_empty(), starts.is_empty(), "{block}: {found}");
+        assert_eq!(at(&source, "^ID"), found);
+    }
+    // Behind two byte order marks and in a list, where Obsidian says another place than the true one.
+    let found = at("\u{feff}\u{feff}- - a ^id\n  - b\n", "^id");
+    assert!(found.starts_with("<li dir=\"auto\">a"), "{found}");
+}
+
+/// Whatever HTML is around the place, the rest of the page stays the same, which [`at`] looks at.
+#[test]
+fn a_place_changes_nothing_else() {
+    for note in [
+        "<!-- a -->\n\n^id\n\n|a|\n|-|\n|b|",
+        " <!-- a -->\n\n^id\n\n|a|\n|-|\n|b|",
+        "<table><tr><td>a</td></tr></table>\n\n^id",
+        "<div>\n\n<table><tr><td>a</td></tr></table>\n\n^id",
+    ] {
+        assert!(!at(note, "^id").is_empty(), "{note:?}");
+    }
+    const PIECES: [&str; 48] = [
+        "![[b]]",
+        "$a$",
+        ">",
+        "\"",
+        "\n\n^id\n\n",
+        "\n\n^id\n\n",
+        "\n\n^id\n\n",
+        " ^id\n\n",
+        "\n\n",
+        "\n\n",
+        "\n",
+        " ",
+        "a",
+        "&",
+        "lt;",
+        "\u{5d0}",
+        "- ",
+        "> ",
+        "# ",
+        "|a|\n|-|\n|b|",
+        "```js\na\n```",
+        "%%a%%",
+        "<!-- a -->",
+        "<!--",
+        "-->",
+        "<div>",
+        "<div>",
+        "</div>",
+        "<p>",
+        "</p>",
+        "<b>",
+        "</b>",
+        "<a href=x>",
+        "<table>",
+        "<table><tr><td>",
+        "<tr>",
+        "<td>",
+        "</table>",
+        "<table><tr><td>a</td></tr></table>",
+        "<pre>",
+        "<code class=language-js>",
+        "</code>",
+        "<select>",
+        "</select>",
+        "<textarea>",
+        "<style>",
+        "</style>",
+        "<svg>",
+    ];
+    let mut state = 0x9E37_79B9_7F4A_7C15_u64;
+    let mut next = |below: usize| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        (state % below as u64) as usize
+    };
+    let mut count = 0;
+    for _ in 0..if cfg!(debug_assertions) {
+        20_000
+    } else {
+        400_000
+    } {
+        let note: String = (0..next(12)).map(|_| PIECES[next(PIECES.len())]).collect();
+        count += usize::from(!at(&note, "^id").is_empty());
+    }
+    assert!(count > 4_000, "{count}");
+}
+
+#[test]
+fn a_note_cannot_have_the_mark_of_a_place() {
+    let vault = Vault::new(&[]);
+    let source = "<p data-ns-at=\"00000000000000ab\" data-x=\"1\">a</p>\n\n# One\n";
+    let page = vault.page(source);
+    assert!(page[0].html.contains("data-x"), "{}", page[0].html);
+    assert!(!page[0].html.contains("data-ns-at"));
 }
 
 /// With or without parts, in an embedded note a comment before a table is something beside it.

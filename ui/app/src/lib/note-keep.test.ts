@@ -18,7 +18,7 @@ async function pageOf(html: string, embedded = '', key = 'abc1') {
 	const element = document.createElement('div');
 	element.tabIndex = -1;
 	element.innerHTML = html;
-	await dressNote(element, { files: new WeakMap(), groups: new Map() }, noPause);
+	await dressNote(element, { shown: { files: new WeakMap(), place: null }, groups: new Map() }, noPause);
 	const tasks = new WeakMap<Element, PageTask>();
 	for (const it of element.querySelectorAll<HTMLElement>('[data-ns-mark]')) {
 		tasks.set(it, { mark: Number(it.dataset.nsMark!.split(' ')[1]), hash: 'the same', alike: 1, status_char: ' ', group: 'open' });
