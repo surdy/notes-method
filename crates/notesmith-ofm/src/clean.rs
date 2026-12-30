@@ -478,20 +478,23 @@ pub(crate) fn clean(
     cleaner.is_part = place == Place::Part;
     let (cleaned, all, is_moved) = cleaner.clean(embedded)?;
     let mut page = with_directions_by_parents(with_what_is_inside(cleaned, most, all)?)?;
+    let marked = reader.place.and_then(|_| page.find(MARKED));
+    if let Some(marked) = marked {
+        page.replace_range(marked..marked + MARKED.len(), "");
+    }
     let Some(found) = hit.and_then(|_| page.find(HIT)) else {
         return Ok((page, None));
     };
     page.remove(found);
-    let marked = reader.place.and_then(|(_, mark)| {
-        let at = page.get(..found)?.find(mark)?;
-        Some(at + mark.len())
-    });
     let before = length_shown(&page, marked.unwrap_or(0), found);
     Ok((page, before.filter(|_| !is_moved)))
 }
 
 /// Before the text that is looked for, until the page is done. No page has this, as a browser drops it.
 const HIT: char = '\0';
+
+/// At the end of the value of [`Reader::place`], until then too. The text of a note can look like that attribute, but it never has this.
+const MARKED: &str = "\0\0";
 
 /// What the page is to say about a place in it.
 #[derive(Clone, Copy, Default)]
@@ -518,17 +521,14 @@ pub(crate) fn leaves_nothing(
     }
 }
 
-/// How an empty `span` with the mark of [`clean`] starts.
-const MARK: &str = "<span data-ns-at=";
-
-/// How long that `span` is, if this starts with one, or 0. The rest of the page is the same as without it.
+/// Where the empty `span` with the mark of [`clean`] is in this, if it has one. The rest of the page is the same as without it.
 /// [`with_what_is_inside`] need not know it: within an element there is always a line ending before it, which counts as something too.
-fn length_of_mark(page: &str) -> usize {
-    const END: &str = "></span>";
-    if !page.starts_with(MARK) {
-        return 0;
-    }
-    page.find(END).map_or(0, |at| at + END.len())
+fn mark_in(page: &str) -> Option<Range<usize>> {
+    let at = page.find(MARKED)?;
+    let start = page.get(..at)?.rfind('<')?;
+    let end = "\0\0\"></span>";
+    let is_it = page.get(start..)?.starts_with("<span ") && page.get(at..)?.starts_with(end);
+    is_it.then_some(start..at + end.len())
 }
 
 /// How the class of a language starts.
@@ -594,8 +594,9 @@ fn texts(page: &str, (start, end): (usize, usize)) -> impl Iterator<Item = &str>
 /// Whether colours leave something else of it.
 fn is_changed_by_colours(page: &str, content: (usize, usize)) -> bool {
     let text = page.get(content.0..content.1).unwrap_or_default();
-    let (before, rest) = text.split_at(text.find(MARK).unwrap_or(text.len()));
-    let rest = rest.get(length_of_mark(rest)..).unwrap_or_default();
+    let mark = mark_in(text).unwrap_or(0..0);
+    let before = text.get(..mark.start).unwrap_or_default();
+    let rest = text.get(mark.end..).unwrap_or_default();
     // An entity can be a U+00A0.
     let is_it = |text: &str| text.contains(['<', '&', '\u{a0}']);
     (is_it(before) || is_it(rest)) && texts(page, content).next().is_some()
@@ -1530,10 +1531,17 @@ impl<'p> Cleaner<'p> {
         // A browser would move it out of there.
         if !self.open.is_in_select() && !self.open.is_among_cells() {
             self.html.push("<span");
-            self.html.push(mark);
+            self.push_mark(mark);
             self.html.push("></span>");
-            self.marked = self.is_here();
         }
+    }
+
+    fn push_mark(&mut self, mark: &str) {
+        self.mark = None;
+        self.html.push(mark.strip_suffix('"').unwrap_or(mark));
+        self.html.push(MARKED);
+        self.html.push("\"");
+        self.marked = self.is_here();
     }
 
     /// Whether this place is in HTML of the note.
@@ -1684,7 +1692,9 @@ impl<'p> Cleaner<'p> {
         let length = length.unwrap_or(rest.len());
         let tag = rest.get(..length).unwrap_or_default();
         let mark = self.mark.and_then(|(at, mark)| {
-            let name = at.checked_sub(self.at).filter(|it| *it > 0)?;
+            // Right behind the tag it belongs to what comes then.
+            let name = at.checked_sub(self.at);
+            let name = name.filter(|it| (1..tag.len()).contains(it))?;
             Some((tag.split_at_checked(name)?, mark))
         });
         self.at += length;
@@ -1717,8 +1727,7 @@ impl<'p> Cleaner<'p> {
             let mut tag = tag;
             if let Some(((name, others), mark)) = mark {
                 self.html.push(name);
-                self.html.push(mark);
-                self.marked = self.is_here();
+                self.push_mark(mark);
                 tag = others;
             }
             if has_direction_by_parent(element.name) {

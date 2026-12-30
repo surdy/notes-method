@@ -1292,3 +1292,37 @@ fn a_text_in_a_character_reference_is_not_on_the_page() {
         assert!(!page.parts[0].html.contains('\0'), "{source:?}");
     }
 }
+
+/// The mark is never a text of the page, and a text that looks like it is none.
+#[test]
+fn a_place_right_behind_a_tag_is_marked_once() {
+    const MARK: &str = "data-ns-at=\"00000000000000ab\"";
+    let long = format!("a\n\n<p>x {MARK}></span> y</p> a rocket");
+    let code = format!("<pre><code class=\"language-js\">x {MARK} rocket</code></pre>");
+    for (source, before) in [
+        ("a[^1]\n\n[^1]: <!--x--> rocket then rocket\n", 1),
+        ("a[^1]\n\n[^1]: <p>x</p> rocket then rocket\n", 2),
+        ("a[^1]\n\n[^1]: x\n\n    <!--x--> rocket\n", 1),
+        ("- <!--x--> rocket", 1),
+        ("- <div>a rocket</div>", 2),
+        ("1. a\n2. <div>a rocket</div>", 2),
+        ("> <div>a rocket</div>", 2),
+        ("> [!note] T\n> <div>a rocket</div>", 2),
+        (long.as_str(), 37),
+        (code.as_str(), 32),
+    ] {
+        let page = asked(
+            source,
+            Asked {
+                at: source.find("rocket").map(At::Byte),
+                has_headings: false,
+            },
+        );
+        assert_eq!(page.before, Some(before), "{source:?}");
+        let html = &page.parts[0].html;
+        let span = format!("<span {MARK}></span>");
+        assert_eq!(html.matches(&span).count(), 1, "{html}");
+        let plain = asked(source, Asked::default());
+        assert_eq!(html.replace(&span, ""), plain.parts[0].html);
+    }
+}
