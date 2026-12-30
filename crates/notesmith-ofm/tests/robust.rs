@@ -3,11 +3,12 @@
 mod common;
 #[path = "common/slow.rs"]
 mod slow;
+#[path = "common/time.rs"]
+mod time;
 
 use notesmith_ofm::html::{Options, write};
 use notesmith_ofm::metadata::extract;
 use notesmith_ofm::{Document, Kind, NoFiles, NodeId, Refusal, count_all, parse, parse_counting};
-use std::time::Instant;
 
 /// Spans are on characters, inside of their parent and in order, and blocks have all of the text but
 /// white space and byte order marks.
@@ -408,20 +409,18 @@ fn deep_blocks_have_a_budget() {
     }
 }
 
-/// Coarse, for work that nobody counted. A pattern that is 16 times as long may take 64 times as long
-/// on a busy machine. If the time was quadratic, it would be 256.
+/// Coarse, for work that nobody counted. A pattern that is 16 times as long may take 64 times as long,
+/// as other programs that use the caches make it slower too. If the time was quadratic, it would be 256.
 #[test]
 fn time_grows_with_the_note() {
     let time = |text: &str| {
-        let run = |_| {
-            let start = Instant::now();
+        let run = || {
             let note = parse(text).unwrap();
             write(&note, "a.md", &Options::default(), &NoFiles).unwrap();
             // Deep links are refused, but only after most of the work.
             let _ = extract(&note, "a.md", &NoFiles);
-            start.elapsed().as_secs_f64()
         };
-        (0..5).map(run).fold(f64::MAX, f64::min)
+        (0..5).map(|_| time::time_of(run)).fold(f64::MAX, f64::min)
     };
     let (small, large) = (common::all(1 << 14), common::all(1 << 18));
     for ((name, small), (_, large)) in small.iter().zip(&large) {

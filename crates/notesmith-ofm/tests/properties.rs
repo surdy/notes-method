@@ -4,13 +4,14 @@
 
 #[path = "common/slow.rs"]
 mod slow;
+#[path = "common/time.rs"]
+mod time;
 #[path = "common/yaml.rs"]
 mod yaml;
 
 use notesmith_ofm::metadata::{Metadata, NoProperties, count_for_yaml, extract};
 use notesmith_ofm::properties::{Data, Mapping, Value};
 use notesmith_ofm::{NoFiles, parse};
-use std::time::Instant;
 
 fn note(yaml: &str) -> String {
     format!("---\n{yaml}\n---\n")
@@ -1509,17 +1510,17 @@ fn steps_grow_with_the_yaml() {
     }
 }
 
-/// Coarse, for work that nobody counted. YAML that is 16 times as long may take 64 times as long on a busy machine. If the
-/// time was quadratic, it would be 256.
+/// Coarse, for work that nobody counted. YAML that is 16 times as long may take 64 times as long, as other
+/// programs that use the caches make it slower too. If the time was quadratic, it would be 256.
 #[test]
 fn time_grows_with_the_yaml() {
     let time = |yaml: &str, times: usize| {
-        let run = |_| {
-            let start = Instant::now();
+        let run = || {
             count_for_yaml(yaml).unwrap();
-            start.elapsed().as_secs_f64()
         };
-        (0..times).map(run).fold(f64::MAX, f64::min)
+        (0..times)
+            .map(|_| time::time_of(run))
+            .fold(f64::MAX, f64::min)
     };
     let (small, large) = (yaml::all(1 << 13), yaml::all(1 << 17));
     for ((name, _, small), (_, _, large)) in small.iter().zip(&large) {
