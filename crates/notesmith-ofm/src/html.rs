@@ -29,7 +29,7 @@ pub use embed::media_type;
 
 use embed::Embeds;
 use parts::Parts;
-pub use parts::{MOST_PARTS, Page, Part, write_parts};
+pub use parts::{MOST_PARTS, Page, Part, write_parts, write_parts_at};
 
 /// The settings of Obsidian that change a page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -131,10 +131,16 @@ fn write_with(
     };
     let mut writer = Writer::new(note, &footnotes, context, Html::new(text.len(), most));
     writer.write_all();
+    let at = writer.html.place();
+    let mark = match writer.parts.as_ref().filter(|_| at.is_some()) {
+        Some(parts) => parts.place()?,
+        None => String::new(),
+    };
     let html = if writer.html.notes.is_empty() && !writer.html.has_marks {
-        writer.html.finish()?
+        with_place(writer.html.finish()?, at, &mark)?
     } else {
-        writer.html.cleaned(path, resolver, place)?
+        let at = at.map(|at| (at, mark.as_str()));
+        writer.html.cleaned(path, resolver, place, at)?
     };
     Ok((html, writer.parts))
 }
@@ -872,23 +878,32 @@ impl Writer<'_> {
                 self.trim = Trim::No;
                 self.is_after_line = false;
             }
-            Kind::Html => self.code = Code::Html,
+            Kind::Html => {
+                // The elements are those of the note, so what says it is before them.
+                self.open(id, "");
+                self.code = Code::Html;
+            }
             Kind::Frontmatter => self.html.push(concat!(
                 r#"<pre class="frontmatter language-yaml" style="display: none;">"#,
                 r#"<code class="language-yaml is-loaded">"#
             )),
             Kind::Yaml => self.yaml(text),
             Kind::Paragraph if has_direction => {
-                self.html.push(r#"<p dir="auto">"#);
+                self.open(id, "<p");
+                self.html.push(r#" dir="auto">"#);
             }
             Kind::Paragraph if self.is_bare(id) => {}
             Kind::Paragraph => {
-                self.html.push("<p>");
+                self.open(id, "<p");
+                self.html.push(">");
                 if let Some(mark) = self.with_checkbox.take() {
                     self.push_checkbox(mark);
                 }
             }
-            Kind::Quote => self.html.push(r#"<blockquote dir="auto">"#),
+            Kind::Quote => {
+                self.open(id, "<blockquote");
+                self.html.push(r#" dir="auto">"#);
+            }
             Kind::Callout(fold) => self.callout(id, fold),
             Kind::CalloutContent => {
                 let callout = self.note.parent(id).map(|id| self.note.kind(id));
@@ -901,7 +916,7 @@ impl Writer<'_> {
                     });
             }
             Kind::List { is_ordered, .. } => {
-                self.html.push(if is_ordered { "<ol" } else { "<ul" });
+                self.open(id, if is_ordered { "<ol" } else { "<ul" });
                 match first_number(text) {
                     Ok(number) if is_ordered && number != "1" => {
                         self.html.push_attribute("start", &number);
@@ -916,7 +931,7 @@ impl Writer<'_> {
                 self.html.push(">");
             }
             Kind::Item => {
-                self.html.push("<li");
+                self.open(id, "<li");
                 if let Some(mark) = self.task(id) {
                     let mark = self.note.source(mark);
                     self.html.push(if is_checked(mark) {
@@ -932,12 +947,15 @@ impl Writer<'_> {
             }
             Kind::Heading(level) => {
                 self.html.push("<h");
-                self.html.push(digit(level));
+                self.open(id, digit(level));
                 let content = self.note.content(id);
                 self.html.push_attribute("data-heading", content);
                 self.html.push(r#" dir="auto">"#);
             }
-            Kind::ThematicBreak => self.html.push("<hr>"),
+            Kind::ThematicBreak => {
+                self.open(id, "<hr");
+                self.html.push(">");
+            }
             Kind::Table => self.open_table(id),
             Kind::TableRow => {
                 if !self.table.is_head && !self.table.has_body {
@@ -952,7 +970,8 @@ impl Writer<'_> {
             Kind::TableCell => self.open_cell(),
             Kind::IndentedCode => {
                 self.code = Code::Block;
-                self.html.push("<pre><code>");
+                self.open(id, "<pre");
+                self.html.push("><code>");
             }
             Kind::FencedCode => {
                 self.fence(id);
@@ -973,7 +992,8 @@ impl Writer<'_> {
             }
             Kind::MathBlock => {
                 self.code = Code::Maths;
-                self.html.push(r#"<div class="math math-block is-loaded">"#);
+                self.open(id, "<div");
+                self.html.push(r#" class="math math-block is-loaded">"#);
             }
             Kind::CodeSpan => {
                 self.code = Code::Span;
@@ -1001,6 +1021,21 @@ impl Writer<'_> {
         }
     }
 
+    /// The start of the tag of a block. It says so if the reader wants to be there.
+    fn open(&mut self, id: NodeId, tag: &str) {
+        self.html.push(tag);
+        // An item of a footnote can come twice.
+        if self.html.place.is_none() && self.is_place(id) {
+            self.html.place = Some(offset(self.html.text.len()));
+        }
+    }
+
+    /// Embedded notes have nodes with the same number.
+    fn is_place(&self, id: NodeId) -> bool {
+        let at = self.parts.as_ref().and_then(|it| it.at);
+        at == Some(id) && !self.embeds.is_embedded()
+    }
+
     fn child(&self, id: NodeId, kind: Kind) -> Option<NodeId> {
         // There are few, and what is looked for is among the first.
         let mut children = self.note.children(id).take(4);
@@ -1026,12 +1061,13 @@ impl Writer<'_> {
         let metadata = self.child(id, Kind::CalloutMetadata);
         let metadata = metadata.map_or("", |metadata| self.note.source(metadata));
         let has_title = self.child(id, Kind::CalloutTitle).is_some();
+        self.open(id, "<div");
         self.html.push(match fold {
-            Fold::None => r#"<div class="callout""#,
+            Fold::None => r#" class="callout""#,
             Fold::Closed if self.has_content(id) => {
-                r#"<div class="callout is-collapsible is-collapsed""#
+                r#" class="callout is-collapsible is-collapsed""#
             }
-            _ => r#"<div class="callout is-collapsible""#,
+            _ => r#" class="callout is-collapsible""#,
         });
         self.html.push_attribute("data-callout", &name);
         self.html.push(match fold {
@@ -1398,7 +1434,8 @@ impl Writer<'_> {
             }
             table.columns.push(column);
         }
-        self.html.push("<table>\n<thead>\n");
+        self.open(id, "<table");
+        self.html.push(">\n<thead>\n");
     }
 
     /// Whether it is a cell that the page has not, because there is no column for it.
@@ -1680,11 +1717,14 @@ impl Writer<'_> {
         let name = || language().take_while(|it| !is_white_space(*it));
         let is_known = |it: char| it.is_ascii_alphanumeric() || matches!(it, '_' | '-');
         if language().next().is_none() {
-            self.html.push("<pre><code>");
+            self.open(code, "<pre");
+            self.html.push("><code>");
         } else if language().eq("mermaid".chars()) {
-            self.html.push(r#"<div class="mermaid node-insert-event">"#);
+            self.open(code, "<div");
+            self.html.push(r#" class="mermaid node-insert-event">"#);
         } else if name().next().is_some() && name().all(is_known) {
-            self.html.push(r#"<pre class="language-"#);
+            self.open(code, "<pre");
+            self.html.push(r#" class="language-"#);
             name().for_each(|it| self.html.push_lower_case(it));
             self.html.push(r#""><code class=""#);
             if self.html.push_classes(language().skip(name().count())) {
@@ -1695,8 +1735,8 @@ impl Writer<'_> {
             self.html.push(r#" is-loaded">"#);
             self.code = Code::Coloured;
         } else {
-            self.html
-                .push(r#"<pre class="language-none"><code class=""#);
+            self.open(code, "<pre");
+            self.html.push(r#" class="language-none"><code class=""#);
             let classes = "language-".chars().chain(language());
             self.html.push_classes(classes);
             self.html.push(r#" language-none is-loaded">"#);
@@ -2107,6 +2147,9 @@ pub(crate) struct Html {
     notes: Vec<(u32, u32)>,
     /// Where it has the content of embedded notes that [`clean`] has read.
     embedded: Vec<(u32, u32)>,
+    /// Where it has to say that the reader wants to be there: in a tag behind the name, or before HTML of the note. That is not in `text`, so
+    /// that all else is the same with it and without it.
+    place: Option<u32>,
     /// It has what only [`clean`] takes off, see [`mark_of_embed`](crate::clean::mark_of_embed).
     has_marks: bool,
 }
@@ -2121,6 +2164,7 @@ impl Html {
             refusal: None,
             notes: Vec::new(),
             embedded: Vec::new(),
+            place: None,
             has_marks: false,
         };
         html.reserve((note + note / 8 + 512).min(most));
@@ -2317,12 +2361,20 @@ impl Html {
         self.push(text.get(start..).unwrap_or_default());
     }
 
-    /// The page with the HTML of the note, as far as it is allowed.
+    /// Where `place` is when the page has its directions, each of which makes it a letter shorter.
+    fn place(&self) -> Option<usize> {
+        let place = self.place?;
+        let before = self.directions.iter().filter(|it| *it / 2 < place).count();
+        (place as usize).checked_sub(before)
+    }
+
+    /// The page with the HTML of the note, as far as it is allowed. `mark` is what it says at the place of the reader.
     fn cleaned(
         mut self,
         path: &str,
         resolver: &dyn Resolver,
         place: Place,
+        mark: Option<(usize, &str)>,
     ) -> Result<String, Refusal> {
         let (mut notes, mut embedded) = (
             std::mem::take(&mut self.notes),
@@ -2338,7 +2390,7 @@ impl Html {
         let most = self.most;
         let page = self.finish()?;
         let file = |address: &str| file_by_address(path, resolver, address);
-        clean(&page, &notes, &embedded, most, place, &file)
+        clean(&page, &notes, &embedded, most, place, mark, &file)
     }
 
     /// Takes all from this place on into one of its own.
@@ -2396,6 +2448,15 @@ impl Html {
             ))),
         }
     }
+}
+
+fn with_place(mut page: String, at: Option<usize>, mark: &str) -> Result<String, Refusal> {
+    if let Some(at) = at.filter(|at| page.is_char_boundary(*at)) {
+        let memory = page.try_reserve_exact(mark.len());
+        memory.map_err(|_| Refusal::OutOfMemory)?;
+        page.insert_str(at, mark);
+    }
+    Ok(page)
 }
 
 /// Gives back what the page did not need, if it is much. `shrink_to_fit` could abort the program.

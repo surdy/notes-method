@@ -23,7 +23,7 @@ use notesmith_core::{
 };
 use notesmith_ofm::{
     Files, Resolver,
-    html::{MOST_HTML, Options, media_type, write_parts},
+    html::{MOST_HTML, Options, media_type, write_parts_at},
     normal_path, parse,
 };
 use notesmith_vault::syntax::extract;
@@ -57,6 +57,8 @@ pub(crate) struct NotePage {
     pub files: Arc<FileList>,
     pub statuses: Arc<TaskStatusMap>,
     pub strict_line_breaks: bool,
+    /// Where the reader wants to be, as in a link after the first `#`.
+    pub at: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -65,6 +67,9 @@ struct Answer<'a> {
     key: String,
     hash: String,
     tasks: Vec<Task>,
+    /// How many lines are below the one where the place starts that was asked for.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    lines_below: Option<usize>,
 }
 
 #[derive(Serialize)]
@@ -129,7 +134,7 @@ impl NotePage {
             footnotes: random(),
         };
         let vault = Embedded::new(self);
-        let page = write_parts(&note, path, &options, key, &vault);
+        let page = write_parts_at(&note, path, &options, key, &vault, self.at.as_deref());
         let page = page.map_err(refused)?;
         let part = |(number, part)| {
             let part: &notesmith_ofm::html::Part = part;
@@ -143,6 +148,7 @@ impl NotePage {
                 html: &part.html,
             }
         };
+        let below = page.at.and_then(|at| text.get(at..));
         let answer = Answer {
             parts: page.parts.iter().enumerate().map(part).collect(),
             key: format!("{key:016x}"),
@@ -157,6 +163,7 @@ impl NotePage {
                     group: it.task.status_group,
                 })
                 .collect(),
+            lines_below: below.map(line_endings),
         };
         let json = json(&answer).map_err(|error| error.to_string())?;
         if json.len() > MOST_ANSWER {
@@ -164,6 +171,12 @@ impl NotePage {
         }
         Ok(json)
     }
+}
+
+/// As editors count them: of a line feed, a carriage return, or both together.
+fn line_endings(text: &str) -> usize {
+    let returns = text.matches('\r').count() - text.matches("\r\n").count();
+    text.matches('\n').count() + returns
 }
 
 fn json(answer: &impl Serialize) -> Result<Vec<u8>, NotesmithError> {
@@ -478,6 +491,7 @@ mod tests {
             files: files.list(dir.path()).await.unwrap(),
             statuses: Default::default(),
             strict_line_breaks: false,
+            at: None,
         };
         let mut vault = Embedded::new(&page);
         vault.left.set(25);

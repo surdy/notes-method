@@ -454,7 +454,8 @@ pub(crate) enum Place {
 }
 
 /// The page that a browser would make of this one, without what is not allowed. `notes` says where it has HTML of the
-/// note. All else is of the writer: its tags are whole, and in its text and its values `<` and `>` are escaped.
+/// note. All else is of the writer: its tags are whole, and in its text and its values `<` and `>` are escaped. `mark` is an attribute
+/// for a tag of the writer, and where in that it belongs. If HTML of the note is there, an empty `span` before it has the attribute.
 ///
 /// `embedded` says where the content of an embedded note is, which was read before and is good in any `div`.
 pub(crate) fn clean(
@@ -463,9 +464,11 @@ pub(crate) fn clean(
     embedded: &[(u32, u32)],
     most: usize,
     place: Place,
+    mark: Option<(usize, &str)>,
     file: FindFile,
 ) -> Result<String, Refusal> {
     let mut cleaner = Cleaner::new(page, notes, most, file);
+    cleaner.mark = mark;
     cleaner.open.is_embedded = place == Place::Embedded;
     cleaner.is_part = place == Place::Part;
     let (cleaned, all) = cleaner.clean(embedded)?;
@@ -485,6 +488,19 @@ pub(crate) fn leaves_nothing(
         // White space at the start stays, see [`Cleaner::clean`].
         None => Ok(cleaner.is_in_head && !page.starts_with(is_space)),
     }
+}
+
+/// How an empty `span` with the mark of [`clean`] starts.
+const MARK: &str = "<span data-ns-at=";
+
+/// How long that `span` is, if this starts with one, or 0. The rest of the page is the same as without it.
+/// [`with_what_is_inside`] need not know it: within an element there is always a line ending before it, which counts as something too.
+fn length_of_mark(page: &str) -> usize {
+    const END: &str = "></span>";
+    if !page.starts_with(MARK) {
+        return 0;
+    }
+    page.find(END).map_or(0, |at| at + END.len())
 }
 
 /// How the class of a language starts.
@@ -550,8 +566,11 @@ fn texts(page: &str, (start, end): (usize, usize)) -> impl Iterator<Item = &str>
 /// Whether colours leave something else of it.
 fn is_changed_by_colours(page: &str, content: (usize, usize)) -> bool {
     let text = page.get(content.0..content.1).unwrap_or_default();
+    let (before, rest) = text.split_at(text.find(MARK).unwrap_or(text.len()));
+    let rest = rest.get(length_of_mark(rest)..).unwrap_or_default();
     // An entity can be a U+00A0.
-    text.contains(['<', '&', '\u{a0}']) && texts(page, content).next().is_some()
+    let is_it = |text: &str| text.contains(['<', '&', '\u{a0}']);
+    (is_it(before) || is_it(rest)) && texts(page, content).next().is_some()
 }
 
 /// The tag of a `pre` with the language of the code in it instead of its own one.
@@ -1198,6 +1217,8 @@ struct Cleaner<'p> {
     started: usize,
     /// Elements of the writer that are open, from the first one in a `select` on, and whether they are on the page.
     in_select: Vec<(&'static Element, bool)>,
+    /// See [`clean`].
+    mark: Option<(usize, &'p str)>,
     /// The next ones, or the one that this is in.
     notes: std::slice::Iter<'p, (u32, u32)>,
     note: Option<(u32, u32)>,
@@ -1280,6 +1301,7 @@ impl<'p> Cleaner<'p> {
             at: 0,
             started: 0,
             in_select: Vec::new(),
+            mark: None,
             note: notes.next().copied(),
             notes,
             html: Html::new(page.len(), most),
@@ -1303,6 +1325,7 @@ impl<'p> Cleaner<'p> {
         self.html.push(page.get(..start).unwrap_or_default());
         self.others += usize::from(start > 0);
         self.at = start;
+        self.mark = self.mark.map(|(at, mark)| (at.max(start), mark));
         for (start, end) in embedded {
             let (start, end) = (*start as usize, *end as usize);
             // For what is before it, the page ends there. So no tag and no comment goes on in it.
@@ -1341,10 +1364,12 @@ impl<'p> Cleaner<'p> {
             let rest = page.get(self.at..).unwrap_or_default();
             let length = rest.find('<').unwrap_or(rest.len());
             self.text(rest.get(..length).unwrap_or_default());
+            let before = self.at;
             self.at += length;
             if length == rest.len() {
                 break;
             }
+            self.mark_before_note(before);
             if self.is_of_note() {
                 self.note_tag();
             } else {
@@ -1429,6 +1454,21 @@ impl<'p> Cleaner<'p> {
             rest = after;
         }
         self.html.push(rest);
+    }
+
+    /// If the mark belongs before the tag that comes now. There can be white space of the note between them, which starts at `from`.
+    fn mark_before_note(&mut self, from: usize) {
+        let mark = self.mark.filter(|(at, _)| (from..=self.at).contains(at));
+        let Some((_, mark)) = mark.filter(|(at, _)| self.is_in_note(*at)) else {
+            return;
+        };
+        self.mark = None;
+        // A browser would move it out of there.
+        if !self.open.is_in_select() && !self.open.is_among_cells() {
+            self.html.push("<span");
+            self.html.push(mark);
+            self.html.push("></span>");
+        }
     }
 
     /// Whether this place is in HTML of the note.
@@ -1554,6 +1594,10 @@ impl<'p> Cleaner<'p> {
         };
         let length = length.unwrap_or(rest.len());
         let tag = rest.get(..length).unwrap_or_default();
+        let mark = self.mark.and_then(|(at, mark)| {
+            let name = at.checked_sub(self.at).filter(|it| *it > 0)?;
+            Some((tag.split_at_checked(name)?, mark))
+        });
         self.at += length;
         if is_icon {
             if self.open.is_in_select() {
@@ -1581,6 +1625,12 @@ impl<'p> Cleaner<'p> {
             }
         } else if self.is_shown_at_start(element) && self.start(element, false) {
             let from = self.html.text.len();
+            let mut tag = tag;
+            if let Some(((name, others), mark)) = mark {
+                self.html.push(name);
+                self.html.push(mark);
+                tag = others;
+            }
             if has_direction_by_parent(element.name) {
                 // It is always the last thing in the tag.
                 let tag = tag.trim_end_matches('>');

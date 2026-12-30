@@ -56,6 +56,8 @@ export interface ShownPage {
 	tasks: WeakMap<Element, PageTask>;
 	/** For each embed that is shown, the note that is in it. */
 	files: WeakMap<Element, string>;
+	/** Where the reader wants to be, if the page was asked for with a place. */
+	place: Element | null;
 }
 
 /**
@@ -97,6 +99,8 @@ export const LIMITS = {
 const PART = 'data-ns-part';
 /** On the box of a task: the key and the place in the file. */
 const MARK = 'data-ns-mark';
+/** On the element where the reader wants to be: the key. */
+const AT = 'data-ns-at';
 /** In a frame, the element for the note. */
 const PLACE = 'markdown-preview-view';
 
@@ -126,7 +130,7 @@ const SHAPE_ATTRIBUTES = [
 /** What the behaviour and the styles of the page go by. */
 const DATA = [
 	...['data-callout', 'data-callout-fold', 'data-callout-metadata', 'data-footnote-id'],
-	...['data-footref', 'data-heading', 'data-highlight', 'data-href', 'data-task', PART, MARK]
+	...['data-footref', 'data-heading', 'data-highlight', 'data-href', 'data-task', PART, MARK, AT]
 ];
 
 /** They say how something looks or what it is. What an address does is in `prepare`. */
@@ -290,10 +294,10 @@ function pageAnswer(value: unknown, limits: typeof LIMITS): PageAnswer {
 	return { parts, key, hash, tasks };
 }
 
-/** Whether both show the same. The key is another one in each answer. */
+/** Whether both show the same, wherever the reader wants to be. The key is another one in each answer. */
 export function samePage(one: PageAnswer, other: PageAnswer): boolean {
 	if ('refused' in one || 'refused' in other) return 'refused' in one && 'refused' in other && one.refused === other.refused;
-	const withoutKey = ({ key }: { key: string }, text: string) => (key ? text.replaceAll(key, '') : text);
+	const withoutKey = ({ key }: { key: string }, text: string) => (key ? text.replace(` ${AT}="${key}"`, '').replaceAll(key, '') : text);
 	const isSamePart = (part: PagePart, at: number) => {
 		const { file, frame, html } = other.parts[at];
 		return part.file === file && part.frame === frame && withoutKey(one, part.html) === withoutKey(other, html);
@@ -327,7 +331,7 @@ export async function showPage(
 	answer: PageAnswer,
 	{ vault, source, limits = LIMITS, signal, dress, again }: ShowOptions
 ): Promise<ShownPage> {
-	const shown: ShownPage = { tasks: new WeakMap(), files: new WeakMap() };
+	const shown: ShownPage = { tasks: new WeakMap(), files: new WeakMap(), place: null };
 	try {
 		if ('refused' in answer) throw new TooMuch(answer.refused);
 		await new PageBuilder(answer, element, mediaAddress(vault), limits, shown, signal, dress, again).build();
@@ -409,8 +413,8 @@ export interface ShowOptions {
 	source: string;
 	limits?: typeof LIMITS;
 	signal?: AbortSignal;
-	/** Gets each piece of the page before it is shown, with the files of the embeds in it. */
-	dress?: (nodes: DocumentFragment, files: ShownPage['files'], pause: () => Promise<void>) => Promise<void> | void;
+	/** Gets each piece of the page before it is shown, with what is known of it by then. */
+	dress?: (nodes: DocumentFragment, shown: ShownPage, pause: () => Promise<void>) => Promise<void> | void;
 	/** The element has a page already. It stays until the new one is complete. */
 	again?: null | {
 		/** Does the last things to the page, which is not shown yet. */
@@ -426,6 +430,8 @@ type Cleaned = {
 	body: Element;
 	asked: Asked[];
 	marked: [Element, string][];
+	/** Those with a place, and what they say. */
+	placed: [Element, string][];
 	depth: number;
 	nodes: number;
 	/** The elements that go on from the piece before, each in the one before, and those that go on in the next piece. */
@@ -492,6 +498,7 @@ class PageBuilder {
 		};
 		await this.read(this.answer.parts[0].html, holder, async (piece, open) => {
 			marked.push(...piece.marked);
+			this.shown.place ??= piece.placed.find(([, key]) => key === this.answer.key)?.[0] ?? null;
 			for (const [at, asked] of piece.asked.entries()) {
 				// A few letters can ask for many large parts.
 				if (at > 0) await showIfDue(childWith(holder, asked.span));
@@ -515,7 +522,7 @@ class PageBuilder {
 		// The holder can have too many for one call.
 		const nodes = document.createDocumentFragment();
 		while (holder.firstChild && holder.firstChild !== end) nodes.append(holder.firstChild);
-		await this.dress?.(nodes, this.shown.files, this.pause);
+		await this.dress?.(nodes, this.shown, this.pause);
 		await partLongLines(nodes, this.pause, this.line);
 		for (const [node, work] of await this.cost.count(nodes, this.pause)) this.works.set(node, work);
 		// Backwards, as those that are in others are skipped there.
@@ -1038,7 +1045,7 @@ export function cleanPart(html: string, address: MediaAddress, prefix = 'note-')
 		if (isButton || has('frontmatter') || element.closest('svg')) element.remove();
 	}
 
-	const cleaned: Cleaned = { body, asked: [], marked: [], depth: 0, nodes: 0, starts, ends };
+	const cleaned: Cleaned = { body, asked: [], marked: [], placed: [], depth: 0, nodes: 0, starts, ends };
 	const walker = body.ownerDocument.createTreeWalker(body, NodeFilter.SHOW_ALL);
 	let depth = 0;
 	for (;;) {
@@ -1060,6 +1067,9 @@ export function cleanPart(html: string, address: MediaAddress, prefix = 'note-')
 		if (part !== null && !starts.includes(element) && !ends.includes(element)) cleaned.asked.push({ span: element, value: part, depth });
 		const mark = take(element, MARK);
 		if (mark !== null) cleaned.marked.push([element, mark]);
+		const place = take(element, AT);
+		// One that goes on from the piece before is there already.
+		if (place !== null && !starts.includes(element)) cleaned.placed.push([element, place]);
 		prepare(element, address, prefix);
 	}
 	return cleaned;

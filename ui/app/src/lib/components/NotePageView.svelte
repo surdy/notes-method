@@ -6,9 +6,10 @@
 	import NoteLinks from '$lib/components/NoteLinks.svelte';
 	import TitleHeader from '$lib/components/TitleHeader.svelte';
 	import { displayTitleFor } from '$lib/display-title';
+	import { untrack } from 'svelte';
 	import { applySyntaxHighlighting, MOST_CODE } from '$lib/editor/code-highlighting';
 	import { daemonHasNewPage, forgetDaemon } from '$lib/new-page';
-	import { dressNote, foldCallout, startsWithTitle } from '$lib/note-dress';
+	import { dressNote, foldCallout, startsWithTitle, unfoldAround } from '$lib/note-dress';
 	import { copyWhole } from '$lib/long-lines';
 	import { focusIn, keepReader, type Click, type Kept } from '$lib/note-keep';
 	import { readPage, samePage, showPage, type PageAnswer, type PageTask, type ShownPage } from '$lib/note-page';
@@ -42,6 +43,8 @@
 	/** Which files the embeds show. */
 	let files: ShownPage['files'] = new WeakMap();
 	let loading = new AbortController();
+	/** Where the reader wants to be, until the page is there. */
+	let wanted: string | null = null;
 	/** A click on a task that is on its way. */
 	let toggling: Promise<void> = Promise.resolve();
 	let changes: VaultChange[] = [];
@@ -53,14 +56,22 @@
 		if (!element || !notePath) return;
 		stage = 'loading';
 		page = null;
+		wanted = null;
 		changed += 1;
 		element.replaceChildren();
-		void load(element, notePath);
+		void untrack(() => load(element, notePath));
 		return () => {
 			loading.abort();
 			reloads.forget();
 			changes = [];
 		};
+	});
+
+	/** A link to another place of the note that is shown. */
+	$effect(() => {
+		const { place } = tabStore;
+		// `load` takes it.
+		if (place && noteElement && place.path === path) void untrack(() => load(noteElement!, path!));
 	});
 
 	export function handleVaultChange(change: VaultChange) {
@@ -95,6 +106,7 @@
 		const { signal } = loading;
 		const vault = vaultStore.currentVault;
 		let kept: Kept | null = null;
+		const at = (wanted = tabStore.takePlace(notePath) ?? wanted);
 		try {
 			await noteTexts.settled(vault, (candidate) => candidate === notePath);
 			if (!(await daemonHasNewPage())) {
@@ -104,11 +116,11 @@
 			// The new page has them.
 			changes = [];
 			const [answer, note] = await Promise.all([
-				getNotePage(vault, notePath, signal).then((response) => readPage(response)),
+				getNotePage(vault, notePath, signal, at).then((response) => readPage(response)),
 				getNote(vault, notePath)
 			]);
 			signal.throwIfAborted();
-			const isSame = page && !page.isUsed && samePage(page.answer, answer) && ('hash' in answer || page.hash === note.hash);
+			const isSame = at === null && page && !page.isUsed && samePage(page.answer, answer) && ('hash' in answer || page.hash === note.hash);
 			if (isSame && stage === 'shown') return;
 			frontmatter = note.frontmatter ?? {};
 			stage = 'shown';
@@ -129,20 +141,24 @@
 			};
 			const shown = await showPage(element, answer, {
 				...{ vault, source: note.body, signal, again },
-				async dress(nodes, filesOfPage, pause) {
-					files = filesOfPage;
+				async dress(nodes, shown, pause) {
+					files = shown.files;
 					if (isStart && hidesTitle) startsWithTitle(nodes, title)?.remove();
 					if (nodes.firstElementChild) isStart = false;
-					await dressNote(nodes, { files, groups }, pause);
+					await dressNote(nodes, { shown, groups }, pause);
 				}
 			});
 			page = { ...shown, path: notePath, hash: 'hash' in answer ? answer.hash : note.hash, answer, isUsed: false };
 			kept?.end();
 			if (!kept) await applySyntaxHighlighting(element, { signal, most: MOST_CODE });
+			wanted = null;
+			// Whoever has scrolled while the note was loaded wants to be there.
+			if (at !== null && (kept || scroller.scrollTop === 0)) goTo(shown.place);
 		} catch (cause) {
 			const isChanged = kept?.isBegun();
 			kept?.end();
 			if (signal.aborted) return;
+			wanted = null;
 			console.error('Failed to show a note', cause);
 			// Another daemon can answer now than the one that was asked before.
 			const isGone = cause instanceof ApiError && cause.status === 404;
@@ -152,6 +168,14 @@
 			stage = 'failed';
 			error = cause instanceof Error ? cause.message : 'Failed to load note';
 		}
+	}
+
+	function goTo(place: Element | null) {
+		if (!place) return;
+		unfoldAround(place);
+		// The title of the note can be hidden on the page, as it is above it.
+		if (place.isConnected) place.scrollIntoView({ block: 'start' });
+		else scroller.scrollTop = 0;
 	}
 
 	/** How often the page was changed, and how often it was when the key or button that is held now was pressed. */
@@ -209,7 +233,7 @@
 		const href = link?.getAttribute('href');
 		if (name && link?.classList.contains('internal-link')) {
 			event.preventDefault();
-			links.open(name.replace(/\.md(?=#|$)/i, ''), placeOf(event, link));
+			links.open(name.replace(/\.md(?=#|$)/i, ''), placeOf(event, link), fileOf(link));
 		} else if (name || href?.startsWith('#')) {
 			event.preventDefault();
 			links.openPath(name ?? href!, noteElement ?? null);
@@ -220,6 +244,12 @@
 			if (missing) links.open(missing.getAttribute('src') ?? '', placeOf(event, missing));
 			else if (callout) foldCallout(callout);
 		}
+	}
+
+	/** The note that an element of the page is from. */
+	function fileOf(element: Element): string | null {
+		const embed = element.closest('.markdown-embed');
+		return (embed && files.get(embed)) ?? path;
 	}
 
 	/** A click with the keyboard has no place. */

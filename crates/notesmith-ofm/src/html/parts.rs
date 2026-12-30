@@ -7,7 +7,7 @@ use super::{Html, Options, is_from_right, write_with};
 use std::ops::Range;
 
 use crate::footnote::Number;
-use crate::{Document, Refusal, Resolver, wikilink};
+use crate::{Document, NodeId, Refusal, Resolver, part, wikilink};
 
 /// How many parts a page can have, with the first. A note or a card that would be one more has only its icon and its name, which can be
 /// where text can be. The app has to clean each,
@@ -19,6 +19,8 @@ pub const MOST_PARTS: usize = 5_000;
 pub struct Page {
     /// The first is the note itself. A part comes after the one that it is in.
     pub parts: Vec<Part>,
+    /// Where the place of [`write_parts_at`] starts, in bytes from the start of the note. Also if no element on the page has it.
+    pub at: Option<usize>,
 }
 
 /// One note on a page, or the card of a file. **Each of the two texts is read alone**, as a fragment, and never joined with another one: what is good in
@@ -55,19 +57,42 @@ pub fn write_parts(
     key: u64,
     resolver: &dyn Resolver,
 ) -> Result<Page, Refusal> {
-    let parts = Parts::new(path, key)?;
+    write_parts_at(note, path, options, key, resolver, None)
+}
+
+/// The same for a reader who wants to be `at` a place of the note: what a link says after its first `#`. The element that starts there
+/// has `data-ns-at="{key}"`; before HTML of the note there is an empty `span` with it. None has it if there is no such place, or if what is
+/// there is not on the page, as in a `select`, or is in a table and in no cell. The rest of the page is the same as without it. An embedded note that has such a
+/// place too does not count.
+pub fn write_parts_at(
+    note: &Document,
+    path: &str,
+    options: &Options,
+    key: u64,
+    resolver: &dyn Resolver,
+    at: Option<&str>,
+) -> Result<Page, Refusal> {
+    let mut parts = Parts::new(path, key)?;
+    // A page without the place is better than none, if there is too much in the note to look for it.
+    parts.at = match at.map(|name| part::place(note, name)) {
+        Some(Err(Refusal::OutOfMemory)) => return Err(Refusal::OutOfMemory),
+        found => found.and_then(Result::ok).flatten(),
+    };
+    let at = parts.at.map(|id| note.span(id).start);
     let (html, parts) = write_with(note, path, options, resolver, Some(parts))?;
     let mut parts = parts.map(|it| it.all).unwrap_or_default();
     if let Some(first) = parts.first_mut() {
         first.html = html;
     }
     let parts = without_lost(parts)?;
-    Ok(Page { parts })
+    Ok(Page { parts, at })
 }
 
 /// What is there beside the page that is written now. All embedded notes hand it on.
 pub(super) struct Parts {
     key: Number,
+    /// Where the reader wants to be, in the first part.
+    pub(super) at: Option<NodeId>,
     /// Each is there from its start on, so one in another has a higher number.
     all: Vec<Part>,
     /// The pages that go on after the embedded note in them, the innermost last.
@@ -88,6 +113,7 @@ impl Parts {
     pub(super) fn new(path: &str, key: u64) -> Result<Self, Refusal> {
         let mut parts = Self {
             key: Number::hexadecimal(key),
+            at: None,
             all: Vec::new(),
             waiting: Vec::new(),
             others: 0,
@@ -134,6 +160,19 @@ impl Parts {
         html.push(" ");
         html.push(Number::decimal(crate::source::offset(number)).text());
         html.push("\"");
+    }
+
+    /// The attribute that says where the reader wants to be. No note can have it.
+    pub(super) fn place(&self) -> Result<String, Refusal> {
+        let mut mark = String::new();
+        for text in [
+            " data-ns-at=\"",
+            self.key.text().trim_start_matches('-'),
+            "\"",
+        ] {
+            wikilink::push(&mut mark, text)?;
+        }
+        Ok(mark)
     }
 
     /// Ends the open tag on the page, puts that aside, and starts the frame of a new part. Returns its number.

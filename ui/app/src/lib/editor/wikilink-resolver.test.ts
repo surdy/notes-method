@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import type { NoteSummary } from '$lib/api';
-import { resolveWikilink, stripAnchor, splitWikilinkTarget } from './wikilink-resolver.ts';
+import { anchorOf, resolveWikilink, stripAnchor, splitWikilinkTarget } from './wikilink-resolver.ts';
 
 function note(path: string, title = ''): NoteSummary {
 	return { path, title, tags: [] };
@@ -11,6 +11,15 @@ describe('stripAnchor', () => {
 		expect(stripAnchor('Roadmap#Q1 Goals')).toBe('Roadmap');
 		expect(stripAnchor('  Roadmap  ')).toBe('Roadmap');
 		expect(stripAnchor('#only-anchor')).toBe('');
+	});
+});
+
+describe('anchorOf', () => {
+	it('has all after the first #', () => {
+		expect(anchorOf('Roadmap#Q1 Goals#Costs')).toBe('Q1 Goals#Costs');
+		expect(anchorOf('# ^id ')).toBe('^id');
+		expect(anchorOf('Roadmap')).toBeNull();
+		expect(anchorOf('Roadmap#')).toBeNull();
 	});
 });
 

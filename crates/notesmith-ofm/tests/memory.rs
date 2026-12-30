@@ -196,6 +196,7 @@ fn each_request_fails() {
     let mut notes = [common::all(SIZE), common::deep(SIZE)].concat();
     notes.push(("one of each", ONE_OF_EACH.into()));
     notes.extend(RAW_HTML.map(|text| ("HTML", text.into())));
+    notes.push(("HTML with an id", "a\n\n<div>b</div>\n\n^k".into()));
     let words = "ab cd ".repeat(30);
     notes.extend(NAMES_OF_KEYS.map(|yaml| {
         let yaml = yaml
@@ -214,6 +215,11 @@ fn each_request_fails() {
         let of_page = try_each(|| html::write(&note, "a.md", &Options::default(), &NoFiles));
         try_each(|| html::write(&note, "a.md", &Options::default(), &AllFiles));
         try_each(|| html::write_parts(&note, "a.md", &Options::default(), 1, &AllFiles));
+        // Only two of the notes have it.
+        if text.contains("^k") {
+            let at = Some("^k");
+            try_each(|| html::write_parts_at(&note, "a.md", &Options::default(), 1, &NoFiles, at));
+        }
         let of_metadata = try_each(|| metadata::extract(&note, "a.md", &NoFiles));
         most = most.max(of_note + of_page + of_metadata);
     }

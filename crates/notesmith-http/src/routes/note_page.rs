@@ -1,11 +1,12 @@
 use std::{collections::BTreeMap, sync::Mutex, time::Duration};
 
 use axum::{
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::{HeaderValue, header},
     response::{IntoResponse, Response},
 };
 use notesmith_core::VaultPath;
+use serde::Deserialize;
 use tokio::sync::Semaphore;
 
 use crate::{
@@ -25,10 +26,17 @@ static PAGES: Workers = Workers {
     longest_work: Duration::from_secs(30),
 };
 
-/// `GET /api/v/{vault}/page/{path}`
+#[derive(Deserialize)]
+pub struct PageQuery {
+    /// What a link to the note says after its first `#`.
+    at: Option<String>,
+}
+
+/// `GET /api/v/{vault}/page/{path}?at={place}`
 pub async fn get_note_page(
     State(state): State<SharedAppState>,
     Path((vault_name, path)): Path<(String, String)>,
+    Query(PageQuery { at }): Query<PageQuery>,
 ) -> Result<Response, Response> {
     // Nothing that can take long holds the lock.
     let (root, files, statuses, config) = {
@@ -54,6 +62,7 @@ pub async fn get_note_page(
         files,
         statuses,
         strict_line_breaks: config.editor.strict_line_breaks,
+        at,
     };
     let json = PAGES.run(&turns_of, move |_| page.make()).await?;
     let json = json.map_err(|error| note_error(error).into_response())?;
