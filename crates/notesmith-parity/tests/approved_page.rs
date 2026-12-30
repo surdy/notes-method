@@ -245,27 +245,27 @@ fn attributes_that_go() {
     ];
     for (obsidian, candidate, why) in [
         (
-            "<b style=\"color: red; position: fixed\">",
+            "<b style=\"color: red; float: left\">",
             "<b style=\"color:red\">",
             style,
         ),
         ("<b style=\"float:left\">", "<b>", style),
         ("<b style=\"width: 1001px\">", "<b>", style),
-        ("<b style=\"position: fixed !important\">", "<b>", style),
+        ("<b style=\"float: left !important\">", "<b>", style),
         ("<b style=\"color: rgb(-1 2 3)\">", "<b>", style),
         ("<b style=\"color: var(--x)\">", "<b>", style),
         (
-            "<b style=\"font-family: 'a\\'; top: 1px'; color: red; left: 1px\">",
-            "<b style=\"font-family: 'a\\'; top: 1px'; color: red\">",
+            "<b style=\"font-family: 'a\\'; zoom: 1'; color: red; float: left\">",
+            "<b style=\"font-family: 'a\\'; zoom: 1'; color: red\">",
             style,
         ),
         (
-            "<b style=\"color: red; top: 1px; color:  blue; margin: 1px\">",
+            "<b style=\"color: red; zoom: 1; color:  blue; margin: 1px\">",
             "<b style=\"color:red; color: blue; margin: 1px\">",
             style,
         ),
         (
-            "<b style=\"font-family: 'a  b'; top: 1px\">",
+            "<b style=\"font-family: 'a  b'; zoom: 1\">",
             "<b style=\"font-family: 'a  b'\">",
             style,
         ),
@@ -321,7 +321,7 @@ fn attributes_that_go() {
         ),
         (
             "<b style=\"color: red; float: left\">",
-            "<b style=\"color: red; top: 1px\">",
+            "<b style=\"color: red; zoom: 1\">",
         ),
         ("<b style=\"font: 12px/1.5 'Old Font', serif\">", "<b>"),
         ("<b style=\"background-color: hsla(1 2% 3% / 0.5)\">", "<b>"),
@@ -337,40 +337,40 @@ fn attributes_that_go() {
         ("<b style=\"color: red\">", "<b style=\"color:red\">"),
         // The order means something, and so does how often.
         (
-            "<b style=\"color: red; color: blue; position: fixed;\">",
+            "<b style=\"color: red; color: blue; float: left;\">",
             "<b style=\"color: blue; color: red;\">",
         ),
         (
-            "<b style=\"margin: 1px; top: 1px; margin-top: 2px\">",
+            "<b style=\"margin: 1px; zoom: 1; margin-top: 2px\">",
             "<b style=\"margin-top: 2px; margin: 1px\">",
         ),
         (
-            "<b style=\"color: red; color: blue; color: red; top: 1px\">",
+            "<b style=\"color: red; color: blue; color: red; zoom: 1\">",
             "<b style=\"color: red; color: blue\">",
         ),
         (
-            "<b style=\"color: red; top: 1px\">",
+            "<b style=\"color: red; zoom: 1\">",
             "<b style=\"color: red; color: red\">",
         ),
         (
-            "<b style=\"color: red; top: 1px; left: 1px\">",
+            "<b style=\"color: red; zoom: 1; float: left\">",
             "<b style=\"color: red; color: blue\">",
         ),
         // So do spaces in a text, and a `;` there ends nothing.
         (
-            "<b style=\"font-family: 'a  b'; top: 1px\">",
+            "<b style=\"font-family: 'a  b'; zoom: 1\">",
             "<b style=\"font-family: 'a b'\">",
         ),
         (
-            "<b style=\"font-family: 'a\\'  b'; top: 1px\">",
+            "<b style=\"font-family: 'a\\'  b'; zoom: 1\">",
             "<b style=\"font-family: 'a\\' b'\">",
         ),
         (
-            "<b style=\"font-family: 'a\\62'; top: 1px\">",
+            "<b style=\"font-family: 'a\\62'; zoom: 1\">",
             "<b style=\"font-family: 'a\\72'\">",
         ),
         (
-            "<b style=\"font-family: 'a; top: 1px'; color: red\">",
+            "<b style=\"font-family: 'a; zoom: 1'; color: red\">",
             "<b style=\"font-family: 'a; color: red\">",
         ),
         ("<b class=\"x y\">", "<b class=\"x\">"),
@@ -1441,7 +1441,7 @@ fn what_was_to_go_and_stays_counts() {
         ("<dialog open=\"\">a</dialog>", "dialog: the element"),
         ("<b class=\"x internal-link\">a</b>", "b: attribute class"),
         (
-            "<b style=\"position: fixed; color: red\">a</b>",
+            "<b style=\"float: left; color: red\">a</b>",
             "b: attribute style",
         ),
         (
@@ -1529,18 +1529,21 @@ fn a_cause_is_the_same_value() {
 fn a_style_that_is_written_anew() {
     let table = "<table><tbody><tr><td>b</td></tr></tbody></table>";
     let page = |style: &str| format!("<center style=\"{style}overflow-x: auto;\">{table}</center>");
-    let (theirs, ours) = (page("left: 0px; margin: 1px; "), page("margin: 1px; "));
+    let (theirs, ours) = (
+        page("outline-offset: 0px; margin: 1px; "),
+        page("margin: 1px; "),
+    );
     for note in [
-        "<center style=\"left: 0; margin: 1px\">",
-        "<center style='LEFT:0'>",
+        "<center style=\"outline-offset: 0; margin: 1px\">",
+        "<center style='OUTLINE-OFFSET:0'>",
     ] {
         assert_approved(note, &theirs, &ours, "style with other properties");
         assert_counts(note, &theirs, &page(""));
     }
     for note in [
         "<center style=\"margin: 1px\">",
-        "<b style=\"left: 0\">",
-        "<center title=\"left: 0\">",
+        "<b style=\"outline-offset: 0\">",
+        "<center title=\"outline-offset: 0\">",
     ] {
         assert_counts(note, &theirs, &ours);
     }
@@ -1807,7 +1810,6 @@ fn styles_that_go() {
     assert_styles(
         false,
         &[
-            "position: fixed",
             "font-family: \"a\", 1vw",
             "float: left",
             "display: none",
@@ -1840,9 +1842,8 @@ fn styles_that_go() {
             "background-color: linear-gradient(red, blue)",
             "list-style-image: linear-gradient(red, blue)",
             "list-style-type: symbols('a' 'b')",
-            "-webkit-user-select: none",
             "-moz-box-shadow: none",
-            "z-index: 1",
+            "outline-offset: 1px",
             "color: url( a;b:/* )",
             "background: URL(a\\)b)",
         ],
@@ -2042,6 +2043,20 @@ fn styles_that_are_open() {
         "margin: 1a",
         "margin: 5.px",
         "columns: 2",
+        "position: absolute",
+        "top: 0",
+        "inset: 0",
+        "z-index: 1",
+        "order: 1",
+        "clear: both",
+        "isolation: isolate",
+        "break-after: page",
+        "page-break-inside: avoid",
+        "pointer-events: none",
+        "-webkit-user-select: none",
+        "touch-action: none",
+        "scroll-behavior: smooth",
+        "will-change: transform",
         "content: 'a'",
         "-webkit-appearance: none",
         "object-fit: contain",
@@ -2299,7 +2314,7 @@ fn an_address_of_data_only_stays_on_an_image_of_html() {
 fn a_style_of_the_note_beside_one_of_the_library() {
     let table = "<table><tbody><tr><td>A</td></tr></tbody></table>";
     for class in ["language-rust", "callout-content", "x"] {
-        for style in ["position: fixed", "color: red; position:fixed"] {
+        for style in ["float: left", "color: red; float:left"] {
             let page =
                 |style: &str| format!("<div class=\"{class}\" style=\"{style}\">{table}</div>");
             let note = page(style);
@@ -2318,7 +2333,7 @@ fn a_style_of_the_note_beside_one_of_the_library() {
     let ours = page(" style=\"overflow-x: auto;\"");
     assert!(compared(&page(""), &ours, &ours).1.is_some());
     // Neither the note nor the library has the other style.
-    let ours = format!("<div style=\"position: fixed; overflow-x: auto;\">{table}</div>");
+    let ours = format!("<div style=\"float: left; overflow-x: auto;\">{table}</div>");
     assert!(compared("A", &ours, &ours).1.is_some());
     // What the app writes, and the note does not.
     let hidden =
@@ -2437,14 +2452,14 @@ fn nothing_near_an_approved_page_is_approved() {
         ),
         (
             "style with other properties",
-            "<b style=\"color: red; position: fixed; width: 60em; margin: 1001px\">",
-            "<b title=\"d\" style=\"color: red; position: fixed; width: 60em; margin: 1001px\">a</b>",
+            "<b style=\"color: red; float: left; width: 60em; margin: 1001px\">",
+            "<b title=\"d\" style=\"color: red; float: left; width: 60em; margin: 1001px\">a</b>",
             "<b title=\"d\" style=\"color: red; width: 60em\">a</b>",
         ),
         (
             "style with other properties",
-            "<b style=\"top: 1px\">",
-            "<b title=\"d\" style=\"top: 1px\">a</b>",
+            "<b style=\"zoom: 1\">",
+            "<b title=\"d\" style=\"zoom: 1\">a</b>",
             "<b title=\"d\">a</b>",
         ),
         (

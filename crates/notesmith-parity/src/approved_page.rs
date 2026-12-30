@@ -1080,8 +1080,8 @@ fn attributes(tags: &[Node], theirs: &Node, ours: &Node) -> Option<(&'static str
                     gone.all(|class| are_words_of(class, written))
                 }
                 "style" => {
-                    // A browser writes all of it anew if Obsidian lets the element scroll, such as `left: 0` as
-                    // `left: 0px`, but it leaves the names.
+                    // A browser writes all of it anew if Obsidian lets the element scroll, such as `outline-offset: 0` as
+                    // `outline-offset: 0px`, but it leaves the names.
                     let ours = declarations(ours.map_or("", String::as_str));
                     let theirs = declarations(value);
                     let mut gone = theirs.iter().filter(|it| !ours.contains(it));
@@ -1539,17 +1539,10 @@ const STYLES: &str = "\
     text-emphasis-position text-emphasis-style text-orientation text-overflow text-rendering \
     text-size-adjust text-spacing-trim text-underline-offset";
 
-/// These go: the ones that docs/obsidian-differences.md names, and those that only say in which place or layer something
-/// is, or what a click does. One that can also change a size or a look, such as `flex` or `transform`, is open, like all
-/// others that are not in `STYLES`.
+/// These go, because docs/obsidian-differences.md names them. All others that are not in `STYLES` are open.
 const GOES: &str = "\
     aspect-ratio box-shadow display float font-size-adjust outline outline-color outline-offset \
-    outline-style outline-width writing-mode zoom \
-    \
-    bottom break-after break-before break-inside clear inset inset-block inset-block-end \
-    inset-block-start inset-inline inset-inline-end inset-inline-start isolation left order \
-    page-break-after page-break-before page-break-inside pointer-events position right scroll-behavior \
-    top touch-action user-select will-change z-index";
+    outline-style outline-width writing-mode zoom";
 
 /// These only stay for images, sound, video, lines and some fields.
 const HEIGHTS: &[&str] = &["height", "max-height", "block-size", "max-block-size"];
