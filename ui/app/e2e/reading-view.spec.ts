@@ -1279,3 +1279,171 @@ test('a link at the very start of a note in the editor needs one click', async (
 	await page.locator('[data-wikilink-target]').click();
 	await expect.poll(() => asked.filter((path) => path.endsWith('/page/Other.md')).length).toBeGreaterThan(0);
 });
+
+/** `Third.md` in the editor, with links to two places in it, and a daemon that saves it as the real one does. */
+async function openLinks(page: Page) {
+	const text = { frontmatter: 'a: 1', body: `see [[Third#Near|to Near]] and [[Third#Far|to Far]]\n\n## Near\n${FAR.join('\n')}\na rocket`, hash: 'h' };
+	const hold: { page: Promise<void>; save: Promise<void> } = { page: Promise.resolve(), save: Promise.resolve() };
+	const asked: string[] = [];
+	const answer = async (route: Route) => {
+		const url = new URL(route.request().url());
+		if (!url.pathname.endsWith('/Third.md')) return route.fulfill({ json: PAGE });
+		const place = url.searchParams.get('at') ?? 'rocket';
+		const { body, hash } = text;
+		asked.push(place);
+		await hold.page;
+		const rest = body.slice(body.lastIndexOf(place === 'rocket' ? 'rocket' : `## ${place}`));
+		await route.fulfill({ json: { ...PAGE, hash, tasks: [], lines_below: rest.split('\n').length - 1, hit: { column: 2, before: 2 } } }).catch(() => {});
+	};
+	await openWithEvents(page, { page: answer });
+	await page.route(/\/notes\/Third\.md/, async (route) => {
+		if (route.request().method() === 'PUT') {
+			const { content } = route.request().postDataJSON();
+			await hold.save;
+			const [, body] = /^---\na: 1\n(?:[a-z]+: 2026\n)*---\n([^]*)$/.exec(content)!;
+			Object.assign(text, { frontmatter: 'a: 1\ncreated: 2026\nupdated: 2026', body: `${body.trimEnd()}\n`, hash: `${text.hash}+` });
+			return route.fulfill({ json: { path: 'Third.md', hash: text.hash } });
+		}
+		return route.fulfill({ json: { path: 'Third.md', body: text.body, raw_frontmatter: text.frontmatter, frontmatter: {}, tasks: [], hash: text.hash } });
+	});
+	await page.locator('.note-html').getByRole('link', { name: 'other', exact: true }).click();
+	const links = page.locator('[data-wikilink-target]');
+	await expect(links).toHaveCount(2);
+	/** With the keyboard, so that the cursor stays. */
+	const go = (at: number) => links.nth(at).dispatchEvent('click');
+	const until = (what: 'page' | 'save') => {
+		let release = () => {};
+		hold[what] = new Promise((done) => (release = done));
+		return () => release();
+	};
+	return { text, asked, go, until, isAt: (line: number) => expect(page.getByText(new RegExp(`Ln ${line}, `))).toBeVisible() };
+}
+const [NEAR_LINE, FAR_LINE] = [6, 207];
+/** Changes the text at the start of the second line of the note, which is empty. */
+async function change(page: Page) {
+	await page.locator('.cm-line').nth(4).click();
+	await page.keyboard.type('new');
+}
+
+test('a jump in the editor counts from the text that was saved', async ({ page }) => {
+	const { text, go, isAt } = await openLinks(page);
+	await change(page);
+	await go(1);
+	await isAt(FAR_LINE);
+	expect(text.body.endsWith('\n')).toBe(true);
+	await expect(far(page).last()).toBeInViewport();
+	await change(page);
+	await search(page, 'Third.md', { rest: 6, text: 'rocket' });
+	await expect(page.getByText(/Ln 408, Col 9\b/)).toBeVisible();
+	await page.locator('.cm-content').focus();
+	expect(await page.locator('.cm-content').evaluate(() => getSelection()?.toString())).toBe('rocket');
+});
+
+test('a jump in the editor that waits gives way to what comes after it', async ({ page }) => {
+	const { asked, go, until, isAt } = await openLinks(page);
+	const scroller = page.locator('.cm-scroller');
+	const settled = () => page.waitForTimeout(400);
+	await test.step('another jump', async () => {
+		const release = until('page');
+		await go(1);
+		await expect.poll(() => asked.at(-1)).toBe('Far');
+		await go(0);
+		await expect.poll(() => asked.at(-1)).toBe('Near');
+		release();
+		await isAt(NEAR_LINE);
+		await settled();
+		await isAt(NEAR_LINE);
+	});
+	await test.step('scrolling', async () => {
+		const release = until('page');
+		await go(1);
+		await expect.poll(() => asked.at(-1)).toBe('Far');
+		await scroller.dispatchEvent('wheel');
+		await scroller.evaluate((it) => (it.scrollTop = 400));
+		release();
+		await settled();
+		await isAt(NEAR_LINE);
+		expect(await scroller.evaluate((it) => it.scrollTop)).toBe(400);
+		await scroller.evaluate((it) => (it.scrollTop = 0));
+	});
+	await test.step('typing while it is saved', async () => {
+		await change(page);
+		const count = asked.length;
+		const release = until('save');
+		const saving = page.waitForRequest((request) => request.method() === 'PUT');
+		await go(1);
+		await saving;
+		await page.keyboard.type('more');
+		release();
+		await settled();
+		await isAt(5);
+		expect(asked.length).toBe(count);
+	});
+	await test.step('another mode', async () => {
+		await page.waitForTimeout(1500);
+		const count = asked.length;
+		const release = until('page');
+		await go(1);
+		await expect.poll(() => asked.length).toBe(count + 1);
+		await page.locator('.view-mode:not(.active):not([aria-label="Reading View"])').click();
+		release();
+		await settled();
+		await expect(page.getByText(new RegExp(`Ln ${FAR_LINE}, `))).toHaveCount(0);
+	});
+});
+
+test('a jump in the reading view that waits gives way to what comes after it', async ({ page }) => {
+	await withOutline(page);
+	const all = [heading(0, 2, 'Near'), heading(10, 2, 'Far')];
+	const link = '<p><a data-href="Note#Far" href="Note#Far" class="internal-link">to Far</a></p>';
+	const html = `${link}${title(all[0])}${lines(100)}${title(all[1]).replace('<h2', `<h2 data-ns-at="${KEY}"`)}${lines(100)}`;
+	let [held, count] = [Promise.resolve(), 0];
+	await openWithEvents(page, {
+		page: async (route) => {
+			count += 1;
+			await held;
+			await route.fulfill({ json: { ...PAGE, parts: [{ file: 'Note.md', frame: '', html }], tasks: [], headings: all } }).catch(() => {});
+		}
+	});
+	const viewer = page.locator('.note-viewer');
+	const go = async (then: () => Promise<void>) => {
+		let release = () => {};
+		held = new Promise((done) => (release = done));
+		const before = count;
+		await page.locator('.note-html').getByText('to Far').dispatchEvent('click');
+		await expect.poll(() => count).toBe(before + 1);
+		await then();
+		release();
+		await page.waitForTimeout(400);
+	};
+	await go(async () => {});
+	expect(Math.abs(await below(page, '.note-html h2', 1))).toBeLessThan(30);
+	await go(async () => {
+		await viewer.dispatchEvent('wheel');
+		await viewer.evaluate((it) => (it.scrollTop = 300));
+	});
+	expect(await viewer.evaluate((it) => it.scrollTop)).toBe(300);
+	await go(async () => {
+		await inOutline(page).nth(0).click();
+	});
+	expect(Math.abs(await below(page, '.note-html h2', 0))).toBeLessThan(30);
+	// And a jump gives way to a later one from a link.
+	await inOutline(page).nth(0).click();
+	await go(async () => {});
+	expect(Math.abs(await below(page, '.note-html h2', 1))).toBeLessThan(30);
+});
+
+test('a search result marks the text that was found and no other one', async ({ page }) => {
+	// The answer of the daemon for twenty entities, "rocket then rocket".
+	let before: number | null = 20;
+	const html = `${lines(100)}<span data-ns-at="${KEY}"></span><p>${'A'.repeat(20)}rocket then rocket</p>${lines(100)}`;
+	await openWithEvents(page, { page: (route) => route.fulfill({ json: { ...PAGE, parts: [{ file: 'Other.md', frame: '', html }], tasks: [], hit: { column: 0, before } } }) });
+	const start = () => page.evaluate(() => ([...(CSS.highlights.get('note-hit') ?? [])] as Range[])[0]?.startOffset ?? null);
+	await search(page, 'Other.md', { rest: 23, text: 'rocket' });
+	await expect.poll(start).toBe(20);
+	// If it is not there, nobody knows which one it is.
+	before = 25;
+	await search(page, 'Other.md', { rest: 23, text: 'rocket' });
+	await expect.poll(start).toBeNull();
+	await expect(page.getByText('rocket then')).toBeInViewport();
+});

@@ -147,7 +147,7 @@ A link such as `[[Note#Heading]]`, `[[#Heading]]` or `[[Note#^block-id]]` goes t
 
 The outline (**TOC** in the right panel) has the headings of the note itself, with the text that the page shows, also those in callouts, quotes, lists and footnotes. A click goes there. In a long note that is still being drawn, it goes there as soon as that heading is on the page. Headings of embedded notes and headings that are written as HTML are not in the outline.
 
-A result under **Content matches** in the search box opens the note at the text that was found, and marks it: in Reading View on the page, and in the other two modes as a selection. What is folded around it is opened. If the page does not show that text, such as a comment or the address of a link, it goes to the block that it is in, or to the one before it. If only the title or the properties of a note match, the note is only opened. The same goes for the previous reading view, which also has no outline.
+A result under **Content matches** in the search box opens the note at the text that was found, and marks it: in Reading View on the page, and in the other two modes as a selection. What is folded around it is opened. If the page does not show that text, such as a comment or the address of a link, it goes to the block that it is in, or to the one before it. If the text of the note has changed so that it is not sure which of several such texts was found, it goes to the line and marks none. If only the title or the properties of a note match, the note is only opened. In both views, whoever scrolls, types or goes to another place while Notesmith still looks for this one stays there. The same goes for the previous reading view, which also has no outline.
 
 ### Interactive task checkboxes
 

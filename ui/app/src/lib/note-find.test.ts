@@ -3,10 +3,10 @@ import { describe, expect, it } from 'vitest';
 import { findText } from './note-find';
 
 /** The text that is found, with a letter of what is around it, and in how many texts it is. */
-function find(html: string, before: number, text = 'rocket', slack?: number) {
+function find(html: string, before: number | null, text = 'rocket') {
 	const page = document.createElement('div');
 	page.innerHTML = html;
-	const range = findText(page, page.querySelector('#at')!, text, before, (element) => element.id === 'other', slack);
+	const range = findText(page, page.querySelector('#at')!, text, before, (element) => element.id === 'other');
 	if (!range) return null;
 	expect(range.toString()).toBe(text);
 	const start = document.createRange();
@@ -22,13 +22,14 @@ describe('findText', () => {
 		expect(find('<p>rocket</p><span id="at"></span><p>a rocket</p>', 2)).toBe(8);
 	});
 
-	it('finds the nearest if the count is only about right', () => {
-		expect(find('<p id="at">rocket rocket rocket</p>', 9)).toBe(7);
-		expect(find('<p id="at">rocket</p>', 200)).toBe(0);
-		expect(find('<p id="at">rocket</p>', 201)).toBeNull();
-		const far = `<p id="at">a</p><p>${'b'.repeat(300)} rocket, rocket</p>`;
-		expect(find(far, 1)).toBeNull();
-		expect(find(far, 0, 'rocket', Infinity)).toBe(302);
+	it('takes the only one if the count is not right, and none of several', () => {
+		expect(find('<p>rocket</p><p id="at">a rocket</p>', 50)).toBe(8);
+		expect(find('<p id="at">a rocket</p>', null)).toBe(2);
+		expect(find(`<p id="at">a</p><p>${'b'.repeat(300)} rocket</p>`, 1)).toBe(302);
+		expect(find('<p id="at">rocket rocket rocket</p>', 7)).toBe(7);
+		expect(find('<p id="at">rocket rocket rocket</p>', 8)).toBeNull();
+		expect(find('<p id="at">rocket rocket</p>', null)).toBeNull();
+		expect(find('<p id="at">rocket</p><p>rocket</p>', 200)).toBeNull();
 	});
 
 	it('finds a text over several elements', () => {

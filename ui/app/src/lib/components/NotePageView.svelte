@@ -45,7 +45,7 @@
 	/** Which files the embeds show. */
 	let files: ShownPage['files'] = new WeakMap();
 	let loading = new AbortController();
-	/** Where the reader wants to be, until the page is there. */
+	/** Where the reader wants to be, until the page is there or they go on to something else. */
 	let wanted: NotePlace | null = null;
 	/** A page of which only the start is there. */
 	let started: ShownPage | null = null;
@@ -83,7 +83,9 @@
 	$effect(() => {
 		const { place } = tabStore;
 		// `load` takes it.
-		if (place && noteElement && place.path === path) void untrack(() => load(noteElement!, path!));
+		if (!place || !noteElement || place.path !== path) return;
+		goal = chosen = null;
+		void untrack(() => load(noteElement!, path!));
 	});
 
 	/** From the outline. */
@@ -174,13 +176,14 @@
 			page = { ...shown, path: notePath, hash: 'hash' in answer ? answer.hash : note.hash, answer, isUsed: false };
 			kept?.end();
 			if (!kept) await applySyntaxHighlighting(element, { signal, most: MOST_CODE });
+			const isWanted = wanted !== null;
 			wanted = null;
 			started = null;
 			// Some are not on the page, such as one in a `select`.
 			headingStore.update(outline.filter(({ from }) => shown.headings.has(from)));
 			markText(null);
 			// Whoever has scrolled while the note was loaded wants to be there.
-			if (at !== null && (kept || scroller.scrollTop === 0)) goTo(shown.place, at, answer);
+			if (at !== null && isWanted && (kept || scroller.scrollTop === 0)) goTo(shown.place, at, answer);
 			goToGoal();
 			goal = null;
 			// In another page the outline can have other entries.
@@ -207,11 +210,12 @@
 	function goTo(place: Element | null, at: NotePlace, answer: PageAnswer) {
 		const before = 'hit' in answer ? answer.hit?.before : null;
 		if (typeof at !== 'string' && noteElement && typeof before === 'number') {
-			const isOther = (element: Element) => files.has(element);
-			// In a table that the note has as HTML there can be no place. Then it is the first such text.
+			// The name of a PDF file is of the app.
+			const isOther = (element: Element) => files.has(element) || element.classList.contains('pdf-embed');
+			// In a table that the note has as HTML there can be no place. Then it has to be the only one of the note.
 			const text = place
 				? noteElement.contains(place) && findText(noteElement, place, at.text, before, isOther)
-				: findText(noteElement, noteElement, at.text, 0, isOther, Infinity);
+				: findText(noteElement, noteElement, at.text, null, isOther);
 			if (text) {
 				unfoldAround(text.startContainer);
 				markText(text);
@@ -240,6 +244,7 @@
 	function handleScrollTo(event: Event) {
 		const { from } = (event as CustomEvent<{ from: number }>).detail;
 		if (!path || stage !== 'shown') return;
+		wanted = null;
 		goal = chosen = from;
 		headingStore.setActive(headingStore.headings.findIndex((heading) => heading.from === from));
 		goToGoal();
@@ -248,7 +253,7 @@
 
 	/** The reader goes on by hand. */
 	function forgetGoal() {
-		goal = chosen = null;
+		wanted = goal = chosen = null;
 	}
 
 	let following = 0;
@@ -282,7 +287,9 @@
 	let focused: Element | null = null;
 
 	function handlePress(event: Event) {
-		if (scroller?.contains(event.target as Node)) forgetGoal();
+		// Such as the key that is held to follow a link, or `Control` for the wheel.
+		const isHeld = event instanceof KeyboardEvent && (event.key === 'Enter' ? event.repeat : /^(?:Control|Shift|Alt|Meta)$/.test(event.key));
+		if (!isHeld && scroller?.contains(event.target as Node)) forgetGoal();
 		clearTimeout(release);
 		if (!(event instanceof KeyboardEvent) || event.key === 'Tab') focused = null;
 		if (!(event instanceof KeyboardEvent && event.repeat)) pressed = changed;

@@ -1,37 +1,39 @@
 /** Finds, shows and marks a text on the page of a note, such as what was searched for. */
 
-/** How far from its place the text may be, as HTML of a note is cleaned after its text was counted. In letters. */
-const SLACK = 200;
 /** The name of the mark for `::highlight()`. */
 const NAME = 'note-hit';
 
 /**
- * The `text` that has about `before` letters between it and the start of `place`. If there are several, it is the nearest. What is in
- * elements that are `other` does not count: those are of other notes.
+ * The `text` that has `before` letters between it and the start of `place`. The app shows a few things in another way than the daemon, so if
+ * it is not just there, it is the only one behind that place, and so it is without `before`. If there are several, nobody knows which one is meant. What is in elements that
+ * are `other` does not count: those are of other notes.
  */
-export function findText(page: Element, place: Element, text: string, before: number, isOther: (element: Element) => boolean, slack = SLACK): Range | null {
+export function findText(page: Element, place: Element, text: string, before: number | null, isOther: (element: Element) => boolean): Range | null {
+	if (!text) return null;
 	const walker = page.ownerDocument.createTreeWalker(page, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, (node) =>
 		node instanceof Element && isOther(node) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT
 	);
 	walker.currentNode = place;
-	const most = before + text.length + slack;
 	const nodes: { node: Text; start: number }[] = [];
 	const pieces: string[] = [];
 	let length = 0;
-	while (length < most && walker.nextNode()) {
-		const node = walker.currentNode;
-		if (!(node instanceof Text)) continue;
-		nodes.push({ node, start: length });
-		pieces.push(node.data);
-		length += node.length;
+	/** The text up to there. */
+	const read = (most: number) => {
+		while (length < most && walker.nextNode()) {
+			const node = walker.currentNode;
+			if (!(node instanceof Text)) continue;
+			nodes.push({ node, start: length });
+			pieces.push(node.data);
+			length += node.length;
+		}
+		return pieces.join('');
+	};
+	let found = before ?? 0;
+	if (before === null || !read(before + text.length).startsWith(text, before)) {
+		const all = read(Infinity);
+		found = all.indexOf(text);
+		if (found < 0 || all.includes(text, found + 1)) return null;
 	}
-	const all = pieces.join('');
-	const distance = (at: number) => Math.abs(at - before);
-	let found = -1;
-	for (let at = all.indexOf(text, Math.max(0, before - slack)); text && at >= 0 && at <= before + slack; at = all.indexOf(text, at + 1)) {
-		if (found < 0 || distance(at) < distance(found)) found = at;
-	}
-	if (found < 0) return null;
 	const end = found + text.length;
 	const first = nodes.findLast(({ start }) => start <= found)!;
 	const last = nodes.findLast(({ start }) => start < end)!;

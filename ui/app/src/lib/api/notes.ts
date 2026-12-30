@@ -139,15 +139,15 @@ export async function getNotePage(vault: string, path: string, signal?: AbortSig
 
 /**
  * How many lines a note has below the one where a place starts, and the hash of what was counted. `column` is that of a search result in
- * its line. Null if there is no such place.
+ * its line, or null if it can be another one. Null if there is no such place.
  */
 export async function getLinesBelow(
 	vault: string,
 	path: string,
 	at: NotePlace
-): Promise<{ lines: number; column: number; hash: string } | null> {
+): Promise<{ lines: number; column: number | null; hash: string } | null> {
 	const { lines_below: lines, hash, hit } = await (await getNotePage(vault, path, undefined, at)).json();
-	return Number.isSafeInteger(lines) && lines >= 0 ? { lines, column: hit?.column ?? 0, hash } : null;
+	return Number.isSafeInteger(lines) && lines >= 0 ? { lines, column: hit?.column ?? null, hash } : null;
 }
 
 function pause(ms: number, signal?: AbortSignal): Promise<void> {
