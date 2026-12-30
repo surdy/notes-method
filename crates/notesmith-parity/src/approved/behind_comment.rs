@@ -8,13 +8,44 @@
 //! blocks that are in nothing else, so a comment within an item or a quote counts as a difference.
 //! So does every other distance. There are some, such as behind `%%>` without a space, or if the block is
 //! indented and there is something before the `%%`.
+//!
+//! There are two more places where it forgets what is in front, and then the same happens:
+//!
+//! - the `%%` at the start of a comment that is a block, with the spaces before it. All that is in the comment on that
+//!   line is too early by as much.
+//! - the second of two byte order marks at the start of a file, if a list, a quote, a callout or a footnote follows. All
+//!   that is inside of the block on that line is one place too early.
+//!
+//! In these two only what is on one line is known.
 
 use super::{Place, integer, is_text_of, put, start_of};
 use crate::json::{Json, Text};
 use crate::rules::Offsets;
 
-/// How `failures` calls it.
-pub const WHY: &str = "approved: true positions behind the end of a comment";
+/// What Obsidian forgets.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Forgotten {
+    EndOfComment,
+    StartOfComment,
+    SecondByteOrderMark,
+}
+
+impl Forgotten {
+    pub const ALL: [Self; 3] = [
+        Self::EndOfComment,
+        Self::StartOfComment,
+        Self::SecondByteOrderMark,
+    ];
+
+    /// How `failures` calls it.
+    pub fn why(self) -> &'static str {
+        match self {
+            Self::EndOfComment => "approved: true positions behind the end of a comment",
+            Self::StartOfComment => "approved: true positions at the start of a comment",
+            Self::SecondByteOrderMark => "approved: true positions behind two byte order marks",
+        }
+    }
+}
 
 const FIELDS: [&str; 8] = [
     "links",
@@ -27,11 +58,18 @@ const FIELDS: [&str; 8] = [
     "blocks",
 ];
 
-/// The length of `%%`, which is what Obsidian forgets.
+/// The length of `%%`.
 const MARK: usize = 2;
+const BYTE_ORDER_MARK: u16 = 0xfeff;
 
 /// Like [`super::corrected`].
-pub fn corrected(metadata: &Json, file: &[u8], field: &str, candidate: &Json) -> Option<Json> {
+pub fn corrected(
+    forgotten: Forgotten,
+    metadata: &Json,
+    file: &[u8],
+    field: &str,
+    candidate: &Json,
+) -> Option<Json> {
     if !FIELDS.contains(&field) {
         return None;
     }
@@ -42,13 +80,13 @@ pub fn corrected(metadata: &Json, file: &[u8], field: &str, candidate: &Json) ->
         offsets: Offsets::new(file),
     };
     let cache = metadata.get("cache")?;
-    let blocks = note.blocks(cache.get("sections")?);
+    let blocks = note.blocks(forgotten, cache.get("sections")?);
     if blocks.is_empty() {
         return None;
     }
     let items = cache.get("listItems");
     super::each(metadata, field, candidate, |theirs, ours| {
-        note.correct(&blocks, field, theirs, ours, items)
+        note.correct(forgotten, &blocks, field, theirs, ours, items)
     })
 }
 
@@ -58,12 +96,15 @@ struct Note {
     offsets: Offsets,
 }
 
-/// A block that begins right behind the end of a comment.
+/// A block that begins right behind what is forgotten, or with it if it is a comment.
 struct Block {
     kind: Kind,
     line: usize,
     /// Where it begins, in units.
     start: usize,
+    end: usize,
+    /// How long what is forgotten is.
+    shift: usize,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -72,6 +113,19 @@ enum Kind {
     Footnote,
     /// A quote or a callout, which have no entry of their own.
     Quote,
+    Comment,
+}
+
+impl Kind {
+    fn of(section: &Json) -> Option<Self> {
+        Some(match super::text_of(section, "type")?.as_str() {
+            "list" => Kind::List,
+            "footnoteDefinition" => Kind::Footnote,
+            "blockquote" | "callout" => Kind::Quote,
+            "comment" => Kind::Comment,
+            _ => return None,
+        })
+    }
 }
 
 /// A point as Obsidian has it. It may be in the middle of a character.
@@ -82,26 +136,64 @@ struct Point {
 }
 
 impl Note {
-    fn blocks(&self, sections: &Json) -> Vec<Block> {
+    fn blocks(&self, forgotten: Forgotten, sections: &Json) -> Vec<Block> {
         let Json::List(sections) = sections else {
             return Vec::new();
         };
-        let both = sections.windows(2);
-        both.filter_map(|both| self.block(&both[0], &both[1]))
-            .collect()
+        match forgotten {
+            Forgotten::EndOfComment => {
+                let both = sections.windows(2);
+                both.filter_map(|both| self.behind(&both[0], &both[1]))
+                    .collect()
+            }
+            Forgotten::StartOfComment => {
+                let comments = sections.iter();
+                comments.filter_map(|it| self.comment(it)).collect()
+            }
+            Forgotten::SecondByteOrderMark => {
+                let first = sections.first().and_then(|it| self.first(it));
+                first.into_iter().collect()
+            }
+        }
     }
 
-    fn block(&self, comment: &Json, block: &Json) -> Option<Block> {
-        let kind = |section: &Json| super::text_of(section, "type");
-        if kind(comment)? != "comment" {
+    fn comment(&self, block: &Json) -> Option<Block> {
+        if Kind::of(block)? != Kind::Comment {
             return None;
         }
-        let kind = match kind(block)?.as_str() {
-            "list" => Kind::List,
-            "footnoteDefinition" => Kind::Footnote,
-            "blockquote" | "callout" => Kind::Quote,
-            _ => return None,
-        };
+        let (start, end) = (self.point(block, "start")?, self.point(block, "end")?);
+        let text = self.units.get(start.unit..end.unit)?;
+        let spaces = text.iter().take_while(|unit| **unit == u16::from(b' '));
+        let shift = spaces.count() + MARK;
+        text[..shift.min(text.len())]
+            .ends_with(&[u16::from(b'%'); MARK])
+            .then_some(Block {
+                kind: Kind::Comment,
+                line: start.line,
+                start: start.unit,
+                end: end.unit,
+                shift,
+            })
+    }
+
+    fn first(&self, block: &Json) -> Option<Block> {
+        let kind = Kind::of(block).filter(|kind| *kind != Kind::Comment)?;
+        let start = self.point(block, "start")?;
+        // The first mark is not counted.
+        (start.unit == 1 && self.units[0] == BYTE_ORDER_MARK).then_some(Block {
+            kind,
+            line: start.line,
+            start: start.unit,
+            end: self.point(block, "end")?.unit,
+            shift: 1,
+        })
+    }
+
+    fn behind(&self, comment: &Json, block: &Json) -> Option<Block> {
+        if Kind::of(comment)? != Kind::Comment {
+            return None;
+        }
+        let kind = Kind::of(block).filter(|kind| *kind != Kind::Comment)?;
         let begin = self.point(comment, "start")?;
         let (end, start) = (self.point(comment, "end")?, self.point(block, "start")?);
         let before = end.unit.checked_sub(MARK)?;
@@ -112,6 +204,8 @@ impl Note {
             kind,
             line: start.line,
             start: start.unit,
+            end: self.point(block, "end")?.unit,
+            shift: MARK,
         })
     }
 
@@ -128,6 +222,7 @@ impl Note {
     /// Changes the entry only if all of it is as the rule says.
     fn correct(
         &self,
+        forgotten: Forgotten,
         blocks: &[Block],
         field: &str,
         theirs: &mut Json,
@@ -136,20 +231,26 @@ impl Note {
     ) -> Option<()> {
         let (start, end) = (self.point(theirs, "start")?, self.point(theirs, "end")?);
         let block = blocks.iter().find(|block| block.line == start.line)?;
+        if end.line != start.line && forgotten != Forgotten::EndOfComment {
+            return None;
+        }
         // Of the entries of other blocks, only those are known that are where their item is.
         start_of(field, theirs, items)?;
         let is_block = start.unit == block.start && self.is_block(block, field, theirs, items)?;
-        let start_shift = if is_block { 0 } else { MARK };
+        let start_shift = if is_block { 0 } else { block.shift };
         let end_shift = match (is_block, block.kind) {
             _ if end.line != start.line => 0,
-            (false, _) => MARK,
-            (true, Kind::List) if has_list_below(items?, block.line) => MARK,
+            (false, _) => block.shift,
+            (true, Kind::List) if has_list_below(items?, block.line) => block.shift,
             (true, _) => 0,
         };
         if start_shift + end_shift == 0 {
             return None;
         }
         let right = [self.right(start, start_shift)?, self.right(end, end_shift)?];
+        if right[1].unit > block.end {
+            return None;
+        }
         let is_item = matches!(field, "listItems" | "blocks");
         if (is_block || is_item) && !self.is_end_of_line(right[1]) {
             return None;
