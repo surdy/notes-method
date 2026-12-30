@@ -73,11 +73,6 @@ ofm handwritten/raw-html/boundary-tag-mathml-with-link.md :: html/strict-on
 ofm handwritten/raw-html/boundary-tag-template.md :: html/strict-off
 ofm handwritten/raw-html/boundary-tag-template.md :: html/strict-on
 
-# A quoted value that goes on over a blank line ends at the first quote behind that
-# Decided by the maintainer on 2026-12-26 (#322).
-ofm handwritten/raw-html/malformed-element-attribute-with-blank-line.md :: html/strict-off
-ofm handwritten/raw-html/malformed-element-attribute-with-blank-line.md :: html/strict-on
-
 # Bases: an embedded one is a card with its name
 # Decided by the maintainer on 2026-12-26 (#309).
 ofm links/embed-files/other-base.md :: html/strict-off
