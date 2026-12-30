@@ -626,13 +626,17 @@ async fn add_vault_emits_vaults_changed_event() {
         .unwrap();
     assert_eq!(response.status(), reqwest::StatusCode::CREATED);
 
-    let event = timeout(Duration::from_secs(2), rx.recv())
-        .await
-        .expect("event arrived in time")
-        .expect("event channel ok");
+    // Who has another vault open hears of the new list, too: a stream has only the events of its
+    // own vault.
+    for vault in ["alpha", "beta-events"] {
+        let event = timeout(Duration::from_secs(2), rx.recv())
+            .await
+            .expect("event arrived in time")
+            .expect("event channel ok");
 
-    assert_eq!(event.event_type.as_str(), "vaults.changed");
-    assert_eq!(event.vault, "beta-events");
+        assert_eq!(event.event_type.as_str(), "vaults.changed");
+        assert_eq!(event.vault, vault);
+    }
 
     server.abort();
 }
@@ -1062,6 +1066,10 @@ async fn put_sidebar_config_succeeds_with_correct_if_match() {
         "views:\n  - id: work\n    name: Work\n    icon: \"💼\"\n",
     );
 
+    let file = server.root.join(".notesmith/sidebar.yaml");
+    let old = server.root.join("old-sidebar");
+    fs::hard_link(&file, &old).unwrap();
+
     let get_response = reqwest::get(server.url("/api/v/test-vault/sidebar-config"))
         .await
         .unwrap();
@@ -1112,8 +1120,10 @@ async fn put_sidebar_config_succeeds_with_correct_if_match() {
     assert!(body["warnings"].is_object());
     assert!(body["hash"].as_str().unwrap().len() > 10);
 
-    let saved = fs::read_to_string(server.root.join(".notesmith/sidebar.yaml")).unwrap();
+    let saved = fs::read_to_string(file).unwrap();
     assert!(saved.contains("id: customers"));
+    // It is replaced and not written over, so that nobody reads half of it.
+    assert!(fs::read_to_string(old).unwrap().contains("id: work"));
 
     server.server.abort();
 }
@@ -4130,7 +4140,7 @@ async fn get_vault_config_returns_404_for_unknown_vault() {
 #[tokio::test]
 async fn put_vault_config_succeeds_with_correct_if_match() {
     let server = TestServer::empty().await;
-    let toml_content = "name = \"test-vault\"\n";
+    let toml_content = "name = \"test-vault\"\n\n[[jobs]]\nname = \"wrong\"\nenabled = nan\n";
     write_vault_config(&server.root, toml_content);
 
     // First GET to obtain the hash
@@ -4179,6 +4189,10 @@ async fn put_vault_config_succeeds_with_correct_if_match() {
     assert_eq!(body["config"]["appearance"]["lightTheme"], "light");
     assert_eq!(body["config"]["appearance"]["visualMode"], "high-contrast");
     assert!(body["hash"].as_str().unwrap().len() > 10);
+
+    // Nobody was told of this one, so it was not left out on purpose.
+    let saved = fs::read_to_string(server.root.join(".notesmith/vault.toml")).unwrap();
+    assert!(saved.contains("enabled = nan"), "{saved}");
 
     server.server.abort();
 }

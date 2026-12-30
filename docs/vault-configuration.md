@@ -51,6 +51,12 @@ Fields:
 - `daemon.allowed_origins` — origins of web pages and browser extensions that may use the daemon besides Notesmith's own app: scheme, host and port, compared exactly (default: empty)
 - `vaults.<name>.path` — filesystem path to each vault root
 
+The daemon follows changes of the vaults without a restart, once the file stays the same for half
+a second. `config.toml` may be a link to a file in another folder. If the file is missing or has
+nothing in it, for example because the disk is full, the vaults stay open, and the app cannot
+add, rename or remove any until the file is back. To have no vaults, remove them in the app, or
+leave the other sections in the file.
+
 ### Who may use the daemon
 
 The daemon has no login. So that not every website you visit can read and change your
@@ -124,8 +130,10 @@ afterwards. Your own scripts get the status 503 with the code
 [`vault_loading`](http-api.md#get-apiappvaults) and can try again.
 
 Only two vaults with more than 8 MB of notes are loaded at the same time, because each needs
-much memory for a moment. Smaller ones do not wait for them. If you remove a vault while it is
-loaded, or give it another folder, that load ends and its notes do not appear.
+much memory for a moment. Smaller ones do not wait for them, and only for each other while
+they have more than about 16 MB together. If you remove a vault while it is
+loaded, or give it another folder, that load ends and its notes do not appear. Other changes of
+`config.toml` do not wait for it either.
 
 ### When the folder of a vault is missing
 

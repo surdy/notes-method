@@ -13,8 +13,10 @@ use serde_json::{Value, json};
 
 use crate::access::FromThisComputer;
 use crate::changed_folders::{Follower, in_place};
+use crate::config_watcher::{SharedVaultWatchers, StartedLoads, apply_config, config_to_change};
 use crate::events::{self, EventType, VaultEvent};
 use crate::server::{AppState, SharedAppState, vault_loading, vault_unavailable};
+use crate::vault_folder::ConfigTurn;
 
 use super::helpers::internal_error;
 
@@ -58,6 +60,70 @@ pub struct ReindexVaultQuery {
     pub search_only: bool,
 }
 
+/// A change of the list of vaults. Until this is dropped, nobody else changes it or starts to
+/// follow it.
+pub(crate) struct ConfigChange {
+    config: GlobalConfig,
+    config_path: std::path::PathBuf,
+    watchers: SharedVaultWatchers,
+    turn: ConfigTurn,
+}
+
+impl ConfigChange {
+    pub(crate) async fn begin(state: &SharedAppState) -> Result<Self, (StatusCode, Json<Value>)> {
+        let (config, turn) = config_to_change(state).await.map_err(|error| {
+            let body = json!({ "error": "config_not_whole", "message": format!("{error:#}") });
+            (StatusCode::SERVICE_UNAVAILABLE, Json(body))
+        })?;
+        let state = state.read().await;
+        Ok(Self {
+            config,
+            config_path: state.global_config_path.clone(),
+            watchers: state.vault_watchers.clone(),
+            turn,
+        })
+    }
+
+    fn save(&mut self) -> Result<(), (StatusCode, Json<Value>)> {
+        self.save_with(|| {})
+    }
+
+    /// [`Self::save`], which calls `after` when the file is written.
+    pub(crate) fn save_with(
+        &mut self,
+        after: impl FnOnce(),
+    ) -> Result<(), (StatusCode, Json<Value>)> {
+        let saved = self.config.save_to(&self.config_path);
+        saved.map_err(internal_error)?;
+        after();
+        // Nothing about the file itself, as it can be the one of another program by now.
+        *self.turn = Some(self.config.to_text().map_err(internal_error)?);
+        Ok(())
+    }
+
+    /// Everybody hears of it, too.
+    async fn save_and_apply(
+        mut self,
+        state: &SharedAppState,
+        names: &[&String],
+    ) -> Result<StartedLoads, (StatusCode, Json<Value>)> {
+        self.save()?;
+        let own = names.iter().map(|name| name.to_string()).collect();
+        let (config, turn) = (self.config, self.turn);
+        let applied = apply_config(state, &self.watchers, turn, config, Some(own)).await;
+        applied.map_err(internal_error)
+    }
+}
+
+fn check_name_is_free(config: &GlobalConfig, name: &str) -> Result<(), (StatusCode, Json<Value>)> {
+    if !config.vaults.contains_key(name) {
+        return Ok(());
+    }
+    let message = format!("Vault '{name}' already registered");
+    let error = json!({ "error": "vault_exists", "message": message });
+    Err((StatusCode::CONFLICT, Json(error)))
+}
+
 pub async fn list_vaults(
     State(state): State<SharedAppState>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
@@ -92,23 +158,37 @@ pub async fn add_vault(
     State(state): State<SharedAppState>,
     Json(body): Json<AddVaultRequest>,
 ) -> Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)> {
-    let config_path = {
-        let state = state.read().await;
-        state.global_config_path.clone()
-    };
-    let mut config = GlobalConfig::load_from(&config_path).map_err(internal_error)?;
+    add_vault_with(&state, body, || {}).await
+}
 
-    if config.vaults.contains_key(&body.name) {
-        return Err((
-            StatusCode::CONFLICT,
-            Json(
-                json!({ "error": "vault_exists", "message": format!("Vault '{}' already registered", body.name) }),
-            ),
-        ));
-    }
+/// [`add_vault`], which calls `between` when the folder is ready.
+pub(crate) async fn add_vault_with(
+    state: &SharedAppState,
+    body: AddVaultRequest,
+    between: impl FnOnce(),
+) -> Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)> {
+    // Before a folder is made for a vault that cannot be added.
+    let config = ConfigChange::begin(state).await?.config;
+    check_name_is_free(&config, &body.name)?;
+
+    let kit = body.kit.as_deref().map(|kit_id| {
+        notesmith_kit::Kit::builtin(kit_id).ok_or_else(|| {
+            let available: Vec<&str> = notesmith_kit::Kit::all().iter().map(|k| k.id()).collect();
+            (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                Json(json!({
+                    "error": "unknown_kit",
+                    "message": format!("Unknown kit '{kit_id}'"),
+                    "available": available,
+                })),
+            )
+        })
+    });
+    let kit = kit.transpose()?;
 
     let vault_path = std::path::PathBuf::from(&body.path);
-    if !vault_path.exists() {
+    let is_new = !vault_path.exists();
+    if is_new {
         if body.create {
             fs::create_dir_all(&vault_path).map_err(|error| {
                 (
@@ -143,20 +223,8 @@ pub async fn add_vault(
     // Optionally scaffold a kit before the vault goes live, so the first index
     // pass already sees its templates and dashboards. Non-destructive: an
     // existing file is reported, never overwritten.
-    let kit_report = match body.kit.as_deref() {
-        Some(kit_id) => {
-            let kit = notesmith_kit::Kit::builtin(kit_id).ok_or_else(|| {
-                let available: Vec<&str> =
-                    notesmith_kit::Kit::all().iter().map(|k| k.id()).collect();
-                (
-                    StatusCode::UNPROCESSABLE_ENTITY,
-                    Json(json!({
-                        "error": "unknown_kit",
-                        "message": format!("Unknown kit '{kit_id}'"),
-                        "available": available,
-                    })),
-                )
-            })?;
+    let kit_report = match &kit {
+        Some(kit) => {
             let report = kit
                 .apply(
                     &vault_path,
@@ -173,31 +241,37 @@ pub async fn add_vault(
         None => None,
     };
 
-    config.vaults.insert(
+    between();
+    // It stays, as something of the user may be in it already.
+    let folder_stays = |(status, mut error): (StatusCode, Json<Value>)| {
+        if is_new || kit.is_some() {
+            let reason = error["message"].as_str().or(error["error"].as_str());
+            let reason = reason.unwrap_or_default();
+            error["message"] = json!(format!(
+                "{reason} The folder '{}' is prepared and stays. Add it as a vault again when \
+                 that is solved; this keeps all that is in it.",
+                body.path
+            ));
+        }
+        (status, error)
+    };
+    // Only now, because the folder can be on a slow drive. Another request may have been faster.
+    let mut change = ConfigChange::begin(state).await.map_err(folder_stays)?;
+    check_name_is_free(&change.config, &body.name).map_err(folder_stays)?;
+    change.config.vaults.insert(
         body.name.clone(),
-        notesmith_config::VaultRegistration {
-            path: vault_path.clone(),
-        },
+        notesmith_config::VaultRegistration { path: vault_path },
     );
-    config.save_to(&config_path).map_err(internal_error)?;
 
     // Load the new vault into the live engine map (and start its file watcher)
     // immediately, so `/api/v/{name}` routes work right away instead of 404ing
     // until the config watcher's debounce fires. The config watcher will still
     // fire from the on-disk change, but find the vault already live (a no-op).
-    let vault_watchers = {
-        let state = state.read().await;
-        state.vault_watchers.clone()
-    };
-    crate::config_watcher::add_vault_live(&state, &vault_watchers, &body.name, &vault_path)
-        .await
-        .map_err(|error| {
-            let error = format!("{error:#}");
-            tracing::error!(vault = %body.name, %error, "failed to load newly registered vault");
-            internal_error(error)
-        })?;
-
-    emit_vaults_changed(&state, &body.name).await;
+    let mut loads = change.save_and_apply(state, &[&body.name]).await?;
+    if let Some(load) = loads.remove(&body.name) {
+        let loaded = load.await.map_err(internal_error)?;
+        loaded.map_err(|error| internal_error(format!("{error:#}")))?;
+    }
 
     let mut response = json!({ "name": body.name, "status": "registered" });
     if let Some(kit) = kit_report {
@@ -211,11 +285,8 @@ pub async fn update_vault(
     Path(vault_name): Path<String>,
     Json(body): Json<UpdateVaultRequest>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    let config_path = {
-        let state = state.read().await;
-        state.global_config_path.clone()
-    };
-    let mut config = GlobalConfig::load_from(&config_path).map_err(internal_error)?;
+    let mut change = ConfigChange::begin(&state).await?;
+    let config = &mut change.config;
 
     let registration = config.vaults.remove(&vault_name).ok_or_else(|| {
         (
@@ -243,9 +314,15 @@ pub async fn update_vault(
     }
 
     config.vaults.insert(new_name.clone(), registration);
-    config.save_to(&config_path).map_err(internal_error)?;
-
-    emit_vaults_changed(&state, &new_name).await;
+    if new_name == vault_name {
+        change.save()?;
+        emit_vaults_changed(&state, &new_name).await;
+    } else {
+        // The old name is not served any more when the answer goes out, and the new one is being
+        // loaded.
+        let names = [&vault_name, &new_name];
+        change.save_and_apply(&state, &names).await?;
+    }
 
     Ok(Json(json!({ "name": new_name, "status": "updated" })))
 }
@@ -261,11 +338,8 @@ pub async fn remove_vault(
     if query.delete_files && local.is_err() {
         return Err(FromThisComputer::refusal(FromThisComputer::DELETE_REFUSAL));
     }
-    let config_path = {
-        let state = state.read().await;
-        state.global_config_path.clone()
-    };
-    let mut config = GlobalConfig::load_from(&config_path).map_err(internal_error)?;
+    let mut change = ConfigChange::begin(&state).await?;
+    let config = &mut change.config;
 
     let registration = config.vaults.remove(&vault_name).ok_or_else(|| {
         (
@@ -297,7 +371,8 @@ pub async fn remove_vault(
         config.default_vault = next_default;
     }
 
-    config.save_to(&config_path).map_err(internal_error)?;
+    // It is not served any more when the answer goes out.
+    change.save_and_apply(&state, &[&vault_name]).await?;
 
     if query.delete_files && vault_path.exists() {
         fs::remove_dir_all(&vault_path).map_err(|error| {
@@ -311,8 +386,6 @@ pub async fn remove_vault(
         })?;
     }
 
-    emit_vaults_changed(&state, &vault_name).await;
-
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -320,11 +393,8 @@ pub async fn set_default_vault(
     State(state): State<SharedAppState>,
     Json(body): Json<SetDefaultRequest>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    let config_path = {
-        let state = state.read().await;
-        state.global_config_path.clone()
-    };
-    let mut config = GlobalConfig::load_from(&config_path).map_err(internal_error)?;
+    let mut change = ConfigChange::begin(&state).await?;
+    let config = &mut change.config;
 
     if !config.vaults.contains_key(&body.name) {
         return Err((
@@ -336,7 +406,7 @@ pub async fn set_default_vault(
     }
 
     config.default_vault = Some(body.name.clone());
-    config.save_to(&config_path).map_err(internal_error)?;
+    change.save()?;
 
     emit_vaults_changed(&state, &body.name).await;
 

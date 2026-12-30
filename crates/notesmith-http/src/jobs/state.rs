@@ -139,11 +139,8 @@ impl JobStateStore {
             state.jobs.get(job).and_then(|prior| prior.last_success)
         };
         state.jobs.insert(job.to_string(), record);
-        if let Some(parent) = self.path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
         let json = serde_json::to_string_pretty(&state)?;
-        std::fs::write(&self.path, json)?;
+        notesmith_vault::replace_file(&self.path, json.as_bytes())?;
         Ok(())
     }
 
@@ -400,5 +397,20 @@ mod tests {
         let loaded = store.get("sync").unwrap();
         assert_eq!(loaded.status, JobRunStatus::Succeeded);
         assert_eq!(loaded.last_success, None);
+    }
+
+    #[test]
+    fn the_state_is_replaced_and_not_written_over() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let store = store_in(&dir);
+        let run = |job: &str| {
+            let record = record_at(JobRunStatus::Succeeded, "2026-08-05T07:30:00Z");
+            store.record(job, record).unwrap();
+        };
+        run("sync");
+        let old = JobStateStore::at_path(dir.path().join("old.json"));
+        std::fs::hard_link(store.path(), old.path()).unwrap();
+        run("other");
+        assert_eq!((store.all().len(), old.all().len()), (2, 1));
     }
 }

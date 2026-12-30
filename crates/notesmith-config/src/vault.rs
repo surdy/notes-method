@@ -1,5 +1,5 @@
 use crate::error::ConfigError;
-use crate::jobs::JobConfig;
+use crate::jobs::{JobConfig, JobEntries, PersistedJob, SkippedJob, jobs_to_write};
 use crate::task_statuses::TaskStatuses;
 use notesmith_core::PeriodKind;
 use serde::{Deserialize, Serialize};
@@ -27,6 +27,9 @@ pub struct VaultConfig {
     /// Scheduled jobs run by the daemon's generic job runner (ADR 0025).
     /// Serialized as `[[jobs]]` array-of-tables entries.
     pub jobs: Vec<JobConfig>,
+    /// Entries of `[[jobs]]` that are wrong, so that saving the settings of a vault loses nothing.
+    #[serde(skip)]
+    pub skipped_jobs: Vec<SkippedJob>,
     /// What the characters in the box of a task mean, besides the defaults.
     #[serde(skip_serializing_if = "TaskStatuses::is_empty")]
     pub task_statuses: TaskStatuses,
@@ -59,6 +62,7 @@ impl Default for VaultConfig {
             ingest: Default::default(),
             transcribe: Default::default(),
             jobs: Vec::new(),
+            skipped_jobs: Vec::new(),
             task_statuses: Default::default(),
         }
     }
@@ -620,7 +624,7 @@ struct RawVaultConfig {
     /// Lenient per-entry parsing: a malformed `[[jobs]]` table is skipped with
     /// a WARN instead of failing the whole vault config (ADR 0009).
     #[serde(default, deserialize_with = "crate::jobs::deserialize_jobs_lenient")]
-    jobs: Vec<JobConfig>,
+    jobs: JobEntries,
     #[serde(default)]
     task_statuses: TaskStatuses,
 }
@@ -647,7 +651,7 @@ struct PersistedVaultConfig<'a> {
     #[serde(skip_serializing_if = "transcribe_config_is_default")]
     transcribe: &'a TranscribeConfig,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    jobs: &'a Vec<JobConfig>,
+    jobs: Vec<PersistedJob<'a>>,
     #[serde(skip_serializing_if = "TaskStatuses::is_empty")]
     task_statuses: &'a TaskStatuses,
 }
@@ -736,7 +740,8 @@ impl<'de> Deserialize<'de> for VaultConfig {
             clip: raw.clip,
             ingest: raw.ingest,
             transcribe: raw.transcribe,
-            jobs: raw.jobs,
+            jobs: raw.jobs.jobs,
+            skipped_jobs: raw.jobs.skipped,
             task_statuses: raw.task_statuses,
         })
     }
@@ -779,13 +784,6 @@ impl VaultConfig {
     }
 
     pub fn save_to(&self, path: &Path) -> Result<(), ConfigError> {
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).map_err(|source| ConfigError::WriteError {
-                path: path.to_path_buf(),
-                source,
-            })?;
-        }
-
         let periodic = self.periodic_for_persistence();
         let content = toml::to_string_pretty(&PersistedVaultConfig {
             schema_version: self.schema_version,
@@ -801,16 +799,18 @@ impl VaultConfig {
             clip: &self.clip,
             ingest: &self.ingest,
             transcribe: &self.transcribe,
-            jobs: &self.jobs,
+            jobs: jobs_to_write(&self.jobs, &self.skipped_jobs),
             task_statuses: &self.task_statuses,
         })
         .map_err(|error| ConfigError::SerializeError {
             message: error.to_string(),
         })?;
 
-        std::fs::write(path, content).map_err(|source| ConfigError::WriteError {
-            path: path.to_path_buf(),
-            source,
+        notesmith_vault::replace_file(path, content.as_bytes()).map_err(|source| {
+            ConfigError::WriteError {
+                path: path.to_path_buf(),
+                source,
+            }
         })
     }
 
@@ -1019,6 +1019,7 @@ on_note_create = "hooks/create.py"
             ingest: IngestConfig::default(),
             transcribe: TranscribeConfig::default(),
             jobs: Vec::new(),
+            skipped_jobs: Vec::new(),
             task_statuses: Default::default(),
         }
     }
@@ -1459,6 +1460,52 @@ filename = ""
         assert_eq!(config.capture.folder, "Inbox");
         assert_eq!(config.jobs.len(), 1);
         assert_eq!(config.jobs[0].name, "good");
+    }
+
+    /// Without its wrong value, or at another place, it would run, or run in another order.
+    #[test]
+    fn a_malformed_jobs_entry_stays_as_it_was_and_where_it_was() {
+        let good = "every = \"1h\"\ncommand = \"run.sh\"";
+        for wrong in [
+            "enabled = nan",
+            "enabled = -inf",
+            "enabled = \"definitely\"",
+            "enabled = 2026-01-02",
+            "weekdays_only = inf",
+            "timeout = 07:30:00",
+            "timeout = nan",
+            "at = 07:30:00",
+            "after = [\"first\", 2026-01-02]",
+            "timeout = 2026-01-02T07:30:00Z",
+            "after = [1, 2.5, true, nan, inf, 2026-01-02]",
+            "enabled = 9223372036854775807",
+            "agent = { prompt = \"daily-note\", allow_writes = nan }",
+            "agent = { prompt = \"daily-note\", allow_writes = [2026-01-02] }",
+            "agent = inf",
+        ] {
+            let entry = format!("name = \"bad\"\n{good}\n{wrong}\n");
+            let text = format!(
+                "name = \"v\"\n[[jobs]]\nname = \"first\"\n{good}\n[[jobs]]\n{entry}\
+                 [[jobs]]\nname = \"last\"\n{good}\n"
+            );
+            let temp_dir = tempfile::TempDir::new().unwrap();
+            let path = temp_dir.path().join("vault.toml");
+            std::fs::write(&path, text).unwrap();
+            let entry = toml::Value::Table(toml::from_str(&entry).unwrap());
+            for _ in 0..3 {
+                let config = VaultConfig::load_from(&path).unwrap();
+                let running: Vec<_> = config.jobs.iter().map(|job| &*job.name).collect();
+                assert_eq!(running, ["first", "last"], "{wrong}");
+                config.save_to(&path).unwrap();
+                let saved = std::fs::read_to_string(&path).unwrap();
+                let saved: toml::Table = toml::from_str(&saved).unwrap();
+                let jobs = saved["jobs"].as_array().unwrap();
+                assert_eq!(jobs.len(), 3, "{wrong}");
+                // As text, because `nan` is not equal to itself.
+                assert_eq!(jobs[1].to_string(), entry.to_string(), "{wrong}");
+                assert_eq!(jobs[0]["name"].as_str(), Some("first"), "{wrong}");
+            }
+        }
     }
 
     #[test]

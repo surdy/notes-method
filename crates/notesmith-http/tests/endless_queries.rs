@@ -8,7 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use notesmith_config::migration;
+use notesmith_config::{GlobalConfig, VaultRegistration, migration};
 use notesmith_core::VaultEngine;
 use notesmith_http::{AppState, StorageDirs, VaultState, serve_with_listener};
 use notesmith_index::{SearchIndex, VaultCache};
@@ -77,6 +77,13 @@ impl Server {
             fs::write(path, content).unwrap();
         }
 
+        // Without this, the vault would go as soon as the list of vaults is changed.
+        let mut config = GlobalConfig::default();
+        let registration = VaultRegistration { path: root.clone() };
+        config.vaults.insert("vault".to_string(), registration);
+        let config_path = dir.path().join("config.toml");
+        config.save_to(&config_path).unwrap();
+
         let vault = load(&dir, "vault", root);
         let (event_tx, _) = notesmith_http::create_event_channel();
         let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
@@ -87,7 +94,7 @@ impl Server {
                 notesmith_http::events::EVENT_BUFFER_CAPACITY,
             )),
             dirs: StorageDirs::under(&dir.path().join("storage")),
-            global_config_path: dir.path().join("config.toml"),
+            global_config_path: config_path,
             started_at: chrono::Utc::now(),
             sse_connection_count: Arc::new(AtomicUsize::new(0)),
             shutdown_tx,

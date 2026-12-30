@@ -14,7 +14,7 @@ use std::{
     fs,
     io::{self, ErrorKind},
     path::{Path, PathBuf},
-    time::SystemTime,
+    time::{Duration, SystemTime},
 };
 use walkdir::{DirEntry, WalkDir};
 
@@ -403,6 +403,18 @@ pub struct FileStamp {
 impl FileStamp {
     pub fn size(&self) -> u64 {
         self.size
+    }
+
+    /// How long ago the file was changed or put here, by the clock of its drive. `None` if that
+    /// is still to come.
+    pub fn age(&self) -> Option<Duration> {
+        let age = self.modified?.elapsed().ok()?;
+        #[cfg(unix)]
+        let age = {
+            let changed = Duration::new(self.changed.0.try_into().ok()?, self.changed.1 as u32);
+            age.min((SystemTime::UNIX_EPOCH + changed).elapsed().ok()?)
+        };
+        Some(age)
     }
 
     /// `None` if there is no such file, or it cannot be read.
