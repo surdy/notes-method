@@ -6,7 +6,7 @@
 //! app reads a style again by the same rules, and both have `styles.txt` for their tests.
 
 /// Besides these, what [`is_of_box`] says, and [`HEIGHTS`].
-const NAMES: [&str; 70] = [
+const NAMES: [&str; 73] = [
     "accent-color",
     "background",
     "background-color",
@@ -16,7 +16,9 @@ const NAMES: [&str; 70] = [
     "border-spacing",
     "box-sizing",
     "color",
+    "column-count",
     "column-gap",
+    "columns",
     "direction",
     "font",
     "font-family",
@@ -48,6 +50,7 @@ const NAMES: [&str; 70] = [
     "min-height",
     "min-inline-size",
     "min-width",
+    "object-fit",
     "opacity",
     "overflow-wrap",
     "row-gap",
@@ -148,6 +151,9 @@ const ANGLES: [&str; 4] = ["deg", "grad", "rad", "turn"];
 /// What can have a gradient.
 const BACKGROUNDS: [&str; 2] = ["background", "background-image"];
 
+/// How an image fills its place, for `object-fit`.
+const FITS: [&str; 5] = ["fill", "contain", "cover", "none", "scale-down"];
+
 /// The most of each unit. More would move the rest of the note out of sight.
 const UNITS: [(&str, f64); 14] = [
     ("", 1000.0),
@@ -194,6 +200,12 @@ fn is_allowed(declaration: &str, has_height: bool) -> bool {
     };
     let name = name.trim_matches(is_space);
     let is_height = has_height && is_one_of(&HEIGHTS, name);
+    if is_one_of(&["columns", "column-count"], name) {
+        return is_columns(name, value);
+    }
+    if name.eq_ignore_ascii_case("object-fit") {
+        return without_important(value).is_some_and(|it| is_one_of(&FITS, it));
+    }
     (is_height || is_of_box(name) || is_one_of(&NAMES, name)) && is_value(name, value)
 }
 
@@ -226,6 +238,44 @@ fn is_corner(name: &str) -> bool {
         corners.find(|it| it.eq_ignore_ascii_case("-radius"))
     });
     corner.is_some()
+}
+
+/// A value without the `!important` behind it, if there is no other `!`.
+fn without_important(value: &str) -> Option<&str> {
+    let (value, after) = value.split_once('!').unwrap_or((value, "important"));
+    let is_it = after
+        .trim_matches(is_space)
+        .eq_ignore_ascii_case("important");
+    is_it.then_some(value.trim_matches(is_space))
+}
+
+/// How many columns, as a plain number, and for `columns` also how wide they are at least.
+fn is_columns(name: &str, value: &str) -> bool {
+    let Some(value) = without_important(value) else {
+        return false;
+    };
+    let mut counts = 0;
+    let mut widths = 0;
+    for part in value.split(is_space).filter(|it| !it.is_empty()) {
+        let digits = part.strip_prefix('+').unwrap_or(part);
+        if is_one_of(&["1", "2", "3", "4"], digits.trim_start_matches('0')) {
+            counts += 1;
+        } else if name.eq_ignore_ascii_case("columns") && is_width(part) {
+            widths += 1;
+        } else {
+            return false;
+        }
+    }
+    counts == 1 && widths <= 1
+}
+
+/// One number with a unit.
+fn is_width(part: &str) -> bool {
+    let is_part = |it: char| it.is_ascii_alphanumeric() || "+-.".contains(it);
+    part.chars().all(is_part)
+        && !part.starts_with(|it: char| it.is_ascii_alphabetic())
+        && part.ends_with(|it: char| it.is_ascii_alphabetic())
+        && is_value("width", part)
 }
 
 /// Words, numbers, colours, and texts in quotes for the name of a font.
@@ -289,6 +339,14 @@ fn is_value(name: &str, value: &str) -> bool {
                     marker.chars().count() <= LONGEST_MARKER
                 };
                 (length + 2, is_ended && has_text && (is_font || is_short()))
+            }
+            // Such as `-apple-system`.
+            '-' if is_it("font-family") && depth == 0 => {
+                let is_part = |it: char| is_word(it) || is_letter(it);
+                let length = rest.len() - rest.trim_start_matches(is_part).len();
+                let word = rest.get(..length).unwrap_or_default();
+                let is_name = word.trim_start_matches('-').starts_with(is_letter);
+                (length, is_name)
             }
             // The name of a font without quotes.
             _ if is_font && depth == 0 && is_letter(first) && !first.is_ascii_alphabetic() => {

@@ -324,3 +324,73 @@
 - text-wrap-style: pretty
 = text-shadow: 1px 0 rgb(1, 2, 3), 0 0 red, 0 0 light-dark(red, blue), 0 0 red
 - text-shadow: 0 0 red, 0 0 red, 0 0 red, 0 0 red, 0 0 red
+= columns: 1; columns: 4; column-count: 1; column-count: 4; COLUMNS: 2; Column-Count: 03 !important
+= columns: 2 200px; columns: 1000px 4 ! IMPORTANT; columns: +2 .5em; columns: 3 1e1px; columns: 2 1lh; columns: 2 1000.0px
+- columns: 0
+- columns: 5
+- columns: 04.0
+- columns: 2.0
+- columns: 2e0
+- columns: -2
+- columns: 1e1
+- columns: 200px
+- columns: auto
+- columns: 2 auto
+- columns: 2 3
+- columns: 2 0
+- columns: 2 50%
+- columns: 2 1001px
+- columns: 2 -1px
+- columns: 2 1vw
+- columns: 2 1deg1
+- columns: 2 10px 10px
+- columns: 2, 10px
+- columns: 2,10px
+- columns: 2 1px,1px
+- columns: 2 1px/1px
+- columns: 2 / 10px
+- columns: 2 calc(1px)
+- columns: 2 red
+- columns: "2"
+- columns: 2 !
+- columns: 2 !important!important
+- columns: !important 2
+- columns: 2 !important 10px
+- columns:
+- columns: ++2
+- columns: inherit
+- column-count: 0
+- column-count: 5
+- column-count: 2.5
+- column-count: auto
+- column-count: 2 200px
+- column-count: var(--a)
+- column-width: 200px
+- column-rule: 1px solid red
+- column-rule-color: red
+- column-fill: balance
+- column-span: all
+- -webkit-columns: 2
+- -moz-column-count: 2
+= object-fit: fill; object-fit: contain; object-fit: cover; object-fit: none; Object-Fit: Scale-Down !important
+- object-fit: cover contain
+- object-fit: inherit
+- object-fit: url(a)
+- object-fit: 1px
+- object-fit: "cover"
+- object-fit:
+- object-fit: !important
+- object-position: 0 0
+- object-view-box: none
+= font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; font-family: -webkit-body, -Éa-b_1, --a, -_a
+- font-family: -
+- font-family: --
+- font-family: -1a
+- font-family: -a(b)
+- font-family: --a(b)
+- font-family: - apple
+- font-family: -"a"
+- font: 12px -apple-system
+- color: -red
+- text-align: -webkit-center
+- list-style-type: -a

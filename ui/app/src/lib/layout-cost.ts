@@ -372,5 +372,6 @@ function narrowness(element: Element): number {
 	if (name === 'td' || name === 'th') return NARROW;
 	const style = element.getAttribute('style');
 	if (style && /width|margin|padding|size|spacing|indent/.test(style)) return NARROW;
+	if (style && /column(?:s|-count)/i.test(style)) return NARROW;
 	return ['blockquote', 'dd', 'fieldset', 'figure', 'menu', 'ol', 'ul'].includes(name) ? 1 : 0;
 }

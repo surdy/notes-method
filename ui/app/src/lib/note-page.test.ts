@@ -590,6 +590,16 @@ describe('limits', () => {
 		expect(element.textContent).toBe('a');
 	});
 
+	it('show columns only in so many others', async () => {
+		const inside = (inner: string) => `<div style="columns: 2"><p style="column-gap: 1px">a</p>${inner}</div>`;
+		const embedded = `<div style="color: red; Column-Count : 3">b<b style="columns: 2">c</b></div>`;
+		const { element } = await shown(answer(inside(inside(ask(1))) + inside(''), embedded));
+		const styles = [...element.querySelectorAll('div, b')].map((it) => it.getAttribute('style')).filter((it) => it !== null);
+		expect(styles).toEqual(['columns: 2', 'columns: 2', 'color: red', 'columns: 2']);
+		expect(element.querySelectorAll('b[style]')).toHaveLength(0);
+		expect(element.querySelectorAll('p[style="column-gap: 1px"]')).toHaveLength(3);
+	});
+
 	it('count some elements as more', () => {
 		expect(() => piecesOf('<p><video></video></p>'.repeat(6_000))).toThrow('too many elements');
 		expect(() => piecesOf('<details></details>'.repeat(60_000))).toThrow('too many elements');
