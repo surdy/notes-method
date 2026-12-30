@@ -1218,11 +1218,11 @@ const MOVED = /^(?:vertical-align|text-decoration(?:-thickness)?|text-underline-
 /** Of these a `%` is no size. */
 const NO_SIZE = /^(?:opacity|font-stretch|background(?:-image)?|border-.*radius)$/;
 const LONGEST_STYLE = 2000;
-/** About a thousand pixels. */
+/** About a thousand pixels, or as much as 60 `em`, for which a line can be 10 `em` high. */
 const MOST = new Map(
 	Object.entries({
 		...{ '': 1000, '%': 100, px: 1000, pt: 750, pc: 62, em: 60, rem: 60, ex: 120, ch: 120 },
-		...{ lh: 40, cm: 26, mm: 260, q: 1040, in: 10, deg: 360 }
+		...{ lh: 6, cm: 26, mm: 260, q: 1040, in: 10, deg: 360 }
 	})
 );
 
@@ -1232,6 +1232,10 @@ const FUNCTION =
 const GRADIENT = /^(?:repeating-)?(?:linear|radial|conic)-gradient$/i;
 /** In one declaration. They lie over one another, and each is painted: with forty, WebKit takes half a minute. */
 const MOST_GRADIENTS = 4;
+/** Of a text. All of its letters are painted once more for each: with a hundred, WebKit takes half a minute. */
+const MOST_SHADOWS = 4;
+/** Of a text in place of the bullets of a list. Each item has it again: with 1,500 letters, WebKit takes half a minute for 10,000 items. */
+const LONGEST_MARKER = 20;
 /** Of an angle in a colour or a gradient. It goes round, so it has no limit. */
 const ANGLE = /^(?:deg|grad|rad|turn)$/i;
 /** The parts of a value, each read where the last one ends. So there is one way to read it, and it takes no longer than it is long. */
@@ -1273,6 +1277,7 @@ function isStyle(property: string, value: string, hasHeight: boolean): boolean {
 	// Directly in one, and not in a colour there.
 	let isInGradient = false;
 	let gradients = 0;
+	let shadows = 1;
 	let [at, depth, hasAny] = [0, 0, false];
 	const read = (part: RegExp) => {
 		part.lastIndex = at;
@@ -1284,7 +1289,14 @@ function isStyle(property: string, value: string, hasHeight: boolean): boolean {
 		read(SPACE);
 		if (at >= value.length) return hasAny && depth === 0;
 		hasAny = true;
-		if (read(SIGN) || read(HEX) || (hasText && read(QUOTED))) continue;
+		if (value[at] === ',' && property === 'text-shadow' && depth === 0 && ++shadows > MOST_SHADOWS) return false;
+		if (read(SIGN) || read(HEX)) continue;
+		const text = hasText && read(QUOTED);
+		if (text) {
+			// Not by its `length`, which counts an emoji twice.
+			if (!isFont && [...text].length > LONGEST_MARKER + 2) return false;
+			continue;
+		}
 		if (value[at] === '/') {
 			// In `font`, what is behind it is the height of a line.
 			isLine ||= depth === 0 && property === 'font';
@@ -1300,7 +1312,11 @@ function isStyle(property: string, value: string, hasHeight: boolean): boolean {
 		const isName = isFont && (depth === 0 || /[A-Za-z]/.test(value[at]));
 		const word = read(isName ? FONT_WORD : WORD);
 		if (word) {
-			if (value[at] !== '(') continue;
+			if (value[at] !== '(') {
+				// WebKit then takes up to seventy times as long to break a paragraph into lines.
+				if (/^text-wrap(?:-style)?$/.test(property) && /^(?:balance|pretty)$/i.test(word)) return false;
+				continue;
+			}
 			const isGradient = isBackground && depth === 0 && GRADIENT.test(word);
 			if (!isGradient && !FUNCTION.test(word)) return false;
 			isInGradient ||= isGradient;
@@ -1324,14 +1340,12 @@ function isStyle(property: string, value: string, hasHeight: boolean): boolean {
 /** Larger ones would move the rest of the page out of sight, and lower lines be over others. */
 function isSize(property: string, size: number, unit: string, isLine: boolean): boolean {
 	const most = MOST.get(unit.toLowerCase()) ?? -1;
-	// By the size of the text, and else no lower than small text is.
-	if (isLine) {
-		if (/^(?:em|lh)?$/i.test(unit)) return size >= 1 && size <= 10;
-		return unit === '%' ? size >= 100 && size <= 1000 : size >= most / 100 && size <= most;
-	}
+	// With a unit or a `%`, what is inside has the same height, however large its text is.
+	if (isLine) return !unit && size >= 1 && size <= 10;
 	if (MOVED.test(property)) return false;
 	if (unit === '%') return size <= (/^font(?:-size)?$/.test(property) ? 6000 : NO_SIZE.test(property) ? 1000 : most);
-	// It is beside its text, and over other text there.
+	// It is beside its text, and over other text there. In a unit of large text it would be far away, also from small text inside.
+	if (property === 'text-shadow' && /^(?:em|ex|ch|lh)$/i.test(unit)) return false;
 	return size <= (property === 'text-shadow' ? most / 50 : most);
 }
 

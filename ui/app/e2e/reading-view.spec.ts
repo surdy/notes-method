@@ -83,8 +83,7 @@ test('a note is shown with what is embedded in it', async ({ page }) => {
 test('no text covers the head of the note or the title of an embedded one', async ({ page }) => {
 	const styles = [
 		['padding: 300px', ''],
-		['font-size: 400px', 'line-height: 10px'],
-		['font-size: 400px', 'line-height: 1em'],
+		['font-size: 400px', 'line-height: 1'],
 		['font-size: 60px; text-shadow: 0 0 20px red', '']
 	];
 	const over = styles.map(([style, around]) => `<p style="${around}"><span style="${style}; background: red">over</span></p>`).join('');
@@ -108,6 +107,24 @@ test('no text covers the head of the note or the title of an embedded one', asyn
 		});
 		expect(isOnTop, await title.innerText()).toBe(true);
 	}
+});
+
+test('letters that are higher than their line are not cut off', async ({ page }) => {
+	const heading = '<h1 style="line-height: 1">\u1ea4\u0e35\u0e49g\u0621</h1>';
+	const parts = [
+		{ file: 'Note.md', frame: '', html: `${heading}${EMBED}${heading}` },
+		{ file: 'Other.md', frame: FRAME, html: heading }
+	];
+	await open(page, { page: (route) => route.fulfill({ json: { ...PAGE, parts, tasks: [] } }) });
+	await expect(page.locator('.note-page h1')).toHaveCount(3);
+	const cut = await page.locator('.note-page h1').evaluateAll((headings) =>
+		headings.flatMap((heading) => {
+			const around = [];
+			for (let it: Element | null = heading; it && !it.matches('.note-viewer'); it = it.parentElement) around.push(getComputedStyle(it).overflowY);
+			return around.filter((it) => it !== 'visible');
+		})
+	);
+	expect(cut).toEqual([]);
 });
 
 test('what is on the page can be folded, copied and opened, also with the keyboard', async ({ page }) => {

@@ -155,6 +155,9 @@
 	}
 
 	.title-header--viewer {
+		/* Text of the note can have a padding with a colour, which is not to cover this. */
+		position: relative;
+		z-index: 1;
 		padding: 0 0 0.3em;
 		margin: 0 0 0.7em;
 		border-bottom: 1px solid var(--border-subtle);

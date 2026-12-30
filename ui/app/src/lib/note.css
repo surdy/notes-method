@@ -325,14 +325,21 @@
 	border-left: 3px solid var(--accent);
 }
 
-/* Text can be higher than its line, and have a padding: that is not to cover the head of the note, or an embedded note above. */
-.note-page,
-.note-page .markdown-embed-content {
-	overflow-x: visible;
-	overflow-y: clip;
+/*
+ * Text can have a padding with a colour, which is not to cover the title of an embedded note, or the head of the note
+ * (`TitleHeader.svelte`). Nothing is cut off: letters can be higher than their line, also in a heading without any style.
+ */
+.note-page .markdown-embed-title,
+.note-page .embed-open {
+	z-index: 1;
+}
+
+.note-page {
+	isolation: isolate;
 }
 
 .note-page .markdown-embed-title {
+	position: relative;
 	font-weight: 700;
 }
 

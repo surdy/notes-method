@@ -138,6 +138,10 @@ const GRADIENTS: [&str; 6] = [
 ];
 /// In one declaration. They lie over one another, and each is painted: with forty, WebKit takes half a minute.
 const MOST_GRADIENTS: usize = 4;
+/// Of a text. All of its letters are painted once more for each: with a hundred, WebKit takes half a minute.
+const MOST_SHADOWS: usize = 4;
+/// Of a text in place of the bullets of a list. Each item has it again: with 1,500 letters, WebKit takes half a minute for 10,000 items.
+const LONGEST_MARKER: usize = 20;
 /// Of an angle in a colour or a gradient. It goes round, so it has no limit.
 const ANGLES: [&str; 4] = ["deg", "grad", "rad", "turn"];
 
@@ -154,7 +158,8 @@ const UNITS: [(&str, f64); 14] = [
     ("rem", 60.0),
     ("ex", 120.0),
     ("ch", 120.0),
-    ("lh", 40.0),
+    // A line can be 10 `em` high.
+    ("lh", 6.0),
     ("cm", 26.0),
     ("mm", 260.0),
     ("q", 1040.0),
@@ -233,7 +238,11 @@ fn is_value(name: &str, value: &str) -> bool {
     let is_font = is_it("font") || is_it("font-family");
     // A list can have a text in place of its bullets.
     let has_text = is_font || is_it("list-style") || is_it("list-style-type");
+    // WebKit then takes up to seventy times as long to break a paragraph into lines.
+    let is_slow = is_it("text-wrap") || is_it("text-wrap-style");
     let is_background = is_one_of(&BACKGROUNDS, name);
+    let is_shadow = is_it("text-shadow");
+    let mut shadows = 1;
     // Directly in one, and not in a colour there.
     let mut is_in_gradient = false;
     let mut gradients = 0;
@@ -247,7 +256,10 @@ fn is_value(name: &str, value: &str) -> bool {
         has_any = true;
         let is_word = |it: char| it.is_ascii_alphanumeric() || it == '-';
         let (length, is_known) = match first {
-            ',' => (1, true),
+            ',' => {
+                shadows += usize::from(is_shadow && depth == 0);
+                (1, shadows <= MOST_SHADOWS)
+            }
             '/' => {
                 is_line |= depth == 0 && is_it("font");
                 (1, true)
@@ -272,7 +284,11 @@ fn is_value(name: &str, value: &str) -> bool {
                 let is_part = |it: char| it != first && it != '\\' && !it.is_control();
                 let length = text.len() - text.trim_start_matches(is_part).len();
                 let is_ended = text.get(length..).is_some_and(|it| it.starts_with(first));
-                (length + 2, is_ended && has_text)
+                let is_short = || {
+                    let marker = text.get(..length).unwrap_or_default();
+                    marker.chars().count() <= LONGEST_MARKER
+                };
+                (length + 2, is_ended && has_text && (is_font || is_short()))
             }
             // The name of a font without quotes.
             _ if is_font && depth == 0 && is_letter(first) && !first.is_ascii_alphabetic() => {
@@ -291,7 +307,10 @@ fn is_value(name: &str, value: &str) -> bool {
                     let is_known = is_gradient || is_one_of(&FUNCTIONS, word);
                     (length + 1, is_known && gradients <= MOST_GRADIENTS)
                 } else {
-                    (length, true)
+                    (
+                        length,
+                        !(is_slow && is_one_of(&["balance", "pretty"], word)),
+                    )
                 }
             }
             _ => {
@@ -359,14 +378,8 @@ fn is_size(name: &str, number: f64, unit: &str, is_line: bool) -> bool {
     let is_unit = |it: &str| it.eq_ignore_ascii_case(unit);
     let most = UNITS.iter().find(|(it, _)| is_unit(it));
     if is_line {
-        // By the size of the text, and else no lower than small text is.
-        return if is_unit("") || is_unit("em") || is_unit("lh") {
-            (1.0..=10.0).contains(&number)
-        } else if is_unit("%") {
-            (100.0..=1000.0).contains(&number)
-        } else {
-            most.is_some_and(|(_, most)| (most / 100.0..=*most).contains(&number))
-        };
+        // With a unit or a `%`, what is inside has the same height, however large its text is.
+        return is_unit("") && (1.0..=10.0).contains(&number);
     }
     // The line of an underline can be as thick as this says or as far away, and is over what is around it.
     let is_moved = [
@@ -390,8 +403,12 @@ fn is_size(name: &str, number: f64, unit: &str, is_line: bool) -> bool {
         };
         return number <= most;
     }
-    // It is beside its text, and over other text there.
-    let part = if is_it("text-shadow") { 50.0 } else { 1.0 };
+    // It is beside its text, and over other text there. In a unit of large text it would be far away, also from small text inside.
+    let is_shadow = is_it("text-shadow");
+    if is_shadow && is_one_of(&["em", "ex", "ch", "lh"], unit) {
+        return false;
+    }
+    let part = if is_shadow { 50.0 } else { 1.0 };
     most.is_some_and(|(_, most)| number <= most / part)
 }
 

@@ -14,17 +14,26 @@
 = width: 50%; max-width: 1000px
 = vertical-align: middle
 = min-height: 100%; min-block-size: 0; Inline-Size: 2em; max-inline-size: 60em
-= margin-inline: 1px auto; padding-block-start: 2lh; MARGIN-Inline-End: 1040Q; gap: 1px 2px; row-gap: 40lh
+= margin-inline: 1px auto; padding-block-start: 2lh; MARGIN-Inline-End: 1040Q; gap: 1px 2px; row-gap: 6lh
 = border-top-left-radius: 5px / 10px; border-start-end-radius: 1000%; border-inline-start-color: red
 = border-width: 1px; border-top: 0; border-left-style: solid; border-block: 1px solid
 = text-shadow: 0 0 2px red, 1px 20px .4pc rgb(0 0 0 / 50%)
 = text-decoration-color: red; text-decoration-line: underline; text-decoration-thickness: from-font
 = text-underline-offset: auto; direction: rtl; unicode-bidi: isolate; font-variant-caps: small-caps
 = overflow-wrap: anywhere; word-wrap: break-word; hyphens: auto; accent-color: red; font-stretch: 200%
-= font-size: 6000%; font: 6000%/1000% a; opacity: 150%; width: 100%; text-indent: 100%
-= line-height: 1lh; line-height: 10LH; line-height: 11q
-= line-height: 150%; line-height: 1.5em; line-height: 24px; line-height: 18PT; line-height: 1rem
-= font: 12px/1.5 serif; font: 12px / 150% serif; font: 1em/normal a; font: 12px/1000px a
+= font-size: 6000%; font: 6000%/10 a; opacity: 150%; width: 100%; text-indent: 100%
+- line-height: 1lh
+- line-height: 10LH
+- line-height: 11q
+- line-height: 150%
+- line-height: 1.5em
+- line-height: 24px
+- line-height: 1rem
+= line-height: 1; line-height: 10
+= font: 12px/1.5 serif; font: 12px / 2 serif; font: 1em/normal a
+- font: 12px/150% serif
+- font: 12px / 20px serif
+- font: 12px/1.5em serif
 = border-radius: 5px / 10px
 = font-family: 'Café', "a: b", 'a"b', "a's", '新宋体'
 = font-family: 'url(a) /* {} </p> <!--'
@@ -88,7 +97,7 @@
 - border-top-left-radius: 1001%
 - margin-block: -1px
 - margin-inline-start: 1001px
-- padding: 41lh
+- padding: 6.1lh
 - padding: 1041q
 - border-top-middle-radius: 1px
 - border-left-radius: 1px
@@ -233,12 +242,12 @@
 - height: -1px
 - height: 1001px
 - height: 101%
-- height: 41lh
+- height: 6.1lh
 - height: 1e4px
 - max-block-size: -1px
 - max-block-size: 1001px
 - max-block-size: 101%
-- max-block-size: 41lh
+- max-block-size: 6.1lh
 - max-block-size: 1e4px
 - margin: 1px-2
 - margin: 1px-2px
@@ -298,3 +307,20 @@
 - background-image: linear-gradient(red, blue 1001%)
 - background: linear-gradient(red 1001, blue)
 = background: linear-gradient(1000deg, rgb(1001 1001% 0), blue)
+- text-shadow: 0 0 .1em red
+- text-shadow: 1lh 0 red
+- text-shadow: 1ex 0 red
+- text-shadow: 1CH 0 red
+= text-shadow: 0 0 1rem red
+= list-style-type: "éééééééééééééééééééé"; list-style: '🎉🎉🎉🎉🎉🎉🎉🎉🎉🎉🎉🎉🎉🎉🎉🎉🎉🎉🎉🎉' inside; list-style-type: ""
+- list-style-type: "aaaaaaaaaaaaaaaaaaaaa"
+- list-style: "🎉🎉🎉🎉🎉🎉🎉🎉🎉🎉🎉🎉🎉🎉🎉🎉🎉🎉🎉🎉🎉"
+- list-style-type: "é́́́́́́́́́́́́́́́́́́́"
+= font-family: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+= text-wrap: nowrap; text-wrap-mode: wrap; text-wrap-style: stable
+- text-wrap: balance
+- text-wrap: wrap Pretty
+- text-wrap-style: BALANCE
+- text-wrap-style: pretty
+= text-shadow: 1px 0 rgb(1, 2, 3), 0 0 red, 0 0 light-dark(red, blue), 0 0 red
+- text-shadow: 0 0 red, 0 0 red, 0 0 red, 0 0 red, 0 0 red

@@ -80,7 +80,7 @@ Decided on 2026-12-30: these go. All were tried in the app, in Chromium and WebK
 | Style | Why |
 |---|---|
 | `height`, `max-height` and the logical `block-size`, `max-block-size`, but not on images, sound, video, `<hr>` and some fields | with a low one, text runs over the title of an embedded note behind it, or one embedded note lies over the next |
-| `line-height` below the size of the text | lines lie over one another |
+| `line-height` below the size of the text, and any with a unit or a `%`, such as `24px` or `150%`, also in `font`; plain numbers from 1 to 10 and `normal` count | lines lie over one another. With a unit all text inside has lines of the same height, also text that is larger, so nobody can say from the style alone whether they are high enough |
 | `aspect-ratio` | makes a note hundreds of thousands of pixels high, whatever the limit for sizes is |
 | `zoom` | makes text larger than the limit for sizes |
 | `float` | puts text beside the title of the next embedded note, as if it belonged to it |
@@ -88,6 +88,14 @@ Decided on 2026-12-30: these go. All were tried in the app, in Chromium and WebK
 | `writing-mode` | text can run out of its place into the margin |
 | `font-size-adjust` | could make text larger than the limit for sizes; not seen in the test |
 | `display` | is about where things are, not about text, colour, size or space; no harm was seen |
+
+These go too, by the same reasons. They were found later, by tries and measurements in WebKit:
+
+| Style | Why |
+|---|---|
+| a text of more than 20 letters in place of the bullets of a list | each item has it again, and a long list then stops the window |
+| `text-shadow` in a unit that goes by the size of the text, such as `em`; more than four shadows | beside large text the shadow is far away, over other text; many of them take WebKit half a minute |
+| `text-wrap: balance` and `text-wrap: pretty` | WebKit takes up to 70 times as long for long paragraphs |
 
 Gradients count, but at most four in one `background`, and on one page about 200, or 20 that repeat or are laid as tiles: they are painted again and again where they lie over one another, and WebKit then takes seconds.
 
