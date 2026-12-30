@@ -210,6 +210,8 @@ struct Embed<'t> {
     alt: Option<&'t str>,
     /// The width and the height.
     size: Option<[f64; 2]>,
+    /// The direction of the text that a link in its place would show. An embed with an address has none.
+    is_from_right: Option<bool>,
 }
 
 impl<'t> Embed<'t> {
@@ -224,6 +226,7 @@ impl<'t> Embed<'t> {
             link,
             alt: Some(if is_only_size { link } else { text }),
             size,
+            is_from_right: None,
         }
     }
 }
@@ -266,7 +269,8 @@ impl Writer<'_> {
                 return;
             }
         };
-        let embed = Embed::new(&link.link, &link.shown);
+        let mut embed = Embed::new(&link.link, &link.shown);
+        embed.is_from_right = is_from_right(&link.shown);
         if self.table.is_alone {
             self.embed_in_cell(&link.shown, |writer| writer.file(&embed));
         } else {
@@ -284,6 +288,7 @@ impl Writer<'_> {
                 link: address,
                 alt: None,
                 size: None,
+                is_from_right: None,
             },
         };
         if self.table.is_alone {
@@ -554,7 +559,7 @@ impl Writer<'_> {
         direction: Option<usize>,
     ) -> Result<(), Refusal> {
         let own = std::mem::take(&mut self.html);
-        let html = if own.notes.is_empty() {
+        let html = if own.notes.is_empty() && !own.has_marks {
             own.finish()?
         } else {
             self.embeds.take(PER_BYTE_OF_HTML * own.text.len() as u64)?;
@@ -617,7 +622,13 @@ impl Writer<'_> {
 
     /// Without the end of its tag.
     fn start_embed(&mut self, classes: &str, embed: &Embed) {
-        self.html.push(r#"<span class="internal-embed "#);
+        self.html.push("<span ");
+        // Only a cell of the note that the embed is in can ask for it, and only if that has HTML.
+        if self.has_html || !self.html.notes.is_empty() {
+            self.html.has_marks = true;
+            self.html.push(clean::mark_of_embed(embed.is_from_right));
+        }
+        self.html.push(r#"class="internal-embed "#);
         self.html.push(classes);
         self.html.push("\"");
         self.html.push_attribute("src", embed.link);

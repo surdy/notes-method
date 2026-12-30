@@ -11,3 +11,7 @@ repository.workspace = true
 [dependencies]
 # For links and paths, which Obsidian compares in form C. comrak needs it too.
 unicode-normalization = "0.1"
+
+# For its tests: the processor time of a thread.
+[target.'cfg(unix)'.dev-dependencies]
+libc = "0.2"

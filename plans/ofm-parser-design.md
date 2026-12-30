@@ -648,7 +648,15 @@ a browser does and writes a new one:
 - **An element with a table and nothing else scrolls** (#323, captures): it gets `overflow-x: auto;` behind its own styles and, instead of its own `dir`, that of the first letter of the first cell, `auto` if there is
   none. All cells in it have one too. A line ending, a `<br>` or an empty `<b>` beside the table is enough that nothing of this happens. A pass over the clean page does it (`with_what_is_inside`), since only there it is known what is in an element.
   `form` and `dialog` are not on our page, so what they hold counts as what is in the element around them.
-  A table in a paragraph, also in a `span` or `b` there, has none of this, see below.
+  A table in a paragraph is not in it on our page, see below, so nothing scrolls there. **But its cells have their directions** (#323, some 3,500 texts asked, not in the corpus), if it is all
+  that is in the `p`, or in the `b`, `span` or link in the `p` that is right around it. The cleaner knows that, as it sees what comes behind the table: a `</p>`, a block or the end is nothing, and a space, a `<br>`, an empty `<i>` or a second table is something.
+  It says so with one character at the end of the tag, which the last pass takes off.
+- **If the page is a table of Markdown and nothing else, the cells of tables in its cells have directions too** (#323, asked), whatever is beside those. `clean` says those of all cells then, also of the writer's, as HTML in one can end it or go. If HTML in a
+  cell puts something beside the table, such as `</table> b`, no cell of it has one. What the note says of a cell stays there, as in
+  each table that is not alone: the cleaner puts a space at the end of such a tag, by which the last pass tells it from one of the writer, and takes it off. An element around a lone table has the direction of it instead of its own, also an item with its own `auto` (which has a tab at the end
+  until then), unless what is around the item has no `dir`: then that is `auto`. Asked: 102 texts, #323.
+- **In a cell of HTML an embed counts as in one of Markdown** (#323, asked): the text of a link in its place, none if it has an address, and never what is in it. So the writer puts that behind the `<span ` of the embed, as one character of white space, if the page
+  will be cleaned, and the last pass takes it off. Of a formula the letters count that are drawn. The cells of an embedded note are left as they are, as that was read before.
 - **Of a `code` with a language only the text stays** (#323, captures), also in a line and without a `pre`: `<code class="language-js"><b>a</b><br>c</code>` shows `ac`. Obsidian colours the text and puts that there
   instead of the elements, so an image or a list in it goes, a U+00A0 is a space, and a `&#13;` a line feed, with a `&#10;` behind it a single one. Code without any text has no colours, so an image alone stays. The same pass does it.
   A `code` for which the note itself says `is-loaded` is left as it is, and its `pre` gets no language. The page has `is-loade&#100;` for it, so that the pass can tell it from one of the cleaner.
