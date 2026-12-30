@@ -167,7 +167,7 @@ pub(crate) struct Tag<'a> {
 
 impl<'a> Tag<'a> {
     /// Where the attribute is in the tag, and its value as it is written.
-    fn find(&self, wanted: &str) -> Option<(Range<usize>, &'a str)> {
+    pub(crate) fn find(&self, wanted: &str) -> Option<(Range<usize>, &'a str)> {
         let mut at = 1 + self.name.len();
         loop {
             let start = at + self.source[at..].find(|char: char| !char.is_ascii_whitespace())?;

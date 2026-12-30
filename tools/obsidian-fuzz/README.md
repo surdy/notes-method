@@ -107,22 +107,38 @@ The rules are in `src/approved_page.rs` of the crate for pages and in `src/appro
   `dialog` are replaced by what is in them, a `file:` image is without its `src` and otherwise the same, and so is an image with a `data:` address that does not begin with
   `data:image/`. The page does not tell whether that is from Markdown, so it counts if there is `<im` anywhere in the note, or an embed. A frame is replaced by a
   link to the same address, only of the web, also if Obsidian's page has spaces and letters outside of ASCII as codes. A dropdown keeps its choices.
-  Of a style only the properties may be missing that the library does not keep. Names of the app may be missing where Obsidian cannot have
-  written them for Markdown: a link that it writes has the same in `href` and `data-href`. If it could have, or the note does not have the name anywhere, the difference counts. The names and properties are the list
+  A `file:` image has to have the whole address that the note has.
+  Of a style only that may be missing which does not stay by the lists in the code, and the rest has to be in the same order and to have the same texts. Names of the app may be missing where Obsidian cannot have
+  written them for Markdown: a link that it writes has the same in `href` and `data-href`. If it could have, or if the note has no tag of this element with this very attribute, the difference counts. The names and properties are the list
   of the library for [#322](https://github.com/surdy/notes-method/issues/322), and have to follow it.
 - **A frame without an address**, or with one that begins with `about:`, is taken out. If the candidate has anything in its place, that counts.
 - **`id` and `name` that the browser has itself**, such as `title` or `links`: Obsidian takes them away, because a page could hide something of the
   browser with them. The candidate may keep them on the element that has them in the note. This is only told for elements that Markdown does not make, and if
-  the note has as many tags of this name as Obsidian's page. The list is what Obsidian 1.16.2 took away when it was asked for 640 words.
+  the note has as many tags of this name as Obsidian's page, and never in an embedded note. The list is what Obsidian 1.16.2 took away when it was asked for 640 words.
+- **An attribute that acts by itself or on the app**, such as `autoplay`, `for` or `role="alert"`, may be missing, and `tabindex` with any other value
+  than 0 and -1. Only those that are in [the list](../../docs/obsidian-differences.md) as 23, only on an element that Obsidian cannot have made itself, and
+  only if the element is otherwise the same. A `role` with several words counts.
+- **A table right inside a `<p>`** is taken out of it, as a browser does with a standard page, with all behind it. The style with which Obsidian lets
+  such a paragraph scroll goes too, and it and the empty paragraph behind the table may have `dir="auto"` or not. If there is nothing but
+  tables in it, any direction may be missing, as Obsidian takes that one from the table, unless a `<p>` in the note, or in the embedded one that it is in, may have a `dir`. A table that is in a `<b>` in the `<p>` counts.
 - **An embedded base** is compared as the card of a file, and **a block with a base** as the code of any other
   language, with exactly the text that it has in the note. That only if its fence begins a line outside of any
   quote, item or callout, and if the note has no other fence and nothing that could hide this one, such as HTML or a comment.
-- **The whole note**, only beyond the limits of nesting.
+- **The whole note**, only beyond the limits of nesting, and only if every letter and digit of Obsidian's page is still there, in the same order.
+  Capitals count. So a callout without a title that lies deeper than the limits is reported without need, as Obsidian shows `Note` for `[!note]`,
+  and the pages do not tell whether the note has that title. Somebody has to look at such a report.
 - **Positions** on the line below the title of a callout inside something else, where Obsidian's can be too far to the right. Only that line, and only if
   the candidate has the very position that follows from the note and from what Obsidian has.
 - **Positions** on the line on which a comment of several lines ends, if a list, a quote, a callout or a footnote begins right behind its `%%`.
   Obsidian's are two places too early there, in `original` too. Again only if the candidate has the very position. If the comment is in
   an item or a quote, or if Obsidian is wrong by more or less than two, the difference counts, and `data-heading` always does.
+- **Positions** on the first line of a comment that is a block, such as `%%[[a]]`, which are too early by the `%%` and the spaces in front of it, and on
+  the first line of a list, a quote, a callout or a footnote behind two byte order marks, which are one place too early. The same conditions.
+
+The other way round, what was decided to go and is **still there** is a difference, also if Obsidian has it and the rest of the page is the same: such an element,
+attribute, name or style, and an address of an image that is of a file, or in Markdown of data that is no image. This also counts for the corpus.
+The library writes some of these itself, such as the class of a link or an icon. An element is only taken for one of those if it is like them and the note has no
+tag that it could be of. If the note has such a tag in code, and one of the library is the same, it is reported without need.
 
 Some approved cases are reported all the same, because Obsidian's page does not say enough to tell them from a mistake, and
 that the note has such a thing somewhere is not enough either: a heading in
@@ -131,7 +147,8 @@ note with HTML in or around it, a quoted value over a blank line, a block with a
 note, a paragraph that Obsidian hides for a comment and a `<` in it, `data-heading` below the title of a nested callout, and an address in capitals that begins a further line, with strict
 line breaks on (difference 17). So is all other broken HTML. In doubt a
 difference counts, because one that was reported without need only costs a look, and one that was forgiven
-is never seen. The tests in `tests/approved_page.rs` have to follow if more is approved.
+is never seen. The tests in `tests/approved_page.rs` have to follow if more is approved: one makes pages that are nearly right of an
+approved one for each rule, so a new rule needs a line there.
 
 ## What is left out
 

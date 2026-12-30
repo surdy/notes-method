@@ -946,3 +946,79 @@ fn the_seed_of_a_sample_is_the_hash_of_the_vault() {
         assert_eq!(repository.load()[0].drift, expected);
     }
 }
+
+#[test]
+fn an_attribute_that_was_to_go_is_a_difference_also_if_obsidian_has_it() {
+    let results = |attribute: &str| {
+        let page = format!("<p>a <b{attribute}>c</b></p>");
+        let repository = Repository::new(&["a"]);
+        repository.capture("html/strict-off/a.html", &page);
+        let vaults = repository.load();
+        let fake = Fake(move |_: &Document| Some(page.clone()));
+        let results = report::run(&vaults, &fake);
+        let case = results
+            .cases
+            .into_iter()
+            .find(|case| case.kind == "html/strict-off")
+            .unwrap();
+        let text = report::diff(Path::new(""), &vaults, &fake, &[], &case.id).unwrap();
+        let used = report::used(&vaults);
+        let (left, approved) =
+            Single::new(&vaults[0], &fake, &used).without_approved(&vaults[0].documents[0], &case);
+        assert_eq!(approved, [""; 0]);
+        assert_eq!(left.as_ref(), case.outcome.difference());
+        (left.map(|left| left.group), text)
+    };
+    for attribute in [" autoplay=\"\"", " tabindex=\"1\"", " role=\"alert\""] {
+        let (left, text) = results(attribute);
+        let name = attribute.trim().split('=').next().unwrap();
+        let group = format!("b: attribute {name} is still there");
+        assert_eq!(left.as_ref(), Some(&group));
+        assert!(text.contains(&format!("p:1 > b:1: {group}")), "{text}");
+    }
+    for attribute in ["", " tabindex=\"0\"", " role=\"note\""] {
+        let (left, text) = results(attribute);
+        assert_eq!(left, None);
+        assert!(text.contains("no difference"), "{text}");
+    }
+}
+
+/// The rest of a page of Obsidian's and of an answer to it for the note `a`, beside which there is a note `b`.
+fn left_of(b: &str, page: &str, answer: &str) -> (Option<String>, Vec<String>) {
+    let repository = Repository::with(&["a", "b"], |name| match name {
+        "b" => b.into(),
+        _ => b"![[b]]".to_vec(),
+    });
+    repository.capture("html/strict-off/a.html", page);
+    let vaults = repository.load();
+    let fake = Fake(|document: &Document| (document.path == "a.md").then(|| answer.to_string()));
+    let results = report::run(&vaults, &fake);
+    let id = "notes/a.md :: html/strict-off";
+    let case = results.cases.iter().find(|case| case.id == id).unwrap();
+    let used = report::used(&vaults);
+    let documents = &vaults[0].documents;
+    let document = documents.iter().find(|it| it.path == "a.md").unwrap();
+    let (left, approved) = Single::new(&vaults[0], &fake, &used).without_approved(document, case);
+    (left.map(|left| left.group), approved)
+}
+
+#[test]
+fn what_an_embedded_note_wrote_like_the_library_counts() {
+    let page = "<span class=\"internal-embed\" src=\"b\"><sup id=\"fn-1\">a</sup></span>";
+    assert_eq!(left_of("x", page, page), (None, vec![]));
+    let (left, _) = left_of("<sup id=\"fn-1\">a</sup>", page, page);
+    let left = left.unwrap();
+    assert!(left.ends_with("sup: attribute id is still there"), "{left}");
+}
+
+#[test]
+fn a_page_beyond_the_limits_has_to_have_its_text() {
+    let page = format!("{}text{}", "<ul>".repeat(201), "</ul>".repeat(201));
+    let why = vec!["approved: limit of nesting".to_string()];
+    assert_eq!(left_of("x", &page, "<p>- - text</p>"), (None, why.clone()));
+    for lost in ["", "<p>- - ext</p>"] {
+        let (left, approved) = left_of("x", &page, lost);
+        assert!(left.is_some());
+        assert_eq!(approved, why);
+    }
+}

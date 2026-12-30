@@ -488,20 +488,30 @@ fn a_line_break_at_the_start_of_a_pre_counts() {
     }
 }
 
-/// The elements of SVG have the same names, but nothing is left out there.
+/// The elements of SVG have the same names, but nothing is left out there. One in a note goes, so it is
+/// an icon of the app.
 #[test]
 fn a_line_break_at_the_start_of_an_element_of_svg_counts() {
     let repository = Repository::new(&["a"]);
     repository.capture(
         "html/strict-off/a.html",
-        "<svg><textarea>\nx</textarea></svg>",
+        "<svg class=\"svg-icon\"><textarea>\nx</textarea></svg>",
     );
     repository.capture("html/strict-on/a.html", "<p>a</p>");
     let vaults = repository.load();
     for (html, is_same) in [
-        ("<svg><textarea>\nx</textarea></svg>", true),
-        ("<svg><textarea>\n\nx</textarea></svg>", false),
-        ("<svg><textarea>x</textarea></svg>", false),
+        (
+            "<svg class=\"svg-icon\"><textarea>\nx</textarea></svg>",
+            true,
+        ),
+        (
+            "<svg class=\"svg-icon\"><textarea>\n\nx</textarea></svg>",
+            false,
+        ),
+        (
+            "<svg class=\"svg-icon\"><textarea>x</textarea></svg>",
+            false,
+        ),
     ] {
         let decided = Decided::read(repository.0.path(), &[], "fake").unwrap();
         let results = report::run_with(&vaults, &Fake(html, "[]"), decided);
