@@ -23,7 +23,7 @@ use notesmith_core::{
 };
 use notesmith_ofm::{
     Files, Resolver,
-    html::{MOST_HTML, Options, media_type, write_parts_at},
+    html::{Asked, At, MOST_HTML, Options, media_type, write_parts_for},
     normal_path, parse,
 };
 use notesmith_vault::syntax::extract;
@@ -59,6 +59,33 @@ pub(crate) struct NotePage {
     pub strict_line_breaks: bool,
     /// Where the reader wants to be, as in a link after the first `#`.
     pub at: Option<String>,
+    /// Or a place that a search has found.
+    pub hit: Option<Hit>,
+}
+
+/// As in [`notesmith_index::Hit`].
+pub(crate) struct Hit {
+    /// How many bytes the file has from there on.
+    pub rest: usize,
+    pub text: String,
+}
+
+impl Hit {
+    /// Where it is in the text. That can be newer than what was searched, so it is the same text that is the nearest.
+    fn find(&self, text: &str) -> Option<usize> {
+        if self.text.is_empty() {
+            return None;
+        }
+        let at = text.len().saturating_sub(self.rest);
+        if text
+            .get(at..)
+            .is_some_and(|rest| rest.starts_with(&self.text))
+        {
+            return Some(at);
+        }
+        let all = text.match_indices(&self.text).map(|(at, _)| at);
+        all.min_by_key(|it| it.abs_diff(at))
+    }
 }
 
 #[derive(Serialize)]
@@ -70,6 +97,25 @@ struct Answer<'a> {
     /// How many lines are below the one where the place starts that was asked for.
     #[serde(skip_serializing_if = "Option::is_none")]
     lines_below: Option<usize>,
+    headings: Vec<Heading>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    hit: Option<Place>,
+}
+
+#[derive(Serialize)]
+struct Heading {
+    mark: usize,
+    level: u8,
+    text: String,
+}
+
+/// Where the text of a search is.
+#[derive(Serialize)]
+struct Place {
+    /// How much its line has before it, in UTF-16 code units.
+    column: usize,
+    /// How much text the element with the place has before it, if the page shows it.
+    before: Option<usize>,
 }
 
 #[derive(Serialize)]
@@ -134,7 +180,12 @@ impl NotePage {
             footnotes: random(),
         };
         let vault = Embedded::new(self);
-        let page = write_parts_at(&note, path, &options, key, &vault, self.at.as_deref());
+        let hit = self.hit.as_ref().and_then(|it| it.find(text));
+        let asked = Asked {
+            at: hit.map(At::Byte).or(self.at.as_deref().map(At::Link)),
+            has_headings: true,
+        };
+        let page = write_parts_for(&note, path, &options, key, &vault, asked);
         let page = page.map_err(refused)?;
         let part = |(number, part)| {
             let part: &notesmith_ofm::html::Part = part;
@@ -164,6 +215,19 @@ impl NotePage {
                 })
                 .collect(),
             lines_below: below.map(line_endings),
+            headings: page
+                .headings
+                .into_iter()
+                .map(|it| Heading {
+                    mark: it.start,
+                    level: it.level,
+                    text: it.text.trim().to_string(),
+                })
+                .collect(),
+            hit: hit.map(|at| Place {
+                column: column(text, at),
+                before: page.before,
+            }),
         };
         let json = json(&answer).map_err(|error| error.to_string())?;
         if json.len() > MOST_ANSWER {
@@ -177,6 +241,12 @@ impl NotePage {
 fn line_endings(text: &str) -> usize {
     let returns = text.matches('\r').count() - text.matches("\r\n").count();
     text.matches('\n').count() + returns
+}
+
+fn column(text: &str, at: usize) -> usize {
+    let before = text.get(..at).unwrap_or_default();
+    let line = before.rsplit(['\n', '\r']).next().unwrap_or_default();
+    line.encode_utf16().count()
 }
 
 fn json(answer: &impl Serialize) -> Result<Vec<u8>, NotesmithError> {
@@ -492,6 +562,7 @@ mod tests {
             statuses: Default::default(),
             strict_line_breaks: false,
             at: None,
+            hit: None,
         };
         let mut vault = Embedded::new(&page);
         vault.left.set(25);

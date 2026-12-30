@@ -10,7 +10,7 @@ use serde::Deserialize;
 use tokio::sync::Semaphore;
 
 use crate::{
-    note_page::NotePage,
+    note_page::{Hit, NotePage},
     off_thread::Workers,
     routes::helpers::{note_error, vault},
     server::{SharedAppState, vault_unavailable},
@@ -30,13 +30,16 @@ static PAGES: Workers = Workers {
 pub struct PageQuery {
     /// What a link to the note says after its first `#`.
     at: Option<String>,
+    /// The place of a search result, as it says it: `rest` and `text`.
+    hit_rest: Option<usize>,
+    hit_text: Option<String>,
 }
 
-/// `GET /api/v/{vault}/page/{path}?at={place}`
+/// `GET /api/v/{vault}/page/{path}?at={place}`, or `?hit_rest={bytes}&hit_text={text}`
 pub async fn get_note_page(
     State(state): State<SharedAppState>,
     Path((vault_name, path)): Path<(String, String)>,
-    Query(PageQuery { at }): Query<PageQuery>,
+    Query(query): Query<PageQuery>,
 ) -> Result<Response, Response> {
     // Nothing that can take long holds the lock.
     let (root, files, statuses, config) = {
@@ -62,7 +65,11 @@ pub async fn get_note_page(
         files,
         statuses,
         strict_line_breaks: config.editor.strict_line_breaks,
-        at,
+        at: query.at,
+        hit: query
+            .hit_rest
+            .zip(query.hit_text)
+            .map(|(rest, text)| Hit { rest, text }),
     };
     let json = PAGES.run(&turns_of, move |_| page.make()).await?;
     let json = json.map_err(|error| note_error(error).into_response())?;
