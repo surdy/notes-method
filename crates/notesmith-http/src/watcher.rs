@@ -332,14 +332,13 @@ pub async fn watch_vault(
     let loaded_state = watcher_state.clone();
     let task = tokio::spawn(async move {
         // What changed after the vault was read and before the watcher was there.
-        if let Err(error) = follow_missed(&task_state, &task_vault_name).await {
-            tracing::warn!("first comparison failed for {task_vault_name}: {error}");
+        let mut failing = Failing::default();
+        let missed = follow_missed(&task_state, &task_vault_name, &loaded_state).await;
+        if let Err(error) = missed {
+            failing.failed(&task_vault_name, &error);
         }
-        // From here on, the watcher tells what changes.
-        loaded_state.set_at_load(None);
 
         let mut pending = Pending::default();
-        let mut failing = Failing::default();
         loop {
             let heard = match failing.pause() {
                 Some(pause) => timeout(pause, receiver.recv()).await,
@@ -368,7 +367,15 @@ pub async fn watch_vault(
                 // watched. So the list may have been read too early.
                 files.mark_old();
             }
-            match process_pending(&task_state, &task_vault_name, &task_root, &mut pending).await {
+            let mut followed = Ok(());
+            if loaded_state.at_load().is_some() {
+                followed = follow_missed(&task_state, &task_vault_name, &loaded_state).await;
+            }
+            if followed.is_ok() {
+                followed =
+                    process_pending(&task_state, &task_vault_name, &task_root, &mut pending).await;
+            }
+            match followed {
                 // Also if the vault is not loaded any more. Then nothing is tried again.
                 Ok(()) => failing.is_over(&task_vault_name),
                 Err(error) => failing.failed(&task_vault_name, &error),
@@ -809,14 +816,21 @@ pub(crate) async fn find_missed(
     }
 }
 
-async fn follow_missed(state: &SharedAppState, vault_name: &str) -> anyhow::Result<()> {
-    let Some((follower, notes)) = find_missed(state, vault_name).await? else {
-        return Ok(());
-    };
-    follower.follow(&Changed {
-        notes,
-        ..Changed::default()
-    })
+/// Until this worked once, only the stamps of the load tell what changed before the watcher was
+/// there. If it fails, it is to be tried again.
+async fn follow_missed(
+    state: &SharedAppState,
+    vault_name: &str,
+    loaded_state: &WatcherState,
+) -> anyhow::Result<()> {
+    if let Some((follower, notes)) = find_missed(state, vault_name).await? {
+        follower.follow(&Changed {
+            notes,
+            ..Changed::default()
+        })?;
+    }
+    loaded_state.set_at_load(None);
+    Ok(())
 }
 
 /// Reads the settings anew and tells the clients. An error means that this is still to be done.

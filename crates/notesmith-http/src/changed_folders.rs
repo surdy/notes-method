@@ -1308,7 +1308,7 @@ mod tests {
         let mut number = 0;
         while vault.count("b").await == 0 {
             // Without an end to the waiting it would never be found. A busy computer takes longer.
-            assert!(started.elapsed() < Duration::from_secs(60));
+            assert!(started.elapsed() < Duration::from_secs(15));
             number += 1;
             write(&vault.root, "c.md", &format!("word {number}"));
             let late = parse_note(&name, &VaultPath::new("c.md"), &format!("late {number}"));

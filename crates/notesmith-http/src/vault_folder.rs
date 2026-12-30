@@ -15,6 +15,7 @@ use std::{
 
 use notesmith_git::HeldDeletions;
 use notesmith_index::VaultCache;
+use notesmith_vault::FileStamp;
 use rusqlite::{Connection, OpenFlags};
 use tokio::{
     sync::{OwnedMutexGuard, OwnedSemaphorePermit, Semaphore, watch},
@@ -29,7 +30,12 @@ const LARGE_LOADS: usize = 2;
 
 /// How many bytes of notes make a vault a large one. To load it takes some seconds, and several
 /// times as much memory.
-const LARGE_VAULT: u64 = 8 * 1024 * 1024;
+const LARGE_VAULT: u64 = 8 * MB;
+
+/// How much the smaller ones that are loaded at the same time have together.
+const SMALL_LOADS_MB: u32 = 16;
+
+const MB: u64 = 1024 * 1024;
 
 /// Why a folder cannot be used as a vault now, as text for the user.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -243,9 +249,24 @@ pub struct VaultProblems {
     checks: Arc<Mutex<HashMap<String, RunningCheck>>>,
     /// For the vaults that are served.
     held_deletions: Arc<Mutex<HashMap<String, HeldDeletions>>>,
+    /// The last load that was begun of each name.
+    newest_loads: Arc<Mutex<HashMap<String, BegunLoad>>>,
+    config: Arc<tokio::sync::Mutex<Option<String>>>,
     pub(crate) loads: Loads,
     #[cfg(test)]
     pub(crate) answer_time: Option<Duration>,
+}
+
+/// To be kept while the list of vaults in the configuration is changed or followed. It has the
+/// text that a request wrote last, which is whole.
+pub(crate) type ConfigTurn = OwnedMutexGuard<Option<String>>;
+
+#[derive(Debug, Clone)]
+struct BegunLoad {
+    number: u64,
+    path: PathBuf,
+    /// The configuration file that had the vault.
+    config: Option<FileStamp>,
 }
 
 /// Keeps the loads of vaults apart.
@@ -254,6 +275,8 @@ pub(crate) struct Loads {
     /// By the name, which the indexes belong to, whatever folder they are for.
     names: Arc<Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>>,
     large: Arc<Semaphore>,
+    /// One for each MB of notes.
+    small: Arc<Semaphore>,
 }
 
 impl Default for Loads {
@@ -261,6 +284,7 @@ impl Default for Loads {
         Self {
             names: Arc::default(),
             large: Arc::new(Semaphore::new(LARGE_LOADS)),
+            small: Arc::new(Semaphore::new(SMALL_LOADS_MB as usize)),
         }
     }
 }
@@ -272,13 +296,15 @@ pub(crate) struct Load {
 }
 
 impl Loads {
-    /// Large vaults wait for each other before their notes are read, because of the memory that
-    /// they need. Small ones do not wait for them.
+    /// Vaults wait for each other before their notes are read, because of the memory that they
+    /// need. Small ones never wait for large ones, and only if there are many of them.
     pub(crate) async fn memory(&self, size: u64) -> Option<OwnedSemaphorePermit> {
-        if size < LARGE_VAULT {
-            return None;
+        if size >= LARGE_VAULT {
+            return self.large.clone().acquire_owned().await.ok();
         }
-        self.large.clone().acquire_owned().await.ok()
+        let megabytes = (size / MB + 1) as u32;
+        let small = self.small.clone();
+        small.acquire_many_owned(megabytes).await.ok()
     }
 
     /// Waits until no other load changes the indexes of this name. Whoever has the name does not
@@ -304,7 +330,7 @@ struct VaultProblem {
     message: String,
     /// The vault is loaded when this is over.
     folder: Option<FolderProblem>,
-    /// The only problem is that the daemon started a moment ago.
+    /// The only problem is that this takes a while.
     is_loading: bool,
 }
 
@@ -338,7 +364,25 @@ impl VaultProblems {
         lock(&self.problems).insert(vault_name.to_string(), problem);
     }
 
-    pub(crate) fn record_loading(&self, vault_name: &str) {
+    pub(crate) async fn config_turn(&self) -> ConfigTurn {
+        self.config.clone().lock_owned().await
+    }
+
+    /// Returns the number of the load. Only the newest one of a name says how that ended.
+    pub(crate) fn record_loading(
+        &self,
+        vault_name: &str,
+        path: &Path,
+        config: Option<FileStamp>,
+    ) -> u64 {
+        let mut newest = lock(&self.newest_loads);
+        let number = newest.get(vault_name).map_or(0, |load| load.number + 1);
+        let load = BegunLoad {
+            number,
+            path: path.to_path_buf(),
+            config,
+        };
+        newest.insert(vault_name.to_string(), load);
         let problem = VaultProblem {
             message: "The vault is still being loaded. With many or large notes this can take \
                       some minutes. It opens by itself when that is done."
@@ -347,16 +391,47 @@ impl VaultProblems {
             is_loading: true,
         };
         lock(&self.problems).insert(vault_name.to_string(), problem);
+        number
     }
 
-    /// Whether the vault is one of those that the start of the daemon still loads.
+    pub(crate) fn is_newest_load(&self, vault_name: &str, number: u64) -> bool {
+        let newest = lock(&self.newest_loads);
+        newest
+            .get(vault_name)
+            .is_some_and(|load| load.number == number)
+    }
+
     pub(crate) fn is_loading(&self, vault_name: &str) -> bool {
         let problems = lock(&self.problems);
         problems.get(vault_name).is_some_and(|p| p.is_loading)
     }
 
-    pub(crate) fn clear(&self, vault_name: &str) {
-        lock(&self.problems).remove(vault_name);
+    /// Whether the vault is being loaded from there, or that has failed with this same
+    /// configuration file, as everybody has heard.
+    pub(crate) fn is_tried(
+        &self,
+        vault_name: &str,
+        path: &Path,
+        config: Option<&FileStamp>,
+    ) -> bool {
+        let Some(load) = lock(&self.newest_loads).get(vault_name).cloned() else {
+            return false;
+        };
+        let problem = lock(&self.problems).get(vault_name).cloned();
+        load.path == path
+            && problem.is_some_and(|it| {
+                it.is_loading || config.is_some() && load.config.as_ref() == config
+            })
+    }
+
+    /// The vaults that are not served.
+    pub(crate) fn names(&self) -> Vec<String> {
+        lock(&self.problems).keys().cloned().collect()
+    }
+
+    /// Whether there was a problem.
+    pub(crate) fn clear(&self, vault_name: &str) -> bool {
+        lock(&self.problems).remove(vault_name).is_some()
     }
 
     pub(crate) fn message(&self, vault_name: &str) -> Option<String> {
@@ -916,5 +991,20 @@ mod tests {
         assert!(small.is_ok());
         drop(first);
         assert!(tokio::time::timeout(waits, third).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn many_small_vaults_wait_for_each_other_by_what_they_have_together() {
+        let loads = Loads::default();
+        let waits = Duration::from_millis(200);
+        let first = loads.memory(LARGE_VAULT - 1).await;
+        let _second = loads.memory(LARGE_VAULT - 1).await;
+        assert!(tokio::time::timeout(waits, loads.memory(1)).await.is_err());
+        drop(first);
+        for _ in 0..8 {
+            let tiny = tokio::time::timeout(waits, loads.memory(1)).await;
+            std::mem::forget(tiny.unwrap());
+        }
+        assert!(tokio::time::timeout(waits, loads.memory(1)).await.is_err());
     }
 }
