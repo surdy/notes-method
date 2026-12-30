@@ -1671,6 +1671,7 @@ mod tests {
         config.save_to(&state.global_config_path).unwrap();
         let state = std::sync::Arc::new(tokio::sync::RwLock::new(state));
         let vaults = vec![("work".to_string(), config.vaults["work"].path.clone())];
+        let _second = crate::test_log::second_listener();
         let logging = tracing::subscriber::set_default(subscriber);
         let wait = Duration::from_secs(60);
         crate::config_watcher::load_at_start(&state, &Default::default(), vaults, wait).await;

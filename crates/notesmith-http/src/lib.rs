@@ -20,6 +20,8 @@ pub mod routes;
 pub mod scheduler;
 pub mod server;
 pub mod storage;
+#[cfg(test)]
+mod test_log;
 pub mod transcribe_scheduler;
 pub mod vault_files;
 pub mod vault_folder;
