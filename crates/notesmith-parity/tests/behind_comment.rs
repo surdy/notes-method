@@ -1,6 +1,6 @@
 //! Positions behind the end of a comment, with metadata as Obsidian 1.16.2 gives it.
 
-use notesmith_parity::approved::behind_comment::corrected;
+use notesmith_parity::approved::behind_comment::{Forgotten, corrected};
 use notesmith_parity::json::{self, Json};
 use notesmith_parity::metadata::same;
 
@@ -8,8 +8,13 @@ use notesmith_parity::metadata::same;
 /// its tag or name, and the text that is at the right place. Places are `line:column@offset`.
 type Case<'a> = (&'a str, &'a str, &'a str, &'a str, &'a str, &'a str);
 
+/// Obsidian does not count the first byte order mark.
+fn without_mark(note: &str) -> &str {
+    note.strip_prefix('\u{feff}').unwrap_or(note)
+}
+
 fn units(note: &str) -> Vec<u16> {
-    note.trim_start_matches('\u{feff}').encode_utf16().collect()
+    without_mark(note).encode_utf16().collect()
 }
 
 fn position(place: &str) -> String {
@@ -107,7 +112,7 @@ fn candidate(case: Case, start: usize, end: usize) -> Json {
 /// From where to where the right text is, in bytes: the first one from where Obsidian has the entry.
 fn right((note, _, _, _, one, text): Case) -> (usize, usize) {
     let from: usize = one.split(['@', '-']).nth(1).unwrap().parse().unwrap();
-    let mark = note.len() - note.trim_start_matches('\u{feff}').len();
+    let mark = note.len() - without_mark(note).len();
     let unit = |at: usize| units(&note[..at]).len();
     let starts = note.match_indices(text).map(|(at, _)| at);
     let start = starts
@@ -118,15 +123,16 @@ fn right((note, _, _, _, one, text): Case) -> (usize, usize) {
 }
 
 fn found(case: Case, metadata: &Json, bytes: (usize, usize)) -> Option<Json> {
-    corrected(
-        metadata,
-        case.0.as_bytes(),
-        case.3,
-        &candidate(case, bytes.0, bytes.1),
-    )
+    let candidate = candidate(case, bytes.0, bytes.1);
+    let mut all = Forgotten::ALL
+        .into_iter()
+        .filter_map(|it| corrected(it, metadata, case.0.as_bytes(), case.3, &candidate));
+    let found = all.next();
+    assert!(all.next().is_none(), "two reasons: {case:?}");
+    found
 }
 
-/// Where Obsidian is two places too early at one end or at both.
+/// Where Obsidian is too early at one end or at both, by two places or by one.
 const WRONG: &[Case] = &[
     (
         "%%\n%%- [[a]]",
@@ -424,6 +430,256 @@ const WRONG: &[Case] = &[
         "1:4@7-1:9@12",
         "[[a]]",
     ),
+    // At the start of a comment.
+    (
+        "a%%b\n%%- [[a]]",
+        "paragraph 0:0@0-0:4@4; comment 1:0@5-1:9@14",
+        "",
+        "links",
+        "1:2@7-1:7@12",
+        "[[a]]",
+    ),
+    (
+        "%%a%% %%\nb\n%%[^1]: [[a]] #t",
+        "paragraph 0:0@0-1:1@10; comment 2:0@11-2:16@27",
+        "",
+        "footnoteRefs",
+        "2:0@11-2:4@15 1",
+        "[^1]",
+    ),
+    (
+        "%%a%% %%\nb\n%%- [[a]] #t",
+        "paragraph 0:0@0-1:1@10; comment 2:0@11-2:12@23",
+        "",
+        "links",
+        "2:2@13-2:7@18",
+        "[[a]]",
+    ),
+    (
+        "%%[[a]]",
+        "comment 0:0@0-0:7@7",
+        "",
+        "links",
+        "0:0@0-0:5@5",
+        "[[a]]",
+    ),
+    (
+        "%% [[a]]",
+        "comment 0:0@0-0:8@8",
+        "",
+        "links",
+        "0:1@1-0:6@6",
+        "[[a]]",
+    ),
+    (
+        "%%[[a]] [[b]]",
+        "comment 0:0@0-0:13@13",
+        "",
+        "links",
+        "0:6@6-0:11@11",
+        "[[b]]",
+    ),
+    (
+        "%%#a #b",
+        "comment 0:0@0-0:7@7",
+        "",
+        "tags",
+        "0:3@3-0:5@5 #b",
+        "#b",
+    ),
+    (
+        "x\n\n%%[[a]]\n[[b]]\n%%\n\n[[c]]",
+        "paragraph 0:0@0-0:1@1; comment 2:0@3-4:2@19; paragraph 6:0@21-6:5@26",
+        "",
+        "links",
+        "2:0@3-2:5@8",
+        "[[a]]",
+    ),
+    (
+        "%%^[b]",
+        "comment 0:0@0-0:6@6; text 1:0@6-1:0@6; element 1:0@6-1:0@6",
+        "",
+        "footnotes",
+        "0:2@2-0:3@3 [inline0",
+        "b",
+    ),
+    (
+        "%%[^1]",
+        "comment 0:0@0-0:6@6",
+        "",
+        "footnoteRefs",
+        "0:0@0-0:4@4 1",
+        "[^1]",
+    ),
+    (
+        "%%[a](b)",
+        "comment 0:0@0-0:8@8",
+        "",
+        "links",
+        "0:0@0-0:6@6",
+        "[a](b)",
+    ),
+    (
+        "%%![[a]]",
+        "comment 0:0@0-0:8@8",
+        "",
+        "embeds",
+        "0:0@0-0:6@6",
+        "![[a]]",
+    ),
+    (
+        "%%😀 [[a]]",
+        "comment 0:0@0-0:10@10",
+        "",
+        "links",
+        "0:3@3-0:8@8",
+        "[[a]]",
+    ),
+    (
+        "%%- [[a]]",
+        "comment 0:0@0-0:9@9",
+        "",
+        "links",
+        "0:2@2-0:7@7",
+        "[[a]]",
+    ),
+    (
+        "%%[[a]]\r\n[[b]]\r\n%%",
+        "comment 0:0@0-2:2@18",
+        "",
+        "links",
+        "0:0@0-0:5@5",
+        "[[a]]",
+    ),
+    (
+        "\u{feff}%%[[a]]",
+        "comment 0:0@0-0:7@7",
+        "",
+        "links",
+        "0:0@0-0:5@5",
+        "[[a]]",
+    ),
+    (
+        " %%[[a]]",
+        "comment 0:0@0-0:8@8",
+        "",
+        "links",
+        "0:0@0-0:5@5",
+        "[[a]]",
+    ),
+    (
+        "   %%#a",
+        "comment 0:0@0-0:7@7",
+        "",
+        "tags",
+        "0:0@0-0:2@2 #a",
+        "#a",
+    ),
+    (
+        "%%\n%%%%- [[a]]",
+        "comment 0:0@0-1:2@5; comment 1:2@5-1:11@14",
+        "",
+        "links",
+        "1:4@7-1:9@12",
+        "[[a]]",
+    ),
+    (
+        "\u{feff}\u{feff}%%[[a]]",
+        "comment 0:1@1-0:8@8",
+        "",
+        "links",
+        "0:1@1-0:6@6",
+        "[[a]]",
+    ),
+    // Behind two byte order marks.
+    (
+        "\u{feff}\u{feff}- a\n  - b",
+        "list 0:1@1-1:5@10",
+        "0:1@1-0:3@3 -1; 1:2@7-1:5@10 0",
+        "listItems",
+        "0:1@1-0:3@3",
+        "- a",
+    ),
+    (
+        "\u{feff}\u{feff}- [[a]]",
+        "list 0:1@1-0:8@8",
+        "0:1@1-0:8@8 -1",
+        "links",
+        "0:2@2-0:7@7",
+        "[[a]]",
+    ),
+    (
+        "\u{feff}\u{feff}> [[a]]",
+        "blockquote 0:1@1-0:8@8",
+        "",
+        "links",
+        "0:2@2-0:7@7",
+        "[[a]]",
+    ),
+    (
+        "\u{feff}\u{feff}> [!n] [[a]]",
+        "callout 0:1@1-0:13@13",
+        "",
+        "links",
+        "0:7@7-0:12@12",
+        "[[a]]",
+    ),
+    (
+        "\u{feff}\u{feff}[^1]: [[a]]",
+        "footnoteDefinition 0:1@1-0:12@12",
+        "",
+        "links",
+        "0:6@6-0:11@11",
+        "[[a]]",
+    ),
+    (
+        "\u{feff}\u{feff}- [ ] #a",
+        "list 0:1@1-0:9@9",
+        "0:1@1-0:9@9 -1",
+        "tags",
+        "0:6@6-0:8@8 #a",
+        "#a",
+    ),
+    (
+        "\u{feff}\u{feff}- ![[a]] [^1]\n\n[^1]: c",
+        "list 0:1@1-0:14@14; footnoteDefinition 2:0@16-2:7@23",
+        "0:1@1-0:14@14 -1",
+        "footnoteRefs",
+        "0:9@9-0:13@13 1",
+        "[^1]",
+    ),
+    (
+        "\u{feff}\u{feff}- ^[c]",
+        "list 0:1@1-0:7@7; text 1:0@7-1:0@7; element 1:0@7-1:0@7",
+        "0:1@1-0:7@7 -1",
+        "footnotes",
+        "0:4@4-0:5@5 [inline0",
+        "c",
+    ),
+    (
+        "\u{feff}\u{feff}> - [[a]]",
+        "blockquote 0:1@1-0:10@10",
+        "0:2@2-0:9@9 -1",
+        "listItems",
+        "0:2@2-0:9@9",
+        "- [[a]]",
+    ),
+    (
+        "\u{feff}\u{feff}- - [[a]]",
+        "list 0:1@1-0:10@10",
+        "0:1@1-0:10@10 -1; 0:2@2-0:9@9 0",
+        "listItems",
+        "0:2@2-0:9@9",
+        "- [[a]]",
+    ),
+    (
+        "\u{feff}\u{feff}- 😀 [[a]]",
+        "list 0:1@1-0:11@11",
+        "0:1@1-0:11@11 -1",
+        "links",
+        "0:5@5-0:10@10",
+        "[[a]]",
+    ),
 ];
 
 /// Where it is right, though the note has such a comment or something like it.
@@ -545,30 +801,6 @@ const RIGHT: &[Case] = &[
 /// Where it is wrong too, but does not say enough of the comment, or is wrong in another way.
 const ELSE: &[Case] = &[
     (
-        "a%%b\n%%- [[a]]",
-        "paragraph 0:0@0-0:4@4; comment 1:0@5-1:9@14",
-        "",
-        "links",
-        "1:2@7-1:7@12",
-        "[[a]]",
-    ),
-    (
-        "%%a%% %%\nb\n%%[^1]: [[a]] #t",
-        "paragraph 0:0@0-1:1@10; comment 2:0@11-2:16@27",
-        "",
-        "footnoteRefs",
-        "2:0@11-2:4@15 1",
-        "[^1]",
-    ),
-    (
-        "%%a%% %%\nb\n%%- [[a]] #t",
-        "paragraph 0:0@0-1:1@10; comment 2:0@11-2:12@23",
-        "",
-        "links",
-        "2:2@13-2:7@18",
-        "[[a]]",
-    ),
-    (
         "- %%\n  %%- [[a]]",
         "list 0:0@0-1:11@16",
         "0:0@0-1:4@9 -1; 1:4@9-1:11@16 0",
@@ -585,20 +817,100 @@ const ELSE: &[Case] = &[
         "[[a]]",
     ),
     (
-        "%%\n%%%%- [[a]]",
-        "comment 0:0@0-1:2@5; comment 1:2@5-1:11@14",
-        "",
-        "links",
-        "1:4@7-1:9@12",
-        "[[a]]",
-    ),
-    (
         "%%\n%% - b\n  - c",
         "comment 0:0@0-1:2@5; list 1:2@5-2:5@15",
         "1:2@5-1:6@9 -1; 2:0@10-2:5@15 -1",
         "listItems",
         "1:2@5-1:6@9",
         "- b",
+    ),
+    (
+        "%%[[a]]%%",
+        "paragraph 0:0@0-0:9@9",
+        "",
+        "links",
+        "0:2@2-0:7@7",
+        "[[a]]",
+    ),
+    (
+        "%%\n[[a]]\n%%",
+        "comment 0:0@0-2:2@11",
+        "",
+        "links",
+        "1:0@3-1:5@8",
+        "[[a]]",
+    ),
+    (
+        "> %%[[a]]",
+        "blockquote 0:0@0-0:9@9",
+        "",
+        "links",
+        "0:2@2-0:7@7",
+        "[[a]]",
+    ),
+    (
+        "- %%[[a]]",
+        "list 0:0@0-0:9@9",
+        "0:0@0-0:9@9 -1",
+        "links",
+        "0:2@2-0:7@7",
+        "[[a]]",
+    ),
+    (
+        "%%%[[a]]",
+        "paragraph 0:0@0-0:8@8",
+        "",
+        "links",
+        "0:3@3-0:8@8",
+        "[[a]]",
+    ),
+    (
+        "\u{feff}\u{feff}[[a]]",
+        "paragraph 0:1@1-0:6@6",
+        "",
+        "links",
+        "0:1@1-0:6@6",
+        "[[a]]",
+    ),
+    (
+        "\u{feff}\u{feff}# a [[b]]",
+        "heading 0:1@1-0:10@10",
+        "",
+        "links",
+        "0:5@5-0:10@10",
+        "[[b]]",
+    ),
+    (
+        "\u{feff}\u{feff}> a\n> [[b]]",
+        "blockquote 0:1@1-1:7@12",
+        "",
+        "links",
+        "1:2@7-1:7@12",
+        "[[b]]",
+    ),
+    (
+        "\u{feff}\u{feff}\n- [[a]]",
+        "list 1:0@2-1:7@9",
+        "1:0@2-1:7@9 -1",
+        "links",
+        "1:2@4-1:7@9",
+        "[[a]]",
+    ),
+    (
+        "\u{feff}\u{feff}\u{feff}- [[a]]",
+        "paragraph 0:1@1-0:9@9",
+        "",
+        "links",
+        "0:4@4-0:9@9",
+        "[[a]]",
+    ),
+    (
+        "\u{feff}- [[a]]",
+        "list 0:0@0-0:7@7",
+        "0:0@0-0:7@7 -1",
+        "links",
+        "0:2@2-0:7@7",
+        "[[a]]",
     ),
 ];
 
@@ -609,11 +921,11 @@ fn both_ends_come_right() {
         let made =
             found(case, &metadata(case, ""), right(case)).unwrap_or_else(|| panic!("{case:?}"));
         // The right place, as Obsidian would write it.
-        let start = note[..right(case).0].trim_start_matches('\u{feff}');
+        let start = without_mark(&note[..right(case).0]);
         let point = |before: &str| {
             let line = before.matches('\n').count();
-            let col = units(before.rsplit('\n').next().unwrap()).len();
-            format!("{line}:{col}@{}", units(before).len())
+            let col = before.rsplit('\n').next().unwrap().encode_utf16();
+            format!("{line}:{}@{}", col.count(), before.encode_utf16().count())
         };
         let place = format!("{}-{}", point(start), point(&format!("{start}{text}")));
         let name = one
@@ -737,6 +1049,34 @@ fn what_obsidian_has_must_fit() {
         let case = (note, sections, "", "links", one, "[");
         assert!(
             found(case, &metadata(case, ""), (7, 12)).is_none(),
+            "{note}"
+        );
+    }
+    // What Obsidian would have if it were too early in these places, which it is not.
+    for (note, sections, one, text) in [
+        ("\n- [[a]]", "list 1:0@1-1:7@8", "1:1@2-1:6@7", "[[a]]"),
+        (
+            "\u{feff}\u{feff}\n- [[a]]",
+            "list 1:0@2-1:7@9",
+            "1:1@3-1:6@8",
+            "[[a]]",
+        ),
+        (
+            "\u{feff}\u{feff}%%[[a]]",
+            "comment 0:1@1-0:8@8",
+            "0:2@2-0:7@7",
+            "[[a]]",
+        ),
+        ("a%[[b]]", "comment 0:0@0-0:7@7", "0:0@0-0:5@5", "[[b]]"),
+        (
+            "%%[x\ny](z)",
+            "comment 0:0@0-1:5@10",
+            "0:0@0-1:5@10",
+            "[x\ny](z)",
+        ),
+    ] {
+        assert!(
+            !is_found((note, sections, "", "links", one, text)),
             "{note}"
         );
     }
