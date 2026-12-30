@@ -1319,6 +1319,13 @@ async function openLinks(page: Page) {
 	return { text, asked, go, until, isAt: (line: number) => expect(page.getByText(new RegExp(`Ln ${line}, `))).toBeVisible() };
 }
 const [NEAR_LINE, FAR_LINE] = [6, 207];
+/** The editor scrolls to the cursor a little after it has set it, and draws only what is in view. */
+async function toTop(page: Page) {
+	await expect(async () => {
+		await page.locator('.cm-scroller').evaluate((it) => (it.scrollTop = 0));
+		await expect(page.locator('[data-wikilink-target]').first()).toBeInViewport({ timeout: 300 });
+	}).toPass();
+}
 /** Changes the text at the start of the second line of the note, which is empty. */
 async function change(page: Page) {
 	await page.locator('.cm-line').nth(4).click();
@@ -1446,4 +1453,114 @@ test('a search result marks the text that was found and no other one', async ({ 
 	await search(page, 'Other.md', { rest: 23, text: 'rocket' });
 	await expect.poll(start).toBeNull();
 	await expect(page.getByText('rocket then')).toBeInViewport();
+});
+
+test.describe('on a touch screen', () => {
+	test.use({ hasTouch: true });
+
+	test('a tap on a link in the reading view leads to its place', async ({ page }) => {
+		let hold = 0;
+		const link = '<p><a data-href="Note#Far" href="Note#Far" class="internal-link">to Far</a></p>';
+		const html = `${link}${lines(100)}<h2 data-ns-at="${KEY}">Far</h2>${lines(100)}`;
+		await openWithEvents(page, {
+			page: async (route) => {
+				await page.waitForTimeout(hold);
+				await route.fulfill({ json: { ...PAGE, parts: [{ file: 'Note.md', frame: '', html }], tasks: [] } });
+			}
+		});
+		for (hold of [0, 1500]) {
+			await page.locator('.note-viewer').evaluate((it) => (it.scrollTop = 0));
+			await page.locator('.note-html').getByText('to Far').tap();
+			// The page is drawn again meanwhile, so the heading can be gone for a moment.
+			await expect(async () => expect(Math.abs(await below(page, '.note-html h2'))).toBeLessThan(30)).toPass({ timeout: 5000 });
+		}
+	});
+
+	test('a tap on a link in the editor leads to its place', async ({ page }) => {
+		const { asked, until, isAt } = await openLinks(page);
+		const [near, toFar] = [page.locator('[data-wikilink-target]').nth(0), page.locator('[data-wikilink-target]').nth(1)];
+		const back = () => toTop(page);
+		await test.step('once', async () => {
+			await toFar.tap();
+			await isAt(FAR_LINE);
+			await expect(far(page).last()).toBeInViewport();
+			await back();
+		});
+		await test.step('with a daemon that takes long', async () => {
+			const count = asked.length;
+			const release = until('page');
+			await toFar.tap();
+			await expect.poll(() => asked.length).toBe(count + 1);
+			// The browser has set the cursor by then.
+			await isAt(4);
+			await page.waitForTimeout(1500);
+			release();
+			await isAt(FAR_LINE);
+			await back();
+		});
+		await test.step('twice', async () => {
+			const release = until('page');
+			await toFar.tap();
+			await toFar.tap();
+			await page.waitForTimeout(300);
+			release();
+			await isAt(FAR_LINE);
+			await back();
+		});
+		await test.step('and then on another one', async () => {
+			const release = until('page');
+			await toFar.tap();
+			await expect.poll(() => asked.at(-1)).toBe('Far');
+			await near.tap();
+			await expect.poll(() => asked.at(-1)).toBe('Near');
+			release();
+			await isAt(NEAR_LINE);
+			await back();
+		});
+		for (const [name, wish] of Object.entries({
+			'and then in the text': () => page.locator('.cm-line').nth(8).tap(),
+			'and then a key': () => page.keyboard.press('ArrowRight')
+		})) {
+			await test.step(name, async () => {
+				const count = asked.length;
+				const release = until('page');
+				await toFar.tap();
+				await expect.poll(() => asked.length).toBe(count + 1);
+				await isAt(4);
+				await wish();
+				release();
+				await page.waitForTimeout(400);
+				await expect(page.getByText(new RegExp(`Ln ${FAR_LINE}, `))).toHaveCount(0);
+				await back();
+			});
+		}
+	});
+});
+
+test('a press with the mouse or a pen on a link leads to its place, also twice and slowly', async ({ page, browserName }) => {
+	const { asked, until, isAt } = await openLinks(page);
+	const link = page.locator('[data-wikilink-target]').nth(1);
+	const presses = [() => link.click(), () => link.click({ delay: 700 }), () => link.dblclick()];
+	if (browserName === 'chromium') {
+		// Playwright has no pen.
+		const browser = await page.context().newCDPSession(page);
+		presses.push(async () => {
+			const { x, y, width, height } = (await link.boundingBox())!;
+			const pen = { x: x + width / 2, y: y + height / 2, button: 'left', clickCount: 1, pointerType: 'pen' } as const;
+			await browser.send('Input.dispatchMouseEvent', { ...pen, type: 'mousePressed' });
+			await browser.send('Input.dispatchMouseEvent', { ...pen, type: 'mouseReleased' });
+		});
+	}
+	for (const press of presses) {
+		await page.locator('.cm-line').nth(4).click();
+		await isAt(5);
+		const count = asked.length;
+		const release = until('page');
+		await press();
+		await expect.poll(() => asked.length).toBeGreaterThan(count);
+		await page.waitForTimeout(300);
+		release();
+		await isAt(FAR_LINE);
+		await toTop(page);
+	}
 });

@@ -35,7 +35,8 @@ notes: () => NoteSummary[];
 taskHashes: () => Map<string, string>;
 /** The boxes are as in the reading view (#325). What the vault says about the statuses of the note as it was saved, by their character. */
 taskGroups?: () => Map<string, TaskGroup>;
-onNavigate: (path: string, at: string | null) => void;
+/** With where the link is in the text. */
+onNavigate: (path: string, at: string | null, link: { from: number; to: number }) => void;
 onTaskToggle: (taskHash: string, status: TaskMutationStatus) => Promise<void> | void;
 onUnresolvedWikilink?: (info: UnresolvedWikilink) => void;
 }
@@ -115,7 +116,7 @@ const plugin = ViewPlugin.fromClass(
 class {
 decorations: DecorationSet;
 /** Where the mouse was pressed on a link. */
-pressed: { link: string; x: number; y: number } | null = null;
+pressed: { target: string; x: number; y: number } | null = null;
 
 constructor(view: EditorView) {
 this.decorations = buildDecorations(view, options);
@@ -133,33 +134,40 @@ decorations: (value) => value.decorations,
 eventHandlers: {
 mousedown(event) {
 const link = event.button === 0 ? linkAt(event) : null;
-this.pressed = link ? { link, x: event.clientX, y: event.clientY } : null;
+this.pressed = link ? { target: targetOf(link), x: event.clientX, y: event.clientY } : null;
 },
 // Not `click`: WebKit has none for the first one on a link at the start of a note, as the editor draws the line again meanwhile.
-mouseup(event) {
+mouseup(event, view) {
 const { pressed } = this;
 this.pressed = null;
 const isMoved = !pressed || Math.hypot(event.clientX - pressed.x, event.clientY - pressed.y) > 4;
-if (!isMoved && linkAt(event) === pressed.link) follow(event, pressed.link);
+const link = isMoved ? null : linkAt(event);
+if (link && targetOf(link) === pressed?.target) follow(event, view, link);
 },
 // Without a mouse, as from a screen reader.
-click(event) {
+click(event, view) {
 const link = event.detail === 0 ? linkAt(event) : null;
-if (link) follow(event, link);
+if (link) follow(event, view, link);
 }
 }
 }
 );
 
-function linkAt({ target }: MouseEvent): string | null {
-return (target instanceof HTMLElement && target.closest<HTMLElement>('[data-wikilink-target]')?.dataset.wikilinkTarget) || null;
+function linkAt({ target }: MouseEvent): HTMLElement | null {
+const link = target instanceof HTMLElement ? target.closest<HTMLElement>('[data-wikilink-target]') : null;
+return link && targetOf(link) ? link : null;
 }
 
-function follow(event: MouseEvent, rawTarget: string) {
+function targetOf(link: HTMLElement): string {
+return link.dataset.wikilinkTarget ?? '';
+}
+
+function follow(event: MouseEvent, view: EditorView, link: HTMLElement) {
+const rawTarget = targetOf(link);
 const resolution = resolveWikilink(rawTarget, options.notes());
 event.preventDefault();
 if (resolution.path) {
-options.onNavigate(resolution.path, anchorOf(rawTarget));
+options.onNavigate(resolution.path, anchorOf(rawTarget), { from: view.posAtDOM(link, 0), to: view.posAtDOM(link, link.childNodes.length) });
 return;
 }
 options.onUnresolvedWikilink?.({

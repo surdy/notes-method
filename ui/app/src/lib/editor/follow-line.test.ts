@@ -58,10 +58,10 @@ describe('followLine', () => {
 describe('followText', () => {
 	const saved = ['top', 'a rocket, a rocket', 'end'];
 	/** The line, and the column there if it is known. */
-	const at = (now: string[], before = saved, line = 2, column: number | null = 12) => {
+	const at = (now: string[], before = saved, line = 2, column: number | null = 12, part = 'rocket') => {
 		const text = Text.of(now);
-		const place = followText(Text.of(before), text, line, column, 'rocket');
-		if (place && place.from !== null) expect(text.sliceString(place.from, place.from + 6)).toBe('rocket');
+		const place = followText(Text.of(before), text, line, column, part);
+		if (place && place.from !== null) expect(text.sliceString(place.from, place.from + part.length)).toBe(part);
 		return place && [place.line, place.from === null ? null : place.from - text.line(place.line).from];
 	};
 
@@ -87,6 +87,9 @@ describe('followText', () => {
 		expect(at(['new', ...saved, 'new'])).toEqual([3, null]);
 		expect(at(['top'])).toEqual([1, null]);
 		expect(at(['a rocket, a rocket', 'x', 'x', 'x'], ['x', 'a rocket, a rocket', 'y', 'y'])).toEqual([1, null]);
+		// They can overlap, and it can be the first pair or the second one.
+		expect(at(['head', 'red red red', 'end'], ['head', 'red red', 'end'], 2, 0, 'red red')).toEqual([2, null]);
+		expect(at(['new', 'red red red'], ['red red red'], 1, 4, 'red red')).toEqual([2, 4]);
 		// The daemon does not know which one it is.
 		expect(at(['new', ...saved], saved, 2, null)).toEqual([3, null]);
 	});

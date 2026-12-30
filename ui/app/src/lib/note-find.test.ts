@@ -30,6 +30,10 @@ describe('findText', () => {
 		expect(find('<p id="at">rocket rocket rocket</p>', 8)).toBeNull();
 		expect(find('<p id="at">rocket rocket</p>', null)).toBeNull();
 		expect(find('<p id="at">rocket</p><p>rocket</p>', 200)).toBeNull();
+		// They can overlap.
+		expect(find('<p id="at">red red red</p>', null, 'red red')).toBeNull();
+		expect(find('<p id="at">red red red</p>', 5, 'red red')).toBeNull();
+		expect(find('<p id="at">red red red</p>', 4, 'red red')).toBe(4);
 	});
 
 	it('finds a text over several elements', () => {

@@ -370,7 +370,10 @@ createOFMDecorations({
 notes: () => vaultStore.notes,
 taskHashes: () => currentTaskHashes,
 taskGroups: hasNewBoxes ? () => currentTaskGroups : undefined,
-onNavigate: (path, at) => tabStore.selectNote(path, at),
+onNavigate: (path, at, link) => {
+	pressed = link;
+	tabStore.selectNote(path, at);
+},
 onTaskToggle: handleTaskToggle,
 onUnresolvedWikilink: (info) => {
 	wikilinkPopup = info;
@@ -381,7 +384,7 @@ livePreviewCompartment.of(
 	tabStore.activeViewMode === 'live-preview' ? createLivePreviewExtension() : []
 ),
 EditorView.updateListener.of((update) => {
-	if (update.docChanged || !update.startState.selection.eq(update.state.selection)) moved();
+	if (update.docChanged || (!update.startState.selection.eq(update.state.selection) && !isOfPress(update.state))) moved();
 	if (update.selectionSet || update.docChanged) {
 		updateEditorCursorStatus(update.state);
 		updateActiveHeading(update.state.selection.main.head);
@@ -407,8 +410,10 @@ EditorView.updateListener.of((update) => {
 });
 
 view = new EditorView({ state, parent: editorContainer });
+pressed = null;
 view.dom.addEventListener('contextmenu', handleContextMenu);
 for (const event of ['wheel', 'pointerdown']) view.dom.addEventListener(event, moved, { capture: true, passive: true });
+view.dom.addEventListener('keydown', () => (pressed = null), { capture: true });
 activeEditorStore.register(view);
 syncDuplicateH1Title();
 updateEditorWordCount(state);
@@ -525,6 +530,19 @@ let moves = 0;
 
 function moved() {
 	moves += 1;
+	pressed = null;
+}
+
+/**
+ * The link that was followed last, until the reader does something else. On a touch screen the browser sets the cursor only after the press
+ * that has followed it, whenever that is. That is no new wish.
+ */
+let pressed: { from: number; to: number } | null = null;
+
+/** Whether the cursor is where that press has put it. Next to a bracket of the link counts too, as a browser can prefer the end of a word. */
+function isOfPress({ selection: { ranges } }: EditorState): boolean {
+	const link = pressed;
+	return !!link && ranges.every(({ from, to }) => from >= link.from - 2 && to <= link.to + 2);
 }
 
 /** Goes where a link leads to in the note that was just opened. `file` is its text, and the editor can have a newer one that was kept. */
