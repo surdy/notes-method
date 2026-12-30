@@ -3366,6 +3366,7 @@ dependencies = [
  "insta",
  "libc",
  "notesmith-core",
+ "notesmith-vault",
  "serde",
  "serde_json",
  "serde_yaml",
@@ -3624,6 +3625,7 @@ dependencies = [
 name = "notesmith-ofm"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "unicode-normalization",
 ]
 
@@ -3768,7 +3770,8 @@ dependencies = [
  "blake3",
  "chrono",
  "notesmith-core",
- "regex",
+ "notesmith-ofm",
+ "notesmith-vault",
  "serde",
  "thiserror 2.0.18",
 ]

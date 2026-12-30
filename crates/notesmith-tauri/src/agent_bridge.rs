@@ -30,7 +30,7 @@
 //! support HTTP MCP; a **remote** daemon only offers the HTTP binding.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, MutexGuard, OnceLock, PoisonError};
 
@@ -50,6 +50,7 @@ use notesmith_config::{
 };
 
 use crate::agent_sessions::{PendingPermissions, SessionState, Sessions, ended};
+use crate::config_edit;
 
 /// Event channel carrying normalized [`AgentEvent`]s to the chat panel.
 pub const AGENT_EVENT: &str = "notesmith://agent-event";
@@ -1325,62 +1326,88 @@ pub async fn agent_list() -> Result<Vec<AgentInfo>, String> {
 }
 
 /// Read the `[agents]` section of the global config for the Settings surface
-/// (ADR 0013, decision 7). Degrades to the default (empty) config when the file
-/// is absent or unreadable (ADR 0009) rather than erroring.
+/// (ADR 0013, decision 7). It is empty when there is no file. A file with an
+/// error is an `Err`, or the page would offer to save an empty list.
 #[tauri::command]
 pub async fn agent_config_get() -> Result<AgentsConfigDto, String> {
-    let config = notesmith_config::GlobalConfig::load().unwrap_or_default();
+    let config = config_edit::read(&config_edit::path()?)?;
     Ok(agents_config_to_dto(&config.agents))
 }
 
 /// Replace the `[agents]` section of the global config from the Settings surface
-/// (ADR 0013, decision 7). Loads the current global config (defaulting when
-/// absent), swaps in the edited agents section, and persists it. A write failure
-/// surfaces to the UI as an `Err` — this is an explicit user action, not a hot
-/// path, so an error is the correct outcome (not a panic, per ADR 0009).
+/// (ADR 0013, decision 7). The other sections stay as they are. If they cannot
+/// be read, or the file cannot be written, nothing is saved and the UI gets an
+/// `Err` (not a panic, per ADR 0009).
 #[tauri::command]
 pub async fn agent_config_set(app: AppHandle, config: AgentsConfigDto) -> Result<(), String> {
-    let path = notesmith_config::GlobalConfig::default_path()
-        .ok_or_else(|| "could not determine the config directory".to_string())?;
+    let ask = |changes| crate::approval::ask(&app, changes);
+    let daemon_has_vaults = || crate::local_daemon_has_vaults(&app);
+    save_agents(&config_edit::path()?, config, daemon_has_vaults, ask).await
+}
+
+async fn save_agents<D, A>(
+    path: &Path,
+    config: AgentsConfigDto,
+    daemon_has_vaults: impl Fn() -> D,
+    ask: impl FnOnce(Vec<String>) -> A,
+) -> Result<(), String>
+where
+    D: Future<Output = bool>,
+    A: Future<Output = Result<(), String>>,
+{
+    let old = config_edit::read_to_change(path, &daemon_has_vaults).await?;
     let agents = dto_to_agents_config(config);
-    let changes = crate::approval::new_agent_programs(&load_agents_config(), &agents);
-    crate::approval::ask(&app, changes).await?;
-    let mut global = notesmith_config::GlobalConfig::load().unwrap_or_default();
+    ask(crate::approval::new_agent_programs(&old.agents, &agents)).await?;
+    // Again, as the file can change while the question is open.
+    let mut global = config_edit::read_to_change(path, &daemon_has_vaults).await?;
     global.agents = agents;
-    global.save_to(&path).map_err(|error| error.to_string())
+    global.save_to(path).map_err(|error| error.to_string())
 }
 
 /// Read the `[mcp]` section of the global config for the MCP server management
-/// surface (ADR 0016 / #211). Degrades to the default (empty) config when the
-/// file is absent or unreadable (ADR 0009) rather than erroring. The built-in
-/// per-vault daemon tools are not included here — the UI renders them as a
-/// static, non-removable entry.
+/// surface (ADR 0016 / #211). It is empty when there is no file, and a file with
+/// an error is an `Err`, as in [`agent_config_get`]. The built-in per-vault
+/// daemon tools are not included here — the UI renders them as a static,
+/// non-removable entry.
 #[tauri::command]
 pub async fn mcp_servers_get() -> Result<McpConfigDto, String> {
-    let config = notesmith_config::GlobalConfig::load().unwrap_or_default();
+    let config = config_edit::read(&config_edit::path()?)?;
     Ok(mcp_config_to_dto(&config.mcp))
 }
 
 /// Replace the `[mcp]` section of the global config from the management surface
-/// (ADR 0016 / #211). Loads the current global config (defaulting when absent),
-/// swaps in the edited MCP section, and persists it. Header values arrive
-/// redacted from the UI, so the fold merge-preserves them against the config
-/// being replaced (#283). A write failure surfaces to the UI as an `Err` — an
-/// explicit user action, not a hot path (ADR 0009).
+/// (ADR 0016 / #211), as [`agent_config_set`] does with its section. Header
+/// values arrive redacted from the UI, so the fold merge-preserves them against
+/// the config being replaced (#283).
 #[tauri::command]
 pub async fn mcp_servers_set(app: AppHandle, config: McpConfigDto) -> Result<(), String> {
-    let path = notesmith_config::GlobalConfig::default_path()
-        .ok_or_else(|| "could not determine the config directory".to_string())?;
-    let old = notesmith_config::GlobalConfig::load()
-        .unwrap_or_default()
-        .mcp;
-    let mcp = dto_to_mcp_config(config, &old);
     let servers = app.state::<crate::ServersState>();
     let ask = |changes| crate::approval::ask(&app, changes);
-    crate::server_edits::allow_mcp(&servers, &old, &mcp, ask).await?;
-    let mut global = notesmith_config::GlobalConfig::load().unwrap_or_default();
+    let daemon_has_vaults = || crate::local_daemon_has_vaults(&app);
+    let path = config_edit::path()?;
+    save_mcp(&path, &servers, config, daemon_has_vaults, ask).await
+}
+
+async fn save_mcp<D, A>(
+    path: &Path,
+    servers: &crate::ServersState,
+    config: McpConfigDto,
+    daemon_has_vaults: impl Fn() -> D,
+    ask: impl FnOnce(Vec<String>) -> A,
+) -> Result<(), String>
+where
+    D: Future<Output = bool>,
+    A: Future<Output = Result<(), String>>,
+{
+    // With an empty one, the hidden values of the headers would be lost.
+    let old = config_edit::read_to_change(path, &daemon_has_vaults)
+        .await?
+        .mcp;
+    let mcp = dto_to_mcp_config(config, &old);
+    crate::server_edits::allow_mcp(servers, &old, &mcp, ask).await?;
+    let mut global = config_edit::read_to_change(path, &daemon_has_vaults).await?;
     global.mcp = mcp;
-    global.save_to(&path).map_err(|error| error.to_string())
+    global.save_to(path).map_err(|error| error.to_string())
 }
 
 #[tauri::command]
@@ -2711,5 +2738,138 @@ done
         assert_eq!(availability_package_for("codex", "codex"), None);
         // Unknown / custom ids have no descriptor and therefore no gate.
         assert_eq!(availability_package_for("my-agent", "my-agent"), None);
+    }
+
+    /// The rest of the file, a header with a hidden value, and an agent.
+    const CONFIG: &str = r#"
+[vaults.work]
+path = "/vaults/work"
+
+[agents.old]
+command = "old"
+
+[[mcp.servers]]
+id = "search"
+url = "https://search.example/mcp"
+
+[mcp.servers.headers]
+Authorization = "Bearer stored"
+"#;
+
+    async fn no_vaults() -> bool {
+        false
+    }
+
+    async fn allow(_: Vec<String>) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn new_agents() -> AgentsConfigDto {
+        let mut agents = AgentsConfig::default();
+        let entry = AgentEntry {
+            command: Some("new".to_string()),
+            ..AgentEntry::default()
+        };
+        agents.entries.insert("new".to_string(), entry);
+        agents_config_to_dto(&agents)
+    }
+
+    /// What the page sends back, without the value of the header.
+    fn shown_mcp() -> McpConfigDto {
+        let config: notesmith_config::GlobalConfig = toml_text(CONFIG);
+        let mut shown = mcp_config_to_dto(&config.mcp);
+        shown.servers[0].display_name = Some("Search".to_string());
+        shown
+    }
+
+    fn toml_text(text: &str) -> notesmith_config::GlobalConfig {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, text).unwrap();
+        notesmith_config::GlobalConfig::load_from(&path).unwrap()
+    }
+
+    async fn save_both(path: &Path, daemon_has_vaults: bool) -> [Result<(), String>; 2] {
+        let servers = crate::ServersState::default();
+        let has_vaults = async || daemon_has_vaults;
+        [
+            save_agents(path, new_agents(), has_vaults, allow).await,
+            save_mcp(path, &servers, shown_mcp(), has_vaults, allow).await,
+        ]
+    }
+
+    #[tokio::test]
+    async fn saving_one_section_keeps_the_others_and_hidden_values() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, CONFIG).unwrap();
+        assert_eq!(save_both(&path, true).await, [Ok(()), Ok(())]);
+        let saved = notesmith_config::GlobalConfig::load_from(&path).unwrap();
+        assert!(saved.vaults.contains_key("work"));
+        assert_eq!(saved.agents.entries.keys().collect::<Vec<_>>(), ["new"]);
+        let server = &saved.mcp.servers[0];
+        assert_eq!(server.display_name.as_deref(), Some("Search"));
+        assert_eq!(server.headers["Authorization"], "Bearer stored");
+    }
+
+    #[tokio::test]
+    async fn a_config_with_an_error_is_not_overwritten() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let broken = format!("[daemon\n{CONFIG}");
+        std::fs::write(&path, &broken).unwrap();
+        let not_saved = "config.toml has an error in line 1; nothing was saved".to_string();
+        // Without a question, which would show too much as new. If the file were corrected
+        // meanwhile, the values that the page does not have would be lost.
+        let never = async |_| panic!("asked");
+        let servers = crate::ServersState::default();
+        let saved = save_agents(&path, new_agents(), no_vaults, never).await;
+        assert_eq!(saved, Err(not_saved.clone()));
+        let saved = save_mcp(&path, &servers, shown_mcp(), no_vaults, never).await;
+        assert_eq!(saved, Err(not_saved.clone()));
+
+        // The same if the error comes while the question is open.
+        let breaks = async |_| {
+            std::fs::write(&path, &broken).unwrap();
+            Ok(())
+        };
+        std::fs::write(&path, CONFIG).unwrap();
+        let saved = save_agents(&path, new_agents(), no_vaults, breaks).await;
+        assert_eq!(saved, Err(not_saved.clone()));
+        std::fs::write(&path, CONFIG).unwrap();
+        let saved = save_mcp(&path, &servers, shown_mcp(), no_vaults, breaks).await;
+        assert_eq!(saved, Err(not_saved));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), broken);
+    }
+
+    #[tokio::test]
+    async fn the_first_start_has_no_config_yet() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = |name: &str| dir.path().join(name).join("config.toml");
+        let has_vaults = async || true;
+        let load = notesmith_config::GlobalConfig::load_from;
+
+        let saved = save_agents(&path("a"), new_agents(), has_vaults, allow).await;
+        assert_eq!(saved, Ok(()));
+        let config = load(&path("a")).unwrap();
+        assert!(config.agents.entries.contains_key("new"));
+
+        let servers = crate::ServersState::default();
+        let saved = save_mcp(&path("m"), &servers, shown_mcp(), has_vaults, allow).await;
+        assert_eq!(saved, Ok(()));
+        assert_eq!(load(&path("m")).unwrap().mcp.servers.len(), 1);
+    }
+
+    /// Somebody may be writing it at this moment.
+    #[tokio::test]
+    async fn an_empty_config_is_not_saved_while_the_daemon_has_vaults() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, "\n").unwrap();
+        for saved in save_both(&path, true).await {
+            assert!(saved.unwrap_err().contains("nothing was saved"));
+        }
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "\n");
+        assert_eq!(save_both(&path, false).await, [Ok(()), Ok(())]);
     }
 }

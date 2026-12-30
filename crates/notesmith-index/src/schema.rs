@@ -1,6 +1,7 @@
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior};
 
-const SCHEMA_VERSION: i64 = 6;
+/// Whoever raises it gets a file of its own for the cache, see [`crate::versions`].
+pub(crate) const SCHEMA_VERSION: i64 = 7;
 
 /// Create the tables and views, or replace those of another schema version.
 ///
@@ -49,6 +50,7 @@ fn create_schema_in(conn: &Connection) -> rusqlite::Result<()> {
             DROP TABLE IF EXISTS links;
             DROP TABLE IF EXISTS periodic_notes;
             DROP TABLE IF EXISTS route_log;
+            DELETE FROM _meta WHERE key LIKE 'filled %';
             ",
         )?;
     }

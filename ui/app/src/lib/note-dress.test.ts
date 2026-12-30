@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { dressNote, foldCallout, startsWithTitle } from './note-dress';
 import { keepReader } from './note-keep';
-import { showPage } from './note-page';
+import { showPage, type ShownPage } from './note-page';
 import type { TaskGroup } from './task-box';
 
 const FRAME =
@@ -13,18 +13,34 @@ const ask = (classes: string, number = 1) =>
 	`<span class="internal-embed ${classes}" src="Other#Part" alt="Other &gt; Part" data-ns-part="key ${number}"></span>`;
 
 /** As the app shows it. */
-async function dressed(html: string, embeds: [string, string][] = [], groups: [string, TaskGroup][] = []) {
+async function dressed(html: string, embeds?: [string, string][], groups?: [string, TaskGroup][]) {
+	return (await shown(html, embeds, groups)).element;
+}
+
+async function shown(html: string, embeds: [string, string][] = [], groups: [string, TaskGroup][] = []) {
 	const element = document.createElement('div');
 	const parts = [
 		{ file: 'a.md', frame: '', html },
 		...embeds.map(([frame, html], at) => ({ file: `${at + 1}.md`, frame, html }))
 	];
 	const answer = { parts, key: 'key', hash: 'h', tasks: [] };
-	const dress = (nodes: DocumentFragment, files: WeakMap<Element, string>, pause: () => Promise<void>) =>
-		dressNote(nodes, { files, groups: new Map(groups) }, pause);
-	await showPage(element, answer, { vault: 'v', source: '', dress });
-	return element;
+	const dress = (nodes: DocumentFragment, shown: ShownPage, pause: () => Promise<void>) =>
+		dressNote(nodes, { shown, groups: new Map(groups) }, pause);
+	const { place } = await showPage(element, answer, { vault: 'v', source: '', dress });
+	return { element, place };
 }
+
+it.each([
+	['<div data-ns-at="key" class="mermaid">a</div>', 'pre'],
+	['<pre data-ns-at="key"><code>a</code></pre>', 'pre'],
+	['<table data-ns-at="key"><tbody><tr><td>a</td></tr></tbody></table>', 'table'],
+	[`<p data-ns-at="key">${'ab '.repeat(20_000)}</p>`, 'p']
+])('the place of the reader is on the page after it is dressed: %.40s', async (html, name) => {
+	const { element, place } = await shown(`<p>x</p>${html}<div class="mermaid">b</div>`);
+	expect(place?.localName).toBe(name);
+	expect(element.contains(place)).toBe(true);
+	expect(place!.textContent).toMatch(/^a/);
+});
 
 const task = (character: string, text: string) =>
 	`<li class="task-list-item" data-task="${character}"><input class="task-list-item-checkbox" type="checkbox"${character ? ' checked=""' : ''}>${text}</li>`;
@@ -114,6 +130,14 @@ describe('embeds', () => {
 		expect(element.querySelectorAll('[tabindex="0"]')).toHaveLength(2);
 	});
 
+	it('have a mark on the title that the library made, and on no other', async () => {
+		const own = '<p class="embed-title markdown-embed-title">a</p>';
+		const inEmbed = `<span class="internal-embed markdown-embed" src="a"><div class="embed-title markdown-embed-title">b</div></span>`;
+		const element = await dressed(own + inEmbed + ask('markdown-embed') + own, [[FRAME, own + inEmbed]]);
+		expect(element.querySelectorAll('.markdown-embed-title')).toHaveLength(6);
+		expect([...element.querySelectorAll('.embed-name')].map((it) => it.textContent)).toEqual(['Other']);
+	});
+
 	it('are cards if they are not shown', async () => {
 		const pdf = '<span class="internal-embed pdf-embed is-loaded" src="a.pdf#page=2" alt="a.pdf"></span>';
 		const missing = '<span class="internal-embed file-embed mod-empty" src="No">“No” is not created yet.</span>';
@@ -139,7 +163,7 @@ it('gives code a button, tables a box, and links the address as a hint', async (
 });
 
 it('has names that no note can take', async () => {
-	const names = ['note-page', 'code-box', 'table-scroll', 'embed-open', 'copy-code-button'];
+	const names = ['note-page', 'code-box', 'table-scroll', 'embed-name', 'embed-open', 'copy-code-button'];
 	const element = await dressed(`<p class="${names.join(' ')}">a</p><button class="copy-code-button">x</button>`);
 	expect(element.querySelectorAll(names.map((name) => `.${name}`).join())).toHaveLength(0);
 	expect(element.textContent).toBe('a');

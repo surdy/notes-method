@@ -1,10 +1,10 @@
 # Differences from Obsidian
 
-Notesmith is getting a new parser, `notesmith-ofm`, which is to show and index notes as Obsidian 1.16.2 does ([epic #309](https://github.com/surdy/notes-method/issues/309)). It is compared with the real Obsidian on thousands of notes. This page lists where the two differ **on purpose**. Any other difference is a mistake to be fixed.
+Notesmith has a new parser, `notesmith-ofm`, which is to show and index notes as Obsidian 1.16.2 does ([epic #309](https://github.com/surdy/notes-method/issues/309)). It is compared with the real Obsidian on thousands of notes. This page lists where the two differ **on purpose**. Any other difference is a mistake to be fixed.
 
-The app does not use the new parser yet ([#325](https://github.com/surdy/notes-method/issues/325) to [#327](https://github.com/surdy/notes-method/issues/327)), so this describes what is to come. None of it changes a note on disk.
+The reading view and [tasks](#tasks) go by it. Not yet the links, tags, headings and properties of the index and of the editor ([#326](https://github.com/surdy/notes-method/issues/326)), and **Copy as HTML** ([#327](https://github.com/surdy/notes-method/issues/327)): for those this describes what is to come. None of it changes a note on disk.
 
-The maintainer decided all of these from 2026-12-26 to 2026-12-28. A new one needs such a decision too. The numbers stay as they are, so new ones are at the end of a table.
+The maintainer decided all of these from 2026-12-26 to 2026-12-30. A new one needs such a decision too. The numbers stay as they are, so new ones are at the end of a table.
 
 ## Summary
 
@@ -13,7 +13,7 @@ The maintainer decided all of these from 2026-12-26 to 2026-12-28. A new one nee
 | # | In the note | Obsidian | Notesmith |
 |---|---|---|---|
 | 1 | `<iframe>`, also a video from YouTube | shows the other page in the note | shows a link to it; nothing for a frame without a real address, such as `src=""`, `src="about:blank"` or only a `srcdoc` |
-| 2 | `style="…"` | all of it counts | only text, colour, size and space count, and sizes only up to about 1,000 pixels |
+| 2 | `style="…"` | all of it counts | only text, colour, size, space and the bullets of lists count, and sizes only up to about 1,000 pixels; nothing negative, calculated or measured by the window; [which others go](#styles-that-go) |
 | 3 | names that the app itself acts on, such as the class `internal-link`, `data-href`, or those of task checkboxes | stay | go |
 | 4 | an image with an address that starts with `file:`, in Markdown too | tries to show it | no image, only its text |
 | 5 | `<form>` | stays | goes; its fields and text stay |
@@ -44,7 +44,7 @@ These are the cases of 10 that are known:
 - an unknown tag, or an `<object>`, that ends while formatting inside it is still open, such as `<x><b>a</x>b`: what looks the same can be in one element here and in two there.
 - a comment, a `<style>` or a `<title>` that starts in the title of a callout that can be folded, and is not closed: the callout has nothing below its title in both, but here it still counts as folded.
 - a value in quotes that is never closed, in a block of HTML, such as `<div title="a`, a blank line and more text: Obsidian shows nothing of what is behind it, Notesmith shows it.
-- an embedded note that has HTML, or that is within HTML of the note around it, such as a `<b>` that is never closed: some tags at the border between the two go or change, such as those of list items without a list. This is to end in the app when it puts embedded notes into the page as parts of their own, and stay only for copying as HTML.
+- an embedded note that has HTML, or that is within HTML of the note around it, such as a `<b>` that is never closed: some tags at the border between the two go or change, such as those of list items without a list. The reading view does not have this, as embedded notes are parts of their own there. It is to stay only for copying as HTML.
 
 ### Other notes
 
@@ -61,16 +61,43 @@ These are the cases of 10 that are known:
 
 ### Tasks
 
-What counts as a task will be **as in Obsidian**. This is a change from Notesmith today:
+What counts as a task is **as in Obsidian**: on the page, in the index, in lists and counts, in SQL, for agents and for the command line. Before, Notesmith took each line for one that begins with `- [ ] `. So there are:
 
-- **New:** tasks in numbered lists, with `*` or `+`, in quotes and callouts, with `` `code` `` in their line, and with a tab where a space is usual. They will also be in dashboards and counts.
-- **Gone:** tasks in comments, in HTML and in formulas; lines that are indented so far that they are code or go on with the text before; and those with most emoji in the box, such as `- [🎉]`. A few old signs such as `☀` still work there.
+- **New:** tasks in numbered lists, with `*` or `+`, in quotes and callouts, with `` `code` `` in their line, and with a tab or several spaces where one is usual. Also several on one line, as in `- [ ] - [ ] text`. In the reading view they can all be clicked.
+- **Gone:** tasks in comments, in HTML and in formulas; lines that are indented so far that they are code or go on with the text before; and those with most emoji in the box, such as `- [🎉]`. A few old signs such as `☀` still work there. Rarely also: those behind a special space such as a no-break space, and those in a note that is too large to be parsed, with about a million tasks or four million lines. The daemon names such a note in its warnings. A task inside of more than 200 lists is none either (difference 13), and nothing warns about that.
+- **Another number:** `line_number` counts from the start of the file. Before, the properties did not count. The `id` of each task in SQL is another one, once.
 
-To see beforehand what this changes in a vault, run [`notesmith vault task-changes`](cli.md#vault-task-changes). It only reads.
+To see what this changes in a vault, run [`notesmith vault task-changes`](cli.md#vault-task-changes). It only reads.
 
-Notesmith's own statuses and inline fields, `[key:: value]`, stay. In the reading view a click does what it does today: `[/]` becomes done, and what is done or cancelled becomes open. Obsidian does not have those. Only a field that is really something else no longer counts, such as the link `[[a:: b]]`, or `\[a:: b]`, where the backslash says that it is text.
+Notesmith's own statuses and inline fields, `[key:: value]`, stay. In the reading view a click does what it does today: `[/]` becomes done, and what is done or cancelled becomes open. Obsidian does not have those. Dates and signs in the text of a task, such as `📅 2026-01-02`, are text, as before. In a task, only a field that is really something else no longer counts, such as the link `[[a:: b]]`, or `\[a:: b]`, where the backslash says that it is text.
 
 **How a task looks:** the bullet or the number of the list is before the box, as in Notesmith today. Obsidian shows only the box.
+
+### Styles that go
+
+Decided on 2026-12-30: these go. All were tried in the app, in Chromium and WebKit.
+
+| Style | Why |
+|---|---|
+| `height`, `max-height` and the logical `block-size`, `max-block-size`, but not on images, sound, video, `<hr>` and some fields | with a low one, text runs over the title of an embedded note behind it, or one embedded note lies over the next |
+| `line-height` below the size of the text, and any with a unit or a `%`, such as `24px` or `150%`, also in `font`; plain numbers from 1 to 10 and `normal` count | lines lie over one another. With a unit all text inside has lines of the same height, also text that is larger, so nobody can say from the style alone whether they are high enough |
+| `aspect-ratio` | makes a note hundreds of thousands of pixels high, whatever the limit for sizes is |
+| `zoom` | makes text larger than the limit for sizes |
+| `float` | puts text beside the title of the next embedded note, as if it belonged to it |
+| `outline`, `box-shadow` | paint behind the title of an embedded note, which cannot be read if it has the same colour |
+| `writing-mode` | text can run out of its place into the margin |
+| `font-size-adjust` | could make text larger than the limit for sizes; not seen in the test |
+| `display` | is about where things are, not about text, colour, size or space; no harm was seen |
+
+These go too, by the same reasons. They were found later, by tries and measurements in WebKit:
+
+| Style | Why |
+|---|---|
+| a text of more than 20 letters in place of the bullets of a list | each item has it again, and a long list then stops the window |
+| `text-shadow` in a unit that goes by the size of the text, such as `em`; more than four shadows | beside large text the shadow is far away, over other text; many of them take WebKit half a minute |
+| `text-wrap: balance` and `text-wrap: pretty` | WebKit takes up to 70 times as long for long paragraphs |
+
+Gradients count, but at most four in one `background`, and on one page about 200, or 20 that repeat or are laid as tiles: they are painted again and again where they lie over one another, and WebKit then takes seconds.
 
 ## Why these were chosen
 
@@ -79,7 +106,7 @@ Three questions decided. Can a note from somebody else do harm? Does copying Obs
 Notes come from many places: shared vaults, clipped web pages, agents. Notesmith shows them inside an app that can read and change all notes, so a note must not be able to run something, to imitate the app, or to reach out of its own page. Where Obsidian lets more through than that, safety comes first.
 
 1. **Frames.** A frame runs the scripts of another site while the note is open, can send requests into the user's network, and can draw what it likes inside the note. A link leaves the choice to the reader. Sites that the user allows could come later. A frame without a real address is empty until a script fills it, or has its page in the note itself, so there is nothing that a link could lead to.
-2. **Styles.** With all of CSS a note can lay an invisible or faked element over the app's own buttons, or load something from the web unseen. Colour, size and space are what people use in notes.
+2. **Styles.** With all of CSS a note can lay an invisible or faked element over the app's own buttons, or load something from the web unseen. Colour, size and space are what people use in notes. Decided on 2026-12-29: negative numbers, `calc()`, `var()` and other functions that are not a colour (`color-mix()`, `color()` and `light-dark()` are one and stay, and so do gradients in a background), and units of the window such as `vw` and `vh` go as well, also inside a colour, so `lab(50% -20 30)` and `hsl(-20deg 50% 50%)` do not count either. A negative space can put a text over other parts of the page. How large a calculated value or one of the window is, only the browser knows, so the limit could not be kept. Only the style goes, the text itself always stays. Decided on 2026-12-30: the [other styles that go](#styles-that-go) do so first of all because a note from somebody else must not cover the app, and most of them so that text stays readable; they are rare in notes, and the note itself is never changed.
 3. **Names of the app.** The app recognizes its own links and checkboxes by such names. A note that has them could make a link that shows one note and opens another, or a checkbox that changes another task.
 4. **Images from `file:`.** A page has no business with files of the computer outside of the vault. Images in the vault work as always.
 5. **Forms.** A form can send a request with the rights of the app, or take the window to another page.
@@ -104,21 +131,21 @@ Notes come from many places: shared vaults, clipped web pages, agents. Notesmith
 23. **Attributes that do something.** Opening a note must not start a sound, and a click on a word in it must not press a button of the app: `for`, `command` and `popovertarget` act on whatever has that `id`, and an `id` of a note can be the same as one of the app. `usemap` and `ismap` change where a click on an image leads. A `pattern` is run by the browser, and one that is made for it can stop the window for minutes. Another `tabindex` would put a note before the app for those who use the keyboard. With the `aria` names and the roles a note could talk over the app in a screen reader, or tell it that the app is not there. What people write to describe something, such as `aria-label`, `lang`, `width` or `align`, stays. A `<label>` around its field works without `for`. Attributes that have no effect where they stand, such as `method` or `src` on a `<div>`, go too.
 24. **Names from drawings.** Words such as `path`, `text`, `line`, `image`, `filter` and `view` in `<…>` are mostly placeholders that somebody wrote in a note. Obsidian drops what follows without a word. Outside of a drawing such a tag does nothing for a browser, so the text can stay without any risk.
 
-**Tasks** follow Obsidian because the page and the lists of tasks must agree. Today a box can be visible that the lists do not know, and a hidden line can count as a task. With one rule for both, each box that can be clicked is a task, and each task can be seen. Whoever uses a vault in both apps finds the same tasks.
+**Tasks** follow Obsidian because the page and the lists of tasks must agree. Before, a box could be visible that the lists did not know, and a hidden line could count as a task. With one rule for both, each box that can be clicked is a task, and each task can be seen. Whoever uses a vault in both apps finds the same tasks.
 
 ## Not there yet
 
-When the app changes over, some things of Obsidian will still be missing. They were left for later, each as work of its own, because they need large libraries or looser rules in the app:
+Some things of Obsidian are still missing. They were left for later, each as work of its own, because they need large libraries or looser rules in the app:
 
-- **Formulas and Mermaid diagrams** are not drawn, as today. What was written is shown instead.
+- **Formulas and Mermaid diagrams** are not drawn. What was written is shown instead.
 - **PDF files** in a note are a card with the name, without a viewer.
 
 ## Limits
 
 These keep one note from using up memory or time, for the same reason as 13. Normal notes do not reach them. The ones that somebody could notice:
 
-- **The page of a note** is at most 128 MiB, which is about that much text. If it would be larger, or if a note is made so that reading it takes far too long, Notesmith says so instead of showing it.
-- **Embedded notes** of a page together have half of that, and limits on memory and work. One that does not fit is a card with its name. If the room for the page or the work is used up, those after it are cards too.
+- **The page of a note** is at most 16 MiB in the reading view, and so is the note, with at most 100,000 tasks. If it would be larger, or if a note is made so that reading it takes far too long, Notesmith says so instead of showing it.
+- **Embedded notes**: a page shows at most 5,000 of them, reads at most 64 MiB for them, and has limits on memory and work. One that does not fit is a card with its name. If the room for the page or the work is used up, those after it are cards too.
 - **Properties** that are nested some hundred deep, or that repeat themselves by references without end, are not read. The rest of the note is.
 - **Links**: one of more than 64 KiB finds no file. With more than 30 accents on one letter, a different way to write the same letters may not be recognized.
 - **HTML in a note**: 400 elements in one another, 64 attributes for an element, and a limit on how often a browser would have to start an element again that was not closed.

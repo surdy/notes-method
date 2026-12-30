@@ -51,7 +51,7 @@ async function shown(page: PageAnswer, limits: Partial<typeof LIMITS> = {}) {
 	const isText = element.firstElementChild?.firstElementChild?.localName === 'strong' && element.lastElementChild?.localName === 'pre';
 	expect(replace.mock.calls.length).toBeLessThanOrEqual(isText ? 2 : 1);
 	expect(replace).toHaveBeenCalled();
-	expect(element.querySelector('[data-ns-part], [data-ns-mark]')).toBeNull();
+	expect(element.querySelector('[data-ns-part], [data-ns-mark], [data-ns-at]')).toBeNull();
 	return { element, ...result };
 }
 const html = async (page: PageAnswer) => (await shown(page)).element.innerHTML;
@@ -329,6 +329,20 @@ describe('tasks', () => {
 	});
 });
 
+it('knows where the reader wants to be', async () => {
+	const at = (key: string, name = 'h2') => `<${name} data-ns-at="${key}">${name}</${name}>`;
+	const place = async (html: string, ...embeds: string[]) => (await shown(answer(html, ...embeds))).place;
+	expect((await place(`<p>a</p>${at('key')}`))?.outerHTML).toBe('<h2>h2</h2>');
+	expect((await place(at('other', 'h1') + at('key') + at('key', 'h3')))?.localName).toBe('h2');
+	expect(await place(at('other'))).toBeNull();
+	expect(await place(ask(1), at('key'))).toBeNull();
+	// Read in several pieces.
+	const long = `<ol data-ns-at="key">${'<li>a</li>'.repeat(5000)}</ol>`;
+	const { element, place: list } = await shown(answer(`<p>a</p>${long}`));
+	expect(list).toBe(element.querySelector('ol'));
+	expect(list!.childElementCount).toBe(5000);
+});
+
 it('says the direction of a long text itself', async () => {
 	const long = '<p dir="auto">abc</p>'.repeat(101);
 	const page = async (start: string) => (await shown(answer(`<div dir="auto">${start}${long}</div>`))).element;
@@ -347,6 +361,8 @@ describe('a page that is shown again', () => {
 		expect(samePage(page('one'), page('one', 'x', { hash: 'other' }))).toBe(false);
 		expect(samePage(page('one'), page('one', 'x', { tasks: [task(2)] }))).toBe(false);
 		expect(samePage(page('one'), page('one', 'x', { parts: [] }))).toBe(false);
+		const placed = (key: string) => page(key, `<p data-ns-at="${key}">x</p>`);
+		expect(samePage(placed('one'), page('two', '<p>x</p>'))).toBe(true);
 		expect(samePage({ refused: 'x' }, { refused: 'x' })).toBe(true);
 		expect(samePage({ refused: 'x' }, page('one'))).toBe(false);
 	});
@@ -556,6 +572,24 @@ describe('limits', () => {
 		expect(named.element.textContent).toBe('a b/c.mp4');
 	});
 
+	it('show only so many gradients', async () => {
+		const styles = async (style: string, gradients: number) => {
+			const text = `<p style="color: red; ${style}">a</p>`;
+			const { element } = await shown(answer(text.repeat(2) + ask(1), text), { gradients });
+			return [...element.querySelectorAll('p[style]')].map((it) => it.getAttribute('style')!.includes('gradient')).join();
+		};
+		const plain = 'background: linear-gradient(red, rgb(0 0 0 / 50%))';
+		expect(await styles(plain, 24)).toBe('true,true,false');
+		expect(await styles(plain, 36)).toBe('true,true,true');
+		for (const more of ['background: repeating-conic-gradient(red, blue 1deg)', 'background: linear-gradient(red, blue) 0 0 / 1px 1px']) {
+			expect(await styles(more, 101)).toBe('false,false,false');
+			expect(await styles(more, 204)).toBe('true,true,false');
+		}
+		const { element } = await shown(answer(`<p style="${plain}">a</p>`), { gradients: 0 });
+		expect(element.querySelector('p')!.hasAttribute('style')).toBe(false);
+		expect(element.textContent).toBe('a');
+	});
+
 	it('count some elements as more', () => {
 		expect(() => piecesOf('<p><video></video></p>'.repeat(6_000))).toThrow('too many elements');
 		expect(() => piecesOf('<details></details>'.repeat(60_000))).toThrow('too many elements');
@@ -734,6 +768,14 @@ describe('the rules for a part', () => {
 		}
 	});
 
+	it('lose nothing for a name that only looks like one of the app', () => {
+		const page = '<div class="Frontmatter">a</div><button class="Copy-Code-Button">b</button><i id="FN-1">c</i>';
+		expect(cleaned(page).textContent).toBe('abc');
+		expect(cleaned(page).querySelector('i')!.id).toBe('FN-1');
+		const own = '<div class="x frontmatter">a</div><button class="copy-code-button">b</button>c';
+		expect(cleaned(own).textContent).toBe('c');
+	});
+
 	it('keep only classes that they know', async () => {
 		const classes = 'cm-editor math sidebar language-x lucide-x lucide-X svelte-1 ns-highlighted-code callout-note';
 		expect(await alone(`<p class="${classes}">a</p><p class="wikilink">b</p>`)).toBe(
@@ -741,33 +783,40 @@ describe('the rules for a part', () => {
 		);
 	});
 
-	it('keep styles for text, colour, size and space', async () => {
+	it('are not slow to refuse a style', () => {
+		const start = performance.now();
+		for (const part of ['a ', 'é ', '"a" ', '1px ', 'a/', "'a'", '1e1', '+1', 'color(']) {
+			expect(cleaned(`<p style="font: ${part.replaceAll('"', '&quot;').repeat(300)}(">`).firstElementChild!.hasAttribute('style')).toBe(false);
+		}
+		expect(performance.now() - start).toBeLessThan(1000);
+	});
+
+	it('keep the same styles as the library', () => {
 		const style = (text: string, tag = 'p') =>
 			cleaned(`<${tag} style="${text.replaceAll('"', '&quot;')}">`).firstElementChild!.getAttribute('style');
-		for (const text of [
-			'color: red; background-color: rgb(1 2 3 / 50%)',
-			"font-family: 'Fira Code', \"a b\", serif; font: bold 12px serif",
-			'margin: 0 auto 1.5em; padding-left: 20px; WIDTH: 1px !important',
-			'border: 1px solid #ccc; line-height: 1.5; max-width: 1000px; opacity: .5',
-			'text-decoration: underline wavy #f00; vertical-align: middle; background: hsla(120deg, 50%, 50%, .5)'
-		]) {
-			expect(style(text)).toBe(text);
-			expect(style(`${text};position:fixed`)).toBe(text);
+		const lines = readFileSync(join(process.cwd(), '../../crates/notesmith-ofm/src/styles.txt'), 'utf8').split('\n');
+		const listed = (start: string) => lines.filter((it) => it.startsWith(start)).map((it) => it.slice(start.length));
+		// The declarations are the same, but the app always writes `; ` between them.
+		const plain = (text: string) => text.split(';').map((it) => it.trim()).filter(Boolean).join('; ');
+		const [stay, high, go] = ['= ', '^ ', '- '].map(listed);
+		expect(stay.length + high.length + go.length).toBeGreaterThan(200);
+		for (const text of stay) {
+			expect(style(text), text).toBe(plain(text));
+			expect(style(`${text};position:fixed`), text).toBe(plain(text));
 		}
-		expect(style('height: 2em', 'img')).toBe('height: 2em');
-		for (const text of [
-			...['position: fixed', 'z-index: 9', 'inset: 0', 'transform: none', 'float: left', 'display: block'],
-			...['display: none; x', 'overflow-x: scroll', '--a: 1', 'color: var(--a)', 'width: calc(1px)'],
-			...['background: url(https://site.example/)', "background: url('a')", 'background: u\\72l(a)'],
-			...["background: image-set('a' 1x)", 'background-image: none', 'margin: -1px', 'margin: 0 -1px'],
-			...['margin: 1e9px', 'margin: 1001px', 'margin: 61em', 'margin: 1vw', 'margin: 1px2', 'line-height: 0'],
-			...['line-height: 2em', 'vertical-align: 9px', 'text-decoration: underline 9px', 'height: 0'],
-			...["font-family: 'a", 'color: red}', 'color: rgb(1', 'color: a:b', 'color: re/**/d', 'color:', 'color'],
-			...['font: 12px/0 serif', 'color: rgb(1))', 'margin: 1.2.3px', 'margin: 1000.5px', 'font: 9999px b']
-		]) {
-			expect(style(`${text}`.replace('; x', ' x')), text).toBeNull();
+		for (const text of high) {
+			for (const tag of ['img', 'video', 'audio', 'hr', 'input', 'progress', 'meter']) expect(style(text, tag), text).toBe(text);
+			expect(style(text), text).toBeNull();
+		}
+		// The library takes this one from a note, but writes it itself.
+		const goes = go.filter((it) => it !== 'display: none');
+		for (const text of [...goes, "font-family: 'a\nb'", 'color: \u212a', 'c\u212aolor: red', 'mar\u0131gin: 0', 'color: \u00a0red']) {
+			expect(style(text), text).toBeNull();
+			expect(style(text, 'img'), text).toBeNull();
+			expect(style(`color: red; ${text}`), text).toBe('color: red');
 		}
 	});
+
 });
 
 describe('links', () => {

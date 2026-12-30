@@ -17,4 +17,7 @@ pub struct Note {
     pub inline_fields: Vec<InlineField>,
     pub blocks: Vec<Block>,
     pub hash: String,
+    /// Why nobody knows the tasks of this note. Then `tasks` is empty, but that does not say that it has none.
+    #[serde(skip)]
+    pub tasks_unknown: Option<String>,
 }

@@ -118,9 +118,13 @@ Reading View shows fully rendered HTML generated server-side by the Notesmith da
 - No direct text editing
 - Support for Obsidian Flavored Markdown constructs such as wikilinks, callouts, tags, and inline fields
 
+For now, **Settings → Editor → Previous reading view** brings the reading view and the task boxes of earlier versions back, for all vaults on this device; a later version takes that setting out. In the desktop app, open the settings with `⌘K` → **Settings** in the window of the vault, as the menu opens those of the default server.
+
 ### HTML in notes
 
-A note can come from anywhere: a web clip, a shared vault, another server. So Reading View filters the HTML in it before showing it, and **Copy as HTML** does the same.
+A note can come from anywhere: a web clip, a shared vault, another server. So Reading View only shows HTML that cannot run a script or change the app around it. What stays, and what is different from Obsidian, is in [Differences from Obsidian](obsidian-differences.md#html-written-in-a-note).
+
+**Copy as HTML** and the previous reading view have other rules for now:
 
 | In a note | Result |
 |-----------|--------|
@@ -134,6 +138,10 @@ A note can come from anywhere: a web clip, a shared vault, another server. So Re
 | Elements with more than 200 attributes, or nested more than 500 deep | the note is shown as text, with the reason |
 | Scripts, event handlers such as `onclick`, and links that run script | dropped |
 | Forms, buttons and other controls, `<object>`, `<embed>`, `<base>`, `<meta>` | dropped; their text stays |
+
+### Links to headings and blocks
+
+A link such as `[[Note#Heading]]`, `[[#Heading]]` or `[[Note#^block-id]]` goes to that place of the note, by the same rules as an embed. If the place is in something that is folded, such as a callout, that is opened. If there is no such place, the note is only opened. A note that is open in Source mode or Live Preview, or was not open yet, is shown there from the line of that place on, also from a link in one of these two modes to another note. If the editor has a text of the note that is not saved yet, the line is followed into that text; if the changes could also have changed where the place is, such as a new heading above it, the note is only opened. The previous reading view only opens the note.
 
 ### Interactive task checkboxes
 

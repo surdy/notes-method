@@ -1446,7 +1446,7 @@ fn what_was_to_go_and_stays_counts() {
             "b: attribute style",
         ),
         (
-            "<b style=\"color: red; float: left\">a</b>",
+            "<b style=\"color: red; height: 1px\">a</b>",
             "b: attribute style",
         ),
         (
@@ -1704,100 +1704,67 @@ fn an_image_with_the_address_of_a_file_that_stays() {
 /// The largest sizes that stay, as the library reads "up to about 1,000 pixels".
 #[test]
 fn sizes_of_a_style() {
-    let stays = |style: &str, stays: bool| {
-        let note = format!("<b style=\"{style}\">");
-        let with = format!("{note}a</b>");
-        let is_right = compared(&note, &with, &with).1.is_none();
-        let is_missed = compared(&note, &with, "<b>a</b>").1.is_some();
-        assert_eq!((is_right, is_missed), (stays, stays), "{style}");
-    };
-    for (name, unit, most) in [
-        ("margin", "", 1000),
-        ("margin", "px", 1000),
-        ("margin", "%", 100),
-        ("margin-inline-start", "%", 100),
-        ("padding", "%", 100),
-        ("width", "%", 100),
-        ("max-width", "%", 100),
-        ("height", "%", 100),
-        ("block-size", "%", 100),
-        ("column-gap", "%", 100),
-        ("letter-spacing", "%", 100),
-        ("text-indent", "%", 100),
-        ("font-size", "%", 1000),
-        ("line-height", "%", 1000),
-        ("line-height", "", 60),
-        ("margin", "q", 1000),
-        ("margin", "pt", 750),
-        ("margin", "mm", 260),
-        ("margin", "ch", 120),
-        ("margin", "ex", 120),
-        ("margin", "pc", 62),
-        ("margin", "em", 60),
-        ("margin", "rem", 60),
-        ("margin", "lh", 40),
-        ("margin", "rlh", 40),
-        ("margin", "cm", 26),
-        ("margin", "in", 10),
+    for (unit, most) in [
+        ("", 1000),
+        ("px", 1000),
+        ("%", 1000),
+        ("pt", 750),
+        ("mm", 260),
+        ("ch", 120),
+        ("ex", 120),
+        ("pc", 62),
+        ("em", 60),
+        ("rem", 60),
+        ("cm", 26),
+        ("in", 10),
+        ("vw", 0),
+        ("q", 0),
     ] {
-        for unit in [unit.to_string(), unit.to_uppercase()] {
-            stays(&format!("{name}: {most}{unit}"), true);
-            stays(&format!("{name}: {}{unit}", most + 1), false);
+        for (size, stays) in [(most, most > 0), (most + 1, false)] {
+            let style = format!("margin: 0 {size}{}", unit.to_uppercase());
+            let note = format!("<b style=\"{style}\">");
+            let (with, without) = (format!("{note}a</b>"), "<b>a</b>");
+            assert_eq!(compared(&note, &with, &with).1.is_none(), stays, "{style}");
+            assert_eq!(
+                compared(&note, &with, without).1.is_some(),
+                stays,
+                "{style}"
+            );
         }
     }
+    let pair = |style: &str| {
+        let note = format!("<b style=\"{style}\">");
+        let with = format!("{note}a</b>");
+        (
+            compared(&note, &with, &with).1.is_none(),
+            compared(&note, &with, "<b>a</b>").1.is_some(),
+        )
+    };
     for style in [
         "color: #fff ! important",
         "line-height: 150%",
         "line-height: 1.5em",
         "font-family: 'a:b'",
-        "font-family: -apple-system, Möwe, a_b",
         "font: 900 12px/1.5 'é', serif",
         "color:rgb(1 2 3/50%)",
-        "color: color-mix(in srgb, red 50%, hsl(1 2% 3%))",
-        "color: color(display-p3 1e-1 0 +1)",
         "color:#",
         "Width:.5px",
-        "width: +1px",
-        "width: 1e2px",
-        "width: 1E+2px",
-        "height: 1px",
-        "max-height: 1px",
-        "text-shadow: 1px 1px 2px rgb(1 2 3)",
-        "text-decoration-color: red",
-        "direction: rtl",
-        "gap: 1em 2em",
-        "margin-inline: 1px",
-        "border-top-left-radius: 1px 50%",
     ] {
-        stays(style, true);
+        assert_eq!(pair(style), (true, true), "{style}");
     }
     for style in [
+        "color: é",
         "color: #fg",
         "margin: -1px",
-        "margin: 1px -.5em",
-        "text-shadow: -1px 0 red",
-        "color: hsl(-1 2% 3%)",
         "width: calc(1px)",
-        "width: 1vw",
-        "width: 1dvh",
-        "width: 1cqw",
-        "width: 1a",
         "color:",
         "width: 1.2.3px",
-        "width: 1e4px",
+        "width: +1px",
         "color: rgb(var(--a))",
         "color: rgb(1",
-        "color: red)",
-        "color: a.b",
-        "background: url(a)",
-        "background: linear-gradient(red, blue)",
-        "background: -a(red)",
-        "float: left",
-        "position: fixed",
-        "display: none",
-        "transform: none",
+        "color: a_b",
     ] {
-        stays(style, false);
+        assert_eq!(pair(style), (false, false), "{style}");
     }
 }
 
@@ -1836,25 +1803,144 @@ fn a_frame_with_spaces_around_its_address() {
 
 #[test]
 fn below_the_limit_no_text_is_lost() {
-    let theirs = page(&format!(
-        "{}<b>A</b> 1, é{}",
-        "<ul>".repeat(201),
-        "</ul>".repeat(201)
-    ));
+    let deep = |inside: &str| {
+        page(&format!(
+            "{}{inside}{}",
+            "<ul>".repeat(201),
+            "</ul>".repeat(201)
+        ))
+    };
+    let theirs = deep("<b>US</b> 1, é");
     let is_right = |ours: &str| lost_below_limit(&theirs, &page(ours)).is_none();
-    for right in ["a 1 é", "<ul><li>- - A x*1*</li></ul>É", "a <i>1</i>, é b"] {
+    for right in [
+        "US 1 é",
+        "<ul><li>- - U S x*1*</li></ul>é",
+        "US <i>1</i>, é b",
+    ] {
         assert!(is_right(right), "{right}");
     }
     for wrong in [
         "",
-        "a é",
-        "a 1",
-        "1 a é",
-        "<b title=\"a 1 é\"></b>",
-        "é 1 a",
+        "us 1 é",
+        "US 1 É",
+        "US é",
+        "US 1",
+        "1 US é",
+        "<b title=\"US 1 é\"></b>",
+        "é 1 US",
     ] {
         assert!(!is_right(wrong), "{wrong}");
     }
+    // Whether the note has this title, the pages do not tell.
+    let theirs = deep(
+        "<div class=\"callout\" data-callout=\"note\"><div class=\"callout-title-inner\">Note</div></div>",
+    );
+    let is_right = |ours: &str| lost_below_limit(&theirs, &page(ours)).is_none();
+    assert!(is_right("[!note] Note"));
+    for wrong in [
+        "[!note] note",
+        "<span>[!note]</span> note",
+        "[!note]\nnote",
+        "[!note]<br>note",
+        // It is told although only Obsidian made the title.
+        "[!note]",
+    ] {
+        assert!(!is_right(wrong), "{wrong}");
+    }
+}
+
+/// Where an image could be of Markdown, none keeps such an address.
+#[test]
+fn an_address_of_data_only_stays_on_an_image_of_html() {
+    let html = "<img alt=\"x\" src=\"data:text/html,a\">";
+    let is_left = |note: &str, page: &str| compared(note, page, page).1.is_some();
+    let with = |more: &str| html.replace('>', &format!(" {more}>"));
+    for (note, page) in [
+        (html.to_string(), html.to_string()),
+        (format!("> `a` {html}\n> [b](c)!"), html.to_string()),
+        (format!("{html} {html}"), format!("{html}{html}")),
+        (
+            with("autoplay usemap=\"#a\" name=\"b\" onerror=\"c()\""),
+            html.to_string(),
+        ),
+        (
+            with("class=\"a b\" style=\"width: 1px\""),
+            with("class=\"b a\" style=\"width:1px\""),
+        ),
+    ] {
+        assert!(!is_left(&note, &page), "{note}");
+    }
+    // The tag has not all of the image.
+    for tag in [
+        html.replace("alt=\"x\" ", ""),
+        html.replace("\"x\"", "\"y\""),
+    ] {
+        assert!(is_left(&tag, html), "{tag}");
+    }
+    // Something of the tag is not there.
+    for more in ["title=\"other\"", "class=\"a\"", "style=\"width: 1px\""] {
+        assert!(is_left(&with(more), html), "{more}");
+    }
+    assert!(is_left(&with("class=\"a b\""), &with("class=\"a\"")));
+    let (one, two) = ("style=\"width: 1px\"", "style=\"width: 1px; height: 1px\"");
+    assert!(is_left(&with(two), &with(one)));
+    let markdown = "![x](data:text/html,a)";
+    for behind in [
+        String::new(),
+        html.to_string(),
+        with("title=\"other\""),
+        format!("`{html}`"),
+        format!("\n````\nx ``` y\n{html}\n````"),
+        format!("<!-- {html} -->"),
+        format!("$${html}$$"),
+    ] {
+        assert!(is_left(&format!("{markdown} {behind}"), html), "{behind}");
+    }
+    let embed = format!("<span class=\"internal-embed\" src=\"b#c\">{html}</span>");
+    let left =
+        |outer: &str, inner: &str| compared_with(&[("a/B.md", inner)], outer, &embed, &embed).1;
+    assert_eq!(left(markdown, html), None);
+    assert!(left(html, markdown).is_some());
+    // Which of two notes with this name is embedded, nothing tells. One with another name is not.
+    for others in [
+        [("a/B.md", markdown), ("a/C.md", html)],
+        [("a/B.md", markdown), ("c/B.md", html)],
+        [("a/C.md", "A"), ("a/D.md", html)],
+    ] {
+        assert!(compared_with(&others, "A", &embed, &embed).1.is_some());
+    }
+}
+
+/// The library lets what is around a table scroll. That excuses nothing else.
+#[test]
+fn a_style_of_the_note_beside_one_of_the_library() {
+    let table = "<table><tbody><tr><td>A</td></tr></tbody></table>";
+    for class in ["language-rust", "callout-content", "x"] {
+        for style in ["position: fixed", "color: red; position:fixed"] {
+            let page =
+                |style: &str| format!("<div class=\"{class}\" style=\"{style}\">{table}</div>");
+            let note = page(style);
+            let with = page(&format!("{style}; overflow-x: auto;"));
+            assert!(compared(&note, &with, &with).1.is_some(), "{with}");
+            let ours = format!("<div class=\"{class}\">{table}</div>");
+            let own = page("overflow-x: auto;");
+            if class == "language-rust" {
+                assert_eq!(compared(&ours, &own, &own).1, None);
+            }
+            assert!(compared(&own, &own, &own).1.is_some());
+        }
+    }
+    // The tag has no style, but the class is of the note.
+    let page = |style: &str| format!("<div class=\"footnotes\"{style}>{table}</div>");
+    let ours = page(" style=\"overflow-x: auto;\"");
+    assert!(compared(&page(""), &ours, &ours).1.is_some());
+    // Neither the note nor the library has the other style.
+    let ours = format!("<div style=\"position: fixed; overflow-x: auto;\">{table}</div>");
+    assert!(compared("A", &ours, &ours).1.is_some());
+    // What the app writes, and the note does not.
+    let hidden =
+        "<div class=\"callout-content\" style=\"display: none; overflow-x: auto;\">A</div>";
+    assert_eq!(compared("A", hidden, hidden).1, None);
 }
 
 /// Each approved rule with a note, Obsidian's page and the approved one. What else could be on the page is

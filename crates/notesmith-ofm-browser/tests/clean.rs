@@ -45,8 +45,11 @@ const ATTRIBUTES: &str = " accept align alt autocapitalize autocomplete bgcolor 
     placeholder playsinline popover poster preload readonly referrerpolicy rel required rev reversed role rows \
     rowspan scope selected shape size sizes slot span spellcheck src srclang srcset start step style summary \
     tabindex target title translate type valign value version width wrap xmlns aria-activedescendant aria-atomic \
-    aria-controls aria-describedby aria-details aria-hidden aria-label aria-labelledby aria-relevant viewBox \
-    fill stroke stroke-width stroke-linecap stroke-linejoin x y rx ry d cx cy r x1 x2 y1 y2 points ";
+    aria-controls aria-describedby aria-details aria-hidden aria-label aria-labelledby aria-relevant ";
+
+/// Only in a drawing. Elsewhere one with such a name can be what is left of a longer one.
+const ATTRIBUTES_OF_DRAWINGS: &str = " viewBox fill stroke stroke-width stroke-linecap stroke-linejoin x y rx ry d cx cy r x1 x2 \
+    y1 y2 points ";
 
 /// What a browser makes of an address: the scheme in lower case, or nothing.
 fn scheme(address: &str) -> String {
@@ -72,9 +75,10 @@ fn check_safe(page: &str) {
         };
         assert!(ELEMENTS.contains(&format!(" {name} ")), "{node:?}\n{page}");
         for (attribute, value) in attributes {
-            let is_known = ATTRIBUTES.contains(&format!(" {attribute} "));
+            let known = format!(" {attribute} ");
+            let is_drawing = name.starts_with("svg:") && ATTRIBUTES_OF_DRAWINGS.contains(&known);
             assert!(
-                is_known || attribute.starts_with("data-"),
+                is_drawing || ATTRIBUTES.contains(&known) || attribute.starts_with("data-"),
                 "{node:?}\n{page}"
             );
             let is_window = |it: &str| {
@@ -107,6 +111,10 @@ fn check_safe(page: &str) {
                     }
                 }
                 "target" => assert_eq!(value, "_blank"),
+                "dir" => assert!(
+                    matches!(value.as_str(), "ltr" | "rtl" | "auto"),
+                    "{node:?}\n{page}"
+                ),
                 "rel" => assert_eq!(value, "noopener nofollow"),
                 _ => {}
             }
@@ -912,7 +920,7 @@ fn names_that_the_viewer_acts_on() {
         &format!("<a href=\"b\" {LINK}>c</a>"),
     );
     check_paragraph(
-        "<b class=\"a  Internal-Link\tb tag\" id=\"fn-1-0\" data-task=\"x\" data-Href=\"a\" name=\"__TAURI__\">c</b>",
+        "<b class=\"a  internal-link\tb tag\" id=\"fn-1-0\" data-task=\"x\" data-Href=\"a\" name=\"__TAURI__\">c</b>",
         "<b class=\"a b\">c</b>",
     );
     check_paragraph(
@@ -968,7 +976,20 @@ fn names_that_the_viewer_acts_on() {
             &format!("<b data-{name}s=\"b\">c</b>"),
         );
     }
-    for id in ["fn-1", "FnRef-1", "__TAURI__", "__"] {
+    // All that reads them is exact.
+    for kept in [
+        "class=\"Tag Internal-Link Svelte-x\"",
+        "id=\"FN-1\"",
+        "id=\"FnRef-1\"",
+        "id=\"NotesmithCaptures\"",
+        "id=\"requestidlecallback\"",
+        // Not at the start.
+        "id=\"my-fn-1__\"",
+    ] {
+        check_paragraph(&format!("<b {kept}>c</b>"), &format!("<b {kept}>c</b>"));
+    }
+    check_paragraph("<b DATA-Href=\"a\">c</b>", "<b>c</b>");
+    for id in ["fn-1", "fnref-1", "__TAURI__", "__"] {
         check_paragraph(&format!("<b id=\"{id}\">c</b>"), "<b>c</b>");
     }
     // What a browser has as a property of `document` or `window` itself is not hidden by these.
@@ -1061,7 +1082,7 @@ fn names_in_the_sources_of_the_viewer() {
     // Of a component of Svelte, and of parts of the app that no note is in, but which look in all of the window.
     for class in [
         "svelte-1a2b3c",
-        "Svelte-x",
+        "svelte-x",
         "cm-lp-table-context-menu",
         "agent-notelink",
     ] {
@@ -1556,10 +1577,11 @@ fn tables() {
         "<table><tbody><tr><td dir=\"ltr\">a<table><tbody><tr><td dir=\"ltr\">b</td></tr></tbody></table>c</td></tr>\
          </tbody></table>",
     );
+    // Then the table is not alone, so that its cells have no direction, by an asked text.
     check(
         "a | b\n- | -\n<b>1</b>x</td></table> | [[c]]",
-        "<table>\n<thead>\n<tr>\n<th dir=\"ltr\">a</th>\n<th dir=\"ltr\">b</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n\
-         <td dir=\"ltr\"><b>1</b>x</td></tr></tbody></table>\n<a class=\"internal-link\" href=\"c\" data-href=\"c\" \
+        "<table>\n<thead>\n<tr>\n<th>a</th>\n<th>b</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n\
+         <td><b>1</b>x</td></tr></tbody></table>\n<a class=\"internal-link\" href=\"c\" data-href=\"c\" \
          target=\"_blank\" rel=\"noopener nofollow\">c</a>\n\n\n",
     );
 }
@@ -2064,6 +2086,60 @@ const PIECES: [&str; 122] = [
     "<b onclick='a()' style=\"",
     "position:fixed;",
 ];
+
+/// Those that the last passes look at.
+const DIRECTIONS: [&str; 30] = [
+    "<ul dir=\"rtl\">",
+    "<ul>",
+    "</ul>",
+    "<li dir=\"auto\">",
+    "<li dir=\"rtl\">",
+    "<li dir=\"ltr\" class=k>",
+    "<li>",
+    "</li>",
+    "<p dir=\"rtl\">",
+    "<p dir=\"auto\" style=\"color:red\">",
+    "<p>",
+    "</p>",
+    "<div dir=\"rtl\">",
+    "<div>",
+    "</div>",
+    "<table>",
+    "<table dir=\"rtl\">",
+    "<table><tr><td>",
+    "<table><tr><td>a</td></tr></table>",
+    "</table>",
+    "<tr dir=\"rtl\">",
+    "<td dir=\"rtl\">",
+    "<td dir=\"auto\">",
+    "<th dir=\"ltr\">",
+    "<td>",
+    "</td>",
+    "\n\n| a | b |\n|---|---|\n| c | d |\n\n",
+    "\n\n",
+    "\u{5d0}",
+    "a",
+];
+
+/// An attribute that neither the note nor the library has is what a pass has left of one.
+#[test]
+fn random_directions_are_safe() {
+    let mut next = random(0x0DDB_1A5E_5BAD_5EED);
+    for _ in 0..if cfg!(debug_assertions) {
+        30_000
+    } else {
+        1_000_000
+    } {
+        let source: String = (0..=next(12))
+            .map(|_| DIRECTIONS[next(DIRECTIONS.len())])
+            .collect();
+        let page = page(&source);
+        let has_mark = page.contains(" >") || page.contains("\t>");
+        assert!(!has_mark, "{source:?}\n{page}");
+        let checked = std::panic::catch_unwind(|| check_safe(&page));
+        assert!(checked.is_ok(), "{source:?}");
+    }
+}
 
 fn random(seed: u64) -> impl FnMut(usize) -> usize {
     let mut state = seed;

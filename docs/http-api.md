@@ -133,7 +133,7 @@ Rich daemon status for resilient clients and diagnostics.
 - `api_schema` is the daemon compatibility contract version.
 - `vaults[*].state` is `"ready"` or `"rebuilding"`.
 - `vaults[*].parse_warning_count` is the number of notes in the vault that parsed in a degraded way (e.g. valid `---` frontmatter delimiters wrapping invalid YAML, which is silently dropped during indexing).
-- `vaults[*].parse_warnings` lists up to 100 of those notes. Each entry has `path` (vault-relative), `stage` (currently `"frontmatter"`), `reason` (the parser error), and `occurred_at`.
+- `vaults[*].parse_warnings` lists up to 100 of those notes. Each entry has `path` (vault-relative), `stage` (`"frontmatter"`, or `"tasks"` for a note that is too large to be parsed, so its tasks are in no list), `reason` (the parser error), and `occurred_at`.
 - `vaults[*].parse_warnings_truncated` is `true` when more than 100 notes have warnings and the list was capped.
 - `watchers[*].state` is `"healthy"`, `"degraded"`, or `"polling"`.
 - `watchers[*].message` is present when the daemon has an operator hint (for example, a network-drive warning or automatic resync message).
@@ -414,7 +414,7 @@ Fetch a single note with full metadata (body, links, tasks, inline fields, block
 curl http://127.0.0.1:27183/api/v/work/notes/Customers/Acme%20Corp/Acme%20Corp.md
 ```
 
-**Response:** `200 OK` — full `Note` object including `frontmatter`, `body`, `tasks`, `links`, `inline_fields`, `blocks`, and `hash`.
+**Response:** `200 OK` — full `Note` object including `frontmatter`, `body`, `tasks`, `links`, `inline_fields`, `blocks`, and `hash`. All positions in it count from the start of `body`, also those of tasks. Lists and SQL give the lines of tasks from the start of the file.
 
 **Errors:**
 - `404` — vault or note not found
@@ -446,7 +446,9 @@ HTML in the note is passed through as it is, script included. A client that puts
 
 ### `GET /api/v/{vault}/page/{path...}`
 
-Get a note as HTML in parts, as Obsidian would show it: the note itself, and each note that is embedded in it. The app does not use this route yet.
+Get a note as HTML in parts, as Obsidian would show it: the note itself, and each note that is embedded in it. The reading view of the app uses it.
+
+**Query:** `at` — where the reader wants to be: what a link has after its first `#`, such as `Costs`, `Costs#Travel` or `^block-id`. Optional.
 
 **Response:** `200 OK`
 ```json
@@ -468,6 +470,7 @@ Get a note as HTML in parts, as Obsidian would show it: the note itself, and eac
 - `file` is the path in the vault as it is on the disk. Links in a part start from there. If a folder of the path that you ask for is a link to another folder of the vault, `file` has the real one, like the list of files.
 - `hash` is the blake3 hash of the whole file.
 - `tasks` has all tasks of the note itself, also those in quotes and numbered lists. `mark` is the place of the character in the box, in bytes from the start of the file, and the checkbox has `data-ns-mark="{key} {mark}"`. `hash` is that of the line, and `alike` says how many tasks have such a line. `group` goes by [`[task_statuses]`](vault-configuration.md). To change a task, send its place to [`tasks/toggle`](#post-apivvaulttaskstoggle). The list is empty for a note that cannot be changed in that way: one that is a symbolic link, or lies in a folder that is a link out of the vault.
+- With `at`, the element that starts at that heading, block or list item has `data-ns-at="{key}"`. The rules are those for embeds such as `![[Note#Costs]]`. If the note has no such place, no element has it, and the answer is otherwise the same. Before a block that the note has as HTML there is an empty `<span>` with it. `lines_below` says how many lines the file has below the one where the place starts, for an editor; it is there only if the place is.
 - Pictures, sounds and films have an address of the [file route](#get-apivvaultfilepathkproof), without a host and with its proof. It is good until the daemon ends, so a page from before a restart has to be asked for again.
 - HTML of the note is on the page only as far as it cannot run a script or change the page around it. A client should not rely on that alone if it does not know the daemon.
 - **An embedded note is only read if it really lies in the vault** and is not hidden. A symbolic link to a note elsewhere is a card with its name. The note that is asked for can be such a link.
@@ -488,7 +491,7 @@ That is so for notes of more than 16 MiB or 100,000 tasks, and for pages of more
 
 ### `GET /api/v/{vault}/file/{path...}?k={proof}`
 
-Get a picture, sound or film of the vault, as a page needs it that shows a note. Nothing else is sent, no notes, settings or HTML, and the app does not use this route yet.
+Get a picture, sound or film of the vault, as a page needs it that shows a note. Nothing else is sent, no notes, settings or HTML, and the reading view of the app has its files from here.
 
 | | Endings, in any case |
 |---|---|
@@ -1325,6 +1328,8 @@ List tasks from the vault with optional filters.
 ]
 ```
 
+What a task is, is [as in Obsidian](obsidian-differences.md#tasks). `line_number` counts from the start of the file, with the properties. Two tasks can be on one line.
+
 **Example:**
 ```bash
 curl "http://127.0.0.1:27183/api/v/work/tasks?status=todo&field=customer%3DAcme"
@@ -1373,6 +1378,8 @@ Give a task another status. The daemon changes the character in its box and runs
 }
 ```
 
+All kinds of tasks can be named so, also those in quotes and numbered lists. Several with the same line cannot be told apart, and neither can several on one line.
+
 **By its place**, as a [page in parts](#get-apivvaultpagepath) has it. `note_hash` is the `hash` of that page, and the other three are those of the task. It works for all tasks of the page, also if several have the same line, but only as long as nobody has changed the file.
 ```json
 {
@@ -1396,8 +1403,8 @@ Give a task another status. The daemon changes the character in its box and runs
 - `403` — `note_read_only`; by place also `note_is_link` and `note_outside_vault`, because a note that is a symbolic link, or in a folder that leads out of the vault, is not changed in this way
 - `404` — note not found, or no task with this hash in it
 - `409` — by hash: more than one task has it (collision). By place: `note_changed`, the file is not the one that the page was made from. In both: the note was saved again each time the change was tried; `error` says which
-- `422` — invalid status, one that cannot be in a box, or not exactly one of `task_hash` and `task`
-- `503` — by place: `too_many_pages`, with `Retry-After`: too many changes are being made at once, in all or in this vault, or this one has not begun to save the note after 30 seconds. It is given up then. Once it saves, the answer waits for the result, however slow the drive is
+- `422` — invalid status, one that cannot be in a box, not exactly one of `task_hash` and `task`, or by hash: the note is too large to be parsed
+- `503` — `too_many_pages`, with `Retry-After`: too many changes are being made at once, in all or in this vault, or this one has not begun to save the note after 30 seconds. It is given up then. Once it saves, the answer waits for the result, however slow the drive is
 
 ---
 
@@ -2400,7 +2407,7 @@ Lists all registered vaults with default indicator.
 
 `problem` is the reason why the daemon does not serve the vault now, or `null`. Requests for such a vault, `/api/v/{vault}/…`, `/mcp/{vault}`, `/mcp-ro/{vault}` and its reindex, get `503` with `"error": "vault_unavailable"` and the reason as `message`. See [When the folder of a vault is missing](vault-configuration.md#when-the-folder-of-a-vault-is-missing).
 
-After the daemon starts, a large vault can take a while [to load](vault-configuration.md#when-a-vault-takes-long-to-load). Until then the answer is `503` with `"error": "vault_loading"` and `Retry-After`. Nothing was done with the request, so any can be sent again, for example with `curl --retry 100`. Requests for `/mcp/{vault}` and `/mcp-ro/{vault}` wait for the vault for up to 20 seconds before they get this answer.
+After the daemon starts, and after a vault is added or renamed, a large vault can take a while [to load](vault-configuration.md#when-a-vault-takes-long-to-load). Until then the answer is `503` with `"error": "vault_loading"` and `Retry-After`. Nothing was done with the request, so any can be sent again, for example with `curl --retry 100`. Requests for `/mcp/{vault}` and `/mcp-ro/{vault}` wait for the vault for up to 20 seconds before they get this answer.
 
 ### `GET /api/app/kits`
 
@@ -2481,10 +2488,15 @@ the CLI — see [`notesmith kit apply`](cli.md#kit-apply).
 - `422 unknown_kit` — `kit` is not a known kit id; the response lists the
   `available` ids and the vault is **not** registered
 - `422 path_not_directory` — path exists but is not a directory
+- `503 config_not_whole` — `config.toml` is missing, empty, or being changed by another
+  program, and the list of vaults was not changed; `message` says what to do. If that happens
+  only after the folder was made, the folder stays, and the same request adds it later
 
 ### `PUT /api/app/vaults/{name}`
 
-Renames a vault. Its folder cannot be changed with the API, only in `config.toml`.
+Renames a vault. Its folder cannot be changed with the API, only in `config.toml`. When the
+answer comes, requests with the old name get `404`, and the vault is
+[loaded](vault-configuration.md#when-a-vault-takes-long-to-load) with the new one.
 
 **Body:**
 ```json
@@ -2499,10 +2511,12 @@ Renames a vault. Its folder cannot be changed with the API, only in `config.toml
 **Errors:**
 - `404` — vault not found
 - `409` — new name conflicts with existing vault
+- `503 config_not_whole` — as for `POST /api/app/vaults`
 
 ### `DELETE /api/app/vaults/{name}`
 
-Unregisters a vault. Does not delete files by default.
+Unregisters a vault. Does not delete files by default. When the answer comes, requests for the
+vault get `404`.
 
 **Query parameters:**
 - `delete_files` (optional, default `false`) — when `true`, recursively deletes
@@ -2516,6 +2530,7 @@ Unregisters a vault. Does not delete files by default.
 - `404` — vault not found
 - `422` — file deletion failed, or the registered path is not a directory when
   `delete_files=true`
+- `503 config_not_whole` — as for `POST /api/app/vaults`
 
 ### `PUT /api/app/default-vault`
 
@@ -2533,6 +2548,7 @@ Sets the default vault.
 
 **Errors:**
 - `404` — vault not found
+- `503 config_not_whole` — as for `POST /api/app/vaults`
 
 ### `POST /api/app/vaults/{name}/reindex`
 

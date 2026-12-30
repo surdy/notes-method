@@ -51,6 +51,12 @@ Fields:
 - `daemon.allowed_origins` — origins of web pages and browser extensions that may use the daemon besides Notesmith's own app: scheme, host and port, compared exactly (default: empty)
 - `vaults.<name>.path` — filesystem path to each vault root
 
+The daemon follows changes of the vaults without a restart, once the file stays the same for half
+a second. `config.toml` may be a link to a file in another folder. If the file is missing or has
+nothing in it, for example because the disk is full, the vaults stay open, and the app cannot
+add, rename or remove any until the file is back. To have no vaults, remove them in the app, or
+leave the other sections in the file.
+
 ### Who may use the daemon
 
 The daemon has no login. So that not every website you visit can read and change your
@@ -124,8 +130,10 @@ afterwards. Your own scripts get the status 503 with the code
 [`vault_loading`](http-api.md#get-apiappvaults) and can try again.
 
 Only two vaults with more than 8 MB of notes are loaded at the same time, because each needs
-much memory for a moment. Smaller ones do not wait for them. If you remove a vault while it is
-loaded, or give it another folder, that load ends and its notes do not appear.
+much memory for a moment. Smaller ones do not wait for them, and only for each other while
+they have more than about 16 MB together. If you remove a vault while it is
+loaded, or give it another folder, that load ends and its notes do not appear. Other changes of
+`config.toml` do not wait for it either.
 
 ### When the folder of a vault is missing
 
@@ -464,7 +472,7 @@ category = "paper"
 
 ### Task statuses
 
-A task is `- [ ] text`, and the character in the box is its status. These are always there:
+A task is an item of a list with a box, `- [ ] text` or `1. [ ] text`, [as in Obsidian](obsidian-differences.md#tasks). The character in the box is its status. These are always there:
 
 | Box | Name | Label | Group |
 |---|---|---|---|
@@ -486,7 +494,7 @@ A task is `- [ ] text`, and the character in the box is its status. These are al
 ```
 
 - **The key** is the single character in the box. `[`, `]`, tabs and characters that cannot be seen are not
-  possible. Better do not use an emoji: Obsidian takes most of them for text, and Notesmith will do the same.
+  possible. Better do not use an emoji: Obsidian takes most of them for text, and so does Notesmith.
 - **`label`** has at most 64 characters. It also gives the status its name for `notesmith task`, the HTTP API
   and agents: small letters, with `_` between words, so `needs_review` here. If the name is taken, such as
   `done`, or would be a single letter, the status goes by its character.

@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 
+/** In the old viewer. `reading-view.spec.ts` has the same for the new one. */
 test('a task in a read-only note stays as it is, and the reason is shown', async ({ page }) => {
 	// The dev server compiles the whole app for the first page that needs it.
 	test.setTimeout(90_000);
@@ -26,6 +27,7 @@ test('a task in a read-only note stays as it is, and the reason is shown', async
 		return route.fulfill({ json: path.endsWith('/notes') ? notes : [] });
 	});
 	await page.addInitScript(() => {
+		localStorage.setItem('notesmith.newPage', '0');
 		const tab = { path: 'Note.md', title: 'Note', viewMode: 'reading' };
 		localStorage.setItem('notesmith:tabs:made-up', JSON.stringify({ tabs: [tab], activeIndex: 0 }));
 	});

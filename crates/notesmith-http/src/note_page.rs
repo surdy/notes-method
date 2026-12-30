@@ -23,7 +23,7 @@ use notesmith_core::{
 };
 use notesmith_ofm::{
     Files, Resolver,
-    html::{MOST_HTML, Options, media_type, write_parts},
+    html::{MOST_HTML, Options, media_type, write_parts_at},
     normal_path, parse,
 };
 use notesmith_vault::syntax::extract;
@@ -57,6 +57,8 @@ pub(crate) struct NotePage {
     pub files: Arc<FileList>,
     pub statuses: Arc<TaskStatusMap>,
     pub strict_line_breaks: bool,
+    /// Where the reader wants to be, as in a link after the first `#`.
+    pub at: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -65,6 +67,9 @@ struct Answer<'a> {
     key: String,
     hash: String,
     tasks: Vec<Task>,
+    /// How many lines are below the one where the place starts that was asked for.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    lines_below: Option<usize>,
 }
 
 #[derive(Serialize)]
@@ -129,7 +134,7 @@ impl NotePage {
             footnotes: random(),
         };
         let vault = Embedded::new(self);
-        let page = write_parts(&note, path, &options, key, &vault);
+        let page = write_parts_at(&note, path, &options, key, &vault, self.at.as_deref());
         let page = page.map_err(refused)?;
         let part = |(number, part)| {
             let part: &notesmith_ofm::html::Part = part;
@@ -143,6 +148,7 @@ impl NotePage {
                 html: &part.html,
             }
         };
+        let below = page.at.and_then(|at| text.get(at..));
         let answer = Answer {
             parts: page.parts.iter().enumerate().map(part).collect(),
             key: format!("{key:016x}"),
@@ -157,6 +163,7 @@ impl NotePage {
                     group: it.task.status_group,
                 })
                 .collect(),
+            lines_below: below.map(line_endings),
         };
         let json = json(&answer).map_err(|error| error.to_string())?;
         if json.len() > MOST_ANSWER {
@@ -164,6 +171,12 @@ impl NotePage {
         }
         Ok(json)
     }
+}
+
+/// As editors count them: of a line feed, a carriage return, or both together.
+fn line_endings(text: &str) -> usize {
+    let returns = text.matches('\r').count() - text.matches("\r\n").count();
+    text.matches('\n').count() + returns
 }
 
 fn json(answer: &impl Serialize) -> Result<Vec<u8>, NotesmithError> {
@@ -193,11 +206,15 @@ fn open(root: &Path, on_disk: &Path) -> io::Result<Opened> {
 /// The path that the list of files, the index and the watcher have for a note, if there is one. They do not go into folders that are
 /// links, so for `link/n.md` it is the one in the folder where that leads. A note that is a link itself is in the list where the
 /// link is.
+///
+/// None also if that folder belongs to Notesmith, Obsidian or git, because no request may name it.
 fn path_in_vault(opened: &Opened, on_disk: &Path) -> Option<String> {
     let folder = opened.folder.strip_prefix(&opened.root).ok()?;
     let path = folder.join(on_disk.file_name()?);
     let names: Option<Vec<_>> = path.iter().map(OsStr::to_str).collect();
-    Some(names?.join("/"))
+    let names = names?;
+    let is_allowed = !names.iter().any(|name| is_reserved_folder(name));
+    is_allowed.then(|| names.join("/"))
 }
 
 /// None if it is longer than `most` bytes.
@@ -474,6 +491,7 @@ mod tests {
             files: files.list(dir.path()).await.unwrap(),
             statuses: Default::default(),
             strict_line_breaks: false,
+            at: None,
         };
         let mut vault = Embedded::new(&page);
         vault.left.set(25);

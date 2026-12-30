@@ -27,7 +27,7 @@ use futures::StreamExt;
 use notesmith_config::{DaemonLockfile, GlobalConfig, VaultConfig, migration};
 use notesmith_core::VaultEngine;
 use notesmith_git::HeldDeletions;
-use notesmith_index::{IsWanted, SearchIndex, VaultCache, WaitBudget, with_advice};
+use notesmith_index::{IsWanted, SearchIndex, VaultCache, WaitBudget, versions, with_advice};
 use notesmith_permission::PermissionGrantStore;
 use notesmith_transcript::TranscriptStore;
 use notesmith_vault::{FileStamp, NativeVaultEngine};
@@ -986,7 +986,15 @@ fn open_or_repair_cache(
         .with_statuses(vault_config.task_statuses.map().clone());
     // After the notes were read, because the drive can go meanwhile, too.
     check_indexed_vault_folder(vault_root, vault_name, &cache)?;
+    // The first start of a new version has an empty index, and only the one of before knows that there were notes.
+    if let Some(before) = versions::before(&cache, vault_name, budget)? {
+        check_indexed_vault_folder(vault_root, vault_name, &before)?;
+    }
+    let was_filled = cache.is_filled(vault_name)?;
     cache.first_reindex(vault_name, notes, &vault_config.periodic, budget, is_wanted)?;
+    if was_filled {
+        versions::remove_older(cache_path);
+    }
     Ok(cache)
 }
 
@@ -1663,6 +1671,7 @@ mod tests {
         config.save_to(&state.global_config_path).unwrap();
         let state = std::sync::Arc::new(tokio::sync::RwLock::new(state));
         let vaults = vec![("work".to_string(), config.vaults["work"].path.clone())];
+        let _second = crate::test_log::second_listener();
         let logging = tracing::subscriber::set_default(subscriber);
         let wait = Duration::from_secs(60);
         crate::config_watcher::load_at_start(&state, &Default::default(), vaults, wait).await;

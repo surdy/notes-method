@@ -5,7 +5,7 @@
  * only if it is surely the same, see `sameTask`: a key that is pressed then must not change another one. The rest goes by its
  * name and its place among those that are called the same, if there are as many as before.
  */
-import { foldBox, foldName, isFolded, nameOf, startedFolded } from './note-dress';
+import { FOLDS, foldBox, foldName, isFolded, nameOf, startedFolded } from './note-dress';
 import type { PageAnswer, PageTask, ShownPage } from './note-page';
 import { sameTask } from './same-task';
 
@@ -15,7 +15,6 @@ type Tasks = ShownPage['tasks'];
 /** What a reader looks at. */
 const TEXTS = 'h1, h2, h3, h4, h5, h6, p, li, tr, pre, dt, dd';
 const FOCUSABLE = 'a, audio, button, input, select, summary, textarea, video, [tabindex]';
-const FOLDS = '.callout.is-collapsible, details';
 const PLAYERS = 'audio, video';
 /** So many texts from the top of the window are looked at for one that is there again. */
 const NEAR = 200;

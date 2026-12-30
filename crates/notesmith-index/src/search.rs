@@ -445,6 +445,7 @@ mod tests {
             inline_fields: Vec::new(),
             blocks: Vec::new(),
             hash: format!("hash-{path}"),
+            tasks_unknown: None,
         }
     }
 }

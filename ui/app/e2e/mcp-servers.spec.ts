@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { failToRead } from './broken-config';
 
 /**
  * Headless end-to-end flow for the MCP server management surface (ADR 0016, #211).
@@ -153,4 +154,19 @@ test('renders MCP servers, configures companion memory, toggles a server, and ad
 			{ id: 'remote-tools', url: 'https://tools.example.com/mcp', enabled: true }
 		]
 	});
+});
+
+test('a config.toml with an error is told, and nothing can be saved over it', async ({ page }) => {
+	await installFakeBridge(page);
+	await failToRead(page, 'mcp_servers_get');
+	await page.goto('/app/mcp-servers-harness');
+
+	await expect(page.getByRole('alert')).toContainText('config.toml has an error in line 3.');
+	await expect(page.getByTestId('builtin-status')).toBeVisible();
+	for (const name of ['Save companion memory', 'Add server']) {
+		// By force, as Playwright would wait for the button to take a click.
+		await page.getByRole('button', { name }).click({ force: true });
+		await expect(page.getByRole('button', { name })).not.toBeFocused();
+	}
+	expect((await readState(page)).calls.mcp_servers_set).toBe(0);
 });

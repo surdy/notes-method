@@ -648,7 +648,15 @@ a browser does and writes a new one:
 - **An element with a table and nothing else scrolls** (#323, captures): it gets `overflow-x: auto;` behind its own styles and, instead of its own `dir`, that of the first letter of the first cell, `auto` if there is
   none. All cells in it have one too. A line ending, a `<br>` or an empty `<b>` beside the table is enough that nothing of this happens. A pass over the clean page does it (`with_what_is_inside`), since only there it is known what is in an element.
   `form` and `dialog` are not on our page, so what they hold counts as what is in the element around them.
-  A table in a paragraph, also in a `span` or `b` there, has none of this, see below.
+  A table in a paragraph is not in it on our page, see below, so nothing scrolls there. **But its cells have their directions** (#323, some 3,600 texts asked, not in the corpus), if it is all
+  that is in the `p`, or in the `b`, `span` or link in the `p` that is right around it. The cleaner knows that, as it sees what comes behind the table: a `</p>`, a block or the end is nothing, and a space, a `<br>`, an empty `<i>` or a second table is something.
+  It says so with one character at the end of the tag, which the last pass takes off.
+- **If the page is a table of Markdown and nothing else, the cells of tables in its cells have directions too** (#323, asked), whatever is beside those. `clean` says those of all cells then, also of the writer's, as HTML in one can end it or go. If HTML in a
+  cell puts something beside the table, such as `</table> b`, no cell of it has one. What the note says of a cell stays there, as in
+  each table that is not alone: the cleaner puts a space at the end of such a tag, by which the last pass tells it from one of the writer, and takes it off. An element around a lone table has the direction of it instead of its own, also an item with its own `auto` (which has a tab at the end
+  until then), unless what is around the item has no `dir`: then that is `auto`. Asked: 102 texts, #323.
+- **In a cell of HTML an embed counts as in one of Markdown** (#323, asked): the text of a link in its place, none if it has an address, and never what is in it. So the writer puts that behind the `<span ` of the embed, as one character of white space, if the page
+  will be cleaned, and the last pass takes it off. Of a formula the letters count that are drawn. The cells of an embedded note are left as they are, as that was read before.
 - **Of a `code` with a language only the text stays** (#323, captures), also in a line and without a `pre`: `<code class="language-js"><b>a</b><br>c</code>` shows `ac`. Obsidian colours the text and puts that there
   instead of the elements, so an image or a list in it goes, a U+00A0 is a space, and a `&#13;` a line feed, with a `&#10;` behind it a single one. Code without any text has no colours, so an image alone stays. The same pass does it.
   A `code` for which the note itself says `is-loaded` is left as it is, and its `pre` gets no language. The page has `is-loade&#100;` for it, so that the pass can tell it from one of the cleaner.
@@ -708,8 +716,19 @@ is a difference from a capture, and so a class of waivers (#322).
 2. **`style`: only properties for text, colour, size and space**, from a list of what is allowed. Nothing that can
    lay an element over others or move it out of the note, and nothing that can load something: no `position`,
    `transform`, `z-index`, `inset`, `content` or `animation`, no negative margins, no `url()`, no `var()`.
+   A `line-height`, also behind the `/` in `font`, is only `normal` or a plain number from 1 to 10. With a unit or a `%` it is handed down as a length, so larger text inside would
+   hang over its neighbours. Text can have a `padding` with a colour, so the head of the note and the title of an embedded one are laid over the text (`note.css`). Such a title has a class from the app for that, `embed-name`, which a note cannot have. Nothing is cut off there: letters are
+   higher than their line in many scripts, also in a heading without a style. A text in place of the bullets of a list has 20 letters at most, by measurements with 10,000 items in WebKit: with 1,500 letters these took 26 seconds in place of 3. A `text-shadow` has four shadows at most, and `text-wrap` no `balance` or `pretty`, for the same reason. A `text-shadow` has no unit that goes by the size of the text,
+   as it is handed down as a length too, and `lh` ends at 6, as a line can have 10 `em`. The name of a font can have every letter, and in quotes every sign but `\`, a control character and `;`.
+   The app reads styles again by the same rules (`note-page.ts`), and both have the list in `styles.txt` for their tests. `list-style` and its parts stay, also with a text for the bullet, but without `url()`,
+   and so do all functions that are only a colour, such as `color-mix()` and `light-dark()`. A `background` can have up to four gradients, with lengths in them that have the limits of a size, and the app has a limit for a whole page (`limitGradients`), by measurements in WebKit: 40 over one another took half a minute.
+   No number has a `-` there either. `tab-size` and `box-sizing` stay. What goes (decided on 2026-12-30), and what each of these did in a browser, is in `docs/obsidian-differences.md`. `+1px` and `1e1px` are read as a browser does, and the limits are for the number that they stand for.
+   Logical names (`margin-inline`, `inline-size`) stay too. Only an image, a sound, a video and a few fields can say how high they are: elsewhere the content would run out, and be over an
+   embedded note behind it with its title. A `%` of a size or a space ends at 100, as more of it can be far over 1,000 pixels, and one of the
+   size of text at 6000, as 60 `em`. A shadow of text is at most 20 pixels away and as blurred. An underline can have a colour and a kind, but no size, and is not moved.
 3. **Names that Notesmith acts on**: `internal-link`, `data-href`, those of the checkbox of a task, and
-   whatever else the writer itself writes and the viewer reads. A note's own HTML cannot have them. They are in `CLASSES` and `DATA` in `clean.rs`,
+   whatever else the writer itself writes and the viewer reads. A note's own HTML cannot have them, but `Tag` and `FN-1` stay (#323), because all that reads
+   `tag` and `fn-1` is exact about capitals. (A document without a doctype is not, which is what the app cleans a page in, so its code there does not look for classes with a selector.) They are in `CLASSES` and `DATA` in `clean.rs`,
    each with the file of the app that has it, and `names_in_the_sources_of_the_viewer` reads these files. All other
    `class`, `id` and `data-…` stay, and so do `callout` and `data-callout`: a capture has them, and without `data-fold` and
    `callout-title` they are a colour. The viewer still asks for a task by its place in the file, which the
@@ -898,14 +917,14 @@ What no capture says, with texts that would. `Harbour` has the headings `# Boats
 
 ### The adapter
 
-`notesmith_vault::syntax` finds tasks and inline fields in the tree. The parser knows nothing of either: which character means what is a setting, and `[key:: value]` is only text for Obsidian. **Nothing uses it yet**, #325 and #326 do.
-Until then `parse_note` finds them with regular expressions, in this way:
+`notesmith_vault::syntax` finds tasks and inline fields in the tree. The parser knows nothing of either: which character means what is a setting, and `[key:: value]` is only text for Obsidian. **`parse_note` has its tasks from it** since the switch of #325, and with that the index, the lists and toggling.
+Fields that are not of a task it finds with regular expressions until #326. How tasks were found before, `task_changes/before.rs` keeps for comparing:
 
-| | Today | With the tree |
+| | Before | With the tree |
 |---|---|---|
 | A task | a line with white space, `- [`, one character, `] ` | what is one in Obsidian: any marker, also in quotes and footnotes, and several on a line |
 | Not one | a line that touches code, also if only its text has `code` in it | what is in code, HTML, a comment or maths, or goes on with the text above, or has other white space than spaces and tabs before its marker, such as a no-break space. An emoji is no status |
-| Its status | the default map. An unknown character is open, a capital letter as the small one. **`[task_statuses]` in `vault.toml` is not read** | the same from any map, which the caller gives |
+| Its status | the default map. An unknown character is open, a capital letter as the small one. `[task_statuses]` in `vault.toml` comes on top, from the caller | the same from any map, which the caller gives |
 | Its text | the rest of the line without its fields, with one space for all white space. Dates, priorities and tags stay in it | the same, up to the next task on that line |
 | Fields | `[key:: value]` in a line, not in code. In a task the last with a key counts | the same, but not if the `[` is that of a link, a definition, a footnote or an escape, nor in maths or in a tag of HTML inside a text |
 | Nesting | none | the innermost task around it |
@@ -923,11 +942,11 @@ For #325:
 - `[task_statuses]` of `vault.toml` has to be read and given to the adapter. `CONTEXT.md` promises it.
 - Toggling has to go by `mark_of`. The page and the request have to carry **all three from the same `extract`**: where the box starts (`mark.start`), the hash of the line, and `alike`. If it refuses, nothing is written, and the page is loaded again. **After each toggle the page needs new ones too**: the hash of that line is another one, and `alike` of all tasks that were like it. The one of today knows only `- [ ] ` and refuses the other tasks that the page shows.
 
-For the release note of #326:
+For the release note of the switch in #325:
 
 - More tasks are in lists and counts: numbered ones, those with `*` or `+`, in quotes and callouts, and those with code in their text. Fewer are there from comments, HTML and maths, and those with an emoji as their status, or with a no-break space before the marker.
-- `line_number` counts from the start of the file, if `v_tasks` takes it from here. In notes with properties it was too small. The number of a row, `id`, changes with it, as it is made of the path, the line and the hash.
-- `[[a:: b]]` and `\[a:: b]` are no fields any more, and the text of a task keeps them.
+- `line_number` counts from the start of the file. In notes with properties it was too small. The number of a row, `id`, is another one, as it is made of the path, the place of the box and the hash.
+- `[[a:: b]]` and `\[a:: b]` are no fields of a task any more, and its text keeps them. For the whole note that comes with #326.
 
 ### Tags
 
@@ -1270,7 +1289,7 @@ so maths comes before highlights: one rule hid the blocks of comments and of mat
 | 1 | Tasks, see above | `starts_code_after_box`, which is gone |
 | 2 | Callouts, see above | that they were quotes with their mark as text, which is gone |
 
-Notesmith's adapter, with its statuses and inline fields, is there and not in use yet, see "The adapter".
+Notesmith's adapter, with its statuses and inline fields, is in use for tasks, see "The adapter".
 
 ### #318, in parts
 

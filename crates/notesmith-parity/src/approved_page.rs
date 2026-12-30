@@ -81,6 +81,26 @@ impl Notes<'_> {
         tags.extend(embedded.flat_map(|(_, text)| tags_of(text)));
         tags
     }
+
+    /// Whether this image is surely of a tag in the note around it. Markdown needs `![` for one, so where that is
+    /// anywhere, code and comments too, it could be of Markdown, and counts.
+    fn has_as_html(&self, page: &Tree, image: usize) -> bool {
+        let src = embed_around(page, image).and_then(|embed| page[embed].attr("src"));
+        let name = src.and_then(|src| src.split('#').next());
+        let name = name_of_note(name.unwrap_or_default());
+        let others = self.others.iter();
+        let texts: Vec<&str> = others
+            .filter(|(path, _)| name_of_note(path) == name)
+            .map(|(_, text)| &**text)
+            .chain(name.is_empty().then_some(&*self.note))
+            .collect();
+        let image = &page[image];
+        let is_same = |tag: &Node| is_of_tag(image, tag) && has_all_of_tag(image, tag);
+        !texts.is_empty()
+            && texts
+                .iter()
+                .all(|text| !text.contains("![") && tags_of(text).iter().any(is_same))
+    }
 }
 
 /// An element, without what is in it, for each place where a browser could read one if it began right there. Which of
@@ -223,16 +243,20 @@ fn kept_of(
         acting if is_acting(acting, value) => true,
         "class" => value.split_ascii_whitespace().any(is_name_of_the_app) && !is_right(is_made),
         "style" => {
-            let mut styles = declarations(value)
-                .into_iter()
-                .filter(|(style, value)| !is_kept(style, value))
-                .peekable();
-            // The library, too, lets what is around a table scroll.
-            styles.peek().is_some()
-                && !is_right(
-                    is_made
-                        || styles.all(|(style, value)| style == "overflow-x" && value == "auto"),
-                )
+            // The library, too, lets what is around a table scroll. That says nothing about the rest.
+            let (scrolls, rest): (Vec<_>, Vec<_>) =
+                declarations(value).into_iter().partition(is_scrolling);
+            let has_it = |tag: &Node| {
+                declarations(tag.attr("style").unwrap_or_default())
+                    .iter()
+                    .any(is_scrolling)
+            };
+            let mut tags = tags.iter();
+            !scrolls.is_empty() && tags.any(|tag| has_it(tag) && is_of_tag(node, tag))
+                || rest
+                    .iter()
+                    .any(|(style, value)| !is_kept(name, style, value))
+                    && !is_right(is_made)
         }
         "rel" => name == "a" && *value != "noopener nofollow",
         "name" if name == "img" => true,
@@ -241,11 +265,10 @@ fn kept_of(
             !is_right(is_made || is_footnote)
         }
         "src" if name == "img" => {
-            let is_image = |tag: &Node| tag.name() == "img" && tag.attr("src") == Some(value);
             let mut texts = notes.others.iter().map(|(_, text)| &**text);
             is_from_file(&notes.note, value)
                 || texts.any(|note| is_from_file(note, value))
-                || is_other_data(node) && !tags.iter().any(is_image)
+                || is_other_data(node) && !notes.has_as_html(candidate, at)
         }
         data => {
             let is_like_it = is_made
@@ -269,14 +292,46 @@ fn is_of_tag(node: &Node, tag: &Node) -> bool {
                 "class" => are_words_of(value, written),
                 "style" => {
                     let written = declarations(written);
-                    declarations(value).iter().all(|it| written.contains(it))
+                    let ours = declarations(value);
+                    ours.iter()
+                        .all(|it| written.contains(it) || is_scrolling(it))
                 }
                 // It can go on over lines.
                 _ => value.split_whitespace().eq(written.split_whitespace()),
             };
-            // In SVG, some names have capitals.
-            is_added || tag.attr(&name.to_ascii_lowercase()).is_some_and(has_it)
+            // In SVG, some names have capitals. The library also adds a style where the tag has none.
+            let written = tag.attr(&name.to_ascii_lowercase());
+            is_added
+                || written
+                    .or((name == "style").then_some(""))
+                    .is_some_and(has_it)
         })
+}
+
+/// Whether the image also has all that the tag has, but for what the library drops of one. It drops more, but odd things,
+/// with which an image only counts without need.
+fn has_all_of_tag(node: &Node, tag: &Node) -> bool {
+    let Data::Element { attrs, .. } = &tag.data else {
+        return false;
+    };
+    attrs.iter().all(|(name, written)| {
+        let has_it = |ours: &str| match name.as_str() {
+            "class" => are_words_of(written, ours),
+            "style" => {
+                let ours = declarations(ours);
+                declarations(written).iter().all(|it| ours.contains(it))
+            }
+            // `is_of_tag` compares the rest.
+            _ => true,
+        };
+        let is_dropped = is_acting(name, written) || name == "name" || name.starts_with("on");
+        is_dropped || node.attr(name).is_some_and(has_it)
+    })
+}
+
+/// What the library adds to an element so that a table in it can scroll.
+fn is_scrolling((style, value): &(String, String)) -> bool {
+    style == "overflow-x" && value == "auto"
 }
 
 fn are_words_of(words: &str, others: &str) -> bool {
@@ -311,22 +366,22 @@ pub fn is_too_deep(obsidian: &Tree) -> bool {
 
 /// What is wrong with a page of which something is too deep. It is shown as text there, with the signs of Markdown,
 /// so it can look different, but every letter and digit is still to be there, in this order.
+/// The title `Note` that Obsidian makes of `[!note]` is told, too: nothing here knows whether the note has that title.
 pub fn lost_below_limit(obsidian: &Tree, candidate: &Tree) -> Option<Difference> {
     let letters = |tree: &Tree| {
         let texts = tree.iter().filter_map(|node| match &node.data {
             Data::Text(text) => Some(text.as_str()),
             _ => None,
         });
-        let letters = texts.flat_map(str::chars).flat_map(char::to_lowercase);
+        let letters = texts.flat_map(str::chars);
         letters
             .filter(|char| char.is_alphanumeric())
             .collect::<Vec<_>>()
     };
-    let ours = letters(candidate);
-    let mut ours = ours.iter();
+    let mut ours = letters(candidate).into_iter();
     let is_there = letters(obsidian)
-        .iter()
-        .all(|char| ours.any(|ours| ours == char));
+        .into_iter()
+        .all(|char| ours.any(|our| our == char));
     (!is_there)
         .then(|| compare::html(obsidian, candidate))
         .flatten()
@@ -989,7 +1044,7 @@ fn attributes(tags: &[Node], theirs: &Node, ours: &Node) -> Option<(&'static str
         let is_gone = ours.is_none();
         let why = match attribute.as_str() {
             "style"
-                if is_free && is_allowed_style(value, ours.map_or("", String::as_str)) =>
+                if is_free && is_allowed_style(name, value, ours.map_or("", String::as_str)) =>
             {
                 "style with other properties"
             }
@@ -1384,13 +1439,13 @@ fn is_made_by_the_app(node: &Node) -> bool {
 }
 
 /// Whether the candidate has nothing but declarations of Obsidian's, in the same order, and all that the library keeps.
-fn is_allowed_style(theirs: &str, ours: &str) -> bool {
+fn is_allowed_style(element: &str, theirs: &str, ours: &str) -> bool {
     let (theirs, ours) = (declarations(theirs), declarations(ours));
     // The last one of a property wins, also of one that is a part of another, such as `margin-top`.
     let mut rest = ours.iter().peekable();
     let is_right = theirs
         .iter()
-        .all(|it| rest.next_if(|next| *next == it).is_some() || !is_kept(&it.0, &it.1));
+        .all(|it| rest.next_if(|next| *next == it).is_some() || !is_kept(element, &it.0, &it.1));
     is_right && rest.next().is_none() && ours.len() < theirs.len()
 }
 
@@ -1433,56 +1488,83 @@ fn declarations(style: &str) -> Vec<(String, String)> {
 }
 
 /// The properties of text, colour, size and space.
-const STYLES: &str = "\
-    accent-color background background-color block-size border border-block border-block-color border-block-end \
-    border-block-end-color border-block-end-style border-block-end-width border-block-start \
-    border-block-start-color border-block-start-style border-block-start-width border-block-style \
-    border-block-width border-bottom border-bottom-color border-bottom-left-radius \
-    border-bottom-right-radius border-bottom-style border-bottom-width border-collapse border-color \
-    border-end-end-radius border-end-start-radius border-inline border-inline-color border-inline-end \
-    border-inline-end-color border-inline-end-style border-inline-end-width border-inline-start \
-    border-inline-start-color border-inline-start-style border-inline-start-width border-inline-style \
-    border-inline-width border-left border-left-color border-left-style border-left-width border-radius \
-    border-right border-right-color border-right-style border-right-width border-spacing \
-    border-start-end-radius border-start-start-radius border-style border-top border-top-color \
-    border-top-left-radius border-top-right-radius border-top-style border-top-width border-width \
-    caret-color color column-gap direction font font-family font-feature-settings font-kerning \
-    font-size font-size-adjust font-stretch font-style font-variant font-variant-alternates \
-    font-variant-caps font-variant-east-asian font-variant-ligatures font-variant-numeric \
-    font-variant-position font-variation-settings font-weight gap height hyphens inline-size \
-    letter-spacing line-break line-height margin margin-block margin-block-end margin-block-start \
-    margin-bottom margin-inline margin-inline-end margin-inline-start margin-left margin-right \
-    margin-top max-block-size max-height max-inline-size max-width min-block-size min-height \
-    min-inline-size min-width opacity overflow-wrap padding padding-block padding-block-end \
-    padding-block-start padding-bottom padding-inline padding-inline-end padding-inline-start \
-    padding-left padding-right padding-top row-gap tab-size text-align text-align-last \
-    text-decoration text-decoration-color text-decoration-line text-decoration-style \
-    text-decoration-thickness text-emphasis text-emphasis-color text-emphasis-position \
-    text-emphasis-style text-indent text-justify text-orientation text-shadow text-transform \
-    text-underline-offset text-underline-position text-wrap unicode-bidi vertical-align white-space \
-    width word-break word-spacing word-wrap writing-mode";
+const STYLES: &[&str] = &[
+    "color",
+    "background",
+    "background-color",
+    "border",
+    "border-bottom",
+    "border-left",
+    "border-right",
+    "border-top",
+    "border-color",
+    "border-style",
+    "border-width",
+    "border-bottom-color",
+    "border-bottom-style",
+    "border-bottom-width",
+    "border-left-color",
+    "border-left-style",
+    "border-left-width",
+    "border-right-color",
+    "border-right-style",
+    "border-right-width",
+    "border-top-color",
+    "border-top-style",
+    "border-top-width",
+    "border-collapse",
+    "border-radius",
+    "border-spacing",
+    "font",
+    "font-family",
+    "font-size",
+    "font-style",
+    "font-variant",
+    "font-weight",
+    "letter-spacing",
+    "line-height",
+    "margin",
+    "margin-top",
+    "margin-right",
+    "margin-bottom",
+    "margin-left",
+    "padding",
+    "padding-top",
+    "padding-right",
+    "padding-bottom",
+    "padding-left",
+    "max-width",
+    "min-height",
+    "min-width",
+    "opacity",
+    "text-align",
+    "text-decoration",
+    "text-indent",
+    "text-transform",
+    "vertical-align",
+    "white-space",
+    "width",
+    "word-break",
+    "word-spacing",
+    // Only for images and the like.
+    "height",
+    "max-height",
+];
 
 /// Whether this stays. If not, it goes. What is approved is in docs/obsidian-differences.md: only text, colour, size and
-/// space count, and sizes only up to about 1,000 pixels. Numbers that are negative, functions that are no colour, and
-/// units of the window go too. The numbers in `SIZES` are how the library reads "about".
-fn is_kept(name: &str, value: &str) -> bool {
-    STYLES.split(' ').any(|style| style == name) && is_plain(name, value)
+/// space count, and sizes only up to about 1,000 pixels. The properties and numbers are how the library does that.
+fn is_kept(element: &str, name: &str, value: &str) -> bool {
+    is_known_style(element, name) && is_plain(value)
+}
+
+fn is_known_style(element: &str, name: &str) -> bool {
+    let is_sized = matches!(element, "img" | "video" | "audio");
+    STYLES.contains(&name) && (is_sized || !matches!(name, "height" | "max-height"))
 }
 
 /// The functions of these are kept.
 const COLOURS: &[&str] = &[
-    "rgb",
-    "rgba",
-    "hsl",
-    "hsla",
-    "hwb",
-    "lab",
-    "lch",
-    "oklab",
-    "oklch",
-    "color",
-    "color-mix",
-    "light-dark",
+    "rgb", "rgba", "hsl", "hsla", "hwb", "lab", "lch", "oklab", "oklch",
 ];
 
 /// The largest number with each unit.
@@ -1490,7 +1572,6 @@ const SIZES: &[(&str, f64)] = &[
     ("", 1000.0),
     ("px", 1000.0),
     ("%", 1000.0),
-    ("q", 1000.0),
     ("pt", 750.0),
     ("mm", 260.0),
     ("ch", 120.0),
@@ -1498,103 +1579,66 @@ const SIZES: &[(&str, f64)] = &[
     ("pc", 62.0),
     ("em", 60.0),
     ("rem", 60.0),
-    ("lh", 40.0),
-    ("rlh", 40.0),
     ("cm", 26.0),
     ("in", 10.0),
 ];
 
-/// Whether `%` is a part of what is around the element, so that 100 of them are all of it.
-fn is_of_the_place(style: &str) -> bool {
-    ["width", "height", "margin", "padding", "min-", "max-"]
-        .iter()
-        .any(|start| style.starts_with(start))
-        || ["-size", "-spacing", "gap", "-indent"]
-            .iter()
-            .any(|end| style.ends_with(end))
-            && style != "font-size"
-            && style != "tab-size"
-}
-
 /// Whether a value has only words, colours, texts and numbers, none of them negative or too large.
-fn is_plain(style: &str, value: &str) -> bool {
-    const ENDS: [char; 9] = [' ', ',', '/', '!', '\'', '"', '(', ')', '#'];
+fn is_plain(value: &str) -> bool {
     let mut rest = value.trim();
     if rest.is_empty() {
         return false;
     }
-    // Of how many colours this is a part.
-    let mut depth = 0;
     while let Some(first) = rest.chars().next() {
         let length = match first {
             // One of `!important`.
-            ' ' | ',' | '/' | '!' | '(' | ')' => 1,
+            ' ' | ',' | '/' | '!' => 1,
             '\'' | '"' => match rest[1..].find(first) {
                 Some(end) if !rest[1..=end].contains(['\\', '(', '<', ';']) => end + 2,
                 _ => return false,
             },
             _ => {
                 let start = first.len_utf8();
-                let end = rest[start..].find(ENDS);
+                let end = rest[start..].find([' ', ',', '/', '!', '\'', '"', '(', '#']);
                 end.map_or(rest.len(), |end| end + start)
             }
         };
         let word = &rest[..length];
         rest = &rest[length..];
-        let is_word = |word: &str| {
-            let is_right = |char: char| char.is_alphanumeric() || matches!(char, '-' | '_');
-            word.chars().all(is_right) && word.starts_with(|char: char| !char.is_ascii_digit())
-        };
+        let is_all = |is_right: fn(char) -> bool| word[1..].chars().all(is_right);
         let is_right = match first {
             ' ' | ',' | '/' | '!' | '\'' | '"' => true,
-            '#' => word[1..].chars().all(|char| char.is_ascii_hexdigit()),
-            '0'..='9' | '.' | '+' if depth > 0 => {
-                let word = word.strip_prefix('+').unwrap_or(word);
-                word.chars().all(|char| char.is_ascii_alphanumeric() || matches!(char, '.' | '%' | '+'))
+            '#' => is_all(|char| char.is_ascii_hexdigit()),
+            '0'..='9' | '.' => is_small_number(word),
+            'a'..='z' | 'A'..='Z' if rest.starts_with('(') => {
+                let is_colour = COLOURS.contains(&word.to_ascii_lowercase().as_str());
+                let Some(end) = rest.find(')') else {
+                    return false;
+                };
+                let is_simple = |char: char| {
+                    char.is_ascii_alphanumeric() || matches!(char, ' ' | '.' | ',' | '%' | '/')
+                };
+                let inside = &rest[1..end];
+                rest = &rest[end + 1..];
+                is_colour && inside.chars().all(is_simple)
             }
-            '0'..='9' | '.' | '+' => is_small_number(style, word),
-            '(' => {
-                depth += 1;
-                true
-            }
-            ')' => {
-                depth -= 1;
-                depth >= 0
-            }
-            // A name can begin with one `-`, and a number cannot.
-            '-' => is_word(&word[1..]) && !rest.starts_with('('),
-            _ if rest.starts_with('(') => COLOURS.contains(&word.to_ascii_lowercase().as_str()),
-            _ => is_word(word),
+            'a'..='z' | 'A'..='Z' => is_all(|char| char.is_ascii_alphanumeric() || char == '-'),
+            _ => false,
         };
         if !is_right {
             return false;
         }
     }
-    depth == 0
+    true
 }
 
-fn is_small_number(style: &str, word: &str) -> bool {
-    let word = word.strip_prefix('+').unwrap_or(word).to_ascii_lowercase();
-    let is_digit = |char: char| char.is_ascii_digit() || char == '.';
-    let mut end = word.find(|char| !is_digit(char)).unwrap_or(word.len());
-    // Such as `1e2`, but not `1em`.
-    if let Some(power) = word[end..].strip_prefix('e') {
-        let digits = power.trim_start_matches(['+', '-']);
-        let after = digits.trim_start_matches(|char: char| char.is_ascii_digit());
-        if power.len() - digits.len() <= 1 && after.len() < digits.len() {
-            end = word.len() - after.len();
-        }
-    }
-    let (number, unit) = word.split_at(end);
-    let most = match unit {
-        "%" if is_of_the_place(style) => Some(100.0),
-        // As many times the size of the text.
-        "" if style == "line-height" => Some(60.0),
-        _ => SIZES
-            .iter()
-            .find(|(name, _)| *name == unit)
-            .map(|(_, most)| *most),
-    };
+fn is_small_number(word: &str) -> bool {
+    let end = word.find(|char: char| !char.is_ascii_digit() && char != '.');
+    let (number, unit) = word.split_at(end.unwrap_or(word.len()));
+    let unit = unit.to_ascii_lowercase();
+    let most = SIZES.iter().find(|(name, _)| *name == unit);
     let number = number.parse::<f64>().ok();
-    number.zip(most).is_some_and(|(number, most)| number <= most)
+    number
+        .zip(most)
+        .is_some_and(|(number, (_, most))| number <= *most)
 }
