@@ -16,6 +16,9 @@ pub struct Link {
     pub link_type: LinkType,
     pub target: String,
     pub display_text: Option<String>,
+    /// Whether it is written as in Markdown, `[a](b.md)` or `![a](b.png)`.
+    #[serde(skip)]
+    pub is_markdown: bool,
     pub position: SourcePosition,
 }
 
