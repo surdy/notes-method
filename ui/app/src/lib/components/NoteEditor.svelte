@@ -1,5 +1,5 @@
 <script lang="ts">
-import { Compartment, EditorState } from '@codemirror/state';
+import { Compartment, EditorState, type Text } from '@codemirror/state';
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
 import {
 EditorView,
@@ -27,6 +27,7 @@ import ErrorBanner from '$lib/components/ErrorBanner.svelte';
 import { countWords, editorStatus, getCursorPosition } from '$lib/editor-status.svelte';
 import { registerOpenEditor } from '$lib/open-editor';
 import { DiskChanges, type DiskNotice } from '$lib/editor/disk-changes';
+import { followLine } from '$lib/editor/follow-line';
 import { findActiveHeadingIndex, parseHeadings } from '$lib/editor/headings';
 import { createLineNumberExtensions } from '$lib/editor/line-numbers';
 import { createLivePreviewExtension } from '$lib/editor/live-preview';
@@ -368,7 +369,8 @@ createOFMDecorations({
 notes: () => vaultStore.notes,
 taskHashes: () => currentTaskHashes,
 taskGroups: hasNewBoxes ? () => currentTaskGroups : undefined,
-onNavigate: (path) => tabStore.selectNote(path),
+// The open note is not loaded again, so nothing would take the place.
+onNavigate: (path, at) => tabStore.selectNote(path, path === currentPath ? null : at),
 onTaskToggle: handleTaskToggle,
 onUnresolvedWikilink: (info) => {
 	wikilinkPopup = info;
@@ -484,13 +486,14 @@ createEditor(note);
 if (configChanges !== configBefore) void refreshTaskGroups();
 tabStore.markDirty(path, false);
 tabStore.noteRead(path, note.frontmatter ?? null);
+const saved = view?.state.doc;
 if (kept && view) {
 	// As a change, so that undo leads to what is saved.
 	view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: kept.text } });
 	openNote.keep();
 }
 diskChanges.opened();
-if (at !== null) void goToPlace(vault, path, at);
+if (at !== null && saved) void goToPlace(vault, path, at, saved);
 } catch (cause) {
 if (activeLoadToken !== token) {
 return;
@@ -510,8 +513,11 @@ activeLoadToken = null;
 }
 }
 
-/** Goes where a link leads to in the note that was just opened, unless the reader has done something by then. */
-async function goToPlace(vault: string, path: string, at: string) {
+/**
+ * Goes where a link leads to in the note that was just opened, unless the reader has done something by then. `saved` is the text of
+ * the file, which the place is counted in. The editor can have a newer one that was kept.
+ */
+async function goToPlace(vault: string, path: string, at: string, saved: Text) {
 	const editor = view;
 	const before = editor?.state;
 	const hash = openNote?.hash;
@@ -523,8 +529,8 @@ async function goToPlace(vault: string, path: string, at: string) {
 		const { doc, selection } = editor.state;
 		const isSame = view === editor && doc === before.doc && selection.eq(before.selection) && editor.scrollDOM.scrollTop === 0;
 		// From the end, as the properties can have fewer lines here than in the file.
-		const line = doc.lines - below.lines;
-		if (isSame && line >= 1) scrollTo(doc.line(line).from);
+		const line = isSame ? followLine(saved, doc, saved.lines - below.lines, at) : null;
+		if (line !== null) scrollTo(doc.line(line).from);
 	} catch (cause) {
 		console.error('The place of a link could not be found', cause);
 	}
@@ -790,8 +796,9 @@ async function createNoteFromWikilink(target: string) {
 	x={wikilinkPopup.x}
 	y={wikilinkPopup.y}
 	onNavigate={(path) => {
+		const at = wikilinkPopup?.at;
 		wikilinkPopup = null;
-		tabStore.selectNote(path);
+		tabStore.selectNote(path, path === currentPath ? null : at);
 	}}
 	onCreate={() => createNoteFromWikilink(wikilinkPopup?.target ?? '')}
 	onClose={() => (wikilinkPopup = null)}

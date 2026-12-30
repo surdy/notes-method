@@ -8,7 +8,7 @@
 	import { toastStore } from '$lib/toast-store.svelte';
 	import { vaultStore } from '$lib/stores.svelte';
 
-	let popup = $state<(UnresolvedWikilink & { at: string | null }) | null>(null);
+	let popup = $state<UnresolvedWikilink | null>(null);
 
 	/**
 	 * Opens the note with this name, at the heading or block that the target names. If there is none, or more than one, it asks at

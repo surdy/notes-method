@@ -936,3 +936,95 @@ test('a link to a place of a note that is not open leads there in the editor, bu
 	await expect(page.getByText(/Ln 3, /)).toBeVisible();
 	await expect(heading).toHaveCount(0);
 });
+
+const FAR = [...Array(200).fill('line'), '## Far', ...Array(200).fill('line')];
+const far = (page: Page) => page.locator('.cm-line', { hasText: 'Far' });
+
+test('a link to a place finds it in a text that is not saved, or stays at the top', async ({ page }) => {
+	await openWithEvents(page, {
+		body: (path) => (path.endsWith('/Third.md') ? FAR.join('\n') : 'the source'),
+		page: (route) => {
+			const isThird = route.request().url().includes('/Third.md');
+			const html = '<p><a data-href="Third#Far" href="Third#Far" class="internal-link">to Far</a></p>';
+			return route.fulfill({ json: isThird ? { ...PAGE, hash: 'h', tasks: [], lines_below: 200 } : { ...PAGE, parts: [{ file: 'Note.md', frame: '', html }], tasks: [] } });
+		}
+	});
+	// Nothing can be saved.
+	await page.route(/\/notes\/Third\.md/, (route) => (route.request().method() === 'PUT' ? route.fulfill({ status: 500, json: {} }) : route.fallback()));
+	const link = page.locator('.note-html').getByText('to Far');
+	await link.click();
+	await expect(page.getByText(/Ln 201, Col 1\b/)).toBeVisible();
+	await far(page).click();
+	await page.keyboard.type('x');
+
+	const more = Array.from({ length: 100 }, (_, at) => `new ${at}`);
+	const [above, below] = [FAR.slice(0, 200), FAR.slice(201)];
+	const texts: [string, string[], number | null][] = [
+		['below', [...FAR, ...more], 201],
+		['above', [...more, ...FAR], 301],
+		['less above', FAR.slice(150), 51],
+		['in the section', [...above, '## Far', ...more, ...below], 201],
+		['in the heading', [...above, '## Farther', ...below], null],
+		['above and below', [...more, ...FAR, ...more], null],
+		['no heading', [...above, ...more, ...below], null],
+		['another one above', [...more, '## Far', ...FAR], null]
+	];
+	for (const [name, lines, line] of texts) {
+		await test.step(name, async () => {
+			await page.locator('.tab', { hasText: 'Note' }).click();
+			await expect(link).toBeVisible();
+			const kept = (text: string | null) =>
+				page.evaluate((text) => {
+					const keys = Object.keys(localStorage).filter((key) => key.startsWith('notesmith:kept-text:'));
+					if (text !== null) for (const key of keys) localStorage.setItem(key, JSON.stringify({ ...JSON.parse(localStorage.getItem(key)!), text }));
+					return keys.map((key) => JSON.parse(localStorage.getItem(key)!).text);
+				}, text);
+			const text = lines.join('\n');
+			await expect.poll(() => kept(text)).toEqual([text]);
+			const response = page.waitForResponse(/Third\.md\?at=/);
+			await link.click();
+			await (await response).finished();
+			if (line === null) await page.waitForTimeout(300);
+			await expect(page.getByText(new RegExp(`Ln ${line ?? 1}, Col 1\\b`))).toBeVisible();
+			if (line === null) await expect(page.locator('.cm-line').first()).toHaveText(lines[0]);
+			else await expect(far(page)).toBeInViewport();
+			expect(await kept(null)).toEqual([text]);
+		});
+	}
+});
+
+test('a link in the source leads to the place in the other note', async ({ page }) => {
+	const asked: string[] = [];
+	const third = { body: `${FAR.join('\n')}\nsee [[Third#Far|again]]`, hash: 'h' };
+	await openWithEvents(page, {
+		body: () => 'see [[Third#Far|to Far]]',
+		page: (route) => {
+			asked.push(route.request().url());
+			const isThird = route.request().url().includes('/Third.md');
+			return route.fulfill({ json: isThird ? { ...PAGE, hash: third.hash, tasks: [], lines_below: 201 } : PAGE });
+		}
+	});
+	await page.route(/\/notes\/Third\.md/, (route) => route.fulfill({ json: { path: 'Third.md', frontmatter: null, tasks: [], ...third } }));
+	await page.locator('.note-html').getByRole('link', { name: 'other', exact: true }).click();
+	await expect(page.locator('.cm-line').first()).toHaveText('line');
+	// The open note is not loaded again: the place must not wait for a later load.
+	// The end, on Linux and for the WebKit that says it is on a Mac.
+	await page.locator('.cm-content').press('Control+End');
+	await page.locator('.cm-content').press('Meta+ArrowDown');
+	await page.locator('[data-wikilink-target]').click();
+	Object.assign(third, { body: third.body.replace('line', 'changed'), hash: 'h2' });
+	await tell(page, 'note.updated', 'Third.md', { hash: 'h2' });
+	await expect(page.locator('.cm-line').first()).toHaveText('changed');
+	await page.waitForTimeout(300);
+	expect(asked.filter((url) => url.includes('?at='))).toHaveLength(0);
+
+	await page.addInitScript(() => {
+		const tabs = [{ path: 'Note.md', title: 'Note', viewMode: 'source' }];
+		localStorage.setItem('notesmith:tabs:made-up', JSON.stringify({ tabs, activeIndex: 0 }));
+	});
+	await page.reload();
+	await page.locator('[data-wikilink-target]').click();
+	await expect(page.getByText(/Ln 201, Col 1\b/)).toBeVisible();
+	await expect(far(page).first()).toBeInViewport();
+	expect(asked.filter((url) => url.endsWith('/Third.md?at=Far'))).toHaveLength(1);
+});

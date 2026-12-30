@@ -4,7 +4,7 @@ import type { NoteSummary, TaskMutationStatus } from '$lib/api';
 import { taskBox, type TaskGroup } from '../task-box';
 import { uniqueTaskHashes } from './task-hashes';
 import { nextTaskStatus, TASK_MARKER_PATTERN, taskMarkerToStatus, taskStatusClass } from './task-markers';
-import { resolveWikilink } from './wikilink-resolver';
+import { anchorOf, resolveWikilink } from './wikilink-resolver';
 
 const WIKILINK_RE = /\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g;
 const TAG_RE = /(^|[\s([{])#([A-Za-z0-9/_-]+)/g;
@@ -21,6 +21,8 @@ const FENCE_RE = /^(```|~~~)/;
 export interface UnresolvedWikilink {
 	/** The link target with any `#anchor` stripped. */
 	target: string;
+	/** The heading or `^block` after the `#`. */
+	at: string | null;
 	/** Existing notes that fuzzily match, for a "did you mean" list. */
 	candidates: NoteSummary[];
 	/** Viewport coordinates of the click, for positioning a popup. */
@@ -33,7 +35,7 @@ notes: () => NoteSummary[];
 taskHashes: () => Map<string, string>;
 /** The boxes are as in the reading view (#325). What the vault says about the statuses of the note as it was saved, by their character. */
 taskGroups?: () => Map<string, TaskGroup>;
-onNavigate: (path: string) => void;
+onNavigate: (path: string, at: string | null) => void;
 onTaskToggle: (taskHash: string, status: TaskMutationStatus) => Promise<void> | void;
 onUnresolvedWikilink?: (info: UnresolvedWikilink) => void;
 }
@@ -146,11 +148,12 @@ return;
 const resolution = resolveWikilink(rawTarget, options.notes());
 event.preventDefault();
 if (resolution.path) {
-options.onNavigate(resolution.path);
+options.onNavigate(resolution.path, anchorOf(rawTarget));
 return;
 }
 options.onUnresolvedWikilink?.({
 target: resolution.name,
+at: anchorOf(rawTarget),
 candidates: resolution.candidates,
 x: event.clientX,
 y: event.clientY
