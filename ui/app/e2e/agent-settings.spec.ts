@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { failToRead } from './broken-config';
 
 /**
  * Headless end-to-end flow for the AI Agent settings surface (ADR 0013, Phase 5).
@@ -156,4 +157,24 @@ test('renders the AI agent surface, runs diagnostics, and saves a custom agent',
 		debug: false,
 		entries: [{ id: 'my-agent', command: 'node', args: ['index.js', '--acp'], enabled: true }]
 	});
+});
+
+test('a config.toml with an error is told, and nothing can be saved over it', async ({ page }) => {
+	await installFakeBridge(page);
+	await failToRead(page, 'agent_config_get');
+	await page.goto('/app/agent-settings-harness');
+
+	await expect(page.getByRole('alert')).toContainText('config.toml has an error in line 3.');
+	// By force, as Playwright would wait for them to take a click.
+	const debug = page.getByRole('checkbox', { name: 'Verbose discovery logging' });
+	await debug.click({ force: true });
+	await expect(debug).not.toBeChecked();
+	const add = page.getByRole('button', { name: 'Add custom agent' });
+	await add.click({ force: true });
+	await expect(add).not.toBeFocused();
+
+	// The rest has nothing to do with the file. An error of it takes nothing away.
+	await page.getByRole('button', { name: 'Run diagnostics' }).click();
+	await expect(page.getByTestId('diagnostics-trace')).toBeVisible();
+	await expect(page.getByRole('alert')).toContainText('config.toml has an error in line 3.');
 });
