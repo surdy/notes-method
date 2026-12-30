@@ -2675,6 +2675,12 @@ fn a_style_that_stays_as_it_was_written() {
             assert_counts(&tag, &still(&theirs), &still(&ours));
         }
     }
+    // The author wrote that it scrolls, and that is lost.
+    assert_counts(
+        "<div style=\"color: #888; overflow-x: auto\"><table>",
+        &page("color: rgb(136, 136, 136); overflow-x: auto;"),
+        &page("color: #888"),
+    );
     // With one that goes.
     let note = "<div style=\"color: #888; float: left; margin: 0\"><table>";
     let theirs = page("color: rgb(136, 136, 136); float: left; margin: 0px; overflow-x: auto;");
@@ -2850,6 +2856,10 @@ fn a_paragraph_that_only_a_table_ends() {
     let note = "- <p>\n    <table><tr><td><p>a</p></td></tr></table>";
     let cell = |page: &str| page.replace("<td>a</td>", "<td><p>a</p></td>");
     assert_approved(note, &cell(&theirs), &cell(&ours), table);
+    // Nor has a paragraph with something in it.
+    let note = "- <p>\n    <table><tr><td>a</td></tr></table><hr><p>b</p>";
+    let more = |page: &str| page.replace("</li>", "<hr><p>b</p></li>");
+    assert_approved(note, &more(&theirs), &more(&ours), table);
     // An empty paragraph without a table counts.
     let other = "<ul><li><p>\n</p></li></ul>";
     assert_left(note, other, "<ul><li></li></ul>");
