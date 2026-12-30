@@ -1487,91 +1487,93 @@ fn declarations(style: &str) -> Vec<(String, String)> {
         .collect()
 }
 
-/// The properties of text, colour, size and space.
-const STYLES: &[&str] = &[
-    "color",
-    "background",
-    "background-color",
-    "border",
-    "border-bottom",
-    "border-left",
-    "border-right",
-    "border-top",
-    "border-color",
-    "border-style",
-    "border-width",
-    "border-bottom-color",
-    "border-bottom-style",
-    "border-bottom-width",
-    "border-left-color",
-    "border-left-style",
-    "border-left-width",
-    "border-right-color",
-    "border-right-style",
-    "border-right-width",
-    "border-top-color",
-    "border-top-style",
-    "border-top-width",
-    "border-collapse",
-    "border-radius",
-    "border-spacing",
-    "font",
-    "font-family",
-    "font-size",
-    "font-style",
-    "font-variant",
-    "font-weight",
-    "letter-spacing",
-    "line-height",
-    "margin",
-    "margin-top",
-    "margin-right",
-    "margin-bottom",
-    "margin-left",
-    "padding",
-    "padding-top",
-    "padding-right",
-    "padding-bottom",
-    "padding-left",
-    "max-width",
-    "min-height",
-    "min-width",
-    "opacity",
-    "text-align",
-    "text-decoration",
-    "text-indent",
-    "text-transform",
-    "vertical-align",
-    "white-space",
-    "width",
-    "word-break",
-    "word-spacing",
-    // Only for images and the like.
-    "height",
-    "max-height",
-];
+/// The properties of text, colour, size, space and the bullets of lists. Those in the second part are of these too, but
+/// the library drops them, and nobody has decided that. So they count.
+const STYLES: &str = "\
+    accent-color background background-color background-image border border-block border-block-color \
+    border-block-end border-block-end-color border-block-end-style border-block-end-width \
+    border-block-start border-block-start-color border-block-start-style border-block-start-width \
+    border-block-style border-block-width border-bottom border-bottom-color border-bottom-left-radius \
+    border-bottom-right-radius border-bottom-style border-bottom-width border-collapse border-color \
+    border-end-end-radius border-end-start-radius border-inline border-inline-color border-inline-end \
+    border-inline-end-color border-inline-end-style border-inline-end-width border-inline-start \
+    border-inline-start-color border-inline-start-style border-inline-start-width border-inline-style \
+    border-inline-width border-left border-left-color border-left-style border-left-width border-radius \
+    border-right border-right-color border-right-style border-right-width border-spacing \
+    border-start-end-radius border-start-start-radius border-style border-top border-top-color \
+    border-top-left-radius border-top-right-radius border-top-style border-top-width border-width \
+    box-sizing color column-gap direction font font-family font-kerning font-size font-stretch font-style \
+    font-variant font-variant-alternates font-variant-caps font-variant-east-asian \
+    font-variant-ligatures font-variant-numeric font-variant-position font-weight gap hyphens \
+    inline-size letter-spacing line-break line-height list-style list-style-image list-style-position \
+    list-style-type margin margin-block margin-block-end margin-block-start margin-bottom margin-inline \
+    margin-inline-end margin-inline-start margin-left margin-right margin-top max-inline-size max-width \
+    min-block-size min-height min-inline-size min-width opacity overflow-wrap padding padding-block \
+    padding-block-end padding-block-start padding-bottom padding-inline padding-inline-end \
+    padding-inline-start padding-left padding-right padding-top row-gap tab-size text-align \
+    text-align-last text-decoration text-decoration-color text-decoration-line text-decoration-skip-ink \
+    text-decoration-style text-indent text-justify text-shadow text-transform text-underline-position \
+    text-wrap text-wrap-mode text-wrap-style unicode-bidi vertical-align white-space \
+    white-space-collapse width word-break word-spacing word-wrap \
+    \
+    -moz-tab-size -webkit-font-smoothing -webkit-hyphens -webkit-text-fill-color -webkit-text-stroke -webkit-text-stroke-color \
+    -webkit-text-stroke-width background-attachment background-blend-mode background-clip \
+    background-origin background-position background-position-x background-position-y background-repeat \
+    background-size caret-color color-scheme font-feature-settings font-language-override \
+    font-optical-sizing font-palette font-synthesis font-synthesis-small-caps font-synthesis-style \
+    font-synthesis-weight font-variant-emoji font-variation-settings font-width grid-column-gap grid-gap \
+    grid-row-gap hanging-punctuation hyphenate-character hyphenate-limit-chars quotes ruby-align \
+    ruby-position text-autospace text-box text-box-edge text-box-trim text-combine-upright \
+    text-decoration-skip text-decoration-thickness text-emphasis text-emphasis-color \
+    text-emphasis-position text-emphasis-style text-orientation text-overflow text-rendering \
+    text-size-adjust text-spacing-trim text-underline-offset";
 
-/// Whether this stays. If not, it goes. What is approved is in docs/obsidian-differences.md: only text, colour, size and
-/// space count, and sizes only up to about 1,000 pixels. The properties and numbers are how the library does that.
+/// These only stay for images, sound, video, lines and some fields.
+const HEIGHTS: &[&str] = &["height", "max-height", "block-size", "max-block-size"];
+const WITH_HEIGHT: &[&str] = &["img", "audio", "video", "hr", "input", "progress", "meter"];
+
+/// Whether this stays. If not, it goes. What is approved is in docs/obsidian-differences.md, difference 2 and "Styles that
+/// go". Where that leaves something open, it stays here, so that it counts if the library drops it.
 fn is_kept(element: &str, name: &str, value: &str) -> bool {
-    is_known_style(element, name) && is_plain(value)
-}
-
-fn is_known_style(element: &str, name: &str) -> bool {
-    let is_sized = matches!(element, "img" | "video" | "audio");
-    STYLES.contains(&name) && (is_sized || !matches!(name, "height" | "max-height"))
+    // A browser also reads a name with a comment or a `\` in it.
+    let name = match css_of(name).as_deref() {
+        Some([Css::Word(name)]) => name.to_ascii_lowercase(),
+        _ => return false,
+    };
+    let is_known = STYLES.split(' ').any(|style| style == name)
+        || HEIGHTS.contains(&&*name) && WITH_HEIGHT.contains(&element);
+    is_known && css_of(value).is_some_and(|css| is_kept_value(&name, &css))
 }
 
 /// The functions of these are kept.
 const COLOURS: &[&str] = &[
-    "rgb", "rgba", "hsl", "hsla", "hwb", "lab", "lch", "oklab", "oklch",
+    "rgb",
+    "rgba",
+    "hsl",
+    "hsla",
+    "hwb",
+    "lab",
+    "lch",
+    "oklab",
+    "oklch",
+    "color",
+    "color-mix",
+    "light-dark",
+    "contrast-color",
+    "device-cmyk",
 ];
 
-/// The largest number with each unit.
+/// In a background, and at most four in one. The limits for a whole page are not here.
+const GRADIENTS: &[&str] = &["linear-gradient", "radial-gradient", "conic-gradient"];
+
+const ANGLES: &[&str] = &["deg", "grad", "rad", "turn"];
+
+/// The largest number with each unit, which is how the library reads "up to about 1,000 pixels".
 const SIZES: &[(&str, f64)] = &[
     ("", 1000.0),
     ("px", 1000.0),
     ("%", 1000.0),
+    ("q", 1040.0),
     ("pt", 750.0),
     ("mm", 260.0),
     ("ch", 120.0),
@@ -1581,64 +1583,260 @@ const SIZES: &[(&str, f64)] = &[
     ("rem", 60.0),
     ("cm", 26.0),
     ("in", 10.0),
+    ("lh", 6.0),
+    // The library drops these, but nobody has decided that.
+    ("rlh", 6.0),
+    ("cap", 60.0),
+    ("rcap", 60.0),
+    ("ic", 60.0),
+    ("ric", 60.0),
+    ("rch", 120.0),
+    ("rex", 120.0),
+    ("cqw", 100.0),
+    ("cqh", 100.0),
+    ("cqi", 100.0),
+    ("cqb", 100.0),
+    ("cqmin", 100.0),
+    ("cqmax", 100.0),
 ];
 
-/// Whether a value has only words, colours, texts and numbers, none of them negative or too large.
-fn is_plain(value: &str) -> bool {
-    let mut rest = value.trim();
-    if rest.is_empty() {
-        return false;
+/// Units that go by the size of the text of the element.
+const OF_THE_TEXT: &[&str] = &["em", "ex", "ch", "cap", "ic", "lh"];
+
+fn most(style: &str, unit: &str) -> Option<f64> {
+    let is_of = |starts: &[&str]| starts.iter().any(|start| style.starts_with(start));
+    let ends = |ends: &[&str]| ends.iter().any(|end| style.ends_with(end));
+    match unit {
+        // Of the size of the text around it.
+        "%" if matches!(style, "font" | "font-size") => Some(6000.0),
+        // Of the place around it, so 100 are all of it.
+        "%" if is_of(&["margin", "padding"])
+            || ends(&["width", "height", "inline-size", "block-size"])
+            || ends(&["gap", "-spacing", "-indent"]) =>
+        {
+            Some(100.0)
+        }
+        unit if ANGLES.contains(&unit) => Some(f64::MAX),
+        _ => SIZES
+            .iter()
+            .find(|(name, _)| *name == unit)
+            .map(|(_, most)| *most),
     }
-    while let Some(first) = rest.chars().next() {
-        let length = match first {
-            // One of `!important`.
-            ' ' | ',' | '/' | '!' => 1,
-            '\'' | '"' => match rest[1..].find(first) {
-                Some(end) if !rest[1..=end].contains(['\\', '(', '<', ';']) => end + 2,
-                _ => return false,
+}
+
+/// Whether a value has only words, colours, texts and numbers, and nothing that was decided to go.
+fn is_kept_value(style: &str, value: &[Css]) -> bool {
+    #[derive(PartialEq)]
+    enum In {
+        Colour,
+        Gradient,
+    }
+    let mut open = Vec::new();
+    let (mut gradients, mut shadows) = (0, 1);
+    // What is right behind a `/` in `font`.
+    let mut is_height = style == "line-height";
+    for part in value {
+        let is_right = match part {
+            Css::Word(word) => {
+                let word = word.to_ascii_lowercase();
+                let is_slow = matches!(&*word, "balance" | "pretty");
+                !(is_slow && matches!(style, "text-wrap" | "text-wrap-style"))
+            }
+            Css::Text(text) => {
+                !matches!(style, "list-style" | "list-style-type") || text.chars().count() <= 20
+            }
+            Css::Function(name) if COLOURS.contains(&&*name.to_ascii_lowercase()) => {
+                open.push(In::Colour);
+                true
+            }
+            Css::Function(name) => {
+                let name = name.to_ascii_lowercase();
+                let name = ["-webkit-", "-moz-", "-o-"]
+                    .iter()
+                    .find_map(|start| name.strip_prefix(start))
+                    .unwrap_or(&name);
+                let name = name.strip_prefix("repeating-").unwrap_or(name);
+                open.push(In::Gradient);
+                gradients += 1;
+                GRADIENTS.contains(&name)
+                    && open.len() == 1
+                    && gradients <= 4
+                    && matches!(style, "background" | "background-image")
+            }
+            Css::Number {
+                is_negative: true, ..
+            } => false,
+            Css::Number { number, unit, .. } => match open.last() {
+                Some(In::Colour) => matches!(&**unit, "" | "%") || ANGLES.contains(&&**unit),
+                None if is_height => unit.is_empty() && (1.0..=10.0).contains(number),
+                None if style == "text-shadow" && OF_THE_TEXT.contains(&&**unit) => false,
+                _ => most(style, unit).is_some_and(|most| *number <= most),
             },
-            _ => {
-                let start = first.len_utf8();
-                let end = rest[start..].find([' ', ',', '/', '!', '\'', '"', '(', '#']);
-                end.map_or(rest.len(), |end| end + start)
+            Css::Sign(')') => open.pop().is_some(),
+            Css::Sign(',') if open.is_empty() => {
+                shadows += 1;
+                style != "text-shadow" || shadows <= 4
             }
-        };
-        let word = &rest[..length];
-        rest = &rest[length..];
-        let is_all = |is_right: fn(char) -> bool| word[1..].chars().all(is_right);
-        let is_right = match first {
-            ' ' | ',' | '/' | '!' | '\'' | '"' => true,
-            '#' => is_all(|char| char.is_ascii_hexdigit()),
-            '0'..='9' | '.' => is_small_number(word),
-            'a'..='z' | 'A'..='Z' if rest.starts_with('(') => {
-                let is_colour = COLOURS.contains(&word.to_ascii_lowercase().as_str());
-                let Some(end) = rest.find(')') else {
-                    return false;
-                };
-                let is_simple = |char: char| {
-                    char.is_ascii_alphanumeric() || matches!(char, ' ' | '.' | ',' | '%' | '/')
-                };
-                let inside = &rest[1..end];
-                rest = &rest[end + 1..];
-                is_colour && inside.chars().all(is_simple)
-            }
-            'a'..='z' | 'A'..='Z' => is_all(|char| char.is_ascii_alphanumeric() || char == '-'),
-            _ => false,
+            Css::Sign(_) => true,
         };
         if !is_right {
             return false;
         }
+        is_height = style == "line-height" || style == "font" && *part == Css::Sign('/');
     }
-    true
+    !value.is_empty()
 }
 
-fn is_small_number(word: &str) -> bool {
-    let end = word.find(|char: char| !char.is_ascii_digit() && char != '.');
-    let (number, unit) = word.split_at(end.unwrap_or(word.len()));
-    let unit = unit.to_ascii_lowercase();
-    let most = SIZES.iter().find(|(name, _)| *name == unit);
-    let number = number.parse::<f64>().ok();
-    number
-        .zip(most)
-        .is_some_and(|(number, (_, most))| number <= *most)
+/// A part of a value, as a browser reads it.
+#[derive(PartialEq, Debug)]
+enum Css {
+    Word(String),
+    /// With its `(`.
+    Function(String),
+    Text(String),
+    Number {
+        is_negative: bool,
+        number: f64,
+        /// In small letters.
+        unit: String,
+    },
+    /// One of `,`, `/`, `!`, `)`, and `#` for all of a colour with it.
+    Sign(char),
+}
+
+/// Nothing if there is something that no style of text, colour, size or space can have, such as a `{`. What is not closed
+/// ends with the value.
+fn css_of(value: &str) -> Option<Vec<Css>> {
+    let mut css = Vec::new();
+    let mut rest = value;
+    while let Some(first) = rest.chars().next() {
+        if first.is_ascii_whitespace() {
+            rest = &rest[1..];
+        } else if let Some(comment) = rest.strip_prefix("/*") {
+            rest = comment.split_once("*/").map_or("", |(_, behind)| behind);
+        } else if let Some((number, behind)) = css_number(rest) {
+            let (unit, behind) = match behind.strip_prefix('%') {
+                Some(behind) => ("%".to_string(), behind),
+                None => css_word(behind).unwrap_or((String::new(), behind)),
+            };
+            css.push(Css::Number {
+                is_negative: first == '-',
+                number,
+                unit: unit.to_ascii_lowercase(),
+            });
+            rest = behind;
+        } else if let Some((word, behind)) = css_word(rest) {
+            let inside = behind.strip_prefix('(');
+            rest = inside.unwrap_or(behind);
+            css.push(if inside.is_some() {
+                Css::Function(word)
+            } else {
+                Css::Word(word)
+            });
+        } else if matches!(first, '\'' | '"') {
+            let (text, behind) = css_text(&rest[1..], first);
+            css.push(Css::Text(text));
+            rest = behind;
+        } else if let Some(colour) = rest.strip_prefix('#') {
+            rest = colour.trim_start_matches(|char: char| char.is_ascii_hexdigit());
+            if css_word(rest).is_some() {
+                return None;
+            }
+            css.push(Css::Sign('#'));
+        } else if matches!(first, ',' | '/' | '!' | ')') {
+            css.push(Css::Sign(first));
+            rest = &rest[1..];
+        } else {
+            return None;
+        }
+    }
+    Some(css)
+}
+
+/// A number at the start, without its sign, and what is behind it.
+fn css_number(css: &str) -> Option<(f64, &str)> {
+    let digits = |css: &str| {
+        css.len()
+            - css
+                .trim_start_matches(|char: char| char.is_ascii_digit())
+                .len()
+    };
+    let css = css.strip_prefix(['+', '-']).unwrap_or(css);
+    let mut end = digits(css);
+    if let Some(part) = css[end..].strip_prefix('.')
+        && digits(part) > 0
+    {
+        end += 1 + digits(part);
+    }
+    if end == 0 {
+        return None;
+    }
+    // Such as `1e2`, but not `1em`.
+    if let Some(power) = css[end..].strip_prefix(['e', 'E']) {
+        let unsigned = power.strip_prefix(['+', '-']).unwrap_or(power);
+        if digits(unsigned) > 0 {
+            end = css.len() - unsigned.len() + digits(unsigned);
+        }
+    }
+    Some((css[..end].parse().ok()?, &css[end..]))
+}
+
+/// A word at the start, and what is behind it. Where one begins, there is no number. A `-` alone is none.
+fn css_word(css: &str) -> Option<(String, &str)> {
+    let mut word = String::new();
+    let mut rest = css;
+    while let Some(char) = rest.chars().next() {
+        if char == '\\' {
+            let (escaped, behind) = css_escaped(&rest[1..])?;
+            word.push(escaped);
+            rest = behind;
+        } else if char.is_ascii_alphanumeric() || matches!(char, '-' | '_') || !char.is_ascii() {
+            word.push(char);
+            rest = &rest[char.len_utf8()..];
+        } else {
+            break;
+        }
+    }
+    (!word.is_empty() && word != "-").then_some((word, rest))
+}
+
+/// What a text has up to this quote, and what is behind it.
+fn css_text(css: &str, quote: char) -> (String, &str) {
+    let mut text = String::new();
+    let mut rest = css;
+    while let Some(char) = rest.chars().next() {
+        rest = &rest[char.len_utf8()..];
+        if char == quote {
+            break;
+        }
+        match (char == '\\').then(|| css_escaped(rest)).flatten() {
+            Some((escaped, behind)) => {
+                text.push(escaped);
+                rest = behind;
+            }
+            None => text.push(char),
+        }
+    }
+    (text, rest)
+}
+
+/// The character that is written behind a `\`, itself or as its number, and what is behind that.
+fn css_escaped(css: &str) -> Option<(char, &str)> {
+    let digits = css
+        .bytes()
+        .take(6)
+        .take_while(u8::is_ascii_hexdigit)
+        .count();
+    if digits == 0 {
+        let char = css.chars().next()?;
+        return Some((char, &css[char.len_utf8()..]));
+    }
+    let char = u32::from_str_radix(&css[..digits], 16)
+        .ok()
+        .and_then(char::from_u32);
+    let behind = &css[digits..];
+    let behind = behind
+        .strip_prefix(|char: char| char.is_ascii_whitespace())
+        .unwrap_or(behind);
+    Some((char.unwrap_or(char::REPLACEMENT_CHARACTER), behind))
 }
