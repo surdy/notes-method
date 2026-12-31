@@ -243,8 +243,8 @@ fn kept_of(
         return None;
     };
     let style = LazyCell::new(|| style_of(node));
-    let is_right =
-        |is_like_it: bool| is_like_it && !tags.iter().any(|tag| is_of_tag(node, &style, tag));
+    let is_like_tag = LazyCell::new(|| tags.iter().any(|tag| is_of_tag(node, &style, tag)));
+    let is_right = |is_like_it: bool| is_like_it && !*is_like_tag;
     let is_gone = match name.as_str() {
         "iframe" | "webview" | "template" | "form" | "dialog" | "mathml:math" | "noscript"
         | "xmp" | "plaintext" => true,
@@ -750,7 +750,11 @@ fn at_place(
     // A diagram or a formula of the app also has one, and that may not get lost because of another in the note.
     let is_made = |it: &Node| it.has_class("mermaid") || it.has_class("math");
     // A frame without an address shows nothing, so nothing is lost with it.
-    let is_from_note = || tags.iter().any(|tag| could_be_of(&obsidian[at], tag));
+    let is_from_note = || {
+        let style = style_of(&obsidian[at]);
+        tags.iter()
+            .any(|tag| could_be_of(&obsidian[at], &style, tag))
+    };
     if around(obsidian, at, is_made).is_some() || obsidian[at].name() != "iframe" && !is_from_note()
     {
         return None;
@@ -1080,6 +1084,14 @@ fn attributes(
         return None;
     }
     let is_free = !is_made_by_the_app(theirs);
+    // A browser writes all of a style anew if Obsidian lets the element scroll, such as `outline-offset: 0` as
+    // `outline-offset: 0px`, but it leaves the names.
+    let style = LazyCell::new(|| style_of(theirs));
+    let names_gone = LazyCell::new(|| {
+        let ours = declarations(ours.get("style").map_or("", String::as_str));
+        let gone = style.iter().filter(|it| !ours.contains(it));
+        gone.map(|it| &*it.name).collect::<Vec<_>>()
+    });
     for (attribute, value) in attrs {
         let ours = ours.get(attribute);
         if ours == Some(value) {
@@ -1122,7 +1134,7 @@ fn attributes(
         // One of these tags is the cause. What Obsidian adds to a class is no name of the app.
         let is_from_note = tags
             .iter()
-            .filter(|tag| could_be_of(theirs, tag))
+            .filter(|tag| could_be_of(theirs, &style, tag))
             .any(|tag| {
                 let written = tag.element.attr(attribute);
                 written.is_some_and(|written| match attribute.as_str() {
@@ -1132,14 +1144,11 @@ fn attributes(
                         gone.all(|class| are_words_of(class, written))
                     }
                     "style" if why == PLAIN => written == value,
-                    "style" => {
-                        // A browser writes all of it anew if Obsidian lets the element scroll, such as `outline-offset: 0` as
-                        // `outline-offset: 0px`, but it leaves the names.
-                        let ours = declarations(ours.map_or("", String::as_str));
-                        let theirs = declarations(value);
-                        let mut gone = theirs.iter().filter(|it| !ours.contains(it));
-                        gone.all(|gone| tag.style.iter().any(|it| it.name == gone.name))
-                    }
+                    "style" => names_gone
+                        .iter()
+                        .all(|name| tag.style.iter().any(|it| it.name == *name)),
+                    // If its quote is missing, it runs on into what Obsidian makes of the next lines.
+                    "rel" => value.lines().next() == written.lines().next(),
                     _ => written == value,
                 })
             });
@@ -1163,22 +1172,22 @@ fn attributes(
 
 /// Whether Obsidian can have made its element of this tag, so that what the tag has is the element's. It has all classes
 /// and attributes from the tag but those that Obsidian adds, and may have another address.
-fn could_be_of(theirs: &Node, tag: &OfNote) -> bool {
+fn could_be_of(theirs: &Node, style: &[Declaration], tag: &OfNote) -> bool {
     let Data::Element { attrs, .. } = &theirs.data else {
         return false;
     };
     let is_right = |(name, value): (&String, &String)| {
         let is_added = matches!(
             name.as_str(),
-            "rel" | "target" | "dir" | "referrerpolicy" | BEHIND_TABLE | ONLY_A_TABLE
+            "rel" | "target" | "dir" | "referrerpolicy" | ONLY_A_TABLE
         );
         if is_added {
             return true;
         }
         if name == "style" {
-            let mut style = declarations(value).into_iter();
+            let mut style = style.iter();
             return style
-                .all(|it| is_scrolling(&it) || tag.style.iter().any(|own| own.name == it.name));
+                .all(|it| is_scrolling(it) || tag.style.iter().any(|own| own.name == it.name));
         }
         let written = tag.element.attr(&name.to_ascii_lowercase());
         written.is_some_and(|written| match name.as_str() {

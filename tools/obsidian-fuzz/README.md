@@ -110,7 +110,8 @@ The rules are in `src/approved_page.rs` of the crate for pages and in `src/appro
   A `file:` image has to have the whole address that the note has.
   Of a style only that may be missing which does not stay by the lists in the code, and the rest has to be in the same order and to have the same texts. Names of the app may be missing where Obsidian cannot have
   written them for Markdown: a link that it writes has the same in `href` and `data-href`. If it could have, or if the note has no tag of this element with this very attribute, the difference counts. A tag is only a proof if the element can be of it:
-  it needs all classes and attributes that Obsidian's element has, but for `rel`, `target` and `dir`, and may have another address. A tag in code that looks the same is still one, as nothing here tells what is code. The names and properties are the list
+  it needs all classes and attributes that Obsidian's element has, but for `rel`, `target` and `dir`, and may have another address. A tag in code that looks the same is still one, as nothing here tells what is code.
+  Of a `rel` whose quote is missing, only its first line has to be the same. The names and properties are the list
   of the library for [#322](https://github.com/surdy/notes-method/issues/322), and have to follow it.
   The lists follow difference 2 and "Styles that go" in [the list](../../docs/obsidian-differences.md). A style only goes if that names it.
   All else is told, whether the library drops it or not: names that are not in it, a text in quotes whose line ends too early, and a missing quote that takes a readable declaration with it.
@@ -177,6 +178,8 @@ a comment counts as if it were there. A person looks at them, and in a round wit
 | `<iframe src="https://example.com/a"><iframe src="https://example.com/a"></iframe>` | nothing for the frame inside | a link |
 | `<pre><code class="language-js">a</pre>`, an empty line, `<iframe src="https://example.com/a"></iframe>`, an empty line, `b` | the frame, in the code that opens again | only the text of the link |
 | `<div`, an empty line, `#### a`, an empty line, `<b>b</b>`, an empty line, `</div>` | `data-heading` is in the open tag | it is not |
+| `<div class="tag" title="a`, an empty line, `b">c</div>`: anything of the app that goes from an element with a value that Obsidian has changed | `title` has `<p>` in it, so no tag of the note is like it | without the class `tag` |
+| `<template class="math">a</template>`, also `mermaid`, also inside of such an element of the author | the element, which looks like a formula or a diagram of the app | nothing |
 
 ## What is left out
 

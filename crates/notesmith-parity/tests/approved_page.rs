@@ -3086,6 +3086,12 @@ fn what_another_tag_is_no_proof_for() {
             "<b class=\"tag\" style=\"color:red\">a</b>",
             "<b style=\"color:red\">a</b>",
         ),
+        // The scrolling is not from the note.
+        (
+            "<b style=\"color:red\">a</b>",
+            "<b style=\"color:red;overflow-x:auto\">a</b>",
+            "<b style=\"color:red\">a</b>",
+        ),
         ("<svg id=\"a\">", "<p>a<svg id=\"b\"></svg></p>", "<p>a</p>"),
         (
             "<p style=\"float:left\">a</p><p id=\"b\">b</p>",
@@ -3095,8 +3101,31 @@ fn what_another_tag_is_no_proof_for() {
     ] {
         assert_left(note, theirs, ours);
     }
-    // The address can be another one, and the marks of a paragraph around a table are not of Obsidian.
+    // Obsidian adds some, and writes some in another way.
     let names = "names of the app";
+    for (note, theirs) in [
+        (
+            "<a class=\"x tag\">a</a>",
+            "<a class=\"x tag\" rel=\"noopener nofollow\" target=\"_blank\">a</a>",
+        ),
+        (
+            "<p class=\"x tag\">a</p>",
+            "<p class=\"x tag\" dir=\"auto\">a</p>",
+        ),
+        (
+            "<img class=\"x tag\" src=\"https://example.com/a.png\">",
+            "<img class=\"x tag\" src=\"https://example.com/a.png\" referrerpolicy=\"no-referrer\">",
+        ),
+        (
+            "<b class=\"x tag\" title=\"a  b\">a</b>",
+            "<b class=\"x tag\" title=\"a b\">a</b>",
+        ),
+    ] {
+        assert_approved(note, theirs, &theirs.replace("x tag", "x"), names);
+    }
+    let drawing = "<svg viewBox=\"0 0 1 1\"></svg>";
+    assert_approved(drawing, &format!("<p>a{drawing}</p>"), "<p>a</p>", "svg");
+    // The address can be another one, and the mark of a paragraph around a table is not of Obsidian.
     let note = "<a class=\"x tag\" href=\"https://example.com\">a</a>";
     let page = |class: &str| format!("<a class=\"{class}\" href=\"https://example.com/\">a</a>");
     assert_approved(note, &page("x tag"), &page("x"), names);
@@ -3256,4 +3285,22 @@ fn what_a_person_has_to_look_at() {
     ] {
         assert_left(&note, &theirs, &ours);
     }
+}
+
+/// The quote is missing, so it goes on to the next one, behind what Obsidian makes of the next lines. Ours is always the same.
+#[test]
+fn a_rel_that_runs_on() {
+    let note = "<a href=\"https://example.com/\" rel=\"b>c</a>\n\n<b title=\"d\">e</b>";
+    let page = |rel: &str| format!("<p><a href=\"https://example.com/\"{rel}>e</a></p>");
+    let theirs = page(" rel=\"b&gt;c&lt;/a&gt;\n&lt;p&gt;&lt;b title=\"");
+    let ours = page(" rel=\"noopener nofollow\"");
+    assert_approved(note, &theirs, &ours, "rel");
+    assert_counts(note, &theirs, &page(""));
+    assert_counts(note, &theirs, &page(" rel=\"b\""));
+    assert_counts(
+        "<a href=\"https://example.com/\" rel=\"c\">e</a>",
+        &theirs,
+        &ours,
+    );
+    assert_counts("<a href=\"https://example.com/\">e</a>", &theirs, &ours);
 }
