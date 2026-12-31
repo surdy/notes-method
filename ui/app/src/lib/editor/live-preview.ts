@@ -8,6 +8,7 @@ import {
 	duplicateRow,
 	insertColumnAt,
 	insertRowAt,
+	markdownTableCellRange,
 	moveColumn,
 	moveRow,
 	parseMarkdownTable,
@@ -182,6 +183,12 @@ class TableWidget extends WidgetType {
 			parseMarkdownTable(view.state.doc.sliceString(this.from, Math.min(this.to, view.state.doc.length)));
 
 		const commitCell = (update: MarkdownTableCellUpdate) => {
+			const cell = markdownTableCellRange(view.state.doc.sliceString(this.from, Math.min(this.to, view.state.doc.length)), update);
+			if (cell) {
+				const changes = { from: this.from + cell.from, to: this.from + cell.to, insert: update.value.trim() };
+				view.dispatch({ changes, selection: { anchor: this.from } });
+				return;
+			}
 			replaceTable(updateMarkdownTableCell(latestTable(), update));
 		};
 

@@ -838,7 +838,7 @@ Changing properties, with `PATCH`, routing rules, archiving or the memory tools,
 
 A value that is there already stays as it is written. For numbers that means the same number: `1.0` stays if 1 is asked for, and `1e3` for 1000. Whole numbers are compared by all their digits if they have 64 bits or less. Of larger ones JSON clients and the daemon keep only about 16 digits, so send them as text if all digits count.
 
-**The editor of the app** still changes more: a note with Windows line endings (CR LF) gets LF in all lines when it is saved there, and blank lines at the end of the properties are lost.
+**The editor of the app** follows the same rule: a note is different only where something was typed, and in its dates. Every line keeps its ending, LF, CR LF or a CR alone, and a new line gets that of the line it was typed in, but never a CR alone. A byte order mark, blank lines anywhere and the end of the file stay as they are.
 
 `POST /notes-section/{path...}` sets no date at all, so that nothing outside of the markers changes. See [managed sections](managed-sections.md).
 
