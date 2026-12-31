@@ -27,6 +27,82 @@ pub(super) fn kind(bytes: &[u8]) -> Option<&'static str> {
     }
 }
 
+/// The bytes in an address with `data:`, if it says that they are a picture. They go through [`kind`] too, as nobody has to say the truth there.
+/// None if there are more than `most`.
+pub(super) fn in_address(address: &str, most: usize) -> Option<Vec<u8>> {
+    let rest = super::copy::after(address, "data:")?;
+    super::copy::after(rest, "image/")?;
+    let (says, content) = rest.split_once(',')?;
+    let content = content.split('#').next().unwrap_or_default();
+    let in_base64 = says
+        .rsplit_once(';')
+        .is_some_and(|(_, last)| last.trim().eq_ignore_ascii_case("base64"));
+    // A browser drops these before all else.
+    let content = content.replace(['\t', '\n', '\r'], "");
+    let bytes = percent_decoded(&content);
+    let bytes = if in_base64 {
+        from_base64(&bytes)?
+    } else {
+        bytes
+    };
+    (bytes.len() <= most).then_some(bytes)
+}
+
+/// With what `%` and two digits stand for. A `%` without them stays.
+pub(super) fn percent_decoded(text: &str) -> Vec<u8> {
+    let bytes = text.as_bytes();
+    let digit = |at: usize| char::from(*bytes.get(at)?).to_digit(16);
+    let mut decoded = Vec::with_capacity(bytes.len());
+    let mut at = 0;
+    while let Some(byte) = bytes.get(at) {
+        match (byte, digit(at + 1), digit(at + 2)) {
+            (b'%', Some(high), Some(low)) => {
+                decoded.push((high << 4 | low) as u8);
+                at += 3;
+            }
+            _ => {
+                decoded.push(*byte);
+                at += 1;
+            }
+        }
+    }
+    decoded
+}
+
+/// White space counts nothing, and the `=` at the end need not be there.
+fn from_base64(text: &[u8]) -> Option<Vec<u8>> {
+    let mut bytes = Vec::with_capacity(text.len() / 4 * 3 + 3);
+    let (mut bits, mut count, mut ends) = (0_u32, 0_usize, 0_usize);
+    for byte in text.iter().filter(|it| !it.is_ascii_whitespace()) {
+        let digit = match byte {
+            b'A'..=b'Z' => byte - b'A',
+            b'a'..=b'z' => byte - b'a' + 26,
+            b'0'..=b'9' => byte - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            b'=' => {
+                ends += 1;
+                continue;
+            }
+            _ => return None,
+        };
+        if ends > 0 {
+            return None;
+        }
+        bits = bits << 6 | u32::from(digit);
+        count += 1;
+        if count % 4 != 1 {
+            bytes.push((bits >> (6 - 2 * ((count - 1) % 4))) as u8);
+        }
+    }
+    let is_whole = match count % 4 {
+        0 => ends == 0,
+        1 => false,
+        rest => ends == 0 || ends == 4 - rest,
+    };
+    is_whole.then_some(bytes)
+}
+
 /// The elements of a drawing that only paint. In order. **Not there:** `script`, `foreignObject`, `a`, `image` and `feImage`, all that moves, and what can
 /// repeat other parts, such as `use`, `pattern` and `marker`: some lines with these can keep a program busy for hours.
 const ELEMENTS: [&str; 20] = [
@@ -273,6 +349,36 @@ mod tests {
         push(&mut html, &[0xfb; 9_001]);
         let text = html.finish().unwrap();
         assert_eq!(text, format!("{}+w==", "+/v7".repeat(3_000)));
+    }
+
+    #[test]
+    fn pictures_in_an_address() {
+        for (address, expected) in [
+            ("data:image/png;base64,Zm9vYmE=", Some("fooba")),
+            ("DATA:IMAGE/x; BASE64 ,Zm9v YmE", Some("fooba")),
+            ("data:image/x;base64,Zm9v%59mE%3D", Some("fooba")),
+            ("data:image/x;base64,Zm9v\nYmFy#Zm9v", Some("foobar")),
+            ("data:image/x;base64,+/v7", Some("\u{fffd}")),
+            ("data:image/x;base64,Zg==", Some("f")),
+            ("data:image/x;base64,", Some("")),
+            ("data:image/x,a%20b%%2", Some("a b%%2")),
+            ("data:image/x;charset=utf-8,Zm9v", Some("Zm9v")),
+            ("data:image/x;base64,Zm9vY", None),
+            ("data:image/x;base64,Zg=", None),
+            ("data:image/x;base64,Zg=x", None),
+            ("data:image/x;base64,Z*==", None),
+            ("data:image/x;base64,Zm9vYmFyMQ==", None),
+            ("data:image/x", None),
+            ("data:text/html,x", None),
+            ("https://a.example/x,y", None),
+        ] {
+            let found = in_address(address, 6);
+            if address.ends_with("+/v7") {
+                assert_eq!(found, Some(vec![0xfb, 0xfb, 0xfb]));
+                continue;
+            }
+            assert_eq!(found.as_deref(), expected.map(str::as_bytes), "{address}");
+        }
     }
 
     #[test]

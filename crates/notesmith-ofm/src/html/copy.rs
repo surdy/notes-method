@@ -7,14 +7,18 @@
 //! **Nothing gets into a copy that is not in one of the lists here**: elements in [`KEPT`], attributes in [`is_kept`], and
 //! addresses in [`link`] and [`picture`]. So a new class or attribute of the page is not in a copy until somebody wants it there.
 //!
+//! **Nor what somebody who reads the page does not see**: what is hidden, see [`is_left_out`], or cannot be read because of its styles, see [`Look`].
+//!
 //! The other program has no styles for it, and drops those in the head. So each element has its own, without variables or anything else that is
 //! new, and the most simple elements have none.
 
+use super::host::is_elsewhere;
+use super::look::{Look, Own, has_no_room};
 use super::{Html, MOST_HTML, Options, Page, picture, write_parts};
 use crate::{Document, Refusal, Resolver};
 use std::borrow::Cow;
+use std::cell::RefCell;
 use std::collections::HashSet;
-use std::net::Ipv6Addr;
 
 /// It can begin with an `<li>` that is in no list. The `article` keeps a browser from looking for one further out.
 const START: &str = concat!(
@@ -105,7 +109,7 @@ pub const MOST_PICTURES: usize = 20 << 20;
 /// It has no address from [`Resolver::address`], which is not asked, no names of folders but those that the note shows, and no class, `data-` attribute or script. A
 /// link to another note is only its text, and a file of the vault its name.
 ///
-/// Only pictures of the vault are in it themselves. `pictures` gives the bytes of a file, or nothing if it has more than so many. What is
+/// Only pictures of the vault and those that the note has in an address with `data:` are in it themselves. `pictures` gives the bytes of a file, or nothing if it has more than so many. What is
 /// not known to be a picture by these bytes, or would be more than [`MOST_PICTURE`] or [`MOST_PICTURES`], is there by its name. The page can be shown to anybody who may read
 /// the note and all that it embeds.
 ///
@@ -117,36 +121,64 @@ pub fn write_copy(
     resolver: &dyn Resolver,
     pictures: &dyn Fn(&str, usize) -> Option<Vec<u8>>,
 ) -> Result<String, Refusal> {
+    let names = OnlyNumbers {
+        inner: resolver,
+        start: format!("copied-file:{}:", options.footnotes),
+        files: RefCell::default(),
+    };
     // No note can have the attribute that this is in, so nobody has to guess it.
-    let page = write_parts(note, path, options, 0, &OnlyNames(resolver))?;
-    copy_of(&page, options.most_html.min(MOST_HTML), pictures)
+    let page = write_parts(note, path, options, 0, &names)?;
+    let files = Files {
+        start: names.start,
+        all: names.files.into_inner(),
+        bytes: pictures,
+    };
+    copy_of(&page, options.most_html.min(MOST_HTML), &files)
 }
 
-/// How the address of a file of the vault starts on the page that a copy is made of. After it is the path of the file. If a note
-/// writes such a one itself, it gets what an embed of that file gets.
-const FILE: &str = "copied-file:";
+/// Gives a file a number in place of its address. The page can have an address as text too, such as in a `<textarea>` that never ends, and
+/// nobody may learn there where a file is. In front of the number is what makes the footnotes of the page its own, so no note can write one.
+struct OnlyNumbers<'a> {
+    inner: &'a dyn Resolver,
+    start: String,
+    /// In the order of the numbers. One can be there several times.
+    files: RefCell<Vec<String>>,
+}
 
-struct OnlyNames<'a>(&'a dyn Resolver);
-
-impl Resolver for OnlyNames<'_> {
+impl Resolver for OnlyNumbers<'_> {
     fn file(&self, note: &str, link: &str) -> Option<String> {
-        self.0.file(note, link)
+        self.inner.file(note, link)
     }
 
     fn text(&self, file: &str, most: usize) -> Option<Cow<'_, str>> {
-        self.0.text(file, most)
+        self.inner.text(file, most)
     }
 
     fn address(&self, file: &str) -> Option<String> {
-        Some(format!("{FILE}{file}"))
+        let mut files = self.files.borrow_mut();
+        files.try_reserve(1).ok()?;
+        files.push(file.to_string());
+        Some(format!("{}{}", self.start, files.len() - 1))
     }
 }
 
-fn copy_of(
-    page: &Page,
-    most: usize,
-    pictures: &dyn Fn(&str, usize) -> Option<Vec<u8>>,
-) -> Result<String, Refusal> {
+/// The files of the vault on the page.
+struct Files<'p> {
+    start: String,
+    all: Vec<String>,
+    bytes: &'p dyn Fn(&str, usize) -> Option<Vec<u8>>,
+}
+
+impl Files<'_> {
+    fn at(&self, address: &str) -> Option<&str> {
+        // A film can have a place behind it.
+        let number = address.strip_prefix(&self.start)?.split('#').next()?;
+        let number: usize = number.parse().ok()?;
+        self.all.get(number).map(String::as_str)
+    }
+}
+
+fn copy_of(page: &Page, most: usize, files: &Files) -> Result<String, Refusal> {
     let length = page.parts.iter().map(|it| it.html.len()).sum();
     let mut copy = Copy {
         html: Html::new(length, most),
@@ -157,10 +189,12 @@ fn copy_of(
         links: 0,
         pre: 0,
         with_blocks: with_blocks(page)?,
-        pictures,
+        files,
         bytes_left: MOST_PICTURES,
         no_pictures: HashSet::new(),
         name: None,
+        look: Look::PAGE,
+        restored: "",
     };
     copy.html.push(START);
     if let Some(note) = page.parts.first() {
@@ -171,7 +205,7 @@ fn copy_of(
             break;
         }
         match text.pieces.next() {
-            Some(Piece::Text(text)) if copy.skipped == 0 => copy.html.push(text),
+            Some(Piece::Text(text)) if copy.shows(text) => copy.html.push(text),
             Some(Piece::Text(_)) => {}
             Some(Piece::Tag(tag)) if tag.is_end => copy.end(tag.name),
             Some(Piece::Tag(tag)) => copy.start(&tag)?,
@@ -239,13 +273,17 @@ struct Copy<'p> {
     links: usize,
     pre: usize,
     with_blocks: HashSet<usize>,
-    pictures: &'p dyn Fn(&str, usize) -> Option<Vec<u8>>,
+    files: &'p Files<'p>,
     /// Of [`MOST_PICTURES`].
     bytes_left: usize,
     /// Files that are none, or are too long. They are not read again.
     no_pictures: HashSet<String>,
     /// Of the embed that is open, for the picture in it.
     name: Option<&'p str>,
+    /// Of the element whose tag was read last.
+    look: Look,
+    /// For that element, if the page shows its text and that around it not: the styles that make it so in the copy.
+    restored: &'static str,
 }
 
 /// An element of the page whose end has not come yet.
@@ -258,9 +296,38 @@ struct Open<'p> {
     /// Of a callout, for its title.
     colour: Option<&'static str>,
     is_title: bool,
+    look: Look,
 }
 
 impl<'p> Copy<'p> {
+    /// Of what is directly in the element that is open.
+    fn look_around(&self) -> Look {
+        self.open.last().map_or(Look::PAGE, |open| open.look)
+    }
+
+    /// Whether this text of the page is in the copy.
+    fn shows(&self, text: &str) -> bool {
+        let is_blank = || text.trim().is_empty();
+        self.skipped == 0 && (self.look_around().shows_text() || is_blank())
+    }
+
+    /// Finds out how the element with this tag looks.
+    fn look_at(&mut self, tag: &Tag) {
+        let around = self.look_around();
+        let own = own_look(tag);
+        let style = tag.value("style").map(meaning).unwrap_or_default();
+        self.look = around.inside(own, &style);
+        self.restored = match (
+            own.has_colour && !around.has_colour(),
+            own.size.is_some() && !around.has_size(),
+        ) {
+            (false, false) => "",
+            (true, false) => "color:#1f2937",
+            (false, true) => "font-size:16px",
+            (true, true) => "color:#1f2937;font-size:16px",
+        };
+    }
+
     /// Goes on with this text, and then with the one that is open now.
     fn begin(&mut self, text: &'p str, part: usize) -> Result<(), Refusal> {
         let memory = self.texts.try_reserve(1);
@@ -305,7 +372,8 @@ impl<'p> Copy<'p> {
 
     fn start(&mut self, tag: &Tag<'p>) -> Result<(), Refusal> {
         let is_void = VOID.contains(&tag.name);
-        if self.skipped > 0 || is_left_out(tag) || self.is_icon(tag) {
+        self.look_at(tag);
+        if self.skipped > 0 || !self.look.is_there() || is_left_out(tag) || self.is_icon(tag) {
             return if is_void {
                 Ok(())
             } else {
@@ -330,7 +398,9 @@ impl<'p> Copy<'p> {
                 self.name = Some(name);
                 return self.push_open(tag, "", false);
             }
-            self.push_name(name);
+            if self.look.shows_text() {
+                self.push_name(name);
+            }
             return self.push_open(tag, "", true);
         }
         match tag.name {
@@ -406,6 +476,7 @@ impl<'p> Copy<'p> {
             is_link: false,
             colour: None,
             is_title: tag.has_class("callout-title"),
+            look: self.look,
         });
         Ok(())
     }
@@ -421,18 +492,21 @@ impl<'p> Copy<'p> {
         self.html.push(name);
         self.push_id(tag);
         for (name, value) in tag.attributes() {
-            if is_kept(tag.name, name) {
+            // Nobody finds a hint on what cannot be seen.
+            if is_kept(tag.name, name) && (name != "title" || self.look.shows_text()) {
                 self.push_escaped_attribute(name, value);
             }
         }
         let of_note = tag.value("style").unwrap_or_default();
-        if !own.is_empty() || !of_note.is_empty() {
-            self.html.push(" style=\"");
-            self.html.push(own);
-            if !own.is_empty() && !of_note.is_empty() {
-                self.html.push(";");
+        let mut start = " style=\"";
+        for style in [self.restored, own, of_note] {
+            if !style.is_empty() {
+                self.html.push(start);
+                self.html.push(style);
+                start = ";";
             }
-            self.html.push(of_note);
+        }
+        if start == ";" {
             self.html.push("\"");
         }
         self.html.push(">");
@@ -505,13 +579,25 @@ impl<'p> Copy<'p> {
     }
 
     fn picture(&mut self, tag: &Tag) {
+        let name = self.name.take();
+        let style = tag.value("style").map(meaning).unwrap_or_default();
+        if has_no_room(&style, tag.value("width"), tag.value("height")) {
+            return;
+        }
         let source = tag.value("src").map(meaning).unwrap_or_default();
-        let file = source.strip_prefix(FILE);
+        let files = self.files;
+        let file = files.at(&source);
         // That of an embed has no folders in it.
-        let text = tag.value("alt").filter(|it| !it.is_empty());
-        let text = self.name.take().or(text);
-        let bytes = file.and_then(|file| self.bytes_of(file));
-        if bytes.is_none() && !picture(&source) {
+        let text = name.or(tag.value("alt").filter(|it| !it.is_empty()));
+        let bytes = match file {
+            Some(file) => self.bytes_of(file),
+            None => {
+                let most = self.bytes_left.min(MOST_PICTURE);
+                let bytes = picture::in_address(source.trim_start(), most);
+                bytes.and_then(|bytes| self.counted(bytes))
+            }
+        };
+        if bytes.is_none() && !is_of_web(&source) {
             match (text, file) {
                 (Some(text), _) => self.push_name(text),
                 (None, Some(file)) => {
@@ -549,26 +635,26 @@ impl<'p> Copy<'p> {
         self.html.push("\">");
     }
 
-    /// Of a picture of the vault, with its type, if it may be in the copy. Then there is room for it.
+    /// Of a picture of the vault, with its type, if it may be in the copy.
     fn bytes_of(&mut self, file: &str) -> Option<(&'static str, Vec<u8>)> {
         if self.no_pictures.contains(file) {
             return None;
         }
         let most = self.bytes_left.min(MOST_PICTURE);
-        let bytes = (self.pictures)(file, most).filter(|it| it.len() <= most);
-        let found = bytes.and_then(|bytes| Some((picture::kind(&bytes)?, bytes)));
-        match &found {
-            Some((_, bytes)) => {
-                self.bytes_left -= bytes.len();
-                self.html.most = self.html.most.saturating_add(picture::length(bytes.len()));
-            }
-            None => {
-                if self.no_pictures.try_reserve(1).is_ok() {
-                    self.no_pictures.insert(file.to_string());
-                }
-            }
+        let bytes = (self.files.bytes)(file, most).filter(|it| it.len() <= most);
+        let found = bytes.and_then(|bytes| self.counted(bytes));
+        if found.is_none() && self.no_pictures.try_reserve(1).is_ok() {
+            self.no_pictures.insert(file.to_string());
         }
         found
+    }
+
+    /// If these are a picture, with its type. Then there is room for it from now on.
+    fn counted(&mut self, bytes: Vec<u8>) -> Option<(&'static str, Vec<u8>)> {
+        let kind = picture::kind(&bytes)?;
+        self.bytes_left = self.bytes_left.checked_sub(bytes.len())?;
+        self.html.most = self.html.most.saturating_add(picture::length(bytes.len()));
+        Some((kind, bytes))
     }
 
     fn link(&mut self, tag: &Tag<'p>) -> Result<(), Refusal> {
@@ -618,8 +704,13 @@ impl<'p> Copy<'p> {
         let (colour, background) = colours_of(tag.value("data-callout").unwrap_or_default());
         self.html.push("<div");
         self.push_direction(tag);
+        self.html.push(" style=\"");
+        if !self.restored.is_empty() {
+            self.html.push(self.restored);
+            self.html.push(";");
+        }
         self.html
-            .push(" style=\"margin:1em 0;padding:0.75em 1em;border-left:4px solid ");
+            .push("margin:1em 0;padding:0.75em 1em;border-left:4px solid ");
         self.html.push(colour);
         self.html.push(";background:");
         self.html.push(background);
@@ -640,10 +731,16 @@ impl<'p> Copy<'p> {
 
     /// Of a film or a sound in HTML of the note.
     fn address(&mut self, tag: &Tag) {
-        if let Some(file) = tag.value("src").and_then(|it| it.strip_prefix(FILE)) {
-            return self.push_name(last(file));
+        if !self.look.shows_text() {
+            return;
         }
         let address = tag.value("src").map(meaning).unwrap_or_default();
+        let files = self.files;
+        if let Some(file) = files.at(&address) {
+            self.html.push(NAME.0);
+            self.html.push_text(last(file));
+            return self.html.push(NAME.1);
+        }
         if !link(&address) {
             return;
         }
@@ -680,10 +777,15 @@ const IN_BOXES: [&str; 3] = [
 ];
 
 /// With all that is in it: what the page does not show, and what only the app can use.
+///
+/// These are all of the elements in `open.rs` whose text no browser shows. That of a `meter` or a `progress` is for browsers that do not know them, and a
+/// `title` belongs in the head. That of `audio` and `video` is left out too, but they can have an address.
 fn is_left_out(tag: &Tag) -> bool {
     let is_hidden = |name| tag.value(name).is_some();
     let is_ours = |class| tag.has_class(class);
-    tag.name == "svg"
+    matches!(tag.name, "svg" | "meter" | "progress" | "title")
+        // Without them, nothing of it is on the page.
+        || tag.name == "audio" && !is_hidden("controls")
         || ["hidden", "popover"].into_iter().any(is_hidden)
         || ["copy-code-button", "frontmatter"].into_iter().any(is_ours)
 }
@@ -707,69 +809,80 @@ fn colours_of(kind: &str) -> (&'static str, &'static str) {
     }
 }
 
-/// Whether a link of a copy can lead there. Nothing on the computer of whoever opens it, such as the daemon of Notesmith.
-fn link(address: &str) -> bool {
-    let after = |start: &str| after(address, start).filter(|rest| !rest.is_empty());
-    match after("https://").or_else(|| after("http://")) {
-        Some(rest) => !is_local(rest),
-        None => ["mailto:", "tel:", "sms:"]
-            .into_iter()
-            .any(|it| after(it).is_some()),
+/// How the page has this element, as far as [`Look`] needs it: by `note.css` of the app, and by what browsers do.
+fn own_look(tag: &Tag) -> Own {
+    let is_link = || tag.value("href").is_some() || tag.has_class("tag");
+    let mut own = Own {
+        has_colour: match tag.name {
+            "li" | "blockquote" | "mark" => true,
+            "a" => is_link(),
+            "div" => ["callout", "callout-title"]
+                .iter()
+                .any(|it| tag.has_class(it)),
+            // Browsers take nearly anything for a colour there.
+            "font" => tag.value("color").is_some_and(|it| {
+                let it = it.trim();
+                !it.is_empty() && !it.eq_ignore_ascii_case("transparent")
+            }),
+            // Of what is not there.
+            _ => ["mod-empty", "mod-empty-attachment"]
+                .iter()
+                .any(|it| tag.has_class(it)),
+        },
+        ..Own::default()
+    };
+    match tag.name {
+        // The app has fixed sizes for these three.
+        "h1" => own.size = Some(28.0),
+        "h2" => own.size = Some(22.0),
+        "h3" => own.size = Some(19.0),
+        "font" => own.size = tag.value("size").and_then(size_of_font),
+        "small" | "sub" | "sup" => own.factor = Some(1.0 / 1.2),
+        "big" => own.factor = Some(1.2),
+        "rt" => own.factor = Some(0.5),
+        "code" => own.factor = Some(0.9),
+        _ => {}
     }
+    own
 }
 
-/// Whether a copy can show the picture. The bytes of one can be in the note.
-fn picture(address: &str) -> bool {
-    let web = after(address, "https://").or_else(|| after(address, "http://"));
-    web.is_some_and(|rest| !is_local(rest)) || after(address, "data:image/").is_some()
+/// By a number up to 7, also one that is added to 3.
+fn size_of_font(value: &str) -> Option<f64> {
+    let value = value.trim_start();
+    let digits = value.trim_start_matches(['+', '-']);
+    let end = digits.find(|it: char| !it.is_ascii_digit());
+    let number: i64 = digits.get(..end.unwrap_or(digits.len()))?.parse().ok()?;
+    let number = match value.chars().next() {
+        Some('+') => number.saturating_add(3),
+        Some('-') => 3 - number,
+        _ => number,
+    };
+    Some(match number {
+        ..=1 => 10.0,
+        2 => 13.0,
+        3 => 16.0,
+        4 => 18.0,
+        5 => 24.0,
+        6 => 32.0,
+        _ => 48.0,
+    })
+}
+
+/// Whether a link of a copy can lead there. Nothing on the computer of whoever opens it, such as the daemon of Notesmith.
+fn link(address: &str) -> bool {
+    let has = |start: &str| after(address, start).is_some_and(|rest| !rest.is_empty());
+    is_of_web(address) || ["mailto:", "tel:", "sms:"].into_iter().any(has)
+}
+
+fn is_of_web(address: &str) -> bool {
+    let rest = after(address, "https://").or_else(|| after(address, "http://"));
+    rest.is_some_and(is_elsewhere)
 }
 
 /// What is behind this start, in whatever case that is.
-fn after<'a>(address: &'a str, start: &str) -> Option<&'a str> {
+pub(super) fn after<'a>(address: &'a str, start: &str) -> Option<&'a str> {
     let (begin, rest) = address.split_at_checked(start.len())?;
     begin.eq_ignore_ascii_case(start).then_some(rest)
-}
-
-/// Of an address without its scheme: whether it is of the computer itself. As browsers read a host, `127.1` and `0x7f000001` are too.
-fn is_local(rest: &str) -> bool {
-    let host = rest.trim_start_matches(['/', '\\']);
-    let host = host.split(['/', '\\', '?', '#']).next().unwrap_or_default();
-    let host = host.rsplit('@').next().unwrap_or_default();
-    // As the page has them in a link of Markdown.
-    let host = host.replace("%5B", "[").replace("%5D", "]");
-    if let Some(six) = host.strip_prefix('[') {
-        let six = six.split(']').next().unwrap_or_default();
-        return six.parse::<Ipv6Addr>().is_ok_and(|it| {
-            let four = it.to_ipv4_mapped().map(|it| it.octets());
-            it.is_loopback() || it.is_unspecified() || four.is_some_and(|[first, ..]| is_own(first))
-        });
-    }
-    let name = host.split(':').next().unwrap_or_default();
-    let name = name.strip_suffix('.').unwrap_or(name);
-    let last = name.rsplit('.').next().unwrap_or_default();
-    if last.eq_ignore_ascii_case("localhost") {
-        return true;
-    }
-    let numbers: Option<Vec<u32>> = name.split('.').take(5).map(number).collect();
-    match numbers.as_deref() {
-        Some([all]) => is_own((all >> 24) as u8),
-        Some([first, _, ..]) => u8::try_from(*first).is_ok_and(is_own),
-        _ => false,
-    }
-}
-
-/// The first number of an IPv4 address.
-fn is_own(first: u8) -> bool {
-    matches!(first, 0 | 127)
-}
-
-fn number(text: &str) -> Option<u32> {
-    let hexadecimal = text.strip_prefix("0x").or_else(|| text.strip_prefix("0X"));
-    match (hexadecimal, text.strip_prefix('0')) {
-        (Some(digits), _) => u32::from_str_radix(digits, 16).ok(),
-        (None, Some(digits)) if !digits.is_empty() => u32::from_str_radix(digits, 8).ok(),
-        _ => text.parse().ok(),
-    }
 }
 
 /// What a value of the page says. It has no other references than these.

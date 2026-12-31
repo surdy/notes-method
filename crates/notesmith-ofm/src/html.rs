@@ -24,6 +24,8 @@ use crate::{Alignment, Colour, Document, Fold, Kind, NodeId, Refusal, Resolver};
 
 mod copy;
 mod embed;
+mod host;
+mod look;
 mod parts;
 mod picture;
 

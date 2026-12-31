@@ -146,6 +146,11 @@ fn links() {
         "http://0.0.0.0/",
         "http://[::1]:80/",
         "http://[::ffff:127.0.0.1]/",
+        "http://%31%32%37.0.0.1/",
+        "http://localho\u{17f}t/",
+        "http://a.example\\@127.0.0.1/",
+        "http://computer/",
+        "http://computer.local/",
         "https://",
         "mailto:",
     ] {
@@ -302,15 +307,15 @@ fn pictures_of_the_web_stay() {
     ] {
         assert!(html.contains(part), "{part} in {html}");
     }
-    assert!(
-        copy("<img src=\"data:image/png;base64,AAAA\">")
-            .contains("src=\"data:image/png;base64,AAAA\"")
-    );
     for address in [
         "http://127.0.0.1:27183/a.png",
         "data:text/html,x",
         "file:///home/x.png",
         "//a.example/x",
+        "http://%31%32%37.0.0.1:27183/private-action",
+        "http://localho\u{17f}t/a.png",
+        "http:/\t/127.0.0.1/a.png",
+        "\nhttp://127.0.0.1/a.png",
     ] {
         let html = copy(&format!("a <img src=\"{address}\" alt=\"A cat\"> b"));
         assert!(!html.contains("<img") && html.contains("A cat"), "{html}");
@@ -382,6 +387,12 @@ fn html_of_a_note() {
         "<svg><text>SECRET</text></svg>",
         "<video src=\"/SECRET\">SECRET</video>",
         "a <!-- SECRET --> b",
+        "<meter min=\"0\" max=\"10\" value=\"3\">SECRET <b>SECRET</b></meter>",
+        "a <progress>SECRET</progress> b",
+        "a <title>SECRET</title> b",
+        "<audio src=\"https://a.example/SECRET\">SECRET</audio>",
+        "<audio controls>SECRET</audio>",
+        "a <template>SECRET</template><noscript>SECRET</noscript><iframe>SECRET</iframe> b",
     ] {
         assert!(!copy(source).contains("SECRET"), "{}", copy(source));
     }
@@ -404,6 +415,257 @@ fn html_of_a_note() {
     );
     // These classes mean something only where the page has them itself.
     assert!(copy("<div class=\"callout-icon\">a</div>").contains('a'));
+}
+
+/// Those of a note are looked at like files, whatever they are said to be, and count like them.
+#[test]
+fn pictures_in_the_note_itself() {
+    let image = |address: &str| format!("a <img src=\"{address}\" alt=\"A cat\"> b");
+    let in_text = |bytes: &str| {
+        let hexadecimal = bytes.bytes().map(|it| format!("%{it:02x}"));
+        hexadecimal.collect::<String>()
+    };
+    let gif = "src=\"data:image/gif;base64,R0lGODlh\" alt=\"A cat\"";
+    for address in [
+        "data:image/gif;base64,R0lGODlh",
+        "data:image/svg+xml;charset=x;BASE64,R0lG\nODlh#x",
+        "data:image/png,GIF89a",
+        " data:image/png,%47IF89a",
+    ] {
+        let html = copy(&image(address));
+        assert!(html.contains(gif), "{address}: {html}");
+    }
+    let drawing = |inside: &str| format!("<svg xmlns='http://www.w3.org/2000/svg'>{inside}</svg>");
+    let html = copy(&image(&format!(
+        "data:image/svg+xml,{}",
+        in_text(&drawing("<rect/>"))
+    )));
+    assert!(html.contains("src=\"data:image/svg+xml;base64,"), "{html}");
+    let moves = drawing("<rect><animate attributeName='fill' values='red;blue'/></rect>");
+    let loads = drawing("<image href='https://a.example/x.png'/>");
+    for address in [
+        format!("data:image/svg+xml,{}", in_text(&moves)),
+        format!("data:image/png,{}", in_text(&moves)),
+        format!("data:image/svg+xml,{}", in_text(&loads)),
+        "data:image/png;base64,AAAA".to_string(),
+        "data:image/gif;base64,R0lGODlh*".to_string(),
+        "data:text/html,x".to_string(),
+        "data:,GIF89a".to_string(),
+        // The page does not have these either.
+        "DATA:image/gif,GIF89a".to_string(),
+    ] {
+        let html = copy(&image(&address));
+        assert!(
+            !html.contains("<img") && html.contains(&name("A cat")),
+            "{address}: {html}"
+        );
+    }
+    // As many as fit, together with those of the vault.
+    let large = |length: usize| {
+        let content = "A".repeat(length - 6);
+        image(&format!("data:image/gif,GIF89a{content}"))
+    };
+    let count = |source: &str| {
+        let note = parse(source).unwrap();
+        let bytes = |_: &str, _: usize| {
+            let mut bytes = b"GIF89a".to_vec();
+            bytes.resize(MOST_PICTURE, b' ');
+            Some(bytes)
+        };
+        let options = Options {
+            most_html: MOST_PICTURES * 2,
+            ..Options::default()
+        };
+        let html = write_copy(&note, "a.md", &options, &Vault::new(&FILES), &bytes).unwrap();
+        html.matches("<img").count()
+    };
+    assert_eq!(count(&large(MOST_PICTURE)), 1);
+    assert_eq!(count(&large(MOST_PICTURE + 1)), 0);
+    let four = "![[a.png]] ".repeat(MOST_PICTURES / MOST_PICTURE - 1);
+    assert_eq!(
+        count(&format!(
+            "{four}\n\n{}\n\n{}",
+            large(MOST_PICTURE),
+            large(6)
+        )),
+        4
+    );
+}
+
+/// The page can be in there as text, but no address of a file.
+#[test]
+fn markup_that_is_shown_as_text_has_no_folder() {
+    for source in [
+        "<textarea>\n\n![[a.png]] ![[v.mp4]] ![[m.mp3]] ![[a.pdf]]",
+        "<title>\n\n![[a.png]]\n\n</title>",
+        "<textarea>\n\n<img src=\"../secret/pictures/a.png\">",
+        "<textarea>\n\n![[in]]",
+    ] {
+        let html = whole(
+            source,
+            &Vault::new(&[
+                ("secret/pictures/a.png", ""),
+                ("in.md", "![[a.png]]"),
+                ("secret/v.mp4", ""),
+                ("secret/m.mp3", ""),
+                ("secret/a.pdf", ""),
+            ]),
+        );
+        let html = html.replace("../secret/pictures", "");
+        assert!(
+            !html.contains("secret") && !html.contains("pictures"),
+            "{html}"
+        );
+    }
+    // Whoever writes such a mark gets no file.
+    let html = copy("![[a.png|A cat]] <img src=\"copied-file:0:0\"> <img src=\"copied-file:0\">");
+    assert!(html.contains("A cat") && !html.contains("a.png"), "{html}");
+}
+
+#[test]
+fn what_nobody_can_see_is_left_out() {
+    let hidden = [
+        "opacity:0",
+        "opacity: 0%",
+        "OPACITY:.01 !important",
+        "opacity:0;opacity:rgb(1 2 3)",
+        "opacity:0!important;opacity:1",
+        "font-size:0",
+        "font-size:0.01em",
+        "font-size:1px",
+        "font-size:0;font-size:5",
+        "font-size:0pt!important; font-size:20px",
+        "font:0 serif",
+        "font: italic 700 1px/1.5 serif",
+        "color:transparent",
+        "color: Transparent",
+        "color:#0000",
+        "color:#12345600",
+        "color:rgb(0 0 0/0)",
+        "color:rgb(0 0 0 / 1%)",
+        "color:rgba(1,2,3,0)",
+        "color:hsla(120deg, 50%, 50%, .0)",
+        "color:color(srgb 1 1 1 / 0)",
+        "color:oklch(1 0 0 / none)",
+        "color:rgb(from red r g b / 0)",
+        "color:rgb(from transparent r g b)",
+        "color:rgb(from black r g b / r)",
+        "color:color-mix(in srgb, red 0%, transparent)",
+        "color:color-mix(in srgb, transparent, #0000)",
+        "color:color-mix(in srgb, red 1%, blue 1%)",
+        "color:light-dark(transparent, white)",
+        "color:color-mix(in srgb, currentcolor, transparent);color:transparent",
+        "color:transparent;color:nonsense",
+        "color:transparent;color:rgb(1 2)",
+        "color:transparent;text-shadow:0 0 1px transparent",
+        "color:transparent;text-shadow:0 0 1px",
+        "color:transparent;background:red",
+        "color:rgb(0 0 0 / .2);opacity:.2",
+    ];
+    for style in hidden {
+        for source in [
+            format!("a <span style=\"{style}\" title=\"SECRET\">SECRET <b>SECRET</b></span> b"),
+            format!("<div style=\"{style}\">\n\nSECRET *SECRET* `SECRET` ~~SECRET~~\n\n</div>"),
+            format!("<label style=\"{style}\">SECRET</label>"),
+            format!("<details><summary style=\"{style}\">SECRET</summary>in</details>"),
+        ] {
+            assert!(
+                !copy(&source).contains("SECRET"),
+                "{source}: {}",
+                copy(&source)
+            );
+        }
+    }
+    // Several together, and what further in changes nothing.
+    for source in [
+        "<div style=\"opacity:.2\"><p style=\"opacity:.2\">SECRET</p></div>",
+        "<div style=\"opacity:0\"><p style=\"opacity:1;color:red;font-size:20px\">SECRET</p> ![[a.png|SECRET]]</div>",
+        "<div style=\"font-size:.3em\"><p style=\"font-size:.3em\">SECRET</p></div>",
+        "<div style=\"font-size:0\"><p style=\"font-size:5em;color:red\">SECRET</p></div>",
+        "<div style=\"color:transparent\"><p style=\"color:inherit;font-size:20px\">SECRET</p></div>",
+        "<div style=\"color:transparent\"><font color=\"transparent\">SECRET</font></div>",
+        "<a href=\"https://a.example\" style=\"color:transparent\">SECRET</a>",
+        "<h1 style=\"font-size:0\">SECRET</h1>",
+        "<img src=\"https://a.example/SECRET.png\" style=\"width:0\">",
+        "<img src=\"https://a.example/SECRET.png\" width=\"1\" height=\"1\">",
+        "<img src=\"https://a.example/SECRET.png\" style=\"max-height:1px\">",
+        "<div style=\"opacity:0\"><img src=\"https://a.example/SECRET.png\"></div>",
+        "<img src=\"https://a.example/SECRET.png\" style=\"opacity:0\">",
+    ] {
+        assert!(
+            !copy(source).contains("SECRET"),
+            "{source}: {}",
+            copy(source)
+        );
+    }
+}
+
+/// Nothing that can be read goes, also if something around it says that it cannot.
+#[test]
+fn what_somebody_can_see_stays() {
+    for style in [
+        "opacity:.5",
+        "opacity:0;opacity:1",
+        "opacity:0 0",
+        "font-size:8px",
+        "font-size:0;font-size:small",
+        "font-size:0px 1px",
+        "font:0",
+        "font:nonsense 0 serif",
+        "font:12px/1.5 serif",
+        "font:0 serif;font:menu",
+        "color:red",
+        "color:#fff",
+        "color:nonsense",
+        "color:#00000",
+        "color:#+000",
+        "color:rgb(0 0 0)",
+        "color:rgba(0,0,0,.5)",
+        "color:rgb(from red r g b)",
+        "color:color-mix(in srgb, red, transparent)",
+        "color:light-dark(black, white)",
+        "color:transparent;color:canvastext",
+        "color:transparent;text-shadow:0 0 1px red",
+        "color:transparent;background:linear-gradient(to right, red, #00f) text",
+        "background:transparent;border-color:transparent",
+    ] {
+        let source = format!("a <span style=\"{style}\">SEEN</span> b");
+        assert!(
+            copy(&source).contains("SEEN"),
+            "{source}: {}",
+            copy(&source)
+        );
+    }
+    for source in [
+        "<div style=\"font-size:0\"><span style=\"font-size:16px\">SEEN</span></div>",
+        "<div style=\"font-size:0\"><font size=\"3\">SEEN</font></div>",
+        "<div style=\"color:transparent\"><b style=\"color:red\">SEEN</b></div>",
+        "<div style=\"color:transparent\"><font color=\"red\">SEEN</font></div>",
+        "<div style=\"opacity:.5\"><b style=\"opacity:.5\">SEEN</b></div>",
+        "<div style=\"color:transparent\"><img src=\"https://a.example/SEEN.png\"></div>",
+        "<div style=\"font-size:0\"><a href=\"https://a.example\"><img src=\"https://a.example/SEEN.png\"></a></div>",
+        "<img src=\"https://a.example/SEEN.png\" width=\"100\" style=\"width:50%\">",
+        "<img src=\"https://a.example/SEEN.png\" width=\"\">",
+        "<audio src=\"https://a.example/SEEN\" controls></audio>",
+    ] {
+        assert!(copy(source).contains("SEEN"), "{source}: {}", copy(source));
+    }
+    // The page has a colour or a size of its own for these, and the copy has it then too.
+    let html = copy(
+        "<div style=\"color:transparent\">\n\n- SEEN\n\n> [!tip] SEEN\n> SEEN\n\n[SEEN](https://a.example) ==SEEN== no\n\n</div>",
+    );
+    assert_eq!(html.matches("SEEN").count(), 5, "{html}");
+    assert!(!html.contains("no"), "{html}");
+    assert!(
+        html.contains("<li dir=\"auto\" style=\"color:#1f2937\">SEEN"),
+        "{html}"
+    );
+    let html = copy("<div style=\"font-size:0\">\n\n# SEEN\n\nno\n\n</div>");
+    assert!(
+        html.contains("<h1 dir=\"auto\" style=\"font-size:16px\">SEEN</h1>"),
+        "{html}"
+    );
+    assert!(!html.contains("no<"), "{html}");
 }
 
 /// The page and the copy have a bound each.
