@@ -1,0 +1,434 @@
+//! Whoever saves a note, HTTP or an agent, changes what was asked for and the dates, and no other byte.
+
+use std::{fs, path::PathBuf, sync::Arc};
+
+use notesmith_config::GlobalConfig;
+use notesmith_http::{
+    SharedAppState, StorageDirs, build_app_state, create_vault_state, serve_shared_with_listener,
+};
+use notesmith_ops::{LocalOps, Ops};
+use reqwest::{Method, StatusCode};
+use serde_json::{Value, json};
+use tempfile::TempDir;
+use tokio::sync::RwLock;
+
+/// `¤` is a date, and what is in `«»` is there only after the save. Each has one task to do.
+const DATED: [&str; 9] = [
+    "---\n# mine\nzebra: 'one'   # why\nupdated: ¤   # by hand\napple: [a,  b]\ncreated: \"2020-01-01\"\n---\n# A  \n\n- [ ] do it\n",
+    "---\r\nupdated: '¤'\r\nlong: >-\r\n  x\r\n  y\r\n\r\n«created: ¤\r\n»---\r\nhard  \r\nbreak\r\n\r\n- [ ] do it\r\n\r\n\r\n",
+    // Mixed endings, tabs, no end.
+    "---\r\nupdated: \"¤\"\t\ncreated: 2020-01-01 10:00\r\n---\ntab\t\n\r\n- [ ] do it\n\n\u{a0} \nlast  ",
+    "---\n---\n- [ ] do it",
+    "---\n\n# only a comment\n«created: ¤\nupdated: ¤\n»---\n\n\n- [ ] do it\n\n```\ncode   \n\n```\n",
+    "---\nupdated:«» # soon\ncreated:\n---\nupdated: x\n---\n- [ ] do it\n---\n",
+    "\u{feff}---\na: 1\n«created: ¤\nupdated: ¤\n»---\n- [ ] do it\n",
+    "---\na: &x 1\nb: *x\nl:\n- a\n-  b # c\nupdated: ¤\ncreated: [x]\n---\n- [ ] do it\n",
+    "---\na: |-\n  updated: x\n\n«created: ¤\nupdated: ¤\n»---\n- [ ] do it\n\t\n",
+];
+
+/// Without properties, or with some in which no date can be set.
+const UNDATED: [&str; 9] = [
+    "# A  \r\n\r\n- [ ] do it\r\n\t\r\n\r\n",
+    "- [ ] do it",
+    "\u{feff}text\n- [ ] do it\n\n\n",
+    "text\n---\nupdated: 1\n---\n\n- [ ] do it  \n",
+    "---\na: [1\n---\n- [ ] do it  \n",
+    "---\nupdated: 1\nupdated: 2\n---\n- [ ] do it  \n",
+    "---\n{updated: 1}\n---\n- [ ] do it  \n",
+    "---\nupdated:\n- 1\n---\n- [ ] do it  \n",
+    "---\n? updated\n: 1\n---\n- [ ] do it  \n",
+];
+
+/// Before the save.
+fn before(note: &str) -> String {
+    let parts = note.split('«').enumerate().map(|(at, part)| match at {
+        0 => part,
+        _ => part.split_once('»').unwrap().1,
+    });
+    parts.collect::<String>().replace('¤', "2020-01-01 10:00")
+}
+
+fn after(note: &str, time: &str) -> String {
+    let note = match note {
+        "---\n---\n- [ ] do it" => "---\ncreated: ¤\nupdated: ¤\n---\n- [ ] do it",
+        note => note,
+    };
+    let note = note.replace("updated:«»", "updated: ¤");
+    note.replace(['«', '»'], "").replace('¤', time)
+}
+
+fn now() -> String {
+    chrono::Local::now().format("%Y-%m-%d %H:%M").to_string()
+}
+
+fn hash(text: &str) -> String {
+    blake3::hash(text.as_bytes()).to_hex().to_string()
+}
+
+struct Server {
+    root: PathBuf,
+    url: String,
+    state: SharedAppState,
+    task: tokio::task::JoinHandle<()>,
+    _dir: TempDir,
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+impl Server {
+    async fn start() -> Self {
+        let dir = TempDir::new().unwrap();
+        let root = dir.path().join("vault");
+        fs::create_dir_all(root.join(".notesmith")).unwrap();
+        fs::write(root.join(".notesmith/vault.toml"), "name = \"vault\"\n").unwrap();
+        fs::write(
+            root.join(".notesmith/routing.yaml"),
+            "version: 1\ndefaults:\n  on_exists: overwrite\nrules:\n  - id: file\n    when:\n      path: \"n.md\"\n    then:\n      move_to: \"Out/{{ filename }}\"\n      set_fields:\n        state: filed\n",
+        )
+        .unwrap();
+        let dirs = StorageDirs::under(&dir.path().join("storage"));
+        let mut state = build_app_state(&GlobalConfig::default(), &dirs).unwrap();
+        let vault = create_vault_state("vault", &root, &dirs).unwrap();
+        state.vaults.insert("vault".to_string(), vault);
+        state.global_config_path = dir.path().join("config.toml");
+        let state = Arc::new(RwLock::new(state));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/api/v/vault", listener.local_addr().unwrap());
+        let served = state.clone();
+        let task = tokio::spawn(async move {
+            let served = serve_shared_with_listener(listener, served, false);
+            served.await.unwrap();
+        });
+        Self {
+            root,
+            url,
+            state,
+            task,
+            _dir: dir,
+        }
+    }
+
+    fn put(&self, text: &str) {
+        fs::write(self.root.join("n.md"), text).unwrap();
+    }
+
+    fn text(&self, path: &str) -> String {
+        fs::read_to_string(self.root.join(path)).unwrap()
+    }
+
+    async fn send(&self, method: Method, path: &str, body: &Value) -> (StatusCode, Value) {
+        let request = reqwest::Client::new().request(method, format!("{}/{path}", self.url));
+        let answer = request.json(body).send().await.unwrap();
+        let status = answer.status();
+        (status, answer.json().await.unwrap_or_default())
+    }
+
+    async fn ops(&self) -> LocalOps {
+        let state = self.state.read().await;
+        let vault = &state.vaults["vault"];
+        LocalOps::from_shared(
+            "vault".to_string(),
+            vault.root.clone(),
+            vault.cache.clone(),
+            vault.search_index.clone(),
+            vault.template_engine.clone(),
+            (**vault.vault_config.load()).clone(),
+            vault.preview_signing_key.clone(),
+        )
+    }
+
+    /// Saves each note in one way. `wanted` says what is to become of the text with its dates.
+    async fn check(
+        &self,
+        who: &str,
+        save: impl AsyncFn(&Self, &str) -> Option<String>,
+        wanted: impl Fn(&str) -> String,
+    ) {
+        for (note, has_dates) in DATED
+            .iter()
+            .map(|note| (note, true))
+            .chain(UNDATED.iter().map(|note| (note, false)))
+        {
+            let old = before(note);
+            self.put(&old);
+            let times = [now(), {
+                let said = save(self, &old).await;
+                let found = self.text("n.md");
+                if let Some(said) = said {
+                    assert_eq!(said, hash(&found), "{who}: the hash of {old:?}");
+                }
+                now()
+            }];
+            let found = self.text("n.md");
+            let of = |time: &String| match has_dates {
+                true => wanted(&after(note, time)),
+                false => wanted(&old),
+            };
+            let is_right = times.iter().any(|time| of(time) == found);
+            assert!(
+                is_right,
+                "{who}\nfound  {found:?}\nwanted {:?}",
+                of(&times[1])
+            );
+        }
+    }
+}
+
+fn hash_in((status, body): (StatusCode, Value)) -> Option<String> {
+    assert!(status.is_success(), "{status} {body}");
+    Some(body["hash"].as_str().unwrap().to_string())
+}
+
+fn ending(text: &str) -> &'static str {
+    let last = text.trim_end_matches(|it| it != '\n');
+    if last.ends_with("\r\n") { "\r\n" } else { "\n" }
+}
+
+fn with_line_end(text: &str) -> String {
+    let end = if text.ends_with('\n') {
+        ""
+    } else {
+        ending(text)
+    };
+    format!("{text}{end}")
+}
+
+const DO_IT: &str = "- [ ] do it";
+
+#[tokio::test]
+async fn every_way_to_save_a_note_keeps_its_bytes() {
+    let server = Server::start().await;
+    let same = |text: &str| text.to_string();
+    let done = |text: &str| text.replacen(DO_IT, "- [x] do it", 1);
+    let added = |text: &str| {
+        let text = with_line_end(text);
+        let end = ending(&text);
+        format!("{text}one  {end}{end}two")
+    };
+
+    let put = async |server: &Server, text: &str| {
+        let body = json!({ "content": text, "expected_hash": hash(text) });
+        hash_in(server.send(Method::PUT, "notes/n.md", &body).await)
+    };
+    server.check("PUT", put, same).await;
+
+    let append = async |server: &Server, _: &str| {
+        let body = json!({ "content": "one  \n\ntwo" });
+        hash_in(server.send(Method::POST, "notes-append/n.md", &body).await)
+    };
+    server.check("append", append, added).await;
+
+    let toggle = async |server: &Server, _: &str| {
+        let line = notesmith_tasks::task_content_hash(DO_IT);
+        let body = json!({ "note_path": "n.md", "task_hash": line, "status": "done" });
+        hash_in(server.send(Method::POST, "tasks/toggle", &body).await)
+    };
+    let toggle_or_not = async |server: &Server, text: &str| {
+        // Its line has spaces behind it, so that the hash is another one.
+        match text.contains("- [ ] do it  ") {
+            true => {
+                let line = notesmith_tasks::task_content_hash("- [ ] do it  ");
+                let body = json!({ "note_path": "n.md", "task_hash": line, "status": "done" });
+                hash_in(server.send(Method::POST, "tasks/toggle", &body).await)
+            }
+            false => toggle(server, text).await,
+        }
+    };
+    server
+        .check("a task by its hash", toggle_or_not, done)
+        .await;
+
+    let click = async |server: &Server, text: &str| {
+        let mark = text.find(DO_IT).unwrap() + "- [".len();
+        let line = text[mark - 3..].split(['\r', '\n']).next().unwrap();
+        let place = json!({
+            "mark": mark,
+            "hash": notesmith_tasks::task_content_hash(line),
+            "alike": 1,
+            "note_hash": hash(text),
+        });
+        let body = json!({ "note_path": "n.md", "task": place, "status": "done" });
+        hash_in(server.send(Method::POST, "tasks/toggle", &body).await)
+    };
+    server.check("a click on a task", click, done).await;
+
+    let nothing = async |server: &Server, _: &str| {
+        let body = json!({ "frontmatter": {} });
+        hash_in(server.send(Method::PATCH, "notes/n.md", &body).await)
+    };
+    server.put("---\na: [1\n---\n");
+    let one = json!({ "frontmatter": { "a": 1 } });
+    let refused = server.send(Method::PATCH, "notes/n.md", &one);
+    assert_eq!(refused.await.0, StatusCode::UNPROCESSABLE_ENTITY);
+    let nothing_or_refused = async |server: &Server, text: &str| {
+        let is_readable = !text.contains("a: [1\n") && !text.contains("updated: 1\nupdated: 2");
+        if is_readable {
+            nothing(server, text).await
+        } else {
+            None
+        }
+    };
+    server
+        .check("PATCH without a change", nothing_or_refused, same)
+        .await;
+
+    let ops = server.ops().await;
+    let update = async |_: &Server, text: &str| {
+        let answer = ops.update_note("n.md", text, Some(&hash(text))).unwrap();
+        Some(answer["hash"].as_str().unwrap().to_string())
+    };
+    server.check("an agent's update", update, same).await;
+    let append = async |_: &Server, _: &str| {
+        ops.append_to_note("n.md", "one  \n\ntwo").unwrap();
+        None
+    };
+    server.check("an agent's text", append, added).await;
+    let tick = async |_: &Server, text: &str| {
+        let line = text
+            .split(['\r', '\n'])
+            .find(|line| line.starts_with(DO_IT));
+        let line = notesmith_tasks::task_content_hash(line.unwrap());
+        ops.update_task_status("n.md", &line, "done").unwrap();
+        None
+    };
+    server.check("an agent's task", tick, done).await;
+}
+
+#[tokio::test]
+async fn a_new_task_gets_the_line_ending_of_its_note() {
+    let server = Server::start().await;
+    let add = async |server: &Server, _: &str| {
+        let body = json!({ "note_path": "n.md", "description": "more" });
+        hash_in(server.send(Method::POST, "tasks", &body).await)
+    };
+    let wanted = |text: &str| {
+        let text = with_line_end(text);
+        let end = ending(&text);
+        format!("{text}- [ ] more{end}")
+    };
+    server.check("a new task", add, wanted).await;
+}
+
+#[tokio::test]
+async fn properties_from_outside_change_only_their_own_lines() {
+    let server = Server::start().await;
+    let send = async |changes: Value| {
+        let body = json!({ "frontmatter": changes });
+        server.send(Method::PATCH, "notes/n.md", &body).await
+    };
+    let note = "---\r\n# mine\r\nz: 'one'   # why\r\ntags: [a,  b]\r\nlist:\r\n  - x\r\n\r\nupdated: 'long ago' # u\r\ncreated: x\r\n---\r\nb  \r\n\r\n";
+    server.put(note);
+    let answer =
+        send(json!({ "z": "two", "list": ["x", "y"], "tags": ["a", "b"], "new": 1 })).await;
+    let found = server.text("n.md");
+    assert_eq!(hash_in(answer), Some(hash(&found)));
+    let updated = found
+        .split("updated: '")
+        .nth(1)
+        .unwrap()
+        .split('\'')
+        .next()
+        .unwrap();
+    let wanted = note
+        .replace("'one'", "'two'")
+        .replace("\r\n  - x\r\n", "\r\n- x\r\n- y\r\n")
+        .replace("long ago", updated)
+        .replace("created: x\r\n", "created: x\r\nnew: 1\r\n");
+    assert_eq!(found, wanted);
+
+    // A note without properties gets some, and the dates.
+    server.put("b\r\n");
+    assert!(send(json!({ "a": 1 })).await.0.is_success());
+    let found = server.text("n.md");
+    assert!(found.starts_with("---\r\na: 1\r\ncreated: "), "{found:?}");
+    assert!(found.ends_with("\r\n---\r\nb\r\n"), "{found:?}");
+
+    for note in [
+        "---\na: 1\na: 2\n---\n",
+        "---\n{a: 1}\n---\n",
+        "---\na: &x 1\nb: *x\n---\n",
+    ] {
+        server.put(note);
+        let (status, body) = send(json!({ "a": 3 })).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(body["error"], "properties_not_changeable");
+        let message = body["message"].as_str().unwrap();
+        assert!(message.contains("nothing was saved"), "{message}");
+        assert_eq!(server.text("n.md"), note);
+
+        let body = json!({ "paths": ["n.md"] });
+        let state = "---\nstate: &x 1\nb: *x\n---\n";
+        server.put(if note.contains('&') { state } else { note });
+        let (status, body) = server.send(Method::POST, "route/apply", &body).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+        assert!(!server.root.join("Out/n.md").exists());
+    }
+}
+
+#[tokio::test]
+async fn filing_a_note_changes_only_the_lines_of_its_rule() {
+    let server = Server::start().await;
+    let note = "---\r\nz: 1 # c\r\ntags: one, two\r\nstate:  'new'  # s\r\na: [b,  c]\r\n---\r\nb  \r\n\r\n";
+    server.put(note);
+    let body = json!({ "paths": ["n.md"] });
+    let (status, body) = server.send(Method::POST, "route/apply", &body).await;
+    assert!(status.is_success(), "{body}");
+    assert_eq!(server.text("Out/n.md"), note.replace("'new'", "'filed'"));
+
+    let ops = server.ops().await;
+    server.put(note);
+    ops.archive_note("n.md").unwrap();
+    let found = server.text("Out/n.md");
+    let (top, rest) = found.split_once("archived: true\r\narchived-at: ").unwrap();
+    let whole = note.replace("'new'", "'filed'");
+    assert_eq!(
+        whole,
+        format!("{top}{}", rest.split_once("\r\n").unwrap().1)
+    );
+}
+
+#[tokio::test]
+async fn a_new_note_has_its_text_byte_for_byte() {
+    let server = Server::start().await;
+    for (at, text) in ["", "a", "a  \n\n\n", "a  \r\n\tb\t", "---\n"]
+        .iter()
+        .enumerate()
+    {
+        let end = ending(text);
+        let is_right = |found: &str| {
+            let top = format!("---{end}k: 1{end}created: ");
+            found.starts_with(&top) && found.ends_with(&format!("{end}---{end}{text}"))
+        };
+        let title = format!("http{at}");
+        let body =
+            json!({ "title": title, "folder": "", "content": text, "frontmatter": { "k": 1 } });
+        let hash_of_it = hash_in(server.send(Method::POST, "notes", &body).await);
+        let found = server.text(&format!("{title}.md"));
+        assert!(is_right(&found), "{found:?}");
+        assert_eq!(hash_of_it, Some(hash(&found)));
+
+        let title = format!("ops{at}");
+        let properties = json!({ "k": 1 });
+        let ops = server.ops().await;
+        ops.create_note(&title, Some(text), Some(""), properties.as_object())
+            .unwrap();
+        let found = server.text(&format!("{title}.md"));
+        assert!(is_right(&found), "{found:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_note_can_be_read_byte_for_byte() {
+    let server = Server::start().await;
+    for note in DATED.iter().chain(&UNDATED) {
+        server.put(&before(note));
+        let (status, body) = server.send(Method::GET, "notes/n.md", &Value::Null).await;
+        assert_eq!(status, StatusCode::OK);
+        let part = |name: &str| body[name].as_str().unwrap().to_string();
+        assert_eq!(part("before_body") + &part("body"), before(note));
+    }
+}

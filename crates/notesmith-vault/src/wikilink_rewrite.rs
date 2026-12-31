@@ -104,17 +104,10 @@ pub fn rewrite_body(body: &str, old_target: &str, new_target: &str) -> (String, 
 /// Rewrites links across an entire note's content (frontmatter + body).
 /// Frontmatter is left untouched.
 pub fn rewrite_content(content: &str, old_target: &str, new_target: &str) -> (String, usize) {
-    let (frontmatter, body) = extract_frontmatter(content);
+    let (_, body) = extract_frontmatter(content);
     let (new_body, count) = rewrite_body(body, old_target, new_target);
     let mut out = String::with_capacity(content.len());
-    if let Some(fm) = frontmatter {
-        out.push_str("---\n");
-        out.push_str(&fm);
-        if !fm.ends_with('\n') {
-            out.push('\n');
-        }
-        out.push_str("---\n");
-    }
+    out.push_str(&content[..content.len() - body.len()]);
     out.push_str(&new_body);
     (out, count)
 }

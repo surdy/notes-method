@@ -417,6 +417,7 @@ curl http://127.0.0.1:27183/api/v/work/notes/Customers/Acme%20Corp/Acme%20Corp.m
 **Response:** `200 OK` — full `Note` object including `frontmatter`, `body`, `tasks`, `links`, `text_tags`, `inline_fields`, `blocks`, and `hash`. All positions in it count from the start of `body`. Lists and SQL give lines from the start of the file.
 
 - `links`, `text_tags` and `blocks` are [what Obsidian finds](obsidian-differences.md#links-tags-and-inline-fields) in the text. Tags of the properties are only in `frontmatter`.
+- `before_body` is the file up to the start of `body`: the properties with their fences, comments and line endings, or nothing. `before_body` followed by `body` is the whole file, byte for byte. Use both to edit a note as a text; `raw_frontmatter` is without the blank lines at its end.
 - `blocks` has the blocks with an id, `^id`, which a link can lead to.
 - `links_unknown` is there only for a note that is too large to be parsed, or has a part that is nested too deep, and says which. In the first case `links`, `text_tags`, `inline_fields` and `blocks` are empty, although the note may have some. In the second they have what was found, and there may be more.
 
@@ -535,7 +536,7 @@ curl "http://127.0.0.1:27183$address" -o plan.png
 
 ### `POST /api/v/{vault}/notes`
 
-Create a new note. The server writes `{folder}/{title}.md`, defaults `folder` to the `capture.folder` config value, runs the save pipeline, and returns the written hash.
+Create a new note. The server writes `{folder}/{title}.md`, defaults `folder` to the `capture.folder` config value, sets the [dates](#save-pipeline), and returns the written hash. The note starts with the properties, even if there are none in the request, and then has `content` byte for byte.
 
 **Request body:**
 ```json
@@ -562,7 +563,7 @@ Create a new note. The server writes `{folder}/{title}.md`, defaults `folder` to
 
 ### `PUT /api/v/{vault}/notes/{path...}`
 
-Replace a note's content. If `expected_hash` is supplied, the write is rejected on mismatch.
+Replace a note's content. It is saved as it was sent, apart from the [dates](#save-pipeline). If `expected_hash` is supplied, the write is rejected on mismatch.
 
 **Request body:**
 ```json
@@ -586,7 +587,7 @@ Replace a note's content. If `expected_hash` is supplied, the write is rejected 
 
 ### `PATCH /api/v/{vault}/notes/{path...}`
 
-Merge frontmatter fields into the current note, then run the save pipeline before writing.
+Set properties of a note, and its [dates](#save-pipeline). Only the lines of properties that get another value change. New ones go to the end of the properties, and a note without properties gets some.
 
 **Request body:**
 ```json
@@ -610,6 +611,7 @@ Merge frontmatter fields into the current note, then run the save pipeline befor
 **Errors:**
 - `404` — vault or note not found
 - `409` — with `expected_hash`: the note has another text. Without it, a text that is saved at the same moment is read again and gets the fields as well; the answer is `409` only if that happens again and again
+- `422` — `"error": "properties_not_changeable"`: the properties cannot be read, or not be changed without changing others. `message` says which, and nothing was saved. See [Save pipeline](#save-pipeline)
 
 ### `DELETE /api/v/{vault}/notes/{path...}`
 
@@ -619,7 +621,7 @@ Delete a note.
 
 ### `POST /api/v/{vault}/notes-append/{path...}`
 
-Append content to an existing note, then run the save pipeline.
+Append content to an existing note, and set its [dates](#save-pipeline). The content starts on a new line and gets the line endings of the note. It ends as it was sent.
 
 **Request body:**
 ```json
@@ -649,8 +651,7 @@ and `<!-- notesmith:section:end <id> -->` marker lines change. Every other byte
 of the note is preserved exactly — human prose (including trailing whitespace,
 tabs and mixed CRLF/LF line endings), other managed sections, and the YAML
 frontmatter. **This endpoint deliberately does not run the [save
-pipeline](#save-pipeline)**: no automatic `updated:` stamp, no key sorting, no
-whitespace trimming. See [managed sections](managed-sections.md) for why.
+pipeline](#save-pipeline)**: no `updated:` stamp. See [managed sections](managed-sections.md) for why.
 
 Writing the same content twice is a byte-level no-op, so agent jobs can re-run
 freely.
@@ -813,19 +814,26 @@ When no same-name folder note exists, `folder_note_from` and `folder_note_to` ar
 
 ### Save pipeline
 
-Every write path (`POST /notes`, `PUT /notes/{path...}`, `PATCH /notes/{path...}`, and `POST /notes-append/{path...}`) runs the save pipeline:
+What the daemon adds to a note when it saves it. All writes of notes do it, also those of agents, tasks, templates and ingestion:
 
-- parse YAML frontmatter when present
-- stamp `created` when missing
-- stamp `updated` on every write
-- sort frontmatter keys alphabetically
-- trim trailing whitespace on every line
-- ensure exactly one trailing newline
+- `updated` gets the time of the save, in every save, as `2026-05-09 14:30`.
+- `created` gets it too if it is missing. A value that is there stays, also an empty one.
 
-`POST /notes-section/{path...}` is the deliberate exception: managed-section
-writes skip the pipeline entirely so that nothing outside the markers — the
-frontmatter's `updated:` value included — can change. See
-[managed sections](managed-sections.md).
+**Nothing else changes, not one byte.** Comments, the order of the properties, quotes, spaces at the ends of lines, blank lines, line endings, a byte order mark and the end of the file stay as they were sent. How the two dates are written follows the note: the quotes around the old value and a comment behind it stay. A new line goes to the end of the properties and ends like the line above it.
+
+A note is saved as it is, **without dates**, if
+
+- it has no properties. An empty block, `---` and `---`, counts as some.
+- its properties cannot be read, for example because a name is there twice.
+- `updated` is there but is more than one value on one line: a list, a mapping, a text over several lines, or a value with an anchor, an alias or a tag. The same goes for properties that are all in `{…}`, or that end with a text below `|+`, to which a new line would add one.
+
+The `hash` in an answer is always that of the file as it was saved.
+
+Changing properties, with `PATCH`, routing rules, archiving or the memory tools, follows the same rule: only the lines of the properties that get another value are written. Lists in both ways of writing, texts in quotes or over several lines and empty values can all be changed, added and taken away. In rare cases that is not possible without changing something else, for example if another property refers to the value with an alias, or if all properties are in `{…}`. Then nothing is saved, and the answer says so.
+
+**The editor of the app** still changes more: a note with Windows line endings (CR LF) gets LF in all lines when it is saved there, and blank lines at the end of the properties are lost.
+
+`POST /notes-section/{path...}` sets no date at all, so that nothing outside of the markers changes. See [managed sections](managed-sections.md).
 
 ### Hooks
 
@@ -1375,7 +1383,7 @@ Only `note_path` and `description` are required. `fields` is an optional object 
 
 ### `POST /api/v/{vault}/tasks/toggle`
 
-Give a task another status. The daemon changes the character in its box and runs the save pipeline. The task is named in one of two ways.
+Give a task another status. The daemon changes the character in its box and sets the [dates](#save-pipeline), and nothing else. The task is named in one of two ways.
 
 **By the hash of its line** (blake3 of the raw line), as lists have it:
 ```json
@@ -1471,7 +1479,7 @@ Render a template with the given prompt values without creating a file.
 
 ### `POST /api/v/{vault}/templates/{name}/instantiate`
 
-Render a template and create the note at the computed output path. The save pipeline runs on the rendered content.
+Render a template and create the note at the computed output path. The note is what the template gives, byte for byte, with its [dates](#save-pipeline).
 
 An existing note is never replaced. If the name is taken, the new note gets a number, such as `Q2 Check-in (1).md`; `path` in the response is the name it has.
 

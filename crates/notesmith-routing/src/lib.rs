@@ -162,6 +162,13 @@ pub enum RoutingError {
     NoFrontmatter { path: String },
     #[error("invalid frontmatter for {path}: {reason}")]
     InvalidFrontmatter { path: String, reason: String },
+    #[error(
+        "{reason}, so {path} was not filed. Change its properties in the text of the note first"
+    )]
+    PropertiesNotChangeable {
+        path: String,
+        reason: notesmith_vault::NotChangeable,
+    },
     #[error("note already archived: {path}")]
     AlreadyArchived { path: String },
     #[error("the note was saved again each time it was to be filed, so it was not: {path}")]
@@ -195,7 +202,6 @@ impl From<notesmith_core::NotesmithError> for RoutingError {
 #[derive(Debug, Clone)]
 struct ParsedNote {
     mapping: Mapping,
-    body: String,
     context: NoteContext,
 }
 
@@ -340,7 +346,13 @@ impl RoutingEngine {
                     Some(template) => render_destination(template, &draft_context, note_path)?,
                     None => note_path.to_string(),
                 };
-                let updated_content = rebuild_content(&draft_mapping, &parsed.body);
+                let updated_content = notesmith_vault::change_properties(content, |mapping| {
+                    *mapping = draft_mapping;
+                })
+                .map_err(|reason| RoutingError::PropertiesNotChangeable {
+                    path: note_path.to_string(),
+                    reason,
+                })?;
                 let route_log = build_route_log(note_path, &destination, &rule.id, &rule.then);
 
                 return Ok(RoutePlan {
@@ -462,7 +474,7 @@ pub fn evaluate(predicate: &Predicate, ctx: &NoteContext) -> bool {
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
 fn parse_note(note_path: &str, content: &str) -> Result<ParsedNote, RoutingError> {
-    let (raw_frontmatter, body) = notesmith_vault::extract_frontmatter(content);
+    let (raw_frontmatter, _) = notesmith_vault::extract_frontmatter(content);
     let raw_frontmatter = raw_frontmatter.ok_or_else(|| RoutingError::NoFrontmatter {
         path: note_path.to_string(),
     })?;
@@ -476,11 +488,7 @@ fn parse_note(note_path: &str, content: &str) -> Result<ParsedNote, RoutingError
         })?;
 
     let context = note_context_from_mapping(note_path, &mapping);
-    Ok(ParsedNote {
-        mapping,
-        body: body.to_string(),
-        context,
-    })
+    Ok(ParsedNote { mapping, context })
 }
 
 fn note_context_from_mapping(note_path: &str, mapping: &Mapping) -> NoteContext {
@@ -518,7 +526,11 @@ fn apply_action_mutations(mapping: &mut Mapping, action: &RoutingAction) {
 
     let tags_key = Value::String("tags".to_string());
     let existing_tags = mapping.get(&tags_key).map(parse_tags).unwrap_or_default();
-    let updated_tags = mutate_tags(existing_tags, action);
+    let updated_tags = mutate_tags(existing_tags.clone(), action);
+    // `tags: one` is not written as a list if no tag changes.
+    if updated_tags == existing_tags {
+        return;
+    }
     if updated_tags.is_empty() {
         mapping.remove(&tags_key);
     } else {
@@ -545,16 +557,6 @@ fn stamp_archived_fields(mapping: &mut Mapping) {
         Value::String("archived-at".to_string()),
         Value::String(chrono::Local::now().format("%Y-%m-%d %H:%M").to_string()),
     );
-}
-
-fn rebuild_content(mapping: &Mapping, body: &str) -> String {
-    let yaml =
-        notesmith_vault::serialize_frontmatter(&notesmith_vault::sort_mapping(mapping.clone()));
-    if body.is_empty() {
-        format!("---\n{yaml}\n---\n")
-    } else {
-        format!("---\n{yaml}\n---\n{body}")
-    }
 }
 
 /// Slice a component out of an ISO `YYYY-MM-DD` date, rejecting anything else.

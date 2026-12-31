@@ -205,6 +205,16 @@ async fn wait_for_vault_within(base: &Url, vault: &str, limit: Duration) -> Resu
     Ok(())
 }
 
+/// What to tell the user of an answer that is an error: the sentence in it if there is one, or else all of it.
+pub(crate) fn reason_in(body: &str) -> String {
+    let json: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
+    let sentence = json["message"].as_str().or(json["error"].as_str());
+    match sentence.filter(|text| text.contains(' ')) {
+        Some(sentence) => sentence.to_string(),
+        None => body.to_string(),
+    }
+}
+
 async fn is_loading(url: &Url) -> bool {
     let request = http_client().get(url.clone());
     let Ok(response) = request.timeout(DAEMON_HEALTH_TIMEOUT).send().await else {
@@ -311,6 +321,18 @@ mod tests {
             }
         });
         (base.unwrap(), asked)
+    }
+
+    #[test]
+    fn an_answer_is_told_in_its_words() {
+        for (body, said) in [
+            (r#"{"error":"a_code","message":"It is so."}"#, "It is so."),
+            (r#"{"error":"no matching rule"}"#, "no matching rule"),
+            (r#"{"error":"a_code"}"#, r#"{"error":"a_code"}"#),
+            ("no json", "no json"),
+        ] {
+            assert_eq!(super::reason_in(body), said);
+        }
     }
 
     const LOADING: (u16, &str) = (503, r#"{"error":"vault_loading","message":"a"}"#);

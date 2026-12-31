@@ -9,6 +9,7 @@
 //! See `docs/adr/0010-agent-access-architecture.md`.
 
 use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
@@ -25,8 +26,9 @@ use notesmith_tasks::toggle_task;
 use notesmith_templates::TemplateEngine;
 use notesmith_vault::managed_section::update_managed_section as splice_managed_section;
 use notesmith_vault::{
-    NativeVaultEngine, apply_save_pipeline, apply_save_pipeline_with_timestamp, change_note,
-    create_note_at, delete_unchanged, parse_note,
+    NativeVaultEngine, append_text, apply_save_pipeline, apply_save_pipeline_with_timestamp,
+    change_note, change_properties, create_note_at, delete_unchanged, ends_with_line, line_ending,
+    note_with, parse_note,
 };
 use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
@@ -539,8 +541,8 @@ struct FactDraft {
 #[derive(Debug, Clone)]
 struct LoadedFactNote {
     path: String,
+    content: String,
     note: Note,
-    frontmatter: Mapping,
     title: String,
     claim: String,
     description: String,
@@ -1057,7 +1059,6 @@ impl LocalOps {
         if parsed_frontmatter.get_str("type") != Some("fact") {
             anyhow::bail!("memory tools only operate on notes whose current type is type: fact");
         }
-        let frontmatter = raw_frontmatter_to_mapping(note.raw_frontmatter.as_deref())?;
         let title = parsed_frontmatter
             .title()
             .map(ToOwned::to_owned)
@@ -1086,8 +1087,8 @@ impl LocalOps {
 
         Ok(LoadedFactNote {
             path: path.to_string(),
+            content,
             note,
-            frontmatter,
             title,
             claim,
             description,
@@ -2439,13 +2440,7 @@ impl Ops for LocalOps {
     fn append_to_note(&self, path: &str, content: &str) -> Result<Value> {
         let note_path = VaultPath::new(path.to_string());
         self.change_content(&note_path, |current_content| {
-            let separator = if current_content.ends_with('\n') {
-                ""
-            } else {
-                "\n"
-            };
-            let appended = format!("{current_content}{separator}{content}");
-            Ok(apply_save_pipeline(&appended))
+            Ok(apply_save_pipeline(&append_text(current_content, content)))
         })?;
         self.refresh_indexes(&note_path)?;
 
@@ -2683,11 +2678,15 @@ impl Ops for LocalOps {
         )?;
         let mutation_timestamp = self.preview_token_timestamp(confirm_apply, preview_token)?;
         let next_path = self.target_fact_path(&draft.title, Some(path))?;
-        let next_body = body
-            .map(ToOwned::to_owned)
-            .unwrap_or_else(|| rebuild_fact_body(&current.note.body, &draft.title, &draft.claim));
-        let merged_frontmatter = update_fact_frontmatter(
-            current.frontmatter.clone(),
+        let next_body = body.map(ToOwned::to_owned).unwrap_or_else(|| {
+            rebuild_fact_body(
+                &current.note.body,
+                (draft.title != current.title).then_some(&draft.title),
+                (draft.claim != current.claim).then_some(&draft.claim),
+            )
+        });
+        let next_content = update_fact_frontmatter(
+            &current,
             Some(&draft.title),
             Some(&draft.description),
             Some(&draft.scope),
@@ -2698,11 +2697,10 @@ impl Ops for LocalOps {
             Some(&draft.confirmed),
             draft.supersedes.as_deref(),
             Some(draft.tags.clone()),
+            &next_body,
         )?;
-        let proposed_content = apply_save_pipeline_with_timestamp(
-            &build_note_document_from_yaml(&merged_frontmatter, &next_body)?,
-            &mutation_timestamp,
-        );
+        let proposed_content =
+            apply_save_pipeline_with_timestamp(&next_content, &mutation_timestamp);
         let proposed = PlannedFactDocument {
             hash: blake3::hash(proposed_content.as_bytes())
                 .to_hex()
@@ -2807,14 +2805,13 @@ impl Ops for LocalOps {
             return Ok(preview);
         }
 
-        let new_hash = create_note_at(
-            &self.vault_root,
-            &VaultPath::new(new_path.clone()),
-            &proposed.content,
-        )?
-        .hash;
-        let old_mapping = update_fact_frontmatter(
-            current.frontmatter.clone(),
+        let old_body = append_lifecycle_note(
+            &current.note.body,
+            &format!("Superseded by [[{}]].", draft.title),
+        );
+        // Before the new fact is there, because the old one can refuse it.
+        let old_content = update_fact_frontmatter(
+            &current,
             None,
             None,
             None,
@@ -2825,15 +2822,15 @@ impl Ops for LocalOps {
             current.confirmed.as_deref(),
             current.supersedes.as_deref(),
             Some(current.tags.clone()),
+            &old_body,
         )?;
-        let old_body = append_lifecycle_note(
-            &current.note.body,
-            &format!("Superseded by [[{}]].", draft.title),
-        );
-        let old_content = apply_save_pipeline_with_timestamp(
-            &build_note_document_from_yaml(&old_mapping, &old_body)?,
-            &mutation_timestamp,
-        );
+        let old_content = apply_save_pipeline_with_timestamp(&old_content, &mutation_timestamp);
+        let new_hash = create_note_at(
+            &self.vault_root,
+            &VaultPath::new(new_path.clone()),
+            &proposed.content,
+        )?
+        .hash;
         if let Err(error) = self.write_content(
             &VaultPath::new(path.to_string()),
             Some(expected_hash),
@@ -3137,39 +3134,7 @@ fn build_note_document(
         Some(frontmatter) => json_frontmatter_to_mapping(frontmatter)?,
         None => Mapping::new(),
     };
-    build_note_document_from_yaml(&frontmatter, body.unwrap_or_default())
-}
-
-fn build_note_document_from_yaml(frontmatter: &Mapping, body: &str) -> Result<String> {
-    let yaml = serialize_yaml_mapping(frontmatter)?;
-    Ok(if yaml.is_empty() {
-        format!("---\n---\n{body}")
-    } else {
-        format!("---\n{yaml}\n---\n{body}")
-    })
-}
-
-fn serialize_yaml_mapping(frontmatter: &Mapping) -> Result<String> {
-    let serialized = serde_yaml::to_string(&YamlValue::Mapping(frontmatter.clone()))?;
-    Ok(serialized
-        .strip_prefix("---\n")
-        .unwrap_or(&serialized)
-        .trim_end_matches('\n')
-        .to_string())
-}
-
-fn raw_frontmatter_to_mapping(raw_frontmatter: Option<&str>) -> Result<Mapping> {
-    let Some(raw_frontmatter) = raw_frontmatter else {
-        return Ok(Mapping::new());
-    };
-    if raw_frontmatter.trim().is_empty() {
-        return Ok(Mapping::new());
-    }
-    match serde_yaml::from_str::<YamlValue>(raw_frontmatter)? {
-        YamlValue::Mapping(mapping) => Ok(mapping),
-        YamlValue::Null => Ok(Mapping::new()),
-        other => anyhow::bail!("frontmatter must be a YAML mapping, got {other:?}"),
-    }
+    Ok(note_with(&frontmatter, body.unwrap_or_default())?)
 }
 
 fn canonical_fact_tags(tags: Option<Vec<String>>) -> Vec<String> {
@@ -3248,46 +3213,68 @@ fn first_fact_paragraph(body: &str) -> Option<String> {
     if text.is_empty() { None } else { Some(text) }
 }
 
-fn rebuild_fact_body(existing_body: &str, title: &str, claim: &str) -> String {
-    let trimmed = existing_body.trim();
-    if trimmed.is_empty() {
-        return canonical_fact_body(title, claim);
+/// The text of a fact with another title or claim, or both. All that is not one of these stays as it is.
+fn rebuild_fact_body(body: &str, title: Option<&str>, claim: Option<&str>) -> String {
+    let end = line_ending(body).unwrap_or("\n");
+    // Without the line endings, by their places.
+    let mut lines = Vec::new();
+    let mut at = 0;
+    for line in body.split_inclusive('\n') {
+        let text = line.trim_end_matches(['\r', '\n']);
+        lines.push(at..at + text.len());
+        at += line.len();
     }
+    let is_blank = |line: &Range<usize>| body[line.clone()].trim().is_empty();
+    let first = lines.iter().position(|line| !is_blank(line));
+    let first = first.unwrap_or(lines.len());
+    let heading = lines
+        .get(first)
+        .filter(|line| body[(*line).clone()].trim_start().starts_with("# "));
+    let below = first + usize::from(heading.is_some());
+    let paragraph = lines[below..].iter().skip_while(|line| is_blank(line));
+    let paragraph = paragraph.take_while(|line| !is_blank(line));
+    let paragraph = paragraph.fold(None, |all: Option<Range<usize>>, line| {
+        Some(all.map_or(line.start, |all| all.start)..line.end)
+    });
 
-    let lines = trimmed.lines().collect::<Vec<_>>();
-    let mut index = 0usize;
-    if lines
-        .get(index)
-        .is_some_and(|line| line.trim_start().starts_with("# "))
-    {
-        index += 1;
-        while lines.get(index).is_some_and(|line| line.trim().is_empty()) {
-            index += 1;
+    let mut changed = body.to_string();
+    // From the end, so that the places before stay right.
+    if let Some(claim) = claim {
+        match (paragraph, heading) {
+            (Some(paragraph), _) => changed.replace_range(paragraph, claim),
+            (None, Some(heading)) => {
+                changed.insert_str(heading.end, &format!("{end}{end}{claim}"));
+            }
+            (None, None) => changed.push_str(claim),
         }
     }
-    while lines.get(index).is_some_and(|line| !line.trim().is_empty()) {
-        index += 1;
+    if let Some(title) = title {
+        match heading {
+            Some(heading) => changed.replace_range(heading.clone(), &format!("# {title}")),
+            None => {
+                let start = lines.get(first).map_or(0, |line| line.start);
+                changed.insert_str(start, &format!("# {title}{end}{end}"));
+            }
+        }
     }
-    while lines.get(index).is_some_and(|line| line.trim().is_empty()) {
-        index += 1;
-    }
-    let remainder = lines[index..].join("\n").trim().to_string();
-    if remainder.is_empty() {
-        canonical_fact_body(title, claim)
-    } else {
-        format!("# {title}\n\n{claim}\n\n{remainder}")
-    }
+    changed
 }
 
+/// The text with this line at its end, below an empty one, unless the line is there already.
 fn append_lifecycle_note(body: &str, line: &str) -> String {
-    let trimmed = body.trim();
-    if trimmed.is_empty() {
-        line.to_string()
-    } else if trimmed.contains(line) {
-        trimmed.to_string()
-    } else {
-        format!("{trimmed}\n\n{line}")
+    if body.contains(line) {
+        return body.to_string();
     }
+    let end = line_ending(body).unwrap_or("\n");
+    let last = body.trim_end_matches([' ', '\t']);
+    let last_line = last.strip_suffix('\n').unwrap_or(last);
+    let is_below_empty = body.trim().is_empty()
+        || last_line
+            .trim_end_matches([' ', '\t', '\r'])
+            .ends_with('\n');
+    let own_line = if ends_with_line(body) { "" } else { end };
+    let empty_line = if is_below_empty { "" } else { end };
+    format!("{body}{own_line}{empty_line}{line}{end}")
 }
 
 fn build_fact_document(draft: &FactDraft, replacement_body: Option<&str>) -> String {
@@ -3306,16 +3293,17 @@ fn build_fact_document(draft: &FactDraft, replacement_body: Option<&str>) -> Str
         YamlValue::String("tags".to_string()),
         YamlValue::Sequence(draft.tags.iter().cloned().map(YamlValue::String).collect()),
     );
-    build_note_document_from_yaml(
+    note_with(
         &frontmatter,
         replacement_body.unwrap_or(&canonical_fact_body(&draft.title, &draft.claim)),
     )
     .unwrap_or_else(|_| canonical_fact_body(&draft.title, &draft.claim))
 }
 
+/// The text of a fact with these properties and this body. Properties that stay the same are not written anew.
 #[allow(clippy::too_many_arguments)]
 fn update_fact_frontmatter(
-    mut frontmatter: Mapping,
+    fact: &LoadedFactNote,
     title: Option<&str>,
     description: Option<&str>,
     scope: Option<&str>,
@@ -3326,42 +3314,53 @@ fn update_fact_frontmatter(
     confirmed: Option<&str>,
     supersedes: Option<&str>,
     tags: Option<Vec<String>>,
-) -> Result<Mapping> {
-    set_yaml_string(&mut frontmatter, "type", Some("fact"));
+    body: &str,
+) -> Result<String> {
+    let mut wanted = Mapping::new();
+    set_yaml_string(&mut wanted, "type", Some("fact"));
     if let Some(title) = title {
-        set_yaml_string(&mut frontmatter, "title", Some(title));
+        set_yaml_string(&mut wanted, "title", Some(title));
     }
     if let Some(description) = description {
-        set_yaml_string(&mut frontmatter, "description", Some(description));
+        set_yaml_string(&mut wanted, "description", Some(description));
     }
     if let Some(scope) = scope {
-        set_yaml_string(&mut frontmatter, "scope", Some(scope));
+        set_yaml_string(&mut wanted, "scope", Some(scope));
     }
     if let Some(subject) = subject {
-        set_yaml_string(&mut frontmatter, "subject", Some(subject));
+        set_yaml_string(&mut wanted, "subject", Some(subject));
     }
     if let Some(certainty) = certainty {
-        set_yaml_string(&mut frontmatter, "certainty", Some(certainty));
+        set_yaml_string(&mut wanted, "certainty", Some(certainty));
     }
     if let Some(source) = source {
-        set_yaml_string(&mut frontmatter, "source", Some(source));
+        set_yaml_string(&mut wanted, "source", Some(source));
     }
     if let Some(status) = status {
-        set_yaml_string(&mut frontmatter, "status", Some(status));
+        set_yaml_string(&mut wanted, "status", Some(status));
     }
     if let Some(confirmed) = confirmed {
-        set_yaml_string(&mut frontmatter, "confirmed", Some(confirmed));
+        set_yaml_string(&mut wanted, "confirmed", Some(confirmed));
     }
     if let Some(supersedes) = supersedes {
-        set_yaml_string(&mut frontmatter, "supersedes", Some(supersedes));
+        set_yaml_string(&mut wanted, "supersedes", Some(supersedes));
     }
     if let Some(tags) = tags {
-        frontmatter.insert(
+        wanted.insert(
             YamlValue::String("tags".to_string()),
             YamlValue::Sequence(tags.into_iter().map(YamlValue::String).collect()),
         );
     }
-    Ok(frontmatter)
+    let changed = change_properties(&fact.content, |properties| properties.extend(wanted));
+    let changed = changed.map_err(|reason| {
+        anyhow::anyhow!(
+            "{reason}, so nothing was changed. Change them in the text of {}",
+            fact.path
+        )
+    })?;
+    // Only the properties are different so far.
+    let top = &changed[..changed.len() - fact.note.body.len()];
+    Ok(format!("{top}{body}"))
 }
 
 fn set_yaml_string(mapping: &mut Mapping, key: &str, value: Option<&str>) {
@@ -4757,7 +4756,7 @@ mod tests {
         // Read, update, and update again.
         let second = ops.update_note("n.md", "second", first.as_str()).unwrap();
         let third = ops
-            .update_note("n.md", "third", second["hash"].as_str())
+            .update_note("n.md", "third\n", second["hash"].as_str())
             .unwrap();
         assert_eq!(saved(), "third\n");
         refused("n.md", first.as_str());
@@ -4964,7 +4963,7 @@ mod tests {
         let section: Change =
             |ops| ops.update_managed_section("n.md", "s", "- in it\n", true, None);
         for (change, mine) in [
-            (append, "mine\n"),
+            (append, "theirs\nmine"),
             (toggle, "- [x] task\n"),
             (section, "- in it\n"),
         ] {
@@ -6049,6 +6048,181 @@ mod tests {
             preview["proposed"]["path"],
             "facts/nested/Replacement (1).md"
         );
+    }
+
+    /// Written by hand: comments, an order of its own, quotes, line endings and spaces of the user.
+    const OWN_FACT: &str = "---\r\ntype: fact # do not touch\r\ntags: [fact,  drinks]\r\nscope: 'user'\r\nrating: 3\r\n\
+        title: \"Tea\"\r\ndescription: I prefer tea.\r\ncertainty: explicit\r\nsource: User statement\r\nstatus: active\r\n\
+        confirmed: 2026-01-01\r\nsupersedes: ''\r\ncreated: 2026-01-01\r\nupdated: 2026-01-01 # u\r\n---\r\n\r\n# Tea  \r\n\r\n\
+        I prefer tea.\r\n\r\n\r\nMore  \r\n\ttext\r\n\r\n";
+
+    fn own_fact(root: &Path) -> (LocalOps, String) {
+        std::fs::create_dir_all(root.join("facts")).unwrap();
+        std::fs::write(root.join("facts/Tea.md"), OWN_FACT).unwrap();
+        let ops =
+            build_test_ops_with_timestamp_provider(root, Arc::new(|| "2026-05-09 14:30".into()));
+        (ops, blake3::hash(OWN_FACT.as_bytes()).to_hex().to_string())
+    }
+
+    #[test]
+    fn a_changed_fact_keeps_what_was_not_changed() {
+        let dir = TempDir::new().unwrap();
+        for (claim, status, from, to) in [
+            (
+                None,
+                Some("retracted"),
+                "status: active",
+                "status: retracted",
+            ),
+            (
+                Some("I prefer coffee."),
+                None,
+                "I prefer tea.\r\n\r\n",
+                "I prefer coffee.\r\n\r\n",
+            ),
+            (None, None, "", ""),
+        ] {
+            let (ops, hash) = own_fact(dir.path());
+            let update = |token: Option<&str>| {
+                ops.memory_update(
+                    "facts/Tea.md",
+                    &hash,
+                    None,
+                    claim,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    status,
+                    None,
+                    None,
+                    token.is_some(),
+                    token,
+                    false,
+                )
+                .unwrap()
+            };
+            let preview = update(None);
+            assert_eq!(
+                std::fs::read_to_string(dir.path().join("facts/Tea.md")).unwrap(),
+                OWN_FACT
+            );
+            let applied = update(preview["preview_token"].as_str());
+            let found = std::fs::read_to_string(dir.path().join("facts/Tea.md")).unwrap();
+            let wanted = OWN_FACT.replacen(from, to, 1);
+            let wanted = wanted.replace("updated: 2026-01-01 #", "updated: 2026-05-09 14:30 #");
+            assert_eq!(found, wanted);
+            assert_eq!(
+                applied["hash"],
+                blake3::hash(found.as_bytes()).to_hex().to_string()
+            );
+        }
+    }
+
+    #[test]
+    fn a_superseded_fact_keeps_what_was_not_changed() {
+        let dir = TempDir::new().unwrap();
+        let (ops, hash) = own_fact(dir.path());
+        let supersede = |token: Option<&str>| {
+            ops.memory_supersede(
+                "facts/Tea.md",
+                &hash,
+                "Coffee",
+                "I prefer coffee.",
+                None,
+                "user",
+                None,
+                "explicit",
+                Some("User statement"),
+                None,
+                None,
+                false,
+                token.is_some(),
+                token,
+            )
+            .unwrap()
+        };
+        let preview = supersede(None);
+        supersede(preview["preview_token"].as_str());
+        let found = std::fs::read_to_string(dir.path().join("facts/Tea.md")).unwrap();
+        let wanted = OWN_FACT
+            .replace("status: active", "status: superseded")
+            .replace("updated: 2026-01-01 #", "updated: 2026-05-09 14:30 #");
+        assert_eq!(found, wanted + "Superseded by [[Coffee]].\r\n");
+    }
+
+    #[test]
+    fn a_fact_that_cannot_be_changed_stays_and_gets_no_successor() {
+        let dir = TempDir::new().unwrap();
+        let (ops, _) = own_fact(dir.path());
+        let fact = OWN_FACT.replace("status: active", "status: &s active\r\nstate: *s");
+        std::fs::write(dir.path().join("facts/Tea.md"), &fact).unwrap();
+        let hash = blake3::hash(fact.as_bytes()).to_hex().to_string();
+        let supersede = |token: Option<&str>| {
+            ops.memory_supersede(
+                "facts/Tea.md",
+                &hash,
+                "Coffee",
+                "I prefer coffee.",
+                None,
+                "user",
+                None,
+                "explicit",
+                Some("User statement"),
+                None,
+                None,
+                false,
+                token.is_some(),
+                token,
+            )
+        };
+        let preview = supersede(None).unwrap();
+        let error = supersede(preview["preview_token"].as_str())
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("nothing was changed"), "{error}");
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("facts/Tea.md")).unwrap(),
+            fact
+        );
+        assert!(!dir.path().join("facts/Coffee.md").exists());
+    }
+
+    #[test]
+    fn the_title_and_the_claim_of_a_fact_are_changed_where_they_are() {
+        for (body, title, claim, wanted) in [
+            (
+                "# A\n\nold\nclaim\n\nrest  \n",
+                Some("B"),
+                None,
+                "# B\n\nold\nclaim\n\nrest  \n",
+            ),
+            (
+                "# A\n\nold\nclaim\n\nrest  \n",
+                None,
+                Some("new"),
+                "# A\n\nnew\n\nrest  \n",
+            ),
+            ("\n\n# A\r\nold", Some("B"), Some("new"), "\n\n# B\r\nnew"),
+            ("old\n", Some("B"), Some("new"), "# B\n\nnew\n"),
+            ("# A", None, Some("new"), "# A\n\nnew"),
+            ("", Some("B"), Some("new"), "# B\n\nnew"),
+            ("  \n", None, None, "  \n"),
+        ] {
+            assert_eq!(rebuild_fact_body(body, title, claim), wanted, "{body:?}");
+        }
+        for (body, wanted) in [
+            ("a", "a\n\nx\n"),
+            ("a\n", "a\n\nx\n"),
+            ("a\r\n  \r\n", "a\r\n  \r\nx\r\n"),
+            ("a\n\n\n", "a\n\n\nx\n"),
+            ("", "x\n"),
+            ("a x b", "a x b"),
+        ] {
+            assert_eq!(append_lifecycle_note(body, "x"), wanted, "{body:?}");
+        }
     }
 
     #[test]
