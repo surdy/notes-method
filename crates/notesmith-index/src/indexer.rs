@@ -1135,7 +1135,7 @@ mod tests {
             )
             .unwrap();
         let wanted = [
-            None,
+            Some("Work/Plan.md"),
             Some("Plan"),
             Some("markdown_link"),
             Some("frontmatter"),
@@ -1226,9 +1226,7 @@ mod tests {
     fn index_note_extracts_dangling_wikilinks_into_view() {
         let conn = test_connection();
 
-        // Source note references four wikilink-style targets and two
-        // non-wikilink links (external + markdown, which store NULL target_path
-        // and must never appear as dangling).
+        // The external one has no `target_path` and must never appear as dangling.
         let mut source = make_note("hub.md", "hub body");
         source.links = vec![
             make_link(LinkType::WikiLink, "Existing Note", Some("here"), 1),
@@ -1265,8 +1263,7 @@ mod tests {
             .collect::<Result<Vec<_>, _>>()
             .unwrap();
 
-        // Only the unresolved wikilink + embed are dangling; the resolved
-        // wikilink and both NULL-target links are excluded.
+        // A link in Markdown to a note that is not there is dangling as a wikilink is.
         assert_eq!(
             rows,
             vec![
@@ -1283,6 +1280,13 @@ mod tests {
                     "assets/missing.png".to_string(),
                     "embed".to_string(),
                     3,
+                ),
+                (
+                    "hub.md".to_string(),
+                    Some("hub".to_string()),
+                    "./other.md".to_string(),
+                    "markdown_link".to_string(),
+                    5,
                 ),
             ]
         );

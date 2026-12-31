@@ -62,7 +62,7 @@ fn create_schema_in(conn: &Connection) -> rusqlite::Result<()> {
             path TEXT NOT NULL,
             title TEXT,
             -- The name of the file and the title, in the form in which links find them, see `resolve.rs`.
-            name_key TEXT NOT NULL,
+            name_key TEXT NOT NULL DEFAULT '',
             title_key TEXT,
             created_at TEXT,
             updated_at TEXT,
@@ -283,17 +283,16 @@ mod tests {
     }
 
     #[test]
-    fn a_cache_from_before_the_suffixes_of_paths_is_emptied() {
+    fn a_cache_from_before_links_had_their_notes_is_emptied() {
         let conn = Connection::open_in_memory().unwrap();
         create_schema(&conn).unwrap();
-        // Notes without their suffixes would leave links to them dangling.
+        // Otherwise all its links would count as dangling.
         conn.execute_batch(
             "DROP VIEW v_dangling_links;
-             DROP TABLE note_suffixes;
              CREATE VIEW v_dangling_links AS SELECT 'old' AS raw_target;
              INSERT INTO notes (vault_name, path, mtime_unix, content_hash)
              VALUES ('v', 'a/b.md', 0, '');
-             UPDATE _meta SET value = '5' WHERE key = 'schema_version';",
+             UPDATE _meta SET value = '9' WHERE key = 'schema_version';",
         )
         .unwrap();
 

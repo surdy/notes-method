@@ -77,8 +77,9 @@ impl Affected {
         }
         // The links in the notes themselves are new, whatever they lead to.
         let mut own: BTreeMap<String, Vec<&str>> = BTreeMap::new();
+        // The `+` keeps SQLite from the index on the names, for which it would read all links of the vault for each note.
         let mut select = conn.prepare_cached(
-            "SELECT DISTINCT name_key FROM links
+            "SELECT DISTINCT +name_key FROM links
              WHERE vault_name = ?1 AND source_path = ?2 AND name_key IS NOT NULL",
         )?;
         for (path, _) in &self.before {

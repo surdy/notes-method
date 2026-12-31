@@ -3,7 +3,7 @@
 
 mod common;
 
-use common::{Vault, note, read_all, vault, work};
+use common::{VAULT, Vault, note, read_all, vault, work};
 use notesmith_ops::Ops;
 
 /// Queries of the kit and the documentation that join many notes with their fields.
@@ -103,19 +103,32 @@ fn a_query_without_an_end_says_that_rows_are_missing() {
     assert_eq!(answer["row_count"], 10_000);
 }
 
+/// Each note links to one that all others link to as well.
 #[test]
-fn vault_stats_finds_the_notes_of_links_once_and_leaves_nothing_behind() {
-    let vault = meetings(200);
-    let find = "SELECT COUNT(*) FROM (
-        SELECT DISTINCT source_path, resolved_path FROM links
-        WHERE resolved_path IS NOT NULL AND resolved_path <> source_path)";
-    let once = work(&vault.cache, || {
-        read_all(&vault.cache, find);
+fn to_index_a_note_again_costs_no_look_at_the_links_of_others() {
+    let [few, many] = [100, 400].map(|count| {
+        let text = |at| format!("[[Home]] [[old/Home]] [[Note {}]]", at + 1);
+        let notes = (0..count).map(|at| note(&format!("Note {at}.md"), &text(at)));
+        let notes: Vec<_> = notes.chain([note("Home.md", "")]).collect();
+        let vault = vault(&notes);
+        work(&vault.cache, || {
+            for note in &notes[..count] {
+                vault.cache.update_note(VAULT, note).unwrap();
+            }
+        })
     });
-    let stats = work(&vault.cache, || {
-        vault.ops.vault_stats(None).unwrap();
+    assert!(many < few * 6, "{few}, {many}");
+}
+
+#[test]
+fn vault_stats_grows_with_the_vault_and_leaves_nothing_behind() {
+    let (small, vault) = (meetings(100), meetings(400));
+    let [few, many] = [&small, &vault].map(|vault| {
+        work(&vault.cache, || {
+            vault.ops.vault_stats(None).unwrap();
+        })
     });
-    assert!(stats < once * 3, "{once}, {stats}");
+    assert!(many < few * 6, "{few}, {many}");
 
     let left = vault
         .ops

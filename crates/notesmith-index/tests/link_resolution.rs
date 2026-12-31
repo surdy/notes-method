@@ -92,7 +92,8 @@ fn links_in_markdown_and_in_properties_lead_somewhere_too() {
         let one = all.next().unwrap_or_else(|| panic!("no {link}: {found:?}"));
         one.2.as_deref()
     };
-    assert_eq!(lead("a/n.md", "Foo.md"), Some("a/Foo.md"));
+    // The whole path of a file comes before one that is nearer, also in Markdown.
+    assert_eq!(lead("a/n.md", "Foo.md"), Some("Foo.md"));
     assert_eq!(lead("a/n.md", "../My note.md#part"), Some("My note.md"));
     assert_eq!(lead("a/n.md", "Title"), Some("t.md"));
     for link in ["gone.md", "gone", "pic.png", "https://e.org/x.md"] {
