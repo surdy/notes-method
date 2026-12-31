@@ -62,8 +62,14 @@ function kindOf(code: number): number {
 	return kind;
 }
 
+/** Letters that usual fonts move no nearer to a space, or to one another. The scripts that are not here have hardly any kerning. */
+const APART = new Set(
+	Array.from(' \t\n\r\f\u00a0abcdeghilmnopqsuBCDEGHIMNOQRSUZ0123456789абвеийлмнопрсшыьяαεηικμνοπσςω', (it) => it.charCodeAt(0))
+);
+const isApart = (code: number) => APART.has(code) || (code >= 0x590 && !(code >= 0x1e00 && code < 0x2070));
+
 /** Where lines end: only where the text says so, or at the width of the page, or at one that can be much smaller. */
-type Lines = 'as written' | 'wide' | 'narrow';
+export type Lines = 'as written' | 'wide' | 'narrow';
 
 /** The first letter that has a direction. */
 export function directionOfText(text: string): 'ltr' | 'rtl' | null {
@@ -105,6 +111,14 @@ export class LineCost {
 	private fonts = 0;
 	private isRight = false;
 	private font = PLAIN;
+	/** Letters that Chromium has to place together, as each could be moved nearer to the next one. */
+	private chain = 0;
+	private wasApart = true;
+	/**
+	 * What it costs that lines end among them: for each line, Chromium places all of them again. That is nothing in usual text,
+	 * and `W W W …` takes half a minute. Without kerning there is none of it, so this is no part of the work.
+	 */
+	kerning = 0;
 	/** Letters of other scripts. For each, the browser looks for a font. */
 	private readonly seen = new Set<number>();
 
@@ -117,9 +131,16 @@ export class LineCost {
 		this.marks = 0;
 	}
 
+	/** The line ends there in any case. */
+	endChain() {
+		this.chain = 0;
+		this.wasApart = true;
+	}
+
 	/** What comes is laid out for itself. */
 	end() {
 		this.endWord();
+		this.endChain();
 		this.allLetters = 0;
 		this.allTurns = 0;
 		this.fonts = 0;
@@ -131,6 +152,12 @@ export class LineCost {
 		this.fonts += 1;
 		this.texts += 1;
 		return lines === 'as written' ? 0 : 0.04 * this.texts;
+	}
+
+	private link(apart: boolean, width: number) {
+		this.chain = apart && this.wasApart ? 0 : this.chain + 1;
+		this.wasApart = apart;
+		this.kerning += (0.02 / width) * this.chain;
 	}
 
 	/** The text goes on in the other direction. */
@@ -154,6 +181,7 @@ export class LineCost {
 			const kind = kindOf(code);
 			end += code > 0xffff ? 2 : 1;
 			this.allLetters += 1;
+			if (isWrapped) this.link(isApart(code), width);
 			work += again * this.fonts;
 			if (kind === MARK || kind === ACCENT) {
 				this.marks += 1;
@@ -212,6 +240,134 @@ function fontOf(kind: number, code: number): number {
 	return kind === OTHER || kind === RIGHT ? code >> 7 : PLAIN;
 }
 
+/** From here on, letters are not moved nearer to one another: half a second. */
+const KERNING = 40_000;
+/** All columns of a page may take so much more work: two seconds, for each change of the width too. */
+const COLUMNS = 170_000;
+/**
+ * How many times the work is more in no columns, in some, and in some that are in others. Both browsers lay out what is in
+ * columns again and again, to find how high they are. A table in columns is much worse, as WebKit does so for each cell.
+ * And where a style leaves little room, each letter can have a line.
+ */
+export const IN_COLUMNS = { text: [0, 3, 8], tight: [0, 12, 40], table: [0, 25, 30], kerning: [1, 10, 20], line: [1, 8, 40] };
+/** What columns with a table cost besides, however small it is, by how many tables are in one another. In columns that are in others, Chromium multiplies them. */
+const withTables = (depth: number, isInner: boolean) => (depth === 0 ? 0 : isInner ? 4000 * 1.4 ** depth : 200 + 60 * depth ** 2);
+/** Higher than 33 million pixels, which browsers cannot count, Chromium never finds how high columns are. */
+const HIGHEST = 20_000_000;
+/** No letter is larger in a browser. */
+const LARGEST = 10_000;
+/** Pixels of an image, at the most. */
+const IMAGE = 1000;
+const UNITS: Record<string, number> = { px: 1, pt: 1.34, pc: 16, cm: 37.8, mm: 3.78, q: 0.95, in: 96 };
+const SIZE = /(?<![\w.])(\d+(?:\.\d+)?|\.\d+)(?:e([+-]?\d+))?(px|r?em|ex|ch|r?lh|%|p[tc]|[cm]m|q|in)?(?![\w.])/gi;
+
+/** `columns: 1` too. */
+export const hasColumns = (element: Element) => /(?:^|;)\s*column(?:s|-count)\s*:/i.test(element.getAttribute('style') ?? '');
+
+const isTight = (element: Element) => /(?:width|size|margin|padding|indent|spacing)[\w-]*\s*:/i.test(element.getAttribute('style') ?? '');
+
+type Letters = { size: number; line: number };
+
+/** The letters in an element, and the most that its style makes it higher. It says more than there is, and that is little in any note. */
+function heightOf(element: Element, { size, line }: Letters): { letters: Letters; height: number } {
+	const { localName: name } = element;
+	if (name === 'big') size *= 1.2;
+	if (/^(?:h[1-6]|font)$/.test(name)) size = Math.max(size, 60);
+	let extra = 0;
+	for (const declaration of (element.getAttribute('style') ?? '').split(';')) {
+		const [, property, value] = /^\s*([\w-]+)\s*:([^]*)$/.exec(declaration) ?? [];
+		if (!property || /color|image|background|family|weight|opacity|column/i.test(property)) continue;
+		const isFont = /^font(?:-size)?$/i.test(property);
+		const [above, lengths] = [size, [] as number[]];
+		for (const [, digits, power = '0', unit = ''] of value.matchAll(SIZE)) {
+			const number = +digits * 10 ** +power;
+			const kind = unit.toLowerCase();
+			if (kind) lengths.push(number * (UNITS[kind] ?? (kind === '%' ? above / 100 : kind.endsWith('lh') ? above * line : above)));
+			else if (/^line-height$/i.test(property) || (isFont && value.includes('/') && number <= 10)) line = Math.max(1.5, number);
+		}
+		const length = Math.max(0, ...lengths);
+		if (!isFont) extra += 2 * (/%/.test(value) ? Math.max(length, IMAGE) : length);
+		else if (length > 0) size = length;
+		else if (/large/i.test(value)) size = Math.max(size * 1.2, 60);
+	}
+	size = Math.min(size, LARGEST);
+	const isImage = /^(?:img|video|audio|svg|picture)$/.test(name);
+	return { letters: { size, line }, height: extra + size * line + (isImage ? IMAGE : 0) };
+}
+
+/** Counts how much work the elements with columns are, and says which ones a browser cannot do in time. */
+class ColumnCost {
+	readonly tooSlow: Element[] = [];
+	/** Of those that stay. */
+	private all = 0;
+	/** The outermost one that is open, with those in it. */
+	private box: { element: Element; inner: Element[]; one: number; two: number; height: number; tables: number; deepest: number; deepestInner: number } | null = null;
+	private open = 0;
+	/** In how many elements the text is whose style can leave it little room. */
+	private tight = 0;
+	private letters: Letters[] = [];
+
+	/** How many the text is in. The app shows no more. */
+	get level(): number {
+		return Math.min(this.open, 2);
+	}
+
+	start(element: Element) {
+		const isIt = hasColumns(element);
+		if (isIt && !this.box) this.box = { element, inner: [], one: 0, two: 0, height: 0, tables: 0, deepest: 0, deepestInner: 0 };
+		else if (isIt) this.box!.inner.push(element);
+		if (isIt) this.open += 1;
+		if (isIt && this.open === 2) this.box!.deepestInner = this.box!.tables;
+		// Also outside, as the size of the letters goes on into it.
+		const found = heightOf(element, this.letters.at(-1) ?? { size: 20, line: 1.5 });
+		this.letters.push(found.letters);
+		if (!this.box) return;
+		if (isTight(element)) this.tight += 1;
+		this.box.height += found.height;
+		if (element.localName !== 'table') return;
+		this.box.tables += 1;
+		this.box.deepest = Math.max(this.box.deepest, this.box.tables);
+		if (this.open > 1) this.box.deepestInner = Math.max(this.box.deepestInner, this.box.tables);
+	}
+
+	add(node: Node, work: number) {
+		const { box, level } = this;
+		if (!box) return;
+		if (node instanceof Text) {
+			const { size, line } = this.letters.at(-1)!;
+			box.height += node.data.replace(/\s+/g, '').length * size * line;
+		}
+		// Chromium draws it anew for each column.
+		const own = node.nodeName.toLowerCase() === 'hr' ? 3 * work : work;
+		const kind = box.tables > 0 ? 'table' : this.tight > 0 ? 'tight' : 'text';
+		box.one += own * IN_COLUMNS[kind][1];
+		box.two += own * IN_COLUMNS[kind][level];
+	}
+
+	end(element: Element) {
+		this.letters.pop();
+		const { box } = this;
+		if (!box) return;
+		if (isTight(element)) this.tight -= 1;
+		if (element.localName === 'table') box.tables -= 1;
+		if (!hasColumns(element)) return;
+		this.open -= 1;
+		if (element !== box.element) {
+			if (this.open > 1) return;
+			box.two += withTables(box.deepestInner, true);
+			return;
+		}
+		this.box = null;
+		box.one += withTables(box.deepest, false);
+		box.two += withTables(box.deepest, false);
+		if (box.height > HIGHEST || this.all + box.one > COLUMNS) this.tooSlow.push(element, ...box.inner);
+		else if (this.all + box.two > COLUMNS) {
+			this.tooSlow.push(...box.inner);
+			this.all += box.one;
+		} else this.all += box.two;
+	}
+}
+
 /** Goes through what is put into the page, in its order, and says what is too much. */
 export class LayoutCost {
 	/** Of what is laid out in one go. */
@@ -232,7 +388,22 @@ export class LayoutCost {
 	private inLine = 0;
 	private textsInLine = 0;
 	private lineStart: Node | null = null;
+	/** Of elements with columns that the line is in. */
+	private levels = 0;
 	readonly long: Node[] = [];
+	private readonly columns = new ColumnCost();
+	/** See `LineCost`, for the whole page. */
+	private kerning = 0;
+
+	/** Elements whose columns take too long. The last ones of the page, and first those that are in others. */
+	get tooSlow(): Element[] {
+		return this.columns.tooSlow;
+	}
+
+	/** Whether the page needs letters that stay where they are, or lines take too long. */
+	get hasSlowLetters(): boolean {
+		return this.kerning > KERNING;
+	}
 
 	/** `refuse` gets what is too large, and throws. */
 	constructor(
@@ -251,11 +422,13 @@ export class LayoutCost {
 		for (let count = 1; node; count += 1) {
 			if (count % 500 === 0) await pause();
 			const usual = node instanceof Text ? 1 + node.length / LETTERS : (HEAVY.get(node.nodeName.toLowerCase()) ?? 1);
+			if (node instanceof Element) this.columns.start(node);
 			const own = node instanceof Text ? this.text(node) : node instanceof Element ? this.start(node) : 0;
 			const added = this.toAdd(node);
 			if (own + added > usual) works.set(node, own + added);
 			// A block comes into the page in stretches, but a table does not.
 			this.all += added;
+			this.columns.add(node, own);
 			if (this.tables > 0) this.block += added;
 			this.add(own);
 			if (node.firstChild) {
@@ -263,7 +436,10 @@ export class LayoutCost {
 				continue;
 			}
 			while (node && node !== root) {
-				if (node instanceof Element) this.end(node);
+				if (node instanceof Element) {
+					this.end(node);
+					this.columns.end(node);
+				}
 				if (node.nextSibling) break;
 				node = node.parentNode;
 			}
@@ -293,8 +469,12 @@ export class LayoutCost {
 		const lines = !isWrapped ? 'as written' : this.narrow >= NARROW ? 'narrow' : 'wide';
 		const start = this.line.startText(lines) + (isMore ? 1 : 0);
 		const slow = this.slow > 0 ? SLOW * data.length : 0;
+		const before = this.line.kerning;
 		const work = start + slow + this.line.add(data, 0, data.length, this.most, lines).work;
+		const levels = this.columns.level;
+		this.kerning += (this.line.kerning - before) * IN_COLUMNS.kerning[levels];
 		this.lineStart ??= text;
+		this.levels = Math.max(this.levels, levels);
 		this.inLine += work;
 		this.textsInLine += 1;
 		return work;
@@ -335,17 +515,20 @@ export class LayoutCost {
 	private newLine(name: string) {
 		const isBlock = BLOCKS.has(name);
 		if (isBlock && this.tables === 0 && this.wholes === 0) this.block = 0;
-		if (name === 'br') this.line.endWord();
-		else if (isBlock || LINES.has(name)) this.endLine();
+		if (name === 'br') {
+			this.line.endWord();
+			this.line.endChain();
+		} else if (isBlock || LINES.has(name)) this.endLine();
 	}
 
 	/** Also at the end of all, where no element ends the line. */
 	endLine() {
 		this.line.end();
-		if ((this.inLine > LONG_LINE || this.textsInLine > MANY_TEXTS) && this.lineStart) this.long.push(this.lineStart);
+		if ((this.inLine > LONG_LINE / IN_COLUMNS.line[this.levels] || this.textsInLine > MANY_TEXTS) && this.lineStart) this.long.push(this.lineStart);
 		this.inLine = 0;
 		this.textsInLine = 0;
 		this.lineStart = null;
+		this.levels = 0;
 	}
 
 	/** In a line, what has a direction of its own is a change of it. */
@@ -372,6 +555,6 @@ function narrowness(element: Element): number {
 	if (name === 'td' || name === 'th') return NARROW;
 	const style = element.getAttribute('style');
 	if (style && /width|margin|padding|size|spacing|indent/.test(style)) return NARROW;
-	if (style && /column(?:s|-count)/i.test(style)) return NARROW;
+	if (hasColumns(element)) return NARROW;
 	return ['blockquote', 'dd', 'fieldset', 'figure', 'menu', 'ol', 'ul'].includes(name) ? 1 : 0;
 }

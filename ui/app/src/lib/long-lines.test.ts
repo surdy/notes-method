@@ -51,6 +51,22 @@ describe('long lines', () => {
 		expect(after.querySelector('p')!.lastElementChild!.innerHTML).toBe('next');
 	});
 
+	it('are parted earlier in columns, where the browser lays them out again and again', async () => {
+		const [usual, arabic] = ['Some words. '.repeat(2000), ARABIC.repeat(1000)];
+		const count = async (styles: string[], text: string) => {
+			const element = await part(styles.reduceRight((all, style) => `<div style="${style}">${all}</div>`, `<p>${text}</p>`));
+			return element.querySelector('p')!.children.length;
+		};
+		expect(await count([], arabic)).toBe(0);
+		expect(await count(['column-gap: 1px'], arabic)).toBe(0);
+		const [one, two] = [await count(['columns: 4'], arabic), await count(['columns: 4', 'column-count: 2'], arabic)];
+		expect(one).toBeGreaterThan(1);
+		expect(two).toBeGreaterThan(2 * one);
+		expect(await count(['columns: 4', 'columns: 4'], usual)).toBe(0);
+		const after = await part(`<div style="columns: 4"><p style="columns: 4">a</p></div><p>${arabic}</p>`);
+		expect(after.lastElementChild!.children).toHaveLength(0);
+	});
+
 	it('leave a field and a dropdown in one piece', async () => {
 		const long = ARABIC.repeat(5000);
 		const [options, shapes] = [`<option>${long.repeat(4)}</option>`.repeat(2), '<path></path>'.repeat(21_000)];

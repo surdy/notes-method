@@ -11,6 +11,12 @@
 	overflow-wrap: break-word;
 }
 
+/* Chromium would place all letters of a line again for each line that they end in, see `layout-cost.ts`. */
+.note-page[data-slow-letters],
+.note-page[data-slow-letters] * {
+	font-kerning: none !important;
+}
+
 .note-page p {
 	margin: 0 0 var(--paragraph-spacing);
 }

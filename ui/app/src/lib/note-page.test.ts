@@ -600,6 +600,89 @@ describe('limits', () => {
 		expect(element.querySelectorAll('p[style="column-gap: 1px"]')).toHaveLength(3);
 	});
 
+	it('take columns off that would take too long, the inner ones first, and leave the text', async () => {
+		const styles = async (...texts: string[]) => {
+			const { element } = await shown(answer(texts.join('')));
+			const whole = document.createElement('div');
+			whole.innerHTML = texts.join('');
+			expect(element.textContent === whole.textContent).toBe(true);
+			return [...element.querySelectorAll('div')].map((it) => it.getAttribute('style'));
+		};
+		const box = (inner: string, more = '') => `<div style="columns: 4">${`<div style="color: red; columns: 4${more}">${inner}</div>`}</div>`;
+		const [both, one, none] = [['columns: 4', 'color: red; columns: 4'], ['columns: 4', 'color: red'], [null, 'color: red']];
+		const paragraph = `<p>${'Some words of a text that goes on. '.repeat(15)}</p>`;
+		const rows = (count: number) => `<table><tbody>${'<tr><td>one</td><td>two</td><td>three</td></tr>'.repeat(count)}</tbody></table>`;
+		// As people write: an article of 100 KB, and lists, tables and images.
+		expect(await styles(box(paragraph.repeat(190)))).toEqual(both);
+		const image = '<img alt="" src="/none">';
+		const mixed = `<ul>${'<li>some words in it</li>'.repeat(300)}</ul>${rows(100)}${image.repeat(200)}<h2>A title</h2>`;
+		expect(await styles(box(mixed + paragraph))).toEqual(both);
+		// The same is less work in fewer columns.
+		expect(await styles(box(paragraph.repeat(1500)))).toEqual(one);
+		expect(await styles(box(paragraph.repeat(6000)))).toEqual(none);
+		// A table is much more, and others in it are more with each.
+		expect(await styles(box(rows(1800)))).toEqual(none);
+		const nested = (depth: number, inner = 'a') => '<table><tbody><tr><td>'.repeat(depth) + inner + '</td></tr></tbody></table>'.repeat(depth);
+		expect(await styles(box(nested(4).repeat(10)))).toEqual(both);
+		expect(await styles(box(nested(14).repeat(10)))).not.toEqual(both);
+		expect(await styles(box('<hr>'.repeat(25_000)))).toEqual(none);
+		// Between the columns too, and however small they are.
+		expect(await styles(`<div style="columns: 4">${nested(12, '<div style="columns: 4">a</div>')}</div>`)).toEqual(['columns: 4', null]);
+		const small = `<div style="columns: 4">${nested(8)}</div>`;
+		expect((await styles(small.repeat(20))).at(-1)).toBe('columns: 4');
+		expect((await styles(small.repeat(60))).at(-1)).toBeNull();
+		const letters = `<p>${'x'.repeat(10_000)}</p>`.repeat(15);
+		// Where there is little room, each letter can have a line.
+		expect(await styles(box(`<p style="max-width: 1px">a</p>${letters}`))).toEqual(both);
+		expect(await styles(box(`<section style="word-break: break-all; max-width: 1px">${letters}</section>`))).toEqual(one);
+		const medium = box(paragraph.repeat(1200));
+		expect(await styles(medium, medium, medium)).toEqual([...one, ...one, ...none]);
+		// All of the page together: the last ones, and what comes after them if it is small.
+		const large = box(paragraph.repeat(300));
+		expect(await styles(large, large, large, large, box('a'))).toEqual([...both, ...both, ...both, ...one, ...both]);
+		expect(await styles(...Array.from({ length: 12 }, () => `<div style="columns: 4">${paragraph.repeat(1000)}</div>`))).toContain(null);
+	}, 60_000);
+
+	it('take columns off that are higher than a browser can count', async () => {
+		const inColumns = async (inner: string) => {
+			const { element } = await shown(answer(`<div style="columns: 4">${inner}</div>`));
+			return element.firstElementChild!.hasAttribute('style');
+		};
+		const large = (style: string, inner: string) => `<div style="font-size: 1000px"><p style="${style}">${inner}</p></div>`;
+		for (const [style, count] of [['font-size: 1em', 14_000], ['font-size: 120%', 12_000], ['font-size: 50em', 1400], ['font: 5000%/10 serif', 210], ['line-height: 10', 2100]] as const) {
+			expect(await inColumns(large(style, 'x '.repeat(count))), style).toBe(false);
+			expect(await inColumns(large(style, 'x '.repeat(count / 2))), style).toBe(true);
+		}
+		expect(await inColumns(large('', '<b style="display: block; padding: 50em">x</b>'.repeat(210)))).toBe(false);
+		expect(await inColumns('<img alt="" src="/none">'.repeat(21_000))).toBe(false);
+		expect(await inColumns(`<p style="font-family: a1000000px; color: #100000; min-height: 100px">${'x '.repeat(20_000)}</p>`)).toBe(true);
+		// The letters that are around the columns.
+		const { element } = await shown(answer(`<div style="font-size: 1000px"><p style="columns: 4">${'x '.repeat(14_000)}</p></div>`));
+		expect(element.querySelector('p')!.hasAttribute('style')).toBe(false);
+	}, 60_000);
+
+	it('do without kerning where it would make lines slow', async () => {
+		const isSlow = async (html: string) => (await shown(answer(html))).element.hasAttribute('data-slow-letters');
+		const inColumns = (inner: string) => `<div style="columns: 4"><p style="columns: 4">${inner}</p></div>`;
+		for (const word of ['W ', 'T ', 'AVA ', 'AV', '<b>W</b> ']) {
+			// With elements it is parted, and little is in each block.
+			if (!word.startsWith('<')) expect(await isSlow(inColumns(word.repeat(1500))), word).toBe(true);
+			expect(await isSlow(`<p style="max-width: 65px">${word.repeat(10_000)}</p>`), word).toBe(true);
+			expect(await isSlow(inColumns(word.repeat(50))), word).toBe(false);
+			expect(await isSlow(`<p>${word.repeat(500)}</p>`), word).toBe(false);
+		}
+		expect(await isSlow(`<p>${'W '.repeat(47_000)}</p>`)).toBe(true);
+		for (const text of ['W W W<br>', 'Some words of a text that goes on. ', 'это слово и я ', '\u0628\u0639\u0636 ', '字', 'W<br>', 'WHO TOLD YOU THAT THEY ARE HERE? ']) {
+			expect(await isSlow(inColumns(text.repeat(text === 'W W W<br>' ? 700 : 3000))), text).toBe(false);
+		}
+		expect(await isSlow(inColumns(`<b>${'W '.repeat(20)}</b>`) + `<p>${'W '.repeat(20)}</p>`.repeat(5000))).toBe(false);
+		expect(await isSlow(`<pre>${'W '.repeat(47_000)}</pre>`)).toBe(false);
+		// It is of the page that is shown.
+		const element = document.createElement('div');
+		for (const html of [inColumns('W '.repeat(3000)), 'a']) await showPage(element, answer(html), { vault: 'v', source: '' });
+		expect(element.hasAttribute('data-slow-letters')).toBe(false);
+	});
+
 	it('count some elements as more', () => {
 		expect(() => piecesOf('<p><video></video></p>'.repeat(6_000))).toThrow('too many elements');
 		expect(() => piecesOf('<details></details>'.repeat(60_000))).toThrow('too many elements');

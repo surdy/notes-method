@@ -409,6 +409,61 @@ test('a page never blocks the window for long, whether it is shown or refused', 
 	}
 });
 
+test('columns never block the window for long, also when it gets another width', async ({ page }) => {
+	await open(page);
+	const busy = new Busy(page);
+	test.setTimeout(300_000);
+	// The letters are kept apart by a rule of the page.
+	await page.evaluate(async () => {
+		await import(/* @vite-ignore */ '/app/src/lib/note.css' as string);
+		document.querySelector('.note-html')!.classList.add('note-page');
+	});
+	const inColumns = (inner: string) => `<div style="columns: 4"><div style="columns: 4">${inner}</div></div>`;
+	const inTables = (count: number, inner: string) => '<table><tbody><tr><td>'.repeat(count) + inner + '</td></tr></tbody></table>'.repeat(count);
+	const long = 'Some words of a text that goes on. ';
+	/** The text, and how many levels of columns are left. */
+	const cases: Record<string, [string, number]> = {
+		'an article': [inColumns(`<h2>A title</h2><p>${long.repeat(15)}</p>`.repeat(180)), 2],
+		'letters that are moved nearer': [inColumns(`<p>${'W '.repeat(3000)}</p>`), 2],
+		'many such letters': [inColumns(`<p>${'T '.repeat(47_000)}</p>`), 2],
+		'such letters in narrow lines': [`<p style="max-width: 65px">${'W '.repeat(47_000)}</p>`, 0],
+		'large letters': [inColumns(`<p style="font-size: 1000px">${'W '.repeat(4000)}</p>`), 2],
+		'larger letters': [inColumns(`<div style="font-size: 1000px"><p style="font-size: 50em">${'x '.repeat(3000)}</p></div>`), 0],
+		'higher than browsers can count': [inColumns(`<p style="font-size: 1000px">${'x '.repeat(30_000)}</p>`), 0],
+		'a paragraph in Arabic': [inColumns(`<p>${'\u0628\u0639\u0636 \u0648 '.repeat(5000)}</p>`), 2],
+		'letters in lines of their own': [inColumns(`<p style="word-break: break-all; max-width: 1px">${'x'.repeat(94_000)}</p>`), 2],
+		'a table': [inColumns(`<table><tbody>${'<tr><td>one</td><td>two</td><td>three</td></tr>'.repeat(2100)}</tbody></table>`), 0],
+		'tables in one another': [inColumns(inTables(16, 'a').repeat(10)), 1],
+		'tables between the columns': [
+			inTables(1, `<div style="columns: 4">${inTables(4, `<div style="columns: 4">${inTables(4, `<p>${long}</p>`.repeat(2000))}</div>`)}</div>`),
+			1
+		]
+	};
+	for (const [name, [html, levels]] of Object.entries(cases)) {
+		await page.evaluate(() => document.querySelector('.note-html')!.replaceChildren());
+		await busy.start();
+		const left = await page.evaluate(async (html) => {
+			const { showPage } = (window as unknown as Shown).notePage;
+			const element = document.querySelector<HTMLElement>('.note-html')!;
+			const drawn = async () => {
+				await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+				await new Promise((done) => setTimeout(done, 50));
+			};
+			await showPage(element, { parts: [{ file: 'a.md', frame: '', html }], key: 'key', hash: 'h', tasks: [] }, { vault: 'v', source: '' });
+			await drawn();
+			for (const width of ['640px', '333px', '']) {
+				element.style.width = width;
+				await drawn();
+			}
+			const inColumns = [...element.querySelectorAll('[style*="columns: 4"]')];
+			return inColumns.some((it) => it.querySelector('[style*="columns: 4"]')) ? 2 : Math.min(inColumns.length, 1);
+		}, html);
+		expect(left, name).toBe(levels);
+		expect((await busy.end(name)).gap, name).toBeLessThan(LONGEST_GAP);
+		expect(await page.evaluate(isComplete, { texts: [html], isRefused: false }), name).toEqual({ isSame: true, others: [] });
+	}
+});
+
 test('ordinary text is shown whole, however long a paragraph is', async ({ page }) => {
 	await open(page);
 	const busy = new Busy(page);

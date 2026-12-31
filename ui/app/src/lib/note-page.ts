@@ -18,7 +18,7 @@
  */
 import createDOMPurify, { type Config, type DOMPurify } from 'dompurify';
 import { API_BASE } from './api/core';
-import { BLOCKS, directionOfText, HEAVY, LayoutCost, LETTERS, WHOLE } from './layout-cost';
+import { BLOCKS, directionOfText, hasColumns, HEAVY, LayoutCost, LETTERS, WHOLE } from './layout-cost';
 import { partLongLines, stretches, type Line } from './long-lines';
 import { pauses } from './pauses';
 import { localLink } from './safe-html';
@@ -528,6 +528,7 @@ class PageBuilder {
 		await this.dress?.(nodes, this.shown, this.pause);
 		await partLongLines(nodes, this.pause, this.line);
 		for (const [node, work] of await this.cost.count(nodes, this.pause)) this.works.set(node, work);
+		for (const element of this.cost.tooSlow.splice(0)) removeColumns(element);
 		// Backwards, as those that are in others are skipped there.
 		for (const element of this.autos.reverse()) {
 			if (!nodes.contains(element)) continue;
@@ -547,6 +548,7 @@ class PageBuilder {
 			for (const { nodes, into } of later.rests) rests.push({ nodes, into: into ?? rest.into });
 			const change = () => {
 				if (!this.isShown) this.element.replaceChildren();
+				this.element.toggleAttribute('data-slow-letters', this.cost.hasSlowLetters);
 				this.isShown = true;
 				rest.into.append(rest.nodes);
 			};
@@ -731,14 +733,20 @@ class PageBuilder {
 function limitColumns(nodes: DocumentFragment, most: number) {
 	const around: Element[] = [];
 	for (const element of nodes.querySelectorAll('[style*="column" i]')) {
-		const declarations = element.getAttribute('style')!.split('; ');
-		const others = declarations.filter((it) => !/^column(?:s|-count)\s*:/i.test(it));
-		if (others.length === declarations.length) continue;
+		if (!hasColumns(element)) continue;
 		while (around.length > 0 && !around[around.length - 1].contains(element)) around.pop();
 		if (around.length < most) around.push(element);
-		else if (others.length > 0) element.setAttribute('style', others.join('; '));
-		else element.removeAttribute('style');
+		else removeColumns(element);
 	}
+}
+
+function removeColumns(element: Element) {
+	const others = element
+		.getAttribute('style')!
+		.split('; ')
+		.filter((it) => !/^column(?:s|-count)\s*:/i.test(it));
+	if (others.length > 0) element.setAttribute('style', others.join('; '));
+	else element.removeAttribute('style');
 }
 
 /**

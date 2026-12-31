@@ -3,10 +3,11 @@
  * blocks, each of which is laid out for itself. All of the text stays, and only its lines end at other places. The same for
  * `details` with very much in it.
  */
-import { BLOCKS, LayoutCost, LETTERS, LineCost, LINES, WHOLE } from './layout-cost';
+import { BLOCKS, hasColumns, IN_COLUMNS, LayoutCost, LETTERS, LineCost, LINES, WHOLE, type Lines } from './layout-cost';
 
-/** The work of each block. */
+/** The work of each block. In columns it is less, as the browser lays them out again and again. */
 const STRETCH = 20_000;
+type Stretch = { most: number; lines: Lines };
 /** And the most nodes that are in it. */
 const MOST_NODES = 2000;
 /** A block ends at a space if there is one among so many letters before. */
@@ -49,14 +50,20 @@ export async function partLongLines(root: ParentNode & Node, pause: () => Promis
 	const first = [...root.childNodes].find((node) => !isSpace(node));
 	if (first && endsLine(first)) [line.isOpen, line.last] = [false, null];
 	else if (first && line.last) parents.add(root);
-	for (const parent of parents) await partLine(parent, works, pause, parent === root ? line : { isOpen: false, last: null });
+	for (const parent of parents) await partLine(parent, works, pause, stretchIn(parent), parent === root ? line : { isOpen: false, last: null });
 	if (parents.has(root)) return;
 	const last = [...root.childNodes].findLast((node) => !isSpace(node));
 	if (last) line.isOpen = !endsLine(last) && !endsWithBreak(last);
 }
 
+function stretchIn(parent: Node): Stretch {
+	let levels = 0;
+	for (let node: Node | null = parent; node; node = node.parentNode) if (node instanceof Element && hasColumns(node)) levels += 1;
+	return { most: STRETCH / IN_COLUMNS.line[Math.min(levels, 2)], lines: levels > 0 ? 'narrow' : 'wide' };
+}
+
 /** Each stretch of what is in `parent` and does not end a line comes into a block. */
-async function partLine(parent: Node, works: Map<Node, number>, pause: () => Promise<void>, line: Line) {
+async function partLine(parent: Node, works: Map<Node, number>, pause: () => Promise<void>, stretch: Stretch, line: Line) {
 	let group: Node[] = [];
 	let sum = 0;
 	const flush = () => {
@@ -87,17 +94,17 @@ async function partLine(parent: Node, works: Map<Node, number>, pause: () => Pro
 			}
 			group.push(node);
 			sum += 1;
-			if (sum > STRETCH / 2 || group.length > MOST_NODES / 2) flush();
+			if (sum > stretch.most / 2 || group.length > MOST_NODES / 2) flush();
 			continue;
 		}
 		const work = workOf(node, works);
-		if (work > STRETCH && !WHOLE.has(nameOf(node))) {
+		if (work > stretch.most && !WHOLE.has(nameOf(node))) {
 			flush();
-			if (node instanceof Text) await partText(node, pause, line);
-			else await partLine(node, works, pause, line);
+			if (node instanceof Text) await partText(node, pause, stretch, line);
+			else await partLine(node, works, pause, stretch, line);
 			continue;
 		}
-		if (sum + work > STRETCH || group.length === MOST_NODES) flush();
+		if (sum + work > stretch.most || group.length === MOST_NODES) flush();
 		group.push(node);
 		sum += work;
 	}
@@ -126,9 +133,9 @@ function wrap(nodes: Node[]): Element {
 	return block;
 }
 
-async function partText(text: Text, pause: () => Promise<void>, line: Line) {
+async function partText(text: Text, pause: () => Promise<void>, { most, lines }: Stretch, line: Line) {
 	const parts: Element[] = [];
-	for (const [from, to] of stretches(text.data, 0, text.data.length, STRETCH)) {
+	for (const [from, to] of stretches(text.data, 0, text.data.length, most, lines)) {
 		await pause();
 		const block = document.createElement('div');
 		block.textContent = text.data.slice(from, to);
@@ -149,9 +156,9 @@ function workOf(node: Node, works: Map<Node, number>): number {
 }
 
 /** Parts a text by the work that it is to lay out each stretch for itself. If it can, it does so after a line break, which nobody sees in code. */
-export function* stretches(text: string, from: number, to: number, most: number): Generator<[number, number, number]> {
+export function* stretches(text: string, from: number, to: number, most: number, lines: Lines = 'wide'): Generator<[number, number, number]> {
 	while (from < to) {
-		const { work, end } = new LineCost().add(text, from, to, most, 'wide');
+		const { work, end } = new LineCost().add(text, from, to, most, lines);
 		let next = end;
 		const line = text.lastIndexOf('\n', end - 1) + 1;
 		if (end < to && line > from) next = line;
