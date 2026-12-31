@@ -7,12 +7,13 @@
 use notesmith_core::Frontmatter;
 use notesmith_ofm::NoFiles;
 use notesmith_ofm::metadata;
-use notesmith_ofm::properties::{Data, Properties, Value};
+use notesmith_ofm::properties::{Data, List, Properties, Value};
 use serde_yaml::{Mapping, Number, Value as Yaml};
 use std::collections::HashMap;
 use std::ops::Range;
 
 use crate::frontmatter::extract_frontmatter;
+use crate::list_edit::{Item, one_with_items, same_items, with_items};
 use crate::save_pipeline::parse_frontmatter_mapping;
 
 /// Why no property was changed.
@@ -28,12 +29,24 @@ pub enum NotChangeable {
 /// The note with these properties. Those that have the value already stay as they are written, and so do all others.
 ///
 /// New ones go to the end of the properties. A note without properties gets some if there is a new one.
+///
+/// Of a list, the items that it has already stay as they are written, and only the others are written.
 pub fn set_properties(note: &str, properties: &Mapping) -> Result<String, NotChangeable> {
+    set_told_properties(note, properties, &Mapping::new())
+}
+
+/// [`set_properties`] for somebody who was told these values, which may not be all that the note says. An item of a list that comes back
+/// as it was told stays as it is written.
+pub fn set_told_properties(
+    note: &str,
+    properties: &Mapping,
+    told: &Mapping,
+) -> Result<String, NotChangeable> {
     let changes = properties.iter().map(|(key, value)| match name_of(key) {
         Some(name) => Ok((name, Wanted::Is(value.clone()))),
         None => Err(NotChangeable::NoPlace(String::new())),
     });
-    apply(note, &changes.collect::<Result<Vec<_>, _>>()?)
+    apply(note, &changes.collect::<Result<Vec<_>, _>>()?, told)
 }
 
 /// [`set_properties`] for changes that depend on what is there, or take something away. Only what `change` sets or removes is written.
@@ -47,7 +60,7 @@ pub fn change_properties(
     };
     let mut changes = Changes::of(before);
     change(&mut changes);
-    apply(note, &changes.made)
+    apply(note, &changes.made, &Mapping::new())
 }
 
 /// The properties of a note and what is to be changed in them.
@@ -84,6 +97,38 @@ impl Changes {
         self.make(name, Wanted::Gone);
     }
 
+    /// Takes away the items of a list for which `goes` is true, and adds these at its end. All others stay as they are written, also if
+    /// they say more than the values here. A single value counts as a list with one item. A list that gets empty goes away.
+    pub fn change_items(&mut self, name: &str, goes: impl Fn(&Yaml) -> bool, new: Vec<Yaml>) {
+        let (values, is_list) = match self.get(name).cloned() {
+            None | Some(Yaml::Null) => (Vec::new(), true),
+            Some(Yaml::Sequence(items)) => (items, true),
+            Some(one) => (vec![one], false),
+        };
+        let made = self.made.iter().find(|(other, _)| other == name);
+        let (items, was_list) = match made {
+            None => ((0..values.len()).map(Item::Old).collect(), is_list),
+            Some((_, Wanted::Items { items, was_list })) => (items.clone(), *was_list),
+            Some(_) => (values.iter().cloned().map(Item::New).collect(), true),
+        };
+        let count = values.len();
+        let mut all: Vec<_> = values.into_iter().zip(items).collect();
+        all.retain(|(value, _)| !goes(value));
+        if all.len() == count && new.is_empty() {
+            return;
+        }
+        all.extend(new.into_iter().map(|value| (value.clone(), Item::New(value))));
+        let (values, items): (Vec<_>, Vec<_>) = all.into_iter().unzip();
+        if values.is_empty() {
+            self.remove(name);
+        } else if items.iter().all(|item| matches!(item, Item::New(_))) {
+            self.set(name, values);
+        } else {
+            self.now.insert(self.key(name), values.into());
+            self.make(name, Wanted::Items { items, was_list });
+        }
+    }
+
     /// The properties with the changes.
     pub fn into_properties(self) -> Mapping {
         self.now
@@ -110,7 +155,7 @@ pub(crate) fn with_dates(note: &str, time: &str) -> Option<String> {
         ("created".to_string(), Wanted::AtLeast(time.into())),
         ("updated".to_string(), Wanted::OnItsLine(time.into())),
     ];
-    apply(note, &changes).ok()
+    apply(note, &changes, &Mapping::new()).ok()
 }
 
 /// Our reader of YAML takes `-0` for 0. Here it becomes -0 again, so that who sends back what we told changes nothing.
@@ -122,15 +167,16 @@ pub fn keep_negative_zeros(note: &str, properties: &mut Frontmatter) {
     let Ok(known) = Known::read(top, &yaml) else {
         return;
     };
-    for (key, value) in known.values() {
+    for (key, (_, value)) in known.values() {
         if let Some(told) = properties.fields.get_mut(key) {
-            keep_negative_zero(value, told);
+            keep_negative_zero(value, told, note);
         }
     }
 }
 
-fn keep_negative_zero(found: Value, told: &mut Yaml) {
+fn keep_negative_zero(found: Value, told: &mut Yaml, note: &str) {
     match (found.data(), told) {
+        (_, Yaml::Tagged(told)) => keep_negative_zero(found, &mut told.value, note),
         (Data::Number(number), Yaml::Number(told)) => {
             if number == 0.0 && number.is_sign_negative() {
                 *told = Number::from(-0.0);
@@ -138,15 +184,52 @@ fn keep_negative_zero(found: Value, told: &mut Yaml) {
         }
         (Data::List(found), Yaml::Sequence(told)) => {
             for (found, told) in found.zip(told) {
-                keep_negative_zero(found, told);
+                keep_negative_zero(found, told, note);
             }
         }
         (Data::Mapping(found), Yaml::Mapping(told)) => {
-            for ((_, found), (_, told)) in found.zip(told.iter_mut()) {
-                keep_negative_zero(found, told);
+            // By their names, as the two have them in another order.
+            let mut found: HashMap<_, _> = found
+                .map(|(key, value)| (Name::found(key, note), value))
+                .collect();
+            for (key, told) in told.iter_mut() {
+                if let Some(found) = Name::told(key).and_then(|name| found.remove(&name)) {
+                    keep_negative_zero(found, told, note);
+                }
             }
         }
         _ => {}
+    }
+}
+
+/// The name of an entry, so that both parsers have the same for it. `1`, `1.0` and `0x1` are the same number, but not the text `"1"`.
+#[derive(PartialEq, Eq, Hash)]
+enum Name {
+    Text(String),
+    /// The bits of an `f64`.
+    Number(u64),
+}
+
+impl Name {
+    fn found(key: Value, note: &str) -> Self {
+        let written = note.get(key.span()).unwrap_or_default();
+        let text = key.text().unwrap_or_default();
+        // Our own reader says what of it is a number.
+        let read = serde_yaml::from_str::<Yaml>(written).ok();
+        let is_plain = !written.starts_with(['\'', '"', '*']);
+        let number = read.filter(|it| is_plain && it.is_number());
+        number
+            .and_then(|number| Self::told(&number))
+            .unwrap_or_else(|| Self::Text(text.to_string()))
+    }
+
+    fn told(key: &Yaml) -> Option<Self> {
+        match key {
+            Yaml::Number(number) => Some(Self::Number((number.as_f64()? + 0.0).to_bits())),
+            Yaml::Null => Some(Self::Text(String::new())),
+            Yaml::Tagged(key) => Self::told(&key.value),
+            key => name_of(key).map(Self::Text),
+        }
     }
 }
 
@@ -190,6 +273,8 @@ const BOM: char = '\u{feff}';
 enum Wanted {
     Gone,
     Is(Yaml),
+    /// A list with these items. `was_list` is false if it was a single value, which is its first item now.
+    Items { items: Vec<Item>, was_list: bool },
     /// It is there. If it is not, it gets this value.
     AtLeast(Yaml),
     /// It is this one, but one that has more than one line, or is more than a value, is not replaced.
@@ -198,21 +283,38 @@ enum Wanted {
 
 /// How new values are written. The first is what people write. The second is understood by every parser.
 #[derive(Clone, Copy)]
-enum Style {
+pub(crate) enum Style {
     Yaml,
     Json,
 }
 
-fn apply(note: &str, changes: &[(String, Wanted)]) -> Result<String, NotChangeable> {
+/// Whether a list is changed where it is, or written as a whole.
+#[derive(Clone, Copy, PartialEq)]
+enum Lists {
+    InPlace,
+    Whole,
+}
+
+fn apply(
+    note: &str,
+    changes: &[(String, Wanted)],
+    told: &Mapping,
+) -> Result<String, NotChangeable> {
     if changes.is_empty() {
         return Ok(note.to_string());
     }
-    apply_with(note, changes, Style::Yaml).or_else(|_| apply_with(note, changes, Style::Json))
+    let with = |lists, style| apply_with(note, changes, told, lists, style);
+    with(Lists::InPlace, Style::Yaml)
+        .or_else(|_| with(Lists::InPlace, Style::Json))
+        .or_else(|_| with(Lists::Whole, Style::Yaml))
+        .or_else(|_| with(Lists::Whole, Style::Json))
 }
 
 fn apply_with(
     note: &str,
     changes: &[(String, Wanted)],
+    told: &Mapping,
+    lists: Lists,
     style: Style,
 ) -> Result<String, NotChangeable> {
     let Some(yaml) = yaml_of(note) else {
@@ -225,11 +327,25 @@ fn apply_with(
     let mut splices: Vec<(Range<usize>, String)> = Vec::new();
     let mut added = String::new();
     let end = line_ending(&note[..yaml.end]).unwrap_or("\n");
-    for (key, wanted) in changes {
-        let place = places.of.get(key.as_str());
+    let kept_items: Vec<_> = changes
+        .iter()
+        .map(|(key, wanted)| match (places.of.get(key.as_str()), wanted) {
+            (Some(place), Wanted::Is(Yaml::Sequence(new))) if lists == Lists::InPlace => {
+                place.kept_items(note, new, told.get(key.as_str()))
+            }
+            _ => None,
+        })
+        .collect();
+    let changes: Vec<_> = changes
+        .iter()
+        .zip(&kept_items)
+        .map(|((key, wanted), kept)| (key.as_str(), kept.as_ref().unwrap_or(wanted)))
+        .collect();
+    for &(key, wanted) in &changes {
+        let place = places.of.get(key);
         match (place, wanted) {
             (None, Wanted::Gone) | (Some(_), Wanted::AtLeast(_)) => {}
-            (Some(place), Wanted::Is(value)) if is(place.value, value, note) => {}
+            (Some(place), Wanted::Is(value)) if place.is(value, note) => {}
             (None, Wanted::Is(value) | Wanted::AtLeast(value) | Wanted::OnItsLine(value)) => {
                 added.push_str(places.indent);
                 added.push_str(&line_of(key, value, style, end, places.indent)?);
@@ -240,6 +356,16 @@ fn apply_with(
             (Some(place), Wanted::Is(value)) => {
                 splices.push(place.replace(note, key, value, style, places.indent, false)?);
             }
+            (None, Wanted::Items { .. }) => return Err(NotChangeable::NoPlace(key.to_string())),
+            (Some(place), Wanted::Items { items, was_list }) => splices.push(match lists {
+                Lists::InPlace => {
+                    place.change_items(note, key, items, *was_list, style, places.indent)?
+                }
+                Lists::Whole => {
+                    let value = place.whole_list(note, key, items, *was_list)?;
+                    place.replace(note, key, &value, style, places.indent, false)?
+                }
+            }),
             (Some(place), Wanted::OnItsLine(value)) => {
                 splices.push(place.replace(note, key, value, style, places.indent, true)?);
             }
@@ -257,7 +383,7 @@ fn apply_with(
         at = range.end;
     }
     changed.push_str(&note[at..]);
-    check(&before, &changed, note.len() - body, changes)?;
+    check(&before, &changed, note.len() - body, &changes)?;
     Ok(changed)
 }
 
@@ -288,7 +414,8 @@ fn add_all(
     let marks = &note[..note.len() - text.len()];
     let changed = format!("{marks}---{end}{lines}---{end}{text}");
     let nothing = Known { properties: None };
-    check(&nothing, &changed, text.len(), changes)?;
+    let changes: Vec<_> = changes.iter().map(|(key, it)| (key.as_str(), it)).collect();
+    check(&nothing, &changed, text.len(), &changes)?;
     Ok(changed)
 }
 
@@ -297,9 +424,9 @@ fn check(
     before: &Known,
     changed: &str,
     body: usize,
-    changes: &[(String, Wanted)],
+    changes: &[(&str, &Wanted)],
 ) -> Result<(), NotChangeable> {
-    let first = changes.first().map(|(key, _)| key.clone());
+    let first = changes.first().map(|(key, _)| key.to_string());
     let error = NotChangeable::NoPlace(first.unwrap_or_default());
     let Some(yaml) = yaml_of(changed).filter(|_| body_of(changed).len() == body) else {
         return Err(error);
@@ -307,27 +434,52 @@ fn check(
     let after = Known::read(&changed[..changed.len() - body], &yaml);
     let after = after.map_err(|_| error.clone())?;
     let (mut before, mut after) = (before.values(), after.values());
-    for (key, wanted) in changes {
-        let (old, new) = (before.remove(key.as_str()), after.remove(key.as_str()));
+    for &(key, wanted) in changes {
+        let (old, new) = (before.remove(key), after.remove(key));
         let is_right = match (wanted, old, new) {
             (Wanted::Gone, _, None) => true,
-            (Wanted::AtLeast(_), Some(old), Some(new)) => is_same(old, new),
+            (Wanted::AtLeast(_), Some((_, old)), Some((_, new))) => is_same(old, new),
+            (Wanted::Items { items, was_list }, Some((_, old)), Some((_, new))) => {
+                has_items(new, items, old, *was_list, changed)
+            }
             (
                 Wanted::Is(value) | Wanted::AtLeast(value) | Wanted::OnItsLine(value),
                 _,
-                Some(new),
-            ) => is(new, value, changed),
+                Some((start, new)),
+            ) => is(start, new, value, changed),
             _ => false,
         };
         if !is_right {
-            return Err(NotChangeable::NoPlace(key.clone()));
+            return Err(NotChangeable::NoPlace(key.to_string()));
         }
     }
-    let stays = |(key, old): (&&str, &Value)| after.get(key).is_some_and(|new| is_same(*old, *new));
+    let stays = |(key, (_, old)): (&&str, &(usize, Value))| {
+        let new = after.get(key);
+        new.is_some_and(|(_, new)| is_same(*old, *new))
+    };
     match before.len() == after.len() && before.iter().all(stays) {
         true => Ok(()),
         false => Err(error),
     }
+}
+
+/// Whether the list has these items, of which some are those of `old`.
+fn has_items(new: Value, items: &[Item], old: Value, was_list: bool, note: &str) -> bool {
+    let Data::List(list) = new.data() else {
+        return false;
+    };
+    let old: Vec<_> = match old.data() {
+        Data::List(old) if was_list => old.collect(),
+        _ => vec![old],
+    };
+    let mut items = items.iter();
+    list.len() == items.len()
+        && items_of(list, new.span().start)
+            .zip(&mut items)
+            .all(|((start, new), item)| match item {
+                Item::Old(at) => old.get(*at).is_some_and(|old| is_same(*old, new)),
+                Item::New(value) => is(start, new, value, note),
+            })
 }
 
 /// What the properties of a note say. None if there are only comments and empty lines.
@@ -361,10 +513,14 @@ impl<'n> Known<'n> {
         }
     }
 
-    fn values(&self) -> HashMap<&str, Value<'_>> {
+    /// By name, each with the place where its name ends.
+    fn values(&self) -> HashMap<&str, (usize, Value<'_>)> {
         let all = self.properties.iter().flat_map(|all| all.iter());
-        all.map(|(key, value)| (key.text().unwrap_or_default(), value))
-            .collect()
+        all.map(|(key, value)| {
+            let name = key.text().unwrap_or_default();
+            (name, (key.span().end, value))
+        })
+        .collect()
     }
 
     fn places<'t>(
@@ -413,6 +569,91 @@ struct Place<'p> {
 }
 
 impl Place<'_> {
+    fn is(&self, wanted: &Yaml, note: &str) -> bool {
+        is(self.key.end, self.value, wanted, note)
+    }
+
+    /// The items of a new list, if some of them are in the old one. Then only the others are written.
+    fn kept_items(&self, note: &str, new: &[Yaml], told: Option<&Yaml>) -> Option<Wanted> {
+        let Data::List(old) = self.value.data() else {
+            return None;
+        };
+        let span = self.value.span();
+        // Who sets a list does not ask for its tag.
+        if self.is(&new.to_vec().into(), note) || has_mark(note, self.key.end, &span) {
+            return None;
+        }
+        let old: Vec<_> = items_of(old, span.start).collect();
+        let told = told.and_then(Yaml::as_sequence).map_or(&[][..], |it| it);
+        let items = same_items(old.len(), new, told, |at, new| {
+            let (start, value) = old[at];
+            is(start, value, new, note)
+        });
+        let has_old = items.iter().any(|item| matches!(item, Item::Old(_)));
+        has_old.then_some(Wanted::Items {
+            items,
+            was_list: true,
+        })
+    }
+
+    fn change_items(
+        &self,
+        note: &str,
+        key: &str,
+        items: &[Item],
+        was_list: bool,
+        style: Style,
+        indent: &str,
+    ) -> Result<(Range<usize>, String), NotChangeable> {
+        let start = self.after_colon(note, key, indent)?;
+        let end = self.end(note, start);
+        let changed = match self.value.data() {
+            Data::List(old) if was_list => {
+                let span = self.value.span();
+                let old: Vec<_> = items_of(old, span.start)
+                    .map(|(start, value)| (start, value.span()))
+                    .collect();
+                with_items(note, span, &old, items, style)
+            }
+            _ if was_list => None,
+            _ => one_with_items(note, start..end, items, style, indent),
+        };
+        changed.ok_or_else(|| NotChangeable::NoPlace(key.to_string()))
+    }
+
+    /// The list as a value. Only plain texts are sure to be the same then.
+    fn whole_list(
+        &self,
+        note: &str,
+        key: &str,
+        items: &[Item],
+        was_list: bool,
+    ) -> Result<Yaml, NotChangeable> {
+        let old: Vec<_> = match self.value.data() {
+            Data::List(old) if was_list => {
+                let mut start = self.value.span().start;
+                if note[start..].starts_with('*') {
+                    // The items are elsewhere.
+                    let first = old.clone().next().map_or(0, |first| first.span().start);
+                    start = note[..first].rfind(['\n', '[']).unwrap_or(0);
+                }
+                items_of(old, start).collect()
+            }
+            _ => vec![(self.key.end, self.value)],
+        };
+        let value = |item: &Item| match item {
+            Item::New(value) => Some(value.clone()),
+            Item::Old(at) => {
+                let (start, value) = *old.get(*at)?;
+                let text = Yaml::from(value.text()?);
+                is(start, value, &text, note).then_some(text)
+            }
+        };
+        let values: Option<Vec<_>> = items.iter().map(value).collect();
+        let values = values.ok_or_else(|| NotChangeable::NoPlace(key.to_string()))?;
+        Ok(values.into())
+    }
+
     /// Where the value can start: behind the colon.
     fn after_colon(&self, note: &str, key: &str, indent: &str) -> Result<usize, NotChangeable> {
         let line = line_start(note, self.key.start);
@@ -512,7 +753,7 @@ fn short(new: &Yaml, old: &str, style: Style) -> Option<String> {
 }
 
 /// The value as JSON, which is YAML too if the signs are escaped that YAML does not allow, or that end a line in it.
-fn json(value: &Yaml) -> Option<String> {
+pub(crate) fn json(value: &Yaml) -> Option<String> {
     let text = serde_json::to_string(value).ok()?;
     let is_special = |it: char| matches!(it, '\u{7f}'..='\u{9f}' | '\u{2028}' | '\u{2029}' | BOM);
     let mut escaped = String::with_capacity(text.len());
@@ -526,7 +767,7 @@ fn json(value: &Yaml) -> Option<String> {
 }
 
 /// What is behind the colon, with `\n` between lines.
-fn value_of(value: &Yaml, style: Style) -> Option<String> {
+pub(crate) fn value_of(value: &Yaml, style: Style) -> Option<String> {
     if matches!(style, Style::Json) || ends_a_line(value) {
         return Some(format!(" {}", json(value)?));
     }
@@ -536,7 +777,7 @@ fn value_of(value: &Yaml, style: Style) -> Option<String> {
 }
 
 /// Whether a text in it has a line ending at its end. Below `|` that depends on what comes after it, so it is written in quotes.
-fn ends_a_line(value: &Yaml) -> bool {
+pub(crate) fn ends_a_line(value: &Yaml) -> bool {
     match value {
         Yaml::String(text) => text.ends_with('\n'),
         Yaml::Sequence(items) => items.iter().any(ends_a_line),
@@ -583,17 +824,17 @@ fn body_of(note: &str) -> &str {
     extract_frontmatter(note.trim_start_matches(BOM)).1
 }
 
-fn is_blank_or_comment(line: &str) -> bool {
+pub(crate) fn is_blank_or_comment(line: &str) -> bool {
     let line = line.trim_start_matches([' ', '\t']);
     line.is_empty() || line.starts_with('#')
 }
 
-fn line_start(text: &str, at: usize) -> usize {
+pub(crate) fn line_start(text: &str, at: usize) -> usize {
     text[..at].rfind(['\n', '\r']).map_or(0, |at| at + 1)
 }
 
 /// The line ending that starts here.
-fn break_after(text: &str, at: usize) -> &'static str {
+pub(crate) fn break_after(text: &str, at: usize) -> &'static str {
     match &text.as_bytes()[at..] {
         [b'\r', b'\n', ..] => "\r\n",
         [b'\r', ..] => "\r",
@@ -602,7 +843,7 @@ fn break_after(text: &str, at: usize) -> &'static str {
 }
 
 /// The kind of the line ending with this `\n`.
-fn ending_at(text: &str, line_feed: usize) -> &'static str {
+pub(crate) fn ending_at(text: &str, line_feed: usize) -> &'static str {
     match text[..line_feed].ends_with('\r') {
         true => "\r\n",
         false => "\n",
@@ -629,41 +870,73 @@ fn is_same(one: Value, other: Value) -> bool {
     }
 }
 
-/// Whether the value behind this text has a tag, such as `!t`. An anchor can be between them.
-fn has_tag(before: &str) -> bool {
-    let line = &before[line_start(before, before.len())..];
-    let mut words = line.split_whitespace().rev();
-    let word = words.find(|word| !word.starts_with('&'));
-    let word = word.unwrap_or_default().trim_start_matches(['[', '{']);
-    // With one of these it is the end of a text or of another value.
-    word.starts_with('!') && !word.contains(['\'', '"', ',', ']', '}'])
+/// The items, each with the place where the one before it ends.
+fn items_of(list: List, start: usize) -> impl Iterator<Item = (usize, Value)> {
+    list.scan(start, |end, value| {
+        let start = std::mem::replace(end, value.span().end);
+        Some((start, value))
+    })
 }
 
-/// Whether this value of the note is the wanted one.
-fn is(found: Value, wanted: &Yaml, note: &str) -> bool {
-    let written = note.get(found.span()).unwrap_or_default();
+/// Whether the value has a tag, such as `!t`, or is an alias. `start` is where the name or the value before it ends. Only what is between
+/// them is read, so that a long line is not read again for each value in it.
+fn has_mark(note: &str, start: usize, value: &Range<usize>) -> bool {
+    let (Some(before), Some(written)) = (note.get(start..value.start), note.get(value.clone()))
+    else {
+        return true;
+    };
+    has_tag(before) || written.starts_with('*')
+}
+
+/// Whether there is a tag between two values.
+fn has_tag(between: &str) -> bool {
+    let mut rest = between;
+    loop {
+        rest = rest.trim_start_matches(|it: char| !matches!(it, '#' | '&' | '!'));
+        rest = match rest.chars().next() {
+            None => return false,
+            Some('!') => return true,
+            Some('#') => rest.trim_start_matches(|it| !matches!(it, '\n' | '\r')),
+            // An anchor can have a `!` in its name.
+            _ => rest.trim_start_matches(|it: char| !it.is_whitespace()),
+        };
+    }
+}
+
+/// Whether this value of the note is the wanted one. `start` is where the name or the value before it ends.
+fn is(start: usize, found: Value, wanted: &Yaml, note: &str) -> bool {
+    let span = found.span();
     // Obsidian does not look at a tag, but for others the value is not the same with it.
-    if has_tag(&note[..found.span().start.min(note.len())]) {
+    if has_mark(note, start, &span) {
         return false;
     }
+    let written = &note[span.clone()];
     match (found.data(), wanted) {
         (Data::Null, Yaml::Null) => true,
         (Data::Bool(found), Yaml::Bool(wanted)) => found == *wanted,
         (Data::Number(_), Yaml::Number(wanted)) => is_number(written, wanted),
         (Data::Text(found), Yaml::String(wanted)) => found == wanted,
         (Data::List(found), Yaml::Sequence(wanted)) => {
-            found.len() == wanted.len() && found.zip(wanted).all(|(found, it)| is(found, it, note))
+            found.len() == wanted.len()
+                && items_of(found, span.start)
+                    .zip(wanted)
+                    .all(|((start, found), wanted)| is(start, found, wanted, note))
         }
-        (Data::Mapping(mut found), Yaml::Mapping(wanted)) => {
+        (Data::Mapping(found), Yaml::Mapping(wanted)) => {
             let names: Option<HashMap<_, _>> = wanted
                 .iter()
                 .map(|(key, value)| Some((name_of(key)?, value)))
                 .collect();
             let Some(names) = names else { return false };
+            let mut found: Vec<_> = found.collect();
+            found.sort_by_key(|(key, _)| key.span().start);
+            let mut end = span.start;
             found.len() == names.len()
-                && found.all(|(key, value)| {
+                && found.into_iter().all(|(key, value)| {
+                    let start = std::mem::replace(&mut end, value.span().end);
                     let wanted = names.get(key.text().unwrap_or_default());
-                    wanted.is_some_and(|wanted| is(value, wanted, note))
+                    !has_mark(note, start, &key.span())
+                        && wanted.is_some_and(|wanted| is(key.span().end, value, wanted, note))
                 })
         }
         _ => false,

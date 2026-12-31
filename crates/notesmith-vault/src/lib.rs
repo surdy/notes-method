@@ -9,6 +9,7 @@ pub mod managed_section;
 mod new_folder;
 mod new_note;
 pub mod parser;
+mod list_edit;
 mod property_edit;
 mod rename;
 pub mod save_pipeline;
@@ -32,7 +33,7 @@ pub use new_note::{CreatedNote, create_note, create_note_at, numbered};
 pub use parser::{parse_note, parse_note_with};
 pub use property_edit::{
     Changes, NotChangeable, append_text, change_properties, ends_with_line, keep_negative_zeros,
-    line_ending, note_with, set_properties,
+    line_ending, note_with, set_properties, set_told_properties,
 };
 pub use rename::{rename_new, same_entry};
 pub use save_pipeline::{

@@ -341,7 +341,7 @@ async fn properties_from_outside_change_only_their_own_lines() {
         .unwrap();
     let wanted = note
         .replace("'one'", "'two'")
-        .replace("\r\n  - x\r\n", "\r\n- x\r\n- y\r\n")
+        .replace("\r\n  - x\r\n", "\r\n  - x\r\n  - y\r\n")
         .replace("long ago", updated)
         .replace("created: x\r\n", "created: x\r\nnew: 1\r\n");
     assert_eq!(found, wanted);
@@ -575,6 +575,14 @@ async fn a_negative_zero_is_told_and_can_become_zero() {
             r#"{"a":{"b":0},"c":0}"#,
         ),
         ("'-0'", r#""-0""#, "0"),
+        // The names have another order in the note than in the parser.
+        ("{z: 7, 2: -0}", r#"{"2":-0.0,"z":7}"#, r#"{"2":0,"z":-0.0}"#),
+        ("{z: 7, 2: -0}", r#"{"2":-0.0,"z":7}"#, r#"{"2":-0.0,"z":-0.0}"#),
+        (
+            "[{z: 7, 2: -0, 1.5: 0}]",
+            r#"[{"1.5":0,"2":-0.0,"z":7}]"#,
+            r#"[{"1.5":-0.0,"2":0,"z":7}]"#,
+        ),
     ] {
         let note = format!("---\nk: {old}\n---\nb");
         server.put(&note);
@@ -586,6 +594,23 @@ async fn a_negative_zero_is_told_and_can_become_zero() {
         let (_, read) = server.send(Method::GET, "notes/n.md", &Value::Null).await;
         assert_eq!(read["frontmatter"]["k"].to_string(), new.to_string());
     }
+}
+
+#[tokio::test]
+async fn who_changes_one_item_of_a_list_keeps_the_others() {
+    let server = Server::start().await;
+    let odd = "'q', 1.0, 0x10, .inf, !t x, {a: -0}, 2024-01-01";
+    let note = format!("---\nk: [old, {odd}] # c\ncreated: x\n---\nb");
+    server.put(&note);
+    let (_, read) = server.send(Method::GET, "notes/n.md", &Value::Null).await;
+    let mut items = read["frontmatter"]["k"].as_array().unwrap().clone();
+    items.push("new".into());
+    items.remove(0);
+    let body = json!({ "frontmatter": { "k": items } });
+    hash_in(server.send(Method::PATCH, "notes/n.md", &body).await);
+    let found = server.text("n.md");
+    let wanted = format!("---\nk: [{odd}, new] # c\ncreated: x\nupdated: ");
+    assert!(found.starts_with(&wanted), "{found}");
 }
 
 #[tokio::test]

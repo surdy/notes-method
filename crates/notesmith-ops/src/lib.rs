@@ -6259,6 +6259,29 @@ mod tests {
     }
 
     #[test]
+    fn the_tags_that_a_fact_has_already_stay_as_they_are_written() {
+        let dir = TempDir::new().unwrap();
+        let (ops, _) = own_fact(dir.path());
+        for (old, new) in [
+            (" ['fact',  tea, \"gone\"] # c", " ['fact',  tea,  new] # c"),
+            (
+                "\n  - 'fact' # f\n  # t\n  -  tea\n  - gone",
+                "\n  - 'fact' # f\n  # t\n  -  tea\n  - new",
+            ),
+        ] {
+            let of = |tags: &str| {
+                format!(
+                    "---\ntype: fact\nscope: user\ntags:{tags}\nstatus: active\ncreated: x\nupdated: 2026-05-09 14:30\n---\n# Tea\n\nI prefer tea.\n"
+                )
+            };
+            let asked = json!({ "tags": ["fact", "tea", "new"] });
+            let (answer, found) = updated(&ops, dir.path(), &of(old), &asked);
+            assert!(answer.is_ok(), "{answer:?}");
+            assert_eq!(found, of(new));
+        }
+    }
+
+    #[test]
     fn whatever_a_fact_has_the_memory_tools_change_only_their_lines() {
         let dir = TempDir::new().unwrap();
         let (ops, _) = own_fact(dir.path());
