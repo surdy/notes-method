@@ -13,7 +13,7 @@ The maintainer decided all of these from 2026-12-26 to 2026-12-30. A new one nee
 | # | In the note | Obsidian | Notesmith |
 |---|---|---|---|
 | 1 | `<iframe>`, also a video from YouTube | shows the other page in the note | shows a link to it; nothing for a frame without a real address, such as `src=""`, `src="about:blank"` or only a `srcdoc` |
-| 2 | `style="…"` | all of it counts | only text, colour, size, space and the bullets of lists count, and sizes only up to about 1,000 pixels; nothing negative, calculated or measured by the window; [which others go](#styles-that-go) |
+| 2 | `style="…"` | all of it counts | only text, colour, size, space, the bullets of lists, text in at most four columns and how an image fits (`object-fit`) count, and sizes only up to about 1,000 pixels; nothing negative, calculated or measured by the window; [which others go](#styles-that-go) |
 | 3 | names that the app itself acts on, such as the class `internal-link`, `data-href`, or those of task checkboxes | stay | go |
 | 4 | an image with an address that starts with `file:`, in Markdown too | tries to show it | no image, only its text |
 | 5 | `<form>` | stays | goes; its fields and text stay |
@@ -28,6 +28,8 @@ The maintainer decided all of these from 2026-12-26 to 2026-12-30. A new one nee
 | 22 | an `id` or a `name` that browsers also use for something of their own, such as `title`, `name`, `links`, `images` or `part` | goes | stays, so a link to that place works |
 | 23 | attributes that do something by themselves or to something else in the app: `autoplay`, `popovertarget`, `popovertargetaction`, `command`, `commandfor`, `usemap`, `ismap`, `pattern`, `for`, any `tabindex` but 0 and -1, `aria-live`, `aria-modal`, `aria-owns`, and the values `alert`, `log`, `status`, `timer`, `marquee`, `dialog`, `alertdialog` and `application` of `role` | stay | go; the element and its text stay |
 | 24 | the name of an element of a drawing as a tag outside of `<svg>`, such as `copy <path> to` or `a <text>b</text> c` | drops the element with all that is in it, which can be the rest of the paragraph | drops only the tag; the text stays |
+| 25 | a style on something around a table, such as `<div style="color:#888; margin: 0 auto">` | is written anew by the browser: `color: rgb(136, 136, 136); margin: 0px auto` | stays as the author wrote it |
+| 26 | a `dir` with a value other than `ltr`, `rtl` and `auto`, such as `dir="left"` | stays | goes |
 
 Image files with the ending `.svg`, formulas in `$…$` and Mermaid diagrams are not affected by 9.
 
@@ -112,6 +114,41 @@ These go too, by the same reasons. They were found later, by tries and measureme
 | `text-shadow` in a unit that goes by the size of the text, such as `em`; more than four shadows | beside large text the shadow is far away, over other text; many of them take WebKit half a minute |
 | `text-wrap: balance` and `text-wrap: pretty` | WebKit takes up to 70 times as long for long paragraphs |
 
+And these, which are rare in notes. A `*` stands for all names that begin so, and a name also stands for its spellings with `-webkit-`, `-moz-`, `-ms-` or `-o-` before it, such as `-moz-columns`. Styles that count do so only under their plain name, so `-webkit-border-radius` goes, too.
+
+| Group | Styles | What is seen in Notesmith |
+|---|---|---|
+| Boxes beside one another, and gaps under their old names | `flex*`, `order`, `grid*`, `justify-*`, `align-*`, `place-*`, `-webkit-box-*` | nothing more than without `display`, which goes already |
+| Columns, beyond the two that count | `column-width`, `column-height`, `column-wrap`, `column-rule*`, `column-fill`, `column-span`; `columns` and `column-count` without a plain number from 1 to 4 | text in one column; columns without a line between them or a heading across |
+| Lines and signs on text | `text-decoration-thickness`, `text-decoration-skip`, `text-decoration-inset`, a number in `text-decoration`, `text-underline-offset`, `text-emphasis*`, `-webkit-text-stroke*`, `-webkit-text-fill-color` | the usual line, no dots over letters, no outline of letters |
+| Details of fonts | `font-feature-settings`, `font-variation-settings`, `font-synthesis*`, `font-palette`, `font-optical-sizing`, `font-language-override`, `font-variant-emoji`, `font-width`, `font-smooth`, `-webkit-font-smoothing`, `-moz-osx-font-smoothing`, `text-rendering`, `text-size-adjust` | hardly anything |
+| Details of lines | `text-overflow`, `line-clamp`, `text-orientation`, `text-combine-upright`, `text-box*`, `text-autospace`, `text-spacing-trim`, `text-align-all`, `hyphenate-*`, `hanging-punctuation`, `ruby-*`, `quotes` | hardly anything; all lines are there |
+| Colours of the app's own parts and of drawings | `caret-color`, `color-scheme`, `scrollbar-color`, `print-color-adjust`, `forced-color-adjust`, `-webkit-tap-highlight-color`, `fill*`, `stroke*`, `stop-*`, `flood-*`, `lighting-color`, `paint-order`, `color-interpolation*`, `marker*`, `vector-effect`, `shape-rendering`, `text-anchor`, `dominant-baseline`, `alignment-baseline`, `baseline-shift` | nothing in text; fields look as in the rest of the app |
+| Details of backgrounds and borders | `background-size`, `background-position*`, `background-repeat*`, `background-clip`, `background-origin`, `background-attachment`, `background-blend-mode`, `border-image*`, `box-decoration-break`; inside of `background` they count | a gradient or an edge of another form |
+| Tables | `caption-side`, `table-layout`, `empty-cells` | the title of a table above it, and widths by what is in the cells |
+| Counting, and text that a style writes | `counter-*`, `content`, `initial-letter*`, `orphans`, `widows` | hardly anything |
+| Images | `object-position`, `image-rendering`, `image-orientation` | the middle of a cut image; no hard pixels |
+| Fields and the pointer | `appearance`, `resize`, `field-sizing`, `cursor`, `scrollbar-width`, `scrollbar-gutter` | the usual fields and the usual pointer |
+| Places and layers | `position*`, `top`, `right`, `bottom`, `left`, `inset*`, `z-index`, `clear`, `isolation`, `transform*`, `translate`, `scale`, `rotate`, `perspective*`, `backface-visibility`, `offset*`, `shape-outside`, `shape-margin`, `shape-image-threshold`, `margin-trim`, `anchor-*`; `vertical-align` with a number | everything is where it would be without them |
+| Hiding and cutting | `overflow`, `overflow-x`, `overflow-y`, `overflow-block`, `overflow-inline`, `overflow-clip-margin`, `overflow-anchor`, `overscroll-behavior*`, `clip`, `clip-path`, `clip-rule`, `visibility`, `content-visibility`, `mask*`, `contain`, `contain-*`, `container*`, `-webkit-text-security` | all of the text; something wide does not scroll by itself, only a table does |
+| Effects | `filter`, `backdrop-filter`, `mix-blend-mode` | the plain colours |
+| Movement and scrolling | `transition*`, `animation*`, `scroll-*`, `timeline-scope`, `view-timeline*`, `view-transition-*`, `will-change` | nothing moves |
+| Everything at once | `all` | the other styles of the element |
+| Clicks, print and speech | `pointer-events`, `user-select`, `touch-action`, `-webkit-user-drag`, `-webkit-user-modify`, `-webkit-touch-callout`, `break-*`, `page-break-*`, `page`, `size`, `speak*` | nothing |
+| What browsers do not know | `--*`, `mso-*`, `tab-stops`, `panose-1`, `ime-mode`, `layout-grid*`, `-webkit-margin-*`, `-webkit-padding-*` | nothing; the last two are old names, whose space is missing |
+
+Of styles that count, these values go:
+
+| Value | Why |
+|---|---|
+| `text-shadow` that is more than about 20 pixels away or wide | it lies over other text |
+| units that go by a container, such as `cqw`, `cqh`, `cqi`, `cqb`, `cqmin` and `cqmax` | without a container they go by the window |
+| the units `cap`, `ic`, `rlh`, `rcap`, `rch`, `rex` and `ric` | rare, and how large they are depends on the font |
+| `-webkit-fill-available`, and gradients with such a start, such as `-webkit-linear-gradient` | old spellings, with others that count |
+| what no browser can read, such as `color: #ggg`, `width: 1fr`, or a `"` alone with no readable declaration behind it | it has no effect in Obsidian either |
+
+A declaration with a comment or a `\` in it counts by what a browser reads in it, so `color: r\65 d` is `color: red`. Not decided is what is right for a quote that is not closed and takes a readable declaration with it, as in `";color: red`.
+
 Gradients count, but at most four in one `background`, and on one page about 200, or 20 that repeat or are laid as tiles: they are painted again and again where they lie over one another, and WebKit then takes seconds.
 
 ## Why these were chosen
@@ -121,7 +158,7 @@ Three questions decided. Can a note from somebody else do harm? Does copying Obs
 Notes come from many places: shared vaults, clipped web pages, agents. Notesmith shows them inside an app that can read and change all notes, so a note must not be able to run something, to imitate the app, or to reach out of its own page. Where Obsidian lets more through than that, safety comes first.
 
 1. **Frames.** A frame runs the scripts of another site while the note is open, can send requests into the user's network, and can draw what it likes inside the note. A link leaves the choice to the reader. Sites that the user allows could come later. A frame without a real address is empty until a script fills it, or has its page in the note itself, so there is nothing that a link could lead to.
-2. **Styles.** With all of CSS a note can lay an invisible or faked element over the app's own buttons, or load something from the web unseen. Colour, size and space are what people use in notes. Decided on 2026-12-29: negative numbers, `calc()`, `var()` and other functions that are not a colour (`color-mix()`, `color()` and `light-dark()` are one and stay, and so do gradients in a background), and units of the window such as `vw` and `vh` go as well, also inside a colour, so `lab(50% -20 30)` and `hsl(-20deg 50% 50%)` do not count either. A negative space can put a text over other parts of the page. How large a calculated value or one of the window is, only the browser knows, so the limit could not be kept. Only the style goes, the text itself always stays. Decided on 2026-12-30: the [other styles that go](#styles-that-go) do so first of all because a note from somebody else must not cover the app, and most of them so that text stays readable; they are rare in notes, and the note itself is never changed.
+2. **Styles.** With all of CSS a note can lay an invisible or faked element over the app's own buttons, or load something from the web unseen. Colour, size and space are what people use in notes. Decided on 2026-12-29: negative numbers, `calc()`, `var()` and other functions that are not a colour (`color-mix()`, `color()` and `light-dark()` are one and stay, and so do gradients in a background), and units of the window such as `vw` and `vh` go as well, also inside a colour, so `lab(50% -20 30)` and `hsl(-20deg 50% 50%)` do not count either. A negative space can put a text over other parts of the page. How large a calculated value or one of the window is, only the browser knows, so the limit could not be kept. Only the style goes, the text itself always stays. Decided on 2026-12-30: the [other styles that go](#styles-that-go) do so first of all because a note from somebody else must not cover the app, and most of them so that text stays readable; they are rare in notes, and the note itself is never changed. Also decided on 2026-12-30, about all the others that were found: text in columns and `object-fit` count, because their loss is plain to see and they stay inside their own box; at most four columns, as more of them are too narrow to read. So do names of fonts that begin with `-`, such as `-apple-system`, which are common in clipped pages, and declarations with a comment or a `\`. The rest goes for one of three reasons. It can cover, move or hide other parts of the page or slow it down: places, layers, cutting, effects, movement, shadows far away, and numbers in `vertical-align`. It says how something looks that belongs to the app: fields, the pointer, bars. Or a reader sees next to nothing of it, and each kind that counts has to be tried and kept safe: details of fonts, lines and backgrounds, and what has no effect in a note at all.
 3. **Names of the app.** The app recognizes its own links and checkboxes by such names. A note that has them could make a link that shows one note and opens another, or a checkbox that changes another task.
 4. **Images from `file:`.** A page has no business with files of the computer outside of the vault. Images in the vault work as always.
 5. **Forms.** A form can send a request with the rights of the app, or take the window to another page.
@@ -145,6 +182,8 @@ Notes come from many places: shared vaults, clipped web pages, agents. Notesmith
 22. **`id` and `name` of browsers.** Obsidian drops them because a page could take an element for something that belongs to the browser. An `id` never replaces a name that the browser has, and a `name` could only do so on a form, a frame, an embedded object or an image, where Notesmith leaves it out. So there is no harm in them, and without them a link to such a place, such as `[up](#title)`, leads nowhere. In the app, the `name` of a field has a prefix, as it only groups fields, and elements other than fields, `details` and `a` lose theirs, as it does nothing there.
 23. **Attributes that do something.** Opening a note must not start a sound, and a click on a word in it must not press a button of the app: `for`, `command` and `popovertarget` act on whatever has that `id`, and an `id` of a note can be the same as one of the app. `usemap` and `ismap` change where a click on an image leads. A `pattern` is run by the browser, and one that is made for it can stop the window for minutes. Another `tabindex` would put a note before the app for those who use the keyboard. With the `aria` names and the roles a note could talk over the app in a screen reader, or tell it that the app is not there. What people write to describe something, such as `aria-label`, `lang`, `width` or `align`, stays. A `<label>` around its field works without `for`. Attributes that have no effect where they stand, such as `method` or `src` on a `<div>`, go too.
 24. **Names from drawings.** Words such as `path`, `text`, `line`, `image`, `filter` and `view` in `<…>` are mostly placeholders that somebody wrote in a note. Obsidian drops what follows without a word. Outside of a drawing such a tag does nothing for a browser, so the text can stay without any risk.
+25. **Styles as they were written.** Obsidian does not mean to change them. It lets what is around a table scroll, and with that its browser writes the whole style anew. Both say the same and look the same, and with the author's own words a copied page is what was written.
+26. **Directions that do not exist.** No browser does anything with such a value, so nothing changes for the reader, and an attribute without an effect is not kept elsewhere either, see 23.
 
 **Tasks** follow Obsidian because the page and the lists of tasks must agree. Before, a box could be visible that the lists did not know, and a hidden line could count as a task. With one rule for both, each box that can be clicked is a task, and each task can be seen. Whoever uses a vault in both apps finds the same tasks.
 
