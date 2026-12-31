@@ -637,6 +637,62 @@ async fn a_copy_has_no_properties() {
     assert_eq!(copy["markdown"], "--- \na: b\n---\nVisible");
 }
 
+/// The note that is asked for can be a link that somebody put into the vault. What it embeds can not.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_note_that_is_a_link_is_the_same_for_the_page_and_the_copy() {
+    let server = Server::start(&[
+        ("deep/real.md", "WORDS"),
+        (".notesmith/kept.md", "WORDS"),
+        (".hidden/n.md", "WORDS"),
+        (
+            "all.md",
+            "![[near]] ![[far]] ![[kept]] ![[hidden]] ![[gone]]",
+        ),
+    ])
+    .await;
+    put(&server.outside().join("far.md"), "WORDS ![[near]]");
+    let links = [
+        ("deep/real.md", "near.md"),
+        ("../outside/far.md", "far.md"),
+        ("../outside", "folder"),
+        (".notesmith/kept.md", "kept.md"),
+        (".hidden/n.md", "hidden.md"),
+        ("nowhere.md", "gone.md"),
+    ];
+    for (target, name) in links {
+        symlink(target, server.root.join(name)).unwrap();
+    }
+    server.state.read().await.vaults["vault"].files.mark_old();
+
+    for path in ["near.md", "far.md", "folder/far.md", "kept.md", "hidden.md"] {
+        let page = server.page(path).await["parts"].to_string();
+        let copy = server.whole_copy(path).await;
+        assert!(page.contains("WORDS"), "{path}: {page}");
+        for kind in ["html", "markdown"] {
+            let copy = copy[kind].as_str().unwrap();
+            assert!(copy.contains("WORDS"), "{path}: {copy}");
+        }
+        assert!(server.copy(path).await.1.contains("WORDS"), "{path}");
+    }
+    for path in ["gone.md", ".notesmith/kept.md", "../outside/far.md"] {
+        let path: String = path.bytes().map(|byte| format!("%{byte:02X}")).collect();
+        let ask = async |route: &str| {
+            let address = format!("{}/api/v/vault/{route}/{path}", server.address);
+            let answer = server.client.get(address).send().await.unwrap();
+            answer.status().as_u16()
+        };
+        let status = ask("page").await;
+        assert!(matches!(status, 400 | 404), "{path}: {status}");
+        assert_eq!(ask("copy").await, status, "{path}");
+    }
+
+    let words = |text: &str| text.matches("WORDS").count();
+    let page = server.page("all.md").await["parts"].to_string();
+    let copy = server.whole_copy("all.md").await;
+    let copy = copy["html"].as_str().unwrap();
+    assert_eq!((words(&page), words(copy)), (1, 1), "{page} {copy}");
+}
+
 /// With the rules for the page, but nothing from outside of the vault.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_copy_takes_along_only_pictures_of_the_vault_itself() {

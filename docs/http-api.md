@@ -460,6 +460,8 @@ Get a note for other programs, as **Copy as HTML** of the app puts it on the cli
 
 `html` is the same as that of `html/{path...}?inline_styles=true`, and `markdown` the note without its properties.
 
+As for the [page](#get-apivvaultpagepath), the note that is asked for can be a symbolic link that somebody put into the vault, also to one elsewhere. What it embeds has to lie in the vault.
+
 **Errors:**
 - `404` — vault or note not found
 - `422` — the note is too large for a copy (`note_not_copied`)
