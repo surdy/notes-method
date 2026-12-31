@@ -11,7 +11,7 @@ mod yaml;
 
 use notesmith_ofm::metadata::{Metadata, NoProperties, count_for_yaml, extract};
 use notesmith_ofm::properties::{Data, Mapping, Value};
-use notesmith_ofm::{NoFiles, parse};
+use notesmith_ofm::{Kind, NoFiles, frontmatter, parse};
 
 fn note(yaml: &str) -> String {
     format!("---\n{yaml}\n---\n")
@@ -1570,4 +1570,58 @@ fn the_deepest_takes_little_stack() {
     let too_large = Some(NoProperties::TooLarge);
     assert_eq!(found[..5], [too_large; 5]);
     assert_eq!(found[5..], [None; 3]);
+}
+
+/// The fences alone are where the tree has them.
+#[test]
+fn fences_alone() {
+    let mut have_some = 0;
+    let parts = [
+        "---",
+        "--- ",
+        "---\t",
+        " ---",
+        "----",
+        "a: b",
+        "",
+        "---\u{a0}",
+    ];
+    let endings = ["\n", "\r\n", "\r"];
+    for number in 0..parts.len().pow(3) * endings.len() * 3 {
+        let mut rest = number;
+        let mut next = |count: usize| {
+            let this = rest % count;
+            rest /= count;
+            this
+        };
+        let mut text = "\u{feff}".repeat(next(3));
+        let ending = endings[next(3)];
+        for part in ["---", parts[next(8)], parts[next(8)], parts[next(8)]] {
+            text += part;
+            text += ending;
+        }
+        for text in [&text[..], text.trim_end_matches(['\r', '\n'])] {
+            let note = parse(text).unwrap();
+            let first = note.children(note.root()).next();
+            let node = first.filter(|it| note.kind(*it) == Kind::Frontmatter);
+            let found = frontmatter(text);
+            assert_eq!(found.is_some(), node.is_some(), "{text:?}");
+            let (Some(found), Some(node)) = (found, node) else {
+                continue;
+            };
+            have_some += 1;
+            let metadata = extract(&note, "a.md", &NoFiles).unwrap();
+            let yaml = metadata.frontmatter.unwrap().yaml;
+            assert_eq!(&text[found.yaml], yaml, "{text:?}");
+            let rest = &text[note.span(node).end..];
+            let ending = endings.iter().rev().find_map(|it| rest.strip_prefix(it));
+            let rest = rest.strip_prefix("\r\n").or(ending).unwrap_or(rest);
+            assert_eq!(&text[found.body..], rest, "{text:?}");
+        }
+    }
+    assert!(have_some > 1_000, "{have_some}");
+    // Also for a note without a tree.
+    let many = format!("---\na: b\n---\n{}", "\n".repeat((1 << 22) + 1));
+    assert!(parse(&many).is_err());
+    assert_eq!(frontmatter(&many).unwrap().body, 13);
 }
