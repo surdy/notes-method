@@ -426,8 +426,10 @@ fn attributes_that_go() {
         ("<b title=\"internal-link\">", false),
         ("<b class=\"x internal-links\">", false),
         ("<b title=\">\"\nCLASS = 'internal&#45;link x'>", true),
-        ("> <b\n> class=internal-link>", true),
-        ("<b class=\"internal-link\"\n>", true),
+        ("> <b\n> class='x internal-link'>", true),
+        ("<b class=\"internal-link x\"\n>", true),
+        ("<b class=\"internal-link\">", false),
+        ("<b title=\"a\" class=\"x internal-link\">", true),
     ] {
         let found = compared(note, link, "<b class=\"x\">");
         assert_eq!(found.1.is_none(), is_approved, "{note}");
@@ -1337,7 +1339,7 @@ fn an_attribute_that_acts_by_itself_and_stays_counts() {
     ] {
         let page = |more: &str| format!("<p>a <b {fine}{more}>c</b></p>");
         assert_approved(
-            "a <b role=\"alert\">",
+            &format!("a <b {} role=\"alert\">", fine.replace("role=\"note\"", "")),
             &page(" role=\"alert\"").replace("role=\"note\" ", ""),
             &page("").replace("role=\"note\"", ""),
             "attribute that acts by itself",
@@ -1536,7 +1538,7 @@ fn a_style_that_is_written_anew() {
     );
     for note in [
         "<center style=\"outline-offset: 0; margin: 1px\">",
-        "<center style='OUTLINE-OFFSET:0'>",
+        "<center style='OUTLINE-OFFSET:0; MARGIN:1px'>",
     ] {
         assert_approved(note, &theirs, &ours, "style with other properties");
         assert_counts(note, &theirs, &page(""));
@@ -2570,13 +2572,13 @@ fn nothing_near_an_approved_page_is_approved() {
         ),
         (
             "form",
-            "<form>",
+            "<form action=\"d\">",
             "<form action=\"d\"><i lang=\"e\">a</i>b</form>",
             "<i lang=\"e\">a</i>b",
         ),
         (
             "dialog",
-            "<dialog>",
+            "<dialog open>",
             "<dialog open=\"\"><i>a</i>b</dialog>",
             "<i>a</i>b",
         ),
@@ -2636,13 +2638,13 @@ fn nothing_near_an_approved_page_is_approved() {
         ),
         (
             "style with other properties",
-            "<b style=\"color: red; float: left; width: 60em; margin: 1001px\">",
+            "<b title=\"d\" style=\"color: red; float: left; width: 60em; margin: 1001px\">",
             "<b title=\"d\" style=\"color: red; float: left; width: 60em; margin: 1001px\">a</b>",
             "<b title=\"d\" style=\"color: red; width: 60em\">a</b>",
         ),
         (
             "style with other properties",
-            "<b style=\"zoom: 1\">",
+            "<b title=\"d\" style=\"zoom: 1\">",
             "<b title=\"d\" style=\"zoom: 1\">a</b>",
             "<b title=\"d\">a</b>",
         ),
@@ -2654,31 +2656,31 @@ fn nothing_near_an_approved_page_is_approved() {
         ),
         (
             "names of the app",
-            "<b class=\"d tag e\">",
+            "<b title=\"d\" class=\"d tag e\">",
             "<b title=\"d\" class=\"d tag e\">a</b>",
             "<b title=\"d\" class=\"d e\">a</b>",
         ),
         (
             "names of the app",
-            "<b data-toggle-task=\"d\">",
+            "<b title=\"d\" data-toggle-task=\"d\">",
             "<b title=\"d\" data-toggle-task=\"d\">a</b>",
             "<b title=\"d\">a</b>",
         ),
         (
             "id or name of the app",
-            "<b id=\"notesmithCaptures\">",
+            "<b title=\"d\" id=\"notesmithCaptures\">",
             "<b title=\"d\" id=\"notesmithCaptures\">a</b>",
             "<b title=\"d\">a</b>",
         ),
         (
             "name of an image",
-            "<img name=\"d\">",
+            "<img alt=\"a\" name=\"d\">",
             "<p><img alt=\"a\" name=\"d\">c</p>",
             "<p><img alt=\"a\">c</p>",
         ),
         (
             "attribute that acts by itself",
-            "<b autoplay>",
+            "<b title=\"d\" autoplay>",
             "<b title=\"d\" autoplay=\"\">a</b>",
             "<b title=\"d\">a</b>",
         ),
@@ -3048,6 +3050,63 @@ fn a_table_that_does_not_scroll_any_more() {
     );
     let note = page(&author, "a", "");
     assert_approved(&note, &note, &page(&gone, "a", ""), why);
+}
+
+/// A tag in code, or one of another element, says nothing about an element of Obsidian.
+#[test]
+fn what_another_tag_is_no_proof_for() {
+    for (note, theirs, ours) in [
+        (
+            "`<a class=\"external-link\">` <a class=\"x\" href=\"https://example.com/\">w</a>",
+            "<a class=\"x external-link\" href=\"https://example.com/\">w</a>",
+            "<a class=\"x\" href=\"https://example.com/\">w</a>",
+        ),
+        (
+            "> [!note]- a\n\n<div data-callout-fold=\"-\">b</div>",
+            "<div data-callout-fold=\"-\" data-callout=\"note\" class=\"callout is-collapsible is-collapsed\">a</div>",
+            "<div data-callout=\"note\" class=\"callout is-collapsible is-collapsed\">a</div>",
+        ),
+        (
+            "```mermaid\na\n```\n\n`<svg>`",
+            "<div class=\"mermaid\"><svg id=\"m1\"><g></g></svg></div>",
+            "<div class=\"mermaid\"></div>",
+        ),
+        (
+            "```mermaid\na\n```\n\n`<svg>`",
+            "<div class=\"mermaid\"><svg><g></g></svg></div>",
+            "<div class=\"mermaid\"></div>",
+        ),
+        (
+            "$a$ `<math>`",
+            "<p><span class=\"math math-inline is-loaded\"><math><mi>a</mi></math></span></p>",
+            "<p><span class=\"math math-inline is-loaded\"></span></p>",
+        ),
+        (
+            "<b class=\"tag\">a</b><b style=\"color:red\">b</b>",
+            "<b class=\"tag\" style=\"color:red\">a</b>",
+            "<b style=\"color:red\">a</b>",
+        ),
+        ("<svg id=\"a\">", "<p>a<svg id=\"b\"></svg></p>", "<p>a</p>"),
+        (
+            "<p style=\"float:left\">a</p><p id=\"b\">b</p>",
+            "<p style=\"float:left\">a</p><p id=\"b\" style=\"float:left\">b</p>",
+            "<p>a</p><p id=\"b\">b</p>",
+        ),
+    ] {
+        assert_left(note, theirs, ours);
+    }
+    // The address can be another one, and the marks of a paragraph around a table are not of Obsidian.
+    let names = "names of the app";
+    let note = "<a class=\"x tag\" href=\"https://example.com\">a</a>";
+    let page = |class: &str| format!("<a class=\"{class}\" href=\"https://example.com/\">a</a>");
+    assert_approved(note, &page("x tag"), &page("x"), names);
+    let theirs = format!("<p class=\"x tag\">{TABLE}</p>");
+    let (_, left) = compared(
+        &theirs,
+        &theirs,
+        &format!("<p class=\"x\"></p>{TABLE}<p></p>"),
+    );
+    assert_eq!(left, None);
 }
 
 /// Difference 26.

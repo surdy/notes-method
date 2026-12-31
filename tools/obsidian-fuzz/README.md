@@ -103,13 +103,14 @@ the corpus nothing of this applies: there it is a failure, or has a waiver.
 
 The rules are in `src/approved_page.rs` of the crate for pages and in `src/approved.rs` for positions:
 
-- **One element or attribute.** `svg`, `math` and `template` are taken out, never an icon of the app. `form` and
+- **One element or attribute.** `svg`, `math` and `template` are taken out, never an icon, a diagram or a formula of the app. `form` and
   `dialog` are replaced by what is in them, a `file:` image is without its `src` and otherwise the same, and so is an image with a `data:` address that does not begin with
   `data:image/`. The page does not tell whether that is from Markdown, so it counts if there is `<im` anywhere in the note, or an embed. A frame is replaced by a
   link to the same address, only of the web, also if Obsidian's page has spaces and letters outside of ASCII as codes. A dropdown keeps its choices.
   A `file:` image has to have the whole address that the note has.
   Of a style only that may be missing which does not stay by the lists in the code, and the rest has to be in the same order and to have the same texts. Names of the app may be missing where Obsidian cannot have
-  written them for Markdown: a link that it writes has the same in `href` and `data-href`. If it could have, or if the note has no tag of this element with this very attribute, the difference counts. The names and properties are the list
+  written them for Markdown: a link that it writes has the same in `href` and `data-href`. If it could have, or if the note has no tag of this element with this very attribute, the difference counts. A tag is only a proof if the element can be of it:
+  it needs all classes and attributes that Obsidian's element has, but for `rel`, `target` and `dir`, and may have another address. A tag in code that looks the same is still one, as nothing here tells what is code. The names and properties are the list
   of the library for [#322](https://github.com/surdy/notes-method/issues/322), and have to follow it.
   The lists follow difference 2 and "Styles that go" in [the list](../../docs/obsidian-differences.md). A style only goes if that names it.
   All else is told, whether the library drops it or not: names that are not in it, a text in quotes whose line ends too early, and a missing quote that takes a readable declaration with it.

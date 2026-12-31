@@ -70,7 +70,7 @@ impl Notes<'_> {
     }
 
     /// All tags of this note and of those that the page has embedded.
-    fn tags(&self, page: &Tree) -> Vec<Node> {
+    fn tags(&self, page: &Tree) -> Vec<OfNote> {
         let embeds = page.iter().filter(|node| node.has_class("internal-embed"));
         let names: BTreeSet<String> = embeds
             .filter_map(|embed| Some(name_of_note(embed.attr("src")?.split('#').next()?)))
@@ -95,7 +95,9 @@ impl Notes<'_> {
             .chain(name.is_empty().then_some(&*self.note))
             .collect();
         let image = &page[image];
-        let is_same = |tag: &Node| is_of_tag(image, tag) && has_all_of_tag(image, tag);
+        let style = style_of(image);
+        let is_same =
+            |tag: &OfNote| is_of_tag(image, &style, tag) && has_all_of_tag(image, &style, tag);
         !texts.is_empty()
             && texts
                 .iter()
@@ -103,10 +105,20 @@ impl Notes<'_> {
     }
 }
 
+/// A tag as an element without what is in it, and what its style declares.
+struct OfNote {
+    element: Node,
+    style: Vec<Declaration>,
+}
+
+fn style_of(node: &Node) -> Vec<Declaration> {
+    declarations(node.attr("style").unwrap_or_default())
+}
+
 /// An element, without what is in it, for each place where a browser could read one if it began right there. Which of
 /// these are in code or in a comment, nothing here tells: a parser that reads all of the note sees nothing behind a
 /// `<title>` in code. A tag in a quote can go on over lines with its signs, so the note is read without them, too.
-fn tags_of(note: &str) -> Vec<Node> {
+fn tags_of(note: &str) -> Vec<OfNote> {
     let lines = note.split('\n');
     let without_signs: Vec<&str> = lines
         .map(|line| line.trim_start_matches([' ', '\t', '>']))
@@ -131,10 +143,12 @@ fn tags_of(note: &str) -> Vec<Node> {
                 *own = match name.to_ascii_lowercase().as_str() {
                     "image" => "img".to_string(),
                     "svg" => "svg:svg".to_string(),
+                    "math" => "mathml:math".to_string(),
                     name => name.to_string(),
                 };
             }
-            tags.push(element);
+            let style = style_of(&element);
+            tags.push(OfNote { element, style });
         }
     }
     tags
@@ -181,8 +195,8 @@ pub fn reconcile(
     let tags = notes.tags(&obsidian);
     // Then nobody can tell what of it is Obsidian's.
     let scrolls_by_itself = tags.iter().any(|tag| {
-        let style = declarations(tag.attr("style").unwrap_or_default());
-        style.iter().any(|it| it.name.starts_with("overflow"))
+        let mut style = tag.style.iter();
+        style.any(|it| it.name.starts_with("overflow"))
     });
     // Every rule takes something away, so this ends. It only must not take long.
     for _ in 0..MOST_CHANGES {
@@ -220,7 +234,7 @@ pub fn kept(notes: &Notes, candidate: &Tree) -> Option<Difference> {
 /// element is like one of the library, and none of the note is like it.
 fn kept_of(
     notes: &Notes,
-    tags: &LazyCell<Vec<Node>, impl FnOnce() -> Vec<Node>>,
+    tags: &LazyCell<Vec<OfNote>, impl FnOnce() -> Vec<OfNote>>,
     candidate: &Tree,
     at: usize,
 ) -> Option<String> {
@@ -228,7 +242,9 @@ fn kept_of(
     let Data::Element { name, attrs } = &node.data else {
         return None;
     };
-    let is_right = |is_like_it: bool| is_like_it && !tags.iter().any(|tag| is_of_tag(node, tag));
+    let style = LazyCell::new(|| style_of(node));
+    let is_right =
+        |is_like_it: bool| is_like_it && !tags.iter().any(|tag| is_of_tag(node, &style, tag));
     let is_gone = match name.as_str() {
         "iframe" | "webview" | "template" | "form" | "dialog" | "mathml:math" | "noscript"
         | "xmp" | "plaintext" => true,
@@ -258,16 +274,10 @@ fn kept_of(
         "class" => value.split_ascii_whitespace().any(is_name_of_the_app) && !is_right(is_made),
         "style" => {
             // The library, too, lets what is around a table scroll. That says nothing about the rest.
-            let (scrolls, rest): (Vec<_>, Vec<_>) =
-                declarations(value).into_iter().partition(is_scrolling);
-            let has_it = |tag: &Node| {
-                declarations(tag.attr("style").unwrap_or_default())
-                    .iter()
-                    .any(is_scrolling)
-            };
-            let mut tags = tags.iter();
+            let (scrolls, rest): (Vec<_>, Vec<_>) = style.iter().partition(|it| is_scrolling(it));
+            let mut scrolling = tags.iter().filter(|tag| tag.style.iter().any(is_scrolling));
             has_comment_or_escape(value) && !is_right(is_made)
-                || !scrolls.is_empty() && tags.any(|tag| has_it(tag) && is_of_tag(node, tag))
+                || !scrolls.is_empty() && scrolling.any(|tag| is_of_tag(node, &style, tag))
                 || rest
                     .iter()
                     .any(|declaration| declaration.fate_on(name) != Fate::Stays)
@@ -296,46 +306,40 @@ fn kept_of(
 }
 
 /// Whether the library could have made this element of HTML in the note, with all that it has.
-fn is_of_tag(node: &Node, tag: &Node) -> bool {
+fn is_of_tag(node: &Node, style: &[Declaration], tag: &OfNote) -> bool {
     let Data::Element { attrs, .. } = &node.data else {
         return false;
     };
-    node.name() == tag.name()
-        && attrs.iter().all(|(name, value)| {
-            let is_added = matches!(name.as_str(), "rel" | "target" | "dir" | "referrerpolicy");
-            let has_it = |written: &str| match name.as_str() {
-                "class" => are_words_of(value, written),
-                "style" => {
-                    let written = declarations(written);
-                    let ours = declarations(value);
-                    ours.iter()
-                        .all(|it| written.contains(it) || is_scrolling(it))
-                }
-                // It can go on over lines.
-                _ => value.split_whitespace().eq(written.split_whitespace()),
-            };
-            // In SVG, some names have capitals. The library also adds a style where the tag has none.
-            let written = tag.attr(&name.to_ascii_lowercase());
-            is_added
-                || written
-                    .or((name == "style").then_some(""))
-                    .is_some_and(has_it)
+    let is_right = |(name, value): (&String, &String)| {
+        if matches!(name.as_str(), "rel" | "target" | "dir" | "referrerpolicy") {
+            return true;
+        }
+        // The library also adds a style where the tag has none.
+        if name == "style" {
+            let mut style = style.iter();
+            return style.all(|it| is_scrolling(it) || tag.style.contains(it));
+        }
+        // In SVG, some names have capitals.
+        let written = tag.element.attr(&name.to_ascii_lowercase());
+        written.is_some_and(|written| match name.as_str() {
+            "class" => are_words_of(value, written),
+            // It can go on over lines.
+            _ => value.split_whitespace().eq(written.split_whitespace()),
         })
+    };
+    node.name() == tag.element.name() && attrs.iter().all(is_right)
 }
 
 /// Whether the image also has all that the tag has, but for what the library drops of one. It drops more, but odd things,
 /// with which an image only counts without need.
-fn has_all_of_tag(node: &Node, tag: &Node) -> bool {
-    let Data::Element { attrs, .. } = &tag.data else {
+fn has_all_of_tag(node: &Node, style: &[Declaration], tag: &OfNote) -> bool {
+    let Data::Element { attrs, .. } = &tag.element.data else {
         return false;
     };
     attrs.iter().all(|(name, written)| {
         let has_it = |ours: &str| match name.as_str() {
             "class" => are_words_of(written, ours),
-            "style" => {
-                let ours = declarations(ours);
-                declarations(written).iter().all(|it| ours.contains(it))
-            }
+            "style" => tag.style.iter().all(|it| style.contains(it)),
             // `is_of_tag` compares the rest.
             _ => true,
         };
@@ -626,7 +630,7 @@ fn is_around_table(theirs: &Node, ours: &Node, is_from_note: impl Fn() -> bool) 
 fn may_have_direction(note: &str) -> bool {
     let tags = tags_of(note);
     tags.iter()
-        .any(|tag| tag.name() == "p" && tag.attr("dir").is_some())
+        .any(|tag| tag.element.name() == "p" && tag.element.attr("dir").is_some())
 }
 
 const BASE_BLOCK: &str = "block-language-base";
@@ -676,7 +680,7 @@ fn first_difference(obsidian: &Tree, candidate: &Tree) -> Option<usize> {
 /// Changes the pages where they part, if a rule is about that.
 fn at_place(
     notes: &Notes,
-    tags: &[Node],
+    tags: &[OfNote],
     scrolls_by_itself: bool,
     obsidian: &mut Tree,
     candidate: &mut Tree,
@@ -743,6 +747,14 @@ fn at_place(
         }
     }
     let at = place_of_element(obsidian, candidate, at)?;
+    // A diagram or a formula of the app also has one, and that may not get lost because of another in the note.
+    let is_made = |it: &Node| it.has_class("mermaid") || it.has_class("math");
+    // A frame without an address shows nothing, so nothing is lost with it.
+    let is_from_note = || tags.iter().any(|tag| could_be_of(&obsidian[at], tag));
+    if around(obsidian, at, is_made).is_some() || obsidian[at].name() != "iframe" && !is_from_note()
+    {
+        return None;
+    }
     let name = match obsidian[at].name() {
         // Not an icon or a diagram of the app.
         "svg:svg" if is_in(note, "<svg") && !obsidian[at].has_class("svg-icon") => "svg",
@@ -1049,7 +1061,7 @@ const COPY_ICON: &str = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" 
 
 /// Obsidian's element with one of the approved changes, if the candidate has this change.
 fn attributes(
-    tags: &[Node],
+    tags: &[OfNote],
     has_table: bool,
     theirs: &Node,
     ours: &Node,
@@ -1108,27 +1120,29 @@ fn attributes(
             _ => continue,
         };
         // One of these tags is the cause. What Obsidian adds to a class is no name of the app.
-        let is_from_note = tags.iter().any(|tag| {
-            let written = tag.attr(attribute).filter(|_| tag.name() == name);
-            written.is_some_and(|written| match attribute.as_str() {
-                "class" => {
-                    let classes = value.split_ascii_whitespace();
-                    let mut gone = classes.filter(|class| is_name_of_the_app(class));
-                    gone.all(|class| are_words_of(class, written))
-                }
-                "style" if why == PLAIN => written == value,
-                "style" => {
-                    // A browser writes all of it anew if Obsidian lets the element scroll, such as `outline-offset: 0` as
-                    // `outline-offset: 0px`, but it leaves the names.
-                    let ours = declarations(ours.map_or("", String::as_str));
-                    let theirs = declarations(value);
-                    let mut gone = theirs.iter().filter(|it| !ours.contains(it));
-                    let written = declarations(written);
-                    gone.all(|gone| written.iter().any(|it| it.name == gone.name))
-                }
-                _ => written == value,
-            })
-        });
+        let is_from_note = tags
+            .iter()
+            .filter(|tag| could_be_of(theirs, tag))
+            .any(|tag| {
+                let written = tag.element.attr(attribute);
+                written.is_some_and(|written| match attribute.as_str() {
+                    "class" => {
+                        let classes = value.split_ascii_whitespace();
+                        let mut gone = classes.filter(|class| is_name_of_the_app(class));
+                        gone.all(|class| are_words_of(class, written))
+                    }
+                    "style" if why == PLAIN => written == value,
+                    "style" => {
+                        // A browser writes all of it anew if Obsidian lets the element scroll, such as `outline-offset: 0` as
+                        // `outline-offset: 0px`, but it leaves the names.
+                        let ours = declarations(ours.map_or("", String::as_str));
+                        let theirs = declarations(value);
+                        let mut gone = theirs.iter().filter(|it| !ours.contains(it));
+                        gone.all(|gone| tag.style.iter().any(|it| it.name == gone.name))
+                    }
+                    _ => written == value,
+                })
+            });
         if !is_from_note {
             continue;
         }
@@ -1145,6 +1159,35 @@ fn attributes(
         return Some((why, Node { depth, data }));
     }
     None
+}
+
+/// Whether Obsidian can have made its element of this tag, so that what the tag has is the element's. It has all classes
+/// and attributes from the tag but those that Obsidian adds, and may have another address.
+fn could_be_of(theirs: &Node, tag: &OfNote) -> bool {
+    let Data::Element { attrs, .. } = &theirs.data else {
+        return false;
+    };
+    let is_right = |(name, value): (&String, &String)| {
+        let is_added = matches!(
+            name.as_str(),
+            "rel" | "target" | "dir" | "referrerpolicy" | BEHIND_TABLE | ONLY_A_TABLE
+        );
+        if is_added {
+            return true;
+        }
+        if name == "style" {
+            let mut style = declarations(value).into_iter();
+            return style
+                .all(|it| is_scrolling(&it) || tag.style.iter().any(|own| own.name == it.name));
+        }
+        let written = tag.element.attr(&name.to_ascii_lowercase());
+        written.is_some_and(|written| match name.as_str() {
+            "class" => are_words_of(value, written),
+            "src" | "href" => true,
+            _ => value.split_whitespace().eq(written.split_whitespace()),
+        })
+    };
+    theirs.name() == tag.element.name() && attrs.iter().all(is_right)
 }
 
 /// In any capitals, but a browser takes no spaces around it.
