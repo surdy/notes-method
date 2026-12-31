@@ -45,7 +45,7 @@ pub(super) fn is_elsewhere(rest: &str) -> bool {
     };
     if let Some(six) = host.strip_prefix('[') {
         let six = six.split_once(']').filter(|(_, port)| is_port(port));
-        return six.is_some_and(|(it, _)| it.parse().is_ok_and(|it| !is_own_six(&it)));
+        return six.is_some_and(|(it, _)| it.parse().is_ok_and(|it| !is_near_six(&it)));
     }
     let (name, port) = host
         .split_at_checked(host.find(':').unwrap_or(host.len()))
@@ -79,7 +79,7 @@ fn is_name_elsewhere(name: &str) -> bool {
     }
     // One word is a name in the network of whoever reads it, and the computer itself has one too.
     let Some((_, last)) = name.rsplit_once('.') else {
-        return four(name).is_some_and(|it| !is_own_four(it));
+        return four(name).is_some_and(|it| !is_near_four(it));
     };
     if !last.is_ascii() {
         // Browsers drop some characters that nobody sees, and these are no letters, but for some. Without them it could be another name.
@@ -90,7 +90,7 @@ fn is_name_elsewhere(name: &str) -> bool {
     let is_number = last.bytes().all(|it| it.is_ascii_digit())
         || hexadecimal.is_some_and(|it| it.bytes().all(|it| it.is_ascii_hexdigit()));
     if is_number {
-        return four(name).is_some_and(|it| !is_own_four(it));
+        return four(name).is_some_and(|it| !is_near_four(it));
     }
     NEAR.binary_search(&last).is_err()
 }
@@ -139,16 +139,28 @@ fn number_of(text: &str) -> Option<u64> {
     }
 }
 
-fn is_own_four(address: u32) -> bool {
-    matches!(address >> 24, 0 | 127)
+/// Of this computer, or of any network for itself: one of those is that of this computer too. And those of no single one.
+fn is_near_four(address: u32) -> bool {
+    let [a, b, _, _] = address.to_be_bytes();
+    match a {
+        0 | 10 | 127 | 224.. => true,
+        100 => b & 0xc0 == 64,
+        169 => b == 254,
+        172 => b & 0xf0 == 16,
+        192 => b == 168,
+        _ => false,
+    }
 }
 
-/// Also if one of the four numbers is in it, in any of the ways that there are for that.
-fn is_own_six(address: &Ipv6Addr) -> bool {
+/// The same, also if one of the four numbers is in it, in any of the ways that there are for that.
+fn is_near_six(address: &Ipv6Addr) -> bool {
     let [a, b, c, _, _, f, g, h] = address.segments();
-    let four = |high: u16, low: u16| is_own_four(u32::from(high) << 16 | u32::from(low));
+    let four = |high: u16, low: u16| is_near_four(u32::from(high) << 16 | u32::from(low));
     let is_start = |length: usize| address.segments().iter().take(length).all(|it| *it == 0);
     address.is_loopback()
+        // `fc00::/7`, and `fe80::/10` with all behind it.
+        || a & 0xfe00 == 0xfc00
+        || a >= 0xfe80
         || is_start(4) && four(g, h)
         || (a, b) == (0x64, 0xff9b) && four(g, h)
         || a == 0x2002 && four(b, c)
@@ -220,6 +232,24 @@ mod tests {
             "127.0.0.1 ",
             "127.0.0.1:80/",
             "a.example:8x",
+            "10.0.0.1",
+            "10.255.255.255",
+            "0xa.1",
+            "100.64.0.1",
+            "100.127.0.1",
+            "169.254.169.254",
+            "172.16.0.1",
+            "172.31.0.1",
+            "192.168.1.5",
+            "3232235777",
+            "224.0.0.1",
+            "255.255.255.255",
+            "[::ffff:192.168.1.5]",
+            "[fc00::1]",
+            "[fd12::1]",
+            "[fe80::1]",
+            "[fec0::1]",
+            "[ff02::1]",
             "[::1]",
             "[::1]:80",
             "%5B::1%5D",
@@ -258,14 +288,23 @@ mod tests {
             "127.0.0.1.example",
             "127.example",
             "1.example/a b",
-            "10.0.0.1",
+            "9.255.255.255",
+            "11.0.0.1",
+            "100.63.0.1",
+            "100.128.0.1",
+            "169.253.0.1",
+            "172.15.0.1",
+            "172.32.0.1",
+            "192.167.0.1",
+            "223.0.0.1",
             "93.184.216.34:80",
             "0x5db8d822",
             "93.12113954",
             "[2001:db8::1]",
             "[2001:db8::1]:80/x",
             "%5B2001:db8::1%5D/",
-            "[::ffff:10.0.0.1]",
+            "[::ffff:9.0.0.1]",
+            "[fb00::1]",
         ] {
             assert!(is_elsewhere(other), "{other}");
         }

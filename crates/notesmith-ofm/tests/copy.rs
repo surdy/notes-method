@@ -151,6 +151,7 @@ fn links() {
         "http://a.example\\@127.0.0.1/",
         "http://computer/",
         "http://computer.local/",
+        "http://192.168.1.5:27183/",
         "https://",
         "mailto:",
     ] {
@@ -159,7 +160,7 @@ fn links() {
     for address in [
         "https://127.example/",
         "http://localhost.example/",
-        "http://10.0.0.1/",
+        "http://93.184.216.34/",
         "HTTPS://a.example/",
         "tel:+1",
     ] {

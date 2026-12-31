@@ -146,7 +146,7 @@ The previous reading view has other rules:
 | In the note | In the copy |
 |-------------|-------------|
 | Links to notes and to headings | only their text |
-| Links to other sites, and `mailto:`, `tel:` and `sms:` | stay. Those with any other scheme are only text, and so are those that could lead to the computer of the reader or into their own network: `http://localhost` in any spelling, names of one word, and names that end in `.local`, `.lan`, `.home`, `.internal` and the like |
+| Links to other sites, and `mailto:`, `tel:` and `sms:` | stay. Those with any other scheme are only text, and so are those that could lead to the computer of the reader or into their own network: `http://localhost` in any spelling, numbers of a private network such as `http://192.168.1.5`, names of one word, and names that end in `.local`, `.lan`, `.home`, `.internal` and the like |
 | Pictures of the vault, and those that the note itself has in a `data:` address | are in the copy, up to 5 MB each and 20 MB together. They are the files as they are, so a photo can still say where it was taken |
 | Larger pictures, those from outside of the vault, files that are no picture inside, and SVG with more than plain shapes, colours and text (such as scripts, animations, pictures in it, or parts that are used again) | their name, or the text that the note has for them |
 | Sound, PDF and other files of the vault | the same |
@@ -155,9 +155,9 @@ The previous reading view has other rules:
 | Callouts and `<details>` that are folded | open |
 | Formulas and Mermaid diagrams | their source |
 | Buttons, fields, sound and video | only their text; of sound and video from the web the address |
-| Properties, comments, and what is hidden, also by styles that make it too pale or too small to read | left out. Text that only blends in with what is behind it, such as white on white, stays: check a note from somebody else before you pass it on |
+| Properties, comments, progress bars, and what is hidden, also by styles that make it too pale or too small to read | left out. Text that only blends in with what is behind it, such as white on white, stays: check a note from somebody else before you pass it on |
 
-As plain text, for programs that take no HTML, the copy is the Markdown of the note without its properties.
+As plain text, for programs that take no HTML, the copy is the Markdown of the note without its properties. That is the text as it was written, so comments and hidden text are in it.
 
 A copy has no address of Notesmith and no folder of the computer in it, but for what the text of the note says.
 
