@@ -1051,7 +1051,10 @@ mod tests {
             ("---\ntags: [{a: b}, c]\n---\n", &["c"]),
             ("---\ntags: [a/b]\n---\n", &["a/b"]),
             // In the text too, and so there once.
-            ("---\ntags: [one, two]\n---\n#one #three\n", &["one", "three", "two"]),
+            (
+                "---\ntags: [one, two]\n---\n#one #three\n",
+                &["one", "three", "two"],
+            ),
             ("---\ntags: [one, one]\n---\n#one #one\n", &["one"]),
         ] {
             let conn = test_connection();
