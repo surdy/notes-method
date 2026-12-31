@@ -3,6 +3,7 @@
 pub mod cache;
 pub mod field_registry;
 pub mod indexer;
+pub mod link_changes;
 mod memory;
 mod open_lock;
 mod resolve;

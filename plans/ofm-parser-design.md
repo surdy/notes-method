@@ -955,7 +955,6 @@ The first step of #326. `syntax::references` takes from `metadata::extract` what
 - **All places in a `Note` count from the start of the file**, by the same rule for lines as tasks (a CR alone ends one). `count_from_body` moves them for the editor, which has only the text below the properties.
 - `Link::target` is the link as Obsidian has it, so decoded and without a `\` before a `|`. Of a link to a part of a note it is only the note. Of an embed it is all, and the index leaves the part out of `target_path`.
 - `Note::blocks` were all lines of the note. Nobody used them. Now they are the blocks with an id.
-- Which note a link leads to comes with the third step.
 - **Refusal.** `links_unknown` of a `Note` says why nobody knows. The library can refuse the metadata alone, for links in links, and then the tasks are known. The index keeps the reason in a column, so that statistics and the panel can say it.
 - The tree of a note is read unless it has none of `[`, `#` and `^`. Without one of these there is nothing to find.
 - `index_changes` compares both ways for the user, as `task_changes` does. A link is the same one if it ends at the same place, because `[a [b](c)` began at the first bracket before. A tag counts once in a note. `tests/syntax.rs` sees to it that each difference has a reason, on all notes of the repository and on random ones, and that the numbers add up.
@@ -970,6 +969,17 @@ The second step of #326, `properties.rs` in `notesmith-vault`:
 - **Tags** by `metadata::property_tags`, from a vault of 94 notes, for which the public API of Obsidian 1.16.2 was asked (`parseFrontMatterTags`, and the list of all tags of the vault). A key `tags` in any case counts and `tag` does not. There is no split at a comma or a space: `a, b` is one text and no tag. The list of all tags has only those that could be one in a text.
 - **Links** that are all of a text are those of `metadata::extract`. For others `metadata::wikilinks_in` finds each `[[link]]` in a text, difference 29. For `[[a]] [[b]]` Obsidian has one link with the name `a]] [[b`; here there are two.
 - What changes text on disk still reads and writes the YAML with `serde_yaml`. Renaming no longer writes the properties anew, but copies their bytes.
+
+#### Where links lead, in the index
+
+The third step of #326, `resolve.rs` in `notesmith-index`:
+
+- **The rules are those of `Files`**, so the index, the reading view and Obsidian agree. A link leads to one note, and no longer counts for all notes with the name. If no file fits, the title counts, difference 30.
+- **The answer stands beside each link** (`resolved_path`), because SQL cannot have the rules. It depends on all other notes: a new one can take over the links of another. But a link can only lead to a note whose name, or the end of whose title, is its own last part. So the index keeps
+  this part of links, names and titles in one form (`name_key`, `title_key`). After a change it asks again for the links in the changed notes, and for those with the name or title of a note that came, went or got another title. `Files` is only made of the notes with that name, which gives the same answer as all.
+  `after_each_change_the_links_are_those_of_a_new_index` compares this with a new index after each of many random changes.
+- The index knows no other files than notes. So nobody can say whether a link to a picture leads somewhere.
+- **The app** has the rules once more, in `wikilink-resolver.ts`, because the editor marks links at each key. Both read the same cases, `test-fixtures/link-resolution`.
 
 ### Tags
 

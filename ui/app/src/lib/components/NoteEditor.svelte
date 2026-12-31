@@ -367,6 +367,7 @@ notesmithTheme,
 createSqlBlockPlugin(() => vaultStore.currentVault),
 createOFMDecorations({
 notes: () => vaultStore.notes,
+path: () => currentPath,
 taskHashes: () => currentTaskHashes,
 taskGroups: hasNewBoxes ? () => currentTaskGroups : undefined,
 // The open note is not loaded again, so nothing would take the place.

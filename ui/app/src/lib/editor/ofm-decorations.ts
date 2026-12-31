@@ -32,6 +32,8 @@ export interface UnresolvedWikilink {
 
 export interface OFMDecorationOptions {
 notes: () => NoteSummary[];
+/** Of the open note. Links lead to notes near it first. */
+path?: () => string | null;
 taskHashes: () => Map<string, string>;
 /** The boxes are as in the reading view (#325). What the vault says about the statuses of the note as it was saved, by their character. */
 taskGroups?: () => Map<string, TaskGroup>;
@@ -145,7 +147,7 @@ if (!rawTarget) {
 return;
 }
 
-const resolution = resolveWikilink(rawTarget, options.notes());
+const resolution = resolveWikilink(rawTarget, options.notes(), options.path?.());
 event.preventDefault();
 if (resolution.path) {
 options.onNavigate(resolution.path, anchorOf(rawTarget));
@@ -248,11 +250,12 @@ addMark(decorations, from, from + calloutText.length, 'cm-ofm-callout');
 }
 
 const notesForLinks = options.notes();
+const notePath = options.path?.() ?? null;
 for (const match of text.matchAll(WIKILINK_RE)) {
 const raw = match[0];
 const target = match[1]?.trim();
 if (!target || match.index === undefined) continue;
-const unresolved = resolveWikilink(target, notesForLinks).path === null;
+const unresolved = resolveWikilink(target, notesForLinks, notePath).path === null;
 const className = unresolved
 ? 'cm-ofm-wikilink cm-ofm-wikilink-unresolved'
 : 'cm-ofm-wikilink';

@@ -233,15 +233,15 @@
 		const href = link?.getAttribute('href');
 		if (name && link?.classList.contains('internal-link')) {
 			event.preventDefault();
-			links.open(name.replace(/\.md(?=#|$)/i, ''), placeOf(event, link), fileOf(link));
+			links.open(name, placeOf(event, link), fileOf(link));
 		} else if (name || href?.startsWith('#')) {
 			event.preventDefault();
-			links.openPath(name ?? href!, noteElement ?? null);
+			links.openPath(name ?? href!, noteElement ?? null, fileOf(link!));
 		} else if (!link) {
 			const missing = target.closest('.mod-empty');
 			const callout = target.closest('.callout-title')?.closest('.callout.is-collapsible');
 			// As with a link to no note: it asks first.
-			if (missing) links.open(missing.getAttribute('src') ?? '', placeOf(event, missing));
+			if (missing) links.open(missing.getAttribute('src') ?? '', placeOf(event, missing), fileOf(missing));
 			else if (callout) foldCallout(callout);
 		}
 	}

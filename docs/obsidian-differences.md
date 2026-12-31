@@ -63,6 +63,7 @@ These are the cases of 10 that are known:
 | 19 | a task that is not done but has something in its box, such as `- [/]` or `- [?]` | its box has a tick | its box has a dash; done and cancelled ones, `- [x]` and `- [-]`, have the tick |
 | 20 | a Markdown image whose address holds the file itself, `data:`, but does not say that it is an image, such as `![](data:text/html,a)` | keeps the address | no image, only its text; those with `data:image/` stay |
 | 29 | a link inside a longer text of a property, such as `about: see [[A]] and [[B]]` | text; only a property, or an item in one, that is a link as a whole counts | counts as a link, in the index and in lists of links |
+| 30 | a link such as `[[Ada Lovelace]]` where no file has this name, but a note has it as its `title` | leads nowhere, and a click makes a new note | leads to that note |
 
 ### Tasks
 
@@ -200,6 +201,8 @@ Notes come from many places: shared vaults, clipped web pages, agents. Notesmith
 28. **Comments and backslashes in styles.** With them a note could try to hide a style that has to go, such as one that loads something. Nobody sees them on the page, and a browser reads the same without them. So the page says plainly what counts, and the note itself keeps them.
 
 29. **Links in the text of a property.** Notesmith has always counted them, and people and agents write sentences into properties, such as a summary that names two notes. Without this, such a note would vanish from the backlinks of the others. When the note is renamed, a link that is not known would lead nowhere from then on. Obsidian reads the same file as ever; only its own list of links is shorter.
+
+30. **Links by title.** Notesmith shows notes by their `title`, so people write links with it, and these have always worked here. The name of a file comes first, so each link that leads somewhere in Obsidian leads to the same note here. Only links that would lead nowhere get a target this way.
 
 **Tasks** follow Obsidian because the page and the lists of tasks must agree. Before, a box could be visible that the lists did not know, and a hidden line could count as a task. With one rule for both, each box that can be clicked is a task, and each task can be seen. Whoever uses a vault in both apps finds the same tasks.
 

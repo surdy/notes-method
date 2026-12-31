@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, it, expect } from 'vitest';
 import type { NoteSummary } from '$lib/api';
 import { anchorOf, resolveWikilink, stripAnchor, splitWikilinkTarget } from './wikilink-resolver.ts';
@@ -69,12 +71,27 @@ describe('resolveWikilink — confident matches', () => {
 	});
 });
 
-describe('resolveWikilink — ambiguous', () => {
-	it('returns candidates when multiple notes share a name', () => {
-		const notes = [note('Work/Notes.md', 'Notes'), note('Personal/Notes.md', 'Notes')];
-		const res = resolveWikilink('Notes', notes);
-		expect(res.path).toBeNull();
-		expect(res.candidates.map((c) => c.path)).toEqual(['Work/Notes.md', 'Personal/Notes.md']);
+describe('resolveWikilink — the cases that the index has too', () => {
+	type Group = { about: string; notes: [string, string?][]; links: [string, string, string | null][] };
+	const groups: Group[] = JSON.parse(
+		readFileSync(resolve(process.cwd(), '../../test-fixtures/link-resolution/cases.json'), 'utf8')
+	);
+
+	it('has them', () => expect(groups.length).toBe(5));
+	for (const { about, notes, links } of groups) {
+		it(about, () => {
+			// The daemon gives the name of the file as the title of a note that has none.
+			const all = notes.map(([path, title]) => note(path, title ?? path.replace(/^.*\//, '').replace(/\.md$/, '')));
+			const found = links.map(([from, link]) => [from, link, resolveWikilink(link, all, from).path]);
+			expect(found).toEqual(links);
+			const reversed = [...all].reverse();
+			expect(links.map(([from, link]) => [from, link, resolveWikilink(link, reversed, from).path])).toEqual(links);
+		});
+	}
+
+	it('goes by the notes that are there now', () => {
+		expect(resolveWikilink('b', [note('b.md')]).path).toBe('b.md');
+		expect(resolveWikilink('b', [note('a/b.md')]).path).toBe('a/b.md');
 	});
 });
 

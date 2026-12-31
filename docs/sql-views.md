@@ -155,7 +155,7 @@ ORDER BY due.value IS NULL, due.value;
 
 ## v_backlinks
 
-Resolved inbound links. Links inside frontmatter values (e.g. a
+Links from one note to another, and where each leads. Links inside frontmatter values (e.g. a
 `customers` list of `"[[Acme]]"` entries) are indexed as link edges too, so
 entity notes get backlinks from every note referencing them in metadata.
 
@@ -163,16 +163,30 @@ entity notes get backlinks from every note referencing them in metadata.
 |--------|------|-------------|
 | `vault_name` | TEXT | Vault identifier |
 | `source_path` | TEXT | Note containing the link |
-| `target_path` | TEXT | Parsed link target when resolvable |
+| `target_path` | TEXT | What the link says, without a `#heading` or `#^block`, whether or not there is such a note |
 | `link_text` | TEXT | Alias/markdown text when present |
 | `source_title` | TEXT | Title of the source note |
 | `source` | TEXT | `body` or `frontmatter` |
+| `resolved_path` | TEXT | Path of the note that the link leads to, or NULL if there is none |
 
-Example:
+Example, all notes that link to one note, however they write it:
 
 ```sql
-SELECT source_path, source_title FROM v_backlinks WHERE target_path = 'Acme Corp';
+SELECT DISTINCT source_path, source_title FROM v_backlinks
+WHERE resolved_path = 'Customers/Acme Corp.md' AND source_path <> resolved_path;
 ```
+
+### Where a link leads
+
+Each link leads to one note at most, by these rules, which are those of Obsidian but for the last:
+
+1. `./` and `../` start at the folder of the note, `/` at the top of the vault.
+2. The note with this whole path, with or without `.md`. The case of letters never matters.
+3. A note whose path ends with what the link says. Of several, one in or below the folder of the note that has the link comes first, then the
+   shortest path, then the alphabet.
+4. If no file fits, a note with this `title`. Of several, one with the same capitals comes first, then the shortest path.
+
+Links in Markdown, `[a](b.md)`, follow the same rules. The app opens the same note when a link is clicked.
 
 A note with `links_unknown` in [`v_notes`](#v_notes) can have links that are not here:
 
@@ -182,13 +196,12 @@ SELECT path, links_unknown FROM v_notes WHERE links_unknown IS NOT NULL;
 
 ## v_dangling_links
 
-Wikilink-style references (`wikilink`, `embed`, `heading_ref`, `block_ref`)
+Links
 whose target does not resolve to any note in the vault — i.e. concepts referenced
 but with no page. This is the **dangling-links lint signal** (issue #265): the
-complement of `v_backlinks`, using the same target-resolution rules
-(match another note by `title`, exact `path`, `target + '.md'`, or a path that ends in
-`/target.md`, where the case of ASCII letters does not matter).
-External and Markdown links are never dangling, nor are images in Markdown, `![a](b.png)` (they carry no note target).
+rows of `v_backlinks` without a `resolved_path`, see [Where a link leads](#where-a-link-leads).
+A link to its own note is not dangling. External links never are. The index knows only the notes, so for other files it cannot say: a link or an image in Markdown to one,
+such as `![a](b.png)`, is never here, and an embed of one, `![[b.png]]`, always is.
 
 | Column | Type | Description |
 |--------|------|-------------|
@@ -197,7 +210,7 @@ External and Markdown links are never dangling, nor are images in Markdown, `![a
 | `source_title` | TEXT | Title of the source note |
 | `raw_target` | TEXT | The referenced target as Obsidian reads it (e.g. `Acme Corp`): without the spaces around it, and with a common space for a no-break space |
 | `link_text` | TEXT | Alias/display text when present |
-| `kind` | TEXT | `wikilink`, `embed`, `heading_ref`, or `block_ref` |
+| `kind` | TEXT | `wikilink`, `embed`, `heading_ref`, `block_ref`, or `markdown_link` |
 | `line_number` | INTEGER | 1-based line of the link in the file, properties included; NULL for frontmatter links |
 | `source` | TEXT | `body` or `frontmatter` (unresolved frontmatter links — e.g. attendees without a People note — surface here) |
 

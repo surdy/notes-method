@@ -1,5 +1,5 @@
 //! To which note each link leads. The rules are those of `notesmith-ofm`, which are Obsidian's. Only if no file has the name does the
-//! title of a note count, and only for a wikilink.
+//! title of a note count.
 //!
 //! The answer stands beside each link, and depends on all other notes. A link can only lead to a note with its last part as the name of
 //! the file or as the end of the title. So after a change only the links with these names are asked for again, and the library only needs to know the notes
@@ -144,7 +144,6 @@ struct Row {
     id: i64,
     source: String,
     target: String,
-    is_markdown: bool,
     resolved: Option<String>,
 }
 
@@ -174,7 +173,7 @@ impl<'a> Notes<'a> {
 
     fn resolve_all(&self) -> rusqlite::Result<()> {
         self.resolve(
-            "SELECT rowid, source_path, target_path, is_markdown, resolved_path FROM links
+            "SELECT rowid, source_path, target_path, resolved_path FROM links
              WHERE vault_name = ?1 AND name_key = ?2",
             params![self.vault_name, self.key],
         )
@@ -182,7 +181,7 @@ impl<'a> Notes<'a> {
 
     fn resolve_in(&self, source: &str) -> rusqlite::Result<()> {
         self.resolve(
-            "SELECT rowid, source_path, target_path, is_markdown, resolved_path FROM links
+            "SELECT rowid, source_path, target_path, resolved_path FROM links
              WHERE vault_name = ?1 AND name_key = ?2 AND source_path = ?3",
             params![self.vault_name, self.key, source],
         )
@@ -195,8 +194,7 @@ impl<'a> Notes<'a> {
                 id: row.get(0)?,
                 source: row.get(1)?,
                 target: row.get(2)?,
-                is_markdown: row.get(3)?,
-                resolved: row.get(4)?,
+                resolved: row.get(3)?,
             })
         })?;
         // By what the link says. It is the same for all notes that have it.
@@ -208,7 +206,6 @@ impl<'a> Notes<'a> {
             let file = self.files.file(&row.source, &row.target);
             let resolved = match file {
                 Some(file) => self.paths.get(&file).cloned(),
-                None if row.is_markdown => None,
                 None => match titles.get(&row.target) {
                     Some(known) => known.clone(),
                     None => {

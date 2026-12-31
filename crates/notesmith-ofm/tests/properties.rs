@@ -1701,6 +1701,13 @@ fn tags_in_properties() {
         ("\"tags\": one", &["one"]),
         ("'tags ': one", &[]),
         ("a: b", &[]),
+        // Only the first counts, whatever it is.
+        ("tags: [a]\nTags: [b]", &["a"]),
+        ("Tags: [b]\ntags: [a]", &["b"]),
+        ("TAGS: [c]\nTags: [b]\ntags: [a]", &["c"]),
+        ("tags:\nTags: [b]", &[]),
+        ("tags: []\nTags: [b]", &[]),
+        ("Tags: 5\ntags: [a]", &[]),
     ] {
         with(yaml, |metadata| {
             let frontmatter = metadata.frontmatter.as_ref().unwrap();

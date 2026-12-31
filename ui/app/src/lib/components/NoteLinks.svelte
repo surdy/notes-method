@@ -11,19 +11,19 @@
 	let popup = $state<UnresolvedWikilink | null>(null);
 
 	/**
-	 * Opens the note with this name, at the heading or block that the target names. If there is none, or more than one, it asks at
-	 * the place of the click. `from` is the note that has the link, for a target such as `#Heading`.
+	 * Opens the note with this name, at the heading or block that the target names. If there is none, it asks at
+	 * the place of the click. `from` is the note that has the link: notes near it come first, and `#Heading` is in it.
 	 */
 	export function open(target: string, { x, y }: { x: number; y: number }, from: string | null = null) {
-		const { path, name, candidates } = resolveWikilink(target, vaultStore.notes);
+		const { path, name, candidates } = resolveWikilink(target, vaultStore.notes, from);
 		const at = anchorOf(target);
 		if (path) tabStore.selectNote(path, at);
 		else if (!name && at && from) tabStore.selectNote(from, at);
 		else popup = { target: name, candidates, x, y, at };
 	}
 
-	/** Goes to a path as in an address, or to a place in `note`. */
-	export function openPath(href: string, note: Element | null) {
+	/** Goes to a path as in an address in the note `from`, or to a place in `note`. */
+	export function openPath(href: string, note: Element | null, from: string | null) {
 		let target: string;
 		try {
 			target = decodeURIComponent(href);
@@ -36,9 +36,8 @@
 			if (id) (note?.querySelector(`#${id}`) ?? note?.querySelector(`a[name="${id}"]`))?.scrollIntoView();
 			return;
 		}
-		const name = target.replace(/^\.?\//, '').replace(/\.md(?=#|$)/i, '');
-		const { path } = resolveWikilink(name, vaultStore.notes);
-		if (path) tabStore.selectNote(path, anchorOf(name));
+		const { path } = resolveWikilink(target, vaultStore.notes, from);
+		if (path) tabStore.selectNote(path, anchorOf(target));
 		else toastStore.add(`“${target}” is not a note of this vault.`, 'warning');
 	}
 

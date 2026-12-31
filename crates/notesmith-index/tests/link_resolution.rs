@@ -71,7 +71,7 @@ fn links_lead_where_the_app_says() {
 }
 
 #[test]
-fn a_link_in_markdown_goes_by_the_path_and_never_by_the_title() {
+fn links_in_markdown_and_in_properties_lead_somewhere_too() {
     let cache = cache(&[
         note(
             "a/n.md",
@@ -91,13 +91,14 @@ fn a_link_in_markdown_goes_by_the_path_and_never_by_the_title() {
     };
     assert_eq!(lead("a/n.md", "Foo.md"), Some("a/Foo.md"));
     assert_eq!(lead("a/n.md", "../My note.md#part"), Some("My note.md"));
-    for link in ["Title", "gone.md", "gone", "pic.png", "https://e.org/x.md"] {
+    assert_eq!(lead("a/n.md", "Title"), Some("t.md"));
+    for link in ["gone.md", "gone", "pic.png", "https://e.org/x.md"] {
         assert_eq!(lead("a/n.md", link), None, "{link}");
     }
     assert_eq!(lead("p.md", "a/Foo.md"), Some("a/Foo.md"));
     assert_eq!(lead("p.md", "Title"), Some("t.md"));
     // Whether a picture is there the cache does not know, but for an embed it was always here.
-    assert_eq!(dangling(&cache), ["Title", "gone", "gone.md"]);
+    assert_eq!(dangling(&cache), ["gone", "gone.md"]);
 }
 
 /// Changes a vault at random, and compares it with one that was made anew.

@@ -1,20 +1,17 @@
 import type { NoteSummary } from '$lib/api';
 
 /**
- * Wikilink resolution for `[[target]]` links (UX review: "Link navigation
- * should help create and disambiguate"). Pure + tested so both the editor
- * (ofm-decorations) and the reading view (NoteViewer) share one behavior.
+ * To which note a link leads. The index of the daemon goes by the same rules, and both have the cases of `test-fixtures/link-resolution`
+ * in their tests. Both reading views and the editor use it.
  *
  * Outcomes:
- *  - `path` set            → a confident, unambiguous match; navigate directly.
- *  - `path` null, candidates → ambiguous / no confident match; let the user
- *                            pick an existing note or create a new one.
+ *  - `path` set            → navigate directly.
+ *  - `path` null, candidates → no note has the name; let the user pick one that is like it or create a new one.
  *  - `path` null, no candidates → dead link; offer to create the note.
  */
 export interface WikilinkResolution {
-	/** Confident match path, or null when the link is ambiguous/missing. */
 	path: string | null;
-	/** Fuzzy alternatives to offer when there is no confident match. */
+	/** Fuzzy alternatives to offer when no note has the name. */
 	candidates: NoteSummary[];
 	/** The note name with any `#anchor` stripped (used for labels/creation). */
 	name: string;
@@ -39,17 +36,96 @@ function basename(path: string): string {
 	return withoutExt(path).split('/').pop() ?? '';
 }
 
-/**
- * Given an exact-match group, return a confident resolution when it points at
- * a single note, an ambiguous (candidates) resolution when several match, or
- * null when the group is empty (so the caller falls through to the next tier).
- */
-function resolveByGroup(group: NoteSummary[], name: string): WikilinkResolution | null {
-	if (group.length === 0) return null;
-	const byPath = new Map(group.map((n) => [n.path, n]));
-	const paths = Array.from(byPath.keys());
-	if (paths.length === 1) return { path: paths[0], candidates: [], name };
-	return { path: null, candidates: paths.map((p) => byPath.get(p)!), name };
+/** How the library writes a path. */
+function normal(text: string): string {
+	return text.normalize('NFC').replaceAll('\u00a0', ' ');
+}
+
+/** What is the same for all names that a link does not tell apart. */
+function keyOf(text: string): string {
+	return normal(text).toLowerCase();
+}
+
+/** The shortest first, then by the alphabet. */
+function byLength(a: string, b: string): number {
+	return a.length - b.length || compare(a, b);
+}
+
+/** By code points, as the daemon does. */
+function compare(a: string, b: string): number {
+	const [left, right] = [Array.from(a), Array.from(b)];
+	const at = left.findIndex((it, index) => it !== right[index]);
+	if (at < 0) return left.length - right.length;
+	return left[at].codePointAt(0)! - (right[at]?.codePointAt(0) ?? -1);
+}
+
+interface Names {
+	/** The notes by the key of the name of their file, the best first. */
+	files: Map<string, { path: string; key: string }[]>;
+	/** The notes by the key of their title, the best first. */
+	titles: Map<string, { path: string; title: string }[]>;
+}
+
+/** Made once for each list of notes, as the editor asks for all links of a note at every change. */
+const known = new WeakMap<NoteSummary[], Names>();
+
+function namesOf(notes: NoteSummary[]): Names {
+	let names = known.get(notes);
+	if (names) return names;
+	names = { files: new Map(), titles: new Map() };
+	const add = <T>(map: Map<string, T[]>, key: string, value: T) => {
+		const all = map.get(key);
+		if (all) all.push(value);
+		else map.set(key, [value]);
+	};
+	for (const { path, title } of [...notes].sort((a, b) => byLength(normal(a.path), normal(b.path)))) {
+		const key = keyOf(path);
+		add(names.files, key.slice(key.lastIndexOf('/') + 1), { path, key });
+		if (title) add(names.titles, keyOf(title), { path, title });
+	}
+	known.set(notes, names);
+	return names;
+}
+
+/** The path that a link with `./` or `../` at its start means. More of these than there are folders do no harm. */
+function withoutDots(link: string, folder: string): string {
+	let above = folder;
+	let rest = link;
+	for (;;) {
+		if (rest.startsWith('./')) {
+			rest = rest.slice(2);
+		} else if (rest.startsWith('../')) {
+			rest = rest.slice(3);
+			above = above.slice(0, above.slice(0, -1).lastIndexOf('/') + 1);
+		} else {
+			return rest === link ? link : above + rest;
+		}
+	}
+}
+
+/** The rules of Obsidian, as `resolver.rs` in `notesmith-ofm` has them. */
+function fileFor(name: string, names: Names, from: string): string | null {
+	const key = keyOf(name);
+	const source = keyOf(from);
+	const folder = source.slice(0, source.lastIndexOf('/') + 1);
+	const isWhole = key.startsWith('/');
+	const link = isWhole ? key.slice(1) : withoutDots(key, folder);
+	for (const wanted of [link, `${link}.md`]) {
+		const files = names.files.get(wanted.slice(wanted.lastIndexOf('/') + 1)) ?? [];
+		const whole = files.find((it) => it.key === wanted);
+		if (whole) return whole.path;
+		if (isWhole) continue;
+		const ends = files.filter((it) => it.key.endsWith(wanted));
+		const best = ends.find((it) => folder && it.key.startsWith(folder)) ?? ends[0];
+		if (best) return best.path;
+	}
+	return null;
+}
+
+function titleFor(name: string, names: Names): string | null {
+	const titled = names.titles.get(keyOf(name)) ?? [];
+	const wanted = normal(name);
+	return (titled.find((it) => normal(it.title) === wanted) ?? titled[0])?.path ?? null;
 }
 
 /**
@@ -65,32 +141,16 @@ export function splitWikilinkTarget(name: string): { folder?: string; title: str
 	return folder ? { folder, title } : { title };
 }
 
-export function resolveWikilink(target: string, notes: NoteSummary[]): WikilinkResolution {
+/** `from` is the path of the note that has the link, as notes near it come first. */
+export function resolveWikilink(target: string, notes: NoteSummary[], from: string | null = null): WikilinkResolution {
 	const name = stripAnchor(target);
 	if (!name) return { path: null, candidates: [], name: '' };
 
+	const names = namesOf(notes);
+	const path = fileFor(name, names, from ?? '') ?? titleFor(name, names);
+	if (path) return { path, candidates: [], name };
+
 	const lower = name.toLowerCase();
-
-	// Path-based tiers are inherently unique — safe to take the first hit.
-	const pathMatch =
-		notes.find((n) => n.path === name)?.path ??
-		notes.find((n) => n.path === `${name}.md`)?.path ??
-		notes.find((n) => withoutExt(n.path) === name)?.path ??
-		null;
-	if (pathMatch) return { path: pathMatch, candidates: [], name };
-
-	// Exact title/basename (case-sensitive). Unique → confident; many → ambiguous.
-	const exact = notes.filter((n) => n.title === name || basename(n.path) === name);
-	const exactResolution = resolveByGroup(exact, name);
-	if (exactResolution) return exactResolution;
-
-	// Case-insensitive title/basename. Unique → confident; many → ambiguous.
-	const ciExact = notes.filter(
-		(n) => (n.title ?? '').toLowerCase() === lower || basename(n.path).toLowerCase() === lower
-	);
-	const ciResolution = resolveByGroup(ciExact, name);
-	if (ciResolution) return ciResolution;
-
 	// Fuzzy: substring match on basename/title/path (capped).
 	const seen = new Set<string>();
 	const candidates: NoteSummary[] = [];
