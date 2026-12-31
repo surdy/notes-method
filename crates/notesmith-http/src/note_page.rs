@@ -663,23 +663,60 @@ mod tests {
         assert!(Arc::ptr_eq(&first, &Links::of(&lists[0].0)));
     }
 
+    async fn page_of(root: &Path) -> NotePage {
+        let files = Arc::new(crate::vault_files::VaultFiles::default());
+        NotePage {
+            vault: "v".into(),
+            root: root.canonicalize().unwrap(),
+            path: VaultPath::new("n.md"),
+            files: files.list(root).await.unwrap(),
+            statuses: Default::default(),
+            strict_line_breaks: false,
+            at: None,
+            hit: None,
+        }
+    }
+
+    /// Here nothing ends a page that takes long, as a request does.
+    #[tokio::test]
+    async fn a_page_over_the_limits_is_refused_with_a_reason() {
+        let dir = tempfile::tempdir().unwrap();
+        let page = page_of(dir.path()).await;
+        // The first limit is one of bytes, and the cut can be in the middle of a character.
+        let longest = "a".repeat(16 << 20);
+        for (note, reason) in [
+            (format!("{longest}\u{e9}"), Some("the note is too long")),
+            (format!("{longest}a"), Some("the note is too long")),
+            // One that is just short enough is read, but its page is longer.
+            (
+                format!("{}\u{e9}", &longest[2..]),
+                Some("the page of the note would be too long"),
+            ),
+            ("a\u{e9}".into(), None),
+            (
+                "```\na\n```\n".repeat(50_000),
+                Some("the page of the note would be too long"),
+            ),
+            (
+                "- [ ] a\n".repeat(100_001),
+                Some("the note has too many tasks"),
+            ),
+        ] {
+            std::fs::write(dir.path().join("n.md"), &note).unwrap();
+            let answer = page.make().unwrap();
+            let answer: serde_json::Value = serde_json::from_slice(&answer).unwrap();
+            assert_eq!(answer["refused"].as_str(), reason, "{}", note.len());
+            assert_eq!(answer["parts"].is_array(), reason.is_none());
+        }
+    }
+
     #[tokio::test]
     async fn embedded_notes_have_a_budget_of_bytes_and_of_time() {
         let dir = tempfile::tempdir().unwrap();
         for name in ["a", "b", "c"] {
             std::fs::write(dir.path().join(format!("{name}.md")), name.repeat(10)).unwrap();
         }
-        let files = Arc::new(crate::vault_files::VaultFiles::default());
-        let page = NotePage {
-            vault: "v".into(),
-            root: dir.path().canonicalize().unwrap(),
-            path: VaultPath::new("n.md"),
-            files: files.list(dir.path()).await.unwrap(),
-            statuses: Default::default(),
-            strict_line_breaks: false,
-            at: None,
-            hit: None,
-        };
+        let page = page_of(dir.path()).await;
         let mut vault = Embedded::new(&page);
         vault.left.set(25);
         let text = |vault: &Embedded, file, most| vault.text(file, most).map(Cow::into_owned);

@@ -542,17 +542,11 @@ async fn what_is_no_note_has_an_error_as_elsewhere() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_page_over_the_limits_is_refused_with_a_reason() {
+    // The others are in `src/note_page.rs`, as they take so long that a busy computer gives another answer.
     let server = Server::start(&[]).await;
     server.put("long.md", "a ".repeat((16 << 20) / 2 + 1));
-    server.put("much.md", "```\na\n```\n".repeat(50_000));
-    server.put("tasks.md", "- [ ] a\n".repeat(100_001));
-    for (path, reason) in [
-        ("long.md", "the note is too long"),
-        ("much.md", "the page of the note would be too long"),
-        ("tasks.md", "the note has too many tasks"),
-    ] {
-        assert_eq!(server.page(path).await, json!({ "refused": reason }));
-    }
+    let refused = json!({ "refused": "the note is too long" });
+    assert_eq!(server.page("long.md").await, refused);
 }
 
 /// It leaves the computer, so it says nothing of that.
@@ -1015,16 +1009,9 @@ async fn a_note_in_a_folder_that_is_a_link_is_like_the_real_one() {
     );
 }
 
-/// The limit is one of bytes, and the cut can be in the middle of a character.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_note_that_is_too_long_by_a_part_of_a_character_is_refused() {
-    let text = "a".repeat(16 << 20);
-    let server = Server::start(&[("n.md", &format!("{text}\u{e9}"))]).await;
-    let refused = json!({ "refused": "the note is too long" });
-    assert_eq!(server.page("n.md").await, refused);
-    server.put("n.md", &text[1..]);
-    assert!(server.page("n.md").await != refused);
-    // What is no text is still an error.
+async fn a_file_that_is_no_text_is_an_error() {
+    let server = Server::start(&[]).await;
     server.put("n.md", b"a\xff");
     assert_eq!(
         server.ask("n.md").await.status(),
