@@ -1,4 +1,4 @@
-import { type EditorState, type Extension, type Range } from '@codemirror/state';
+import { type EditorState, type Extension, type Range, StateField } from '@codemirror/state';
 import { Decoration, type DecorationSet, EditorView, WidgetType } from '@codemirror/view';
 import { syntaxTree } from '@codemirror/language';
 import {
@@ -882,5 +882,13 @@ export function buildLivePreviewDecorationsForState(state: EditorState): Decorat
 }
 
 export function createLivePreviewExtension(): Extension {
-	return EditorView.decorations.compute(['doc', 'selection'], buildLivePreviewDecorationsForState);
+	return StateField.define<DecorationSet>({
+		create: buildLivePreviewDecorationsForState,
+		update: (decorations, { docChanged, selection, startState, state }) => {
+			// A note is parsed bit by bit, so a part below, or all on a busy computer, can get its tree later.
+			const isSame = !docChanged && !selection && syntaxTree(startState) === syntaxTree(state);
+			return isSame ? decorations : buildLivePreviewDecorationsForState(state);
+		},
+		provide: (field) => EditorView.decorations.from(field)
+	});
 }
