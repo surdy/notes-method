@@ -119,6 +119,8 @@ The rules are in `src/approved_page.rs` of the crate for pages and in `src/appro
   `0px` where a length can be, a number may have another spelling, and words may have other capitals, but not names of fonts and bullets. All else that a browser makes shorter or longer counts, such as `rgb(1 2 3)`, and so does such a style
   together with one that goes.
 - **A table has to scroll.** What an author lets scroll goes, but if an element with a table right inside of it has any `overflow` or `overflow-x` on Obsidian's page, the candidate's has to have `overflow-x: auto`, whatever the note says.
+- **Comments and `\` in a style** may be left out if the note has the style just as Obsidian does, and if a browser reads the same declarations in the same order, with the same parts: `a\ b` is not `a b`, and `1/**/px` is not
+  `1px`. If the candidate still has a comment or a `\`, that counts. Columns inside of columns (27) are the app's part, so here all of them have to be there.
 - **A `dir` that does not exist** may be missing, and so may a `src` or an `href` on an element that does nothing with it, mostly in a tag that was not closed before the next one.
 - **A frame without an address**, or with one that begins with `about:`, is taken out. If the candidate has anything in its place, that counts.
 - **`id` and `name` that the browser has itself**, such as `title` or `links`: Obsidian takes them away, because a page could hide something of the
@@ -153,7 +155,7 @@ tag that it could be of. If the note has such a tag in code, and one of the libr
 Some approved cases are reported all the same, because Obsidian's page does not say enough to tell them from a mistake, and
 that the note has such a thing somewhere is not enough either: a heading in
 a heading, a link in a link, a link that is not closed around many blocks, a form or a dialog in a paragraph, which it splits, an embedded
-note with HTML in or around it, a quoted value over a blank line, a block with a query in an embedded
+note with HTML in or around it, a block with a query in an embedded
 note, a paragraph that Obsidian hides for a comment and a `<` in it, `data-heading` below the title of a nested callout, and an address in capitals that begins a further line, with strict
 line breaks on (difference 17). So is all other broken HTML. In doubt a
 difference counts, because one that was reported without need only costs a look, and one that was forgiven
