@@ -692,13 +692,87 @@ fn there_are_not_too_many_parts() {
     assert!(page[100].frame.ends_with(" c.md</div>"));
 }
 
-/// As for a page in one text.
+/// As for a page in one text, and with all that can be asked for. Nothing takes more if the note is deeper.
 #[test]
 fn little_stack_is_needed() {
     let text = "> [!note] ![[a]] *b*\n> - ![[a#^c]] d ^c\n\n|![[a]]|\n|-|\n\ne[^1]\n\n[^1]: ![[a]]";
-    let run = move || assert!(Vault::new(&[("a.md", "")]).page(text).len() > 100);
+    let around = |start: &str, count: usize, end: &str| {
+        let (start, end) = (start.repeat(count), end.repeat(count));
+        format!("{start}rocket{end}\n\n![[a]]\n\n# a\n")
+    };
+    let mut texts = vec![(text.to_string(), 100)];
+    for count in [99, 101, 199, 201, 2_000] {
+        texts.extend(
+            [
+                around("> ", count, ""),
+                around("- ", count, ""),
+                around("> - ", count / 2, ""),
+                around("*a ", count, " a*"),
+                around("^[a ", count, "]"),
+                around("[", count, "](x)"),
+                around("<div>", count, "</div>"),
+                around("<b><i>", count, ""),
+                around("<ul><li><table><td>", count, ""),
+                around("> - *a <div>", count / 2, ""),
+            ]
+            .map(|text| (text, 1)),
+        );
+    }
+    let run = move || {
+        for (text, least) in &texts {
+            let vault = Vault::new(&[("a.md", "")]);
+            let asked = Asked {
+                at: text.find("rocket").map(At::Byte),
+                has_headings: true,
+            };
+            let note = parse(text).unwrap();
+            let page = write_parts_for(&note, "a.md", &Options::default(), KEY, &vault, asked);
+            assert!(page.unwrap().parts.len() >= *least);
+        }
+    };
     let thread = std::thread::Builder::new().stack_size(64 << 10);
     thread.spawn(run).unwrap().join().unwrap();
+}
+
+/// Where the stack is when the writer asks for a file, which it does in each of the notes that are in one another.
+#[derive(Default)]
+struct Deep(RefCell<Vec<usize>>);
+
+#[inline(never)]
+fn stack() -> usize {
+    let here = 0_u8;
+    std::ptr::from_ref(std::hint::black_box(&here)).addr()
+}
+
+impl Resolver for Deep {
+    fn file(&self, _: &str, _: &str) -> Option<String> {
+        self.0.borrow_mut().push(stack());
+        Some("a.md".to_string())
+    }
+
+    fn text(&self, _: &str, _: usize) -> Option<Cow<'_, str>> {
+        None
+    }
+}
+
+/// How much of a small stack is left depends on the computer, so the one above can end well on one and not on another one. This is the
+/// same everywhere.
+#[test]
+fn notes_in_one_another_take_little_stack() {
+    let note = parse("> [!note] a\n> - ![[a]]").unwrap();
+    let vault = Deep::default();
+    let start = stack();
+    let asked = Asked {
+        at: Some(At::Byte(10)),
+        has_headings: true,
+    };
+    write_parts_for(&note, "a.md", &Options::default(), KEY, &vault, asked).unwrap();
+    let all: Vec<_> = vault.0.borrow().iter().map(|it| start - it).collect();
+    // The page, and five notes. Without optimization it is 24,480 bytes, with 4,000 for each note. To read the innermost note takes 24,000 more.
+    assert_eq!(all.len(), 6);
+    assert!(all[5] < 28 << 10, "{all:?}");
+    let most = all.windows(2).map(|it| it[1] - it[0]).max();
+    assert!(most < Some(4_500), "{all:?}");
 }
 
 /// The page in one text. That is only the same as long as no note has HTML.

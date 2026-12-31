@@ -106,6 +106,9 @@ pub fn write(
 }
 
 /// With `parts`, embedded notes go there and not on the page.
+///
+/// Little of this may be on the stack while the page is written, as for `Writer::write_note`. So what is before and after that is in functions of
+/// their own, which must not be a part of this one.
 fn write_with(
     note: &Document,
     path: &str,
@@ -114,12 +117,29 @@ fn write_with(
     parts: Option<Parts>,
 ) -> Result<(String, Option<Parts>), Refusal> {
     let footnotes = Footnotes::of(note)?;
-    let text = note.source(note.root());
     let place = if parts.is_some() {
         Place::Part
     } else {
         Place::Page
     };
+    let mut writer = first_writer(note, path, options, resolver, parts, &footnotes)?;
+    for writer in &mut writer {
+        writer.write_all();
+    }
+    finished(writer, place)
+}
+
+/// The one writer for the note that the page is of. It is not on the stack.
+#[inline(never)]
+fn first_writer<'a>(
+    note: &'a Document<'a>,
+    path: &'a str,
+    options: &Options,
+    resolver: &'a dyn Resolver,
+    parts: Option<Parts>,
+    footnotes: &'a Footnotes,
+) -> Result<Vec<Writer<'a>>, Refusal> {
+    let text = note.source(note.root());
     let others = parts.as_ref().map_or(0, |it| it.others);
     let whole = options.most_html.min(MOST_HTML);
     let most = whole.checked_sub(others).ok_or(Refusal::TooMuchHtml)?;
@@ -132,11 +152,22 @@ fn write_with(
         is_in_html: false,
         parts,
     };
-    let mut writer = Writer::new(note, &footnotes, context, Html::new(text.len(), most));
+    let mut writer = Writer::new(note, footnotes, context, Html::new(text.len(), most));
     if let Some(parts::Wanted::Byte { byte, .. }) = writer.parts.as_ref().and_then(|it| it.at) {
         writer.html.hit = text.get(byte..).map(|rest| rest.as_ptr() as usize);
     }
-    writer.write_all();
+    let mut all = Vec::new();
+    let memory = all.try_reserve_exact(1);
+    memory.map_err(|_| Refusal::OutOfMemory)?;
+    all.push(writer);
+    Ok(all)
+}
+
+/// The page that this one writer has written.
+#[inline(never)]
+fn finished(mut writer: Vec<Writer>, place: Place) -> Result<(String, Option<Parts>), Refusal> {
+    // There is always one.
+    let mut writer = writer.pop().ok_or(Refusal::OutOfMemory)?;
     let at = writer.html.place();
     let mark = match writer.parts.as_ref().filter(|_| at.is_some()) {
         Some(parts) => parts.place()?,
@@ -154,7 +185,9 @@ fn write_with(
             place: at.map(|at| (at, mark.as_str())),
             hit,
         };
-        writer.html.cleaned(path, resolver, place, reader)?
+        writer
+            .html
+            .cleaned(writer.path, writer.resolver, place, reader)?
     };
     if let Some(parts) = &mut writer.parts {
         parts.before = before;
@@ -230,6 +263,14 @@ enum Entry {
     Footnote(NodeId),
     /// See [`Inner::early`].
     Early(u32),
+}
+
+/// What a page shows from a file of the vault.
+enum Embedded {
+    /// `![[link]]`
+    Link,
+    /// `![alt](address)`, with its address there.
+    Address(String),
 }
 
 struct Writer<'a> {
@@ -381,7 +422,12 @@ impl Writer<'_> {
         let note = self.note;
         let mut next = Some(top);
         while let Some(id) = next.filter(|_| self.html.refusal.is_none()) {
-            self.start(id);
+            // Not in there, as another note can start here.
+            match self.start(id) {
+                Some(Embedded::Link) => self.embed(id),
+                Some(Embedded::Address(address)) => self.embed_by_address(id, &address),
+                None => {}
+            }
             next = note
                 .first_child(id)
                 .filter(|_| !is_written_at_once(note.kind(id)) && !self.is_beyond(id));
@@ -760,7 +806,10 @@ impl Writer<'_> {
         self.html.push("\"");
     }
 
-    fn start(&mut self, id: NodeId) {
+    /// Gives what comes here from a file. That can be a note, for which all of this is called again. So this must not call the writer of it, and
+    /// must not be a part of what does: it takes much of the stack.
+    #[inline(never)]
+    fn start(&mut self, id: NodeId) -> Option<Embedded> {
         let kind = self.note.kind(id);
         let text = self.note.source(id);
         let parent = self.note.parent(id).map(|parent| self.note.kind(parent));
@@ -773,11 +822,11 @@ impl Writer<'_> {
                 self.trim = Trim::No;
                 self.is_after_line = false;
             }
-            return;
+            return None;
         }
         if kind == Kind::TaskMark {
             self.checkbox(id);
-            return;
+            return None;
         }
         // A text loses its white space also as the first of what is in the next node, but nothing else does, and no text that is
         // further in. By captures that are not in the corpus yet.
@@ -836,7 +885,7 @@ impl Writer<'_> {
                     };
                     match of_vault {
                         Ok(Some(address)) if kind == Kind::Link => self.link(id, &address, &title),
-                        Ok(Some(address)) => self.embed_by_address(id, &address),
+                        Ok(Some(address)) => return Some(Embedded::Address(address)),
                         Ok(None) => {
                             let target = Target::New(&address, &title);
                             self.external(id, kind == Kind::Image, target);
@@ -874,7 +923,7 @@ impl Writer<'_> {
                 self.trim = Trim::No;
                 self.is_after_line = false;
             }
-            Kind::Embed => self.embed(id),
+            Kind::Embed => return Some(Embedded::Link),
             // Upper case counts only at the start of a text, and here a line ending is a part of one. By captures that are not in the
             // corpus yet.
             Kind::Address if self.is_after_line && bare::has_scheme_in_upper_case(text) => {
@@ -1050,6 +1099,7 @@ impl Writer<'_> {
             Kind::HardBreak => self.line_break(),
             Kind::Text => self.texts(text),
         }
+        None
     }
 
     /// The start of the tag of a block. It says so if the reader wants to be there.

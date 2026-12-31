@@ -129,6 +129,18 @@ pub fn write_parts_for(
     resolver: &dyn Resolver,
     asked: Asked,
 ) -> Result<Page, Refusal> {
+    let parts = parts_for(note, path, key, asked)?;
+    let at = parts.at.map(|at| match at {
+        Wanted::Node(id) => note.span(id).start,
+        Wanted::Byte { byte, .. } => byte,
+    });
+    let (html, parts) = write_with(note, path, options, resolver, Some(parts))?;
+    page_of(html, parts, at)
+}
+
+/// What is before the page is written, and must not be on the stack then.
+#[inline(never)]
+fn parts_for(note: &Document, path: &str, key: u64, asked: Asked) -> Result<Parts, Refusal> {
     let mut parts = Parts::new(path, key)?;
     // A page without the place is better than none, if there is too much in the note to look for it.
     parts.at = match asked.at {
@@ -140,11 +152,12 @@ pub fn write_parts_for(
         None => None,
     };
     parts.has_headings = asked.has_headings;
-    let at = parts.at.map(|at| match at {
-        Wanted::Node(id) => note.span(id).start,
-        Wanted::Byte { byte, .. } => byte,
-    });
-    let (html, parts) = write_with(note, path, options, resolver, Some(parts))?;
+    Ok(parts)
+}
+
+/// And what is after it.
+#[inline(never)]
+fn page_of(html: String, parts: Option<Parts>, at: Option<usize>) -> Result<Page, Refusal> {
     let (mut parts, mut headings, before) = parts
         .map(|it| (it.all, it.headings, it.before))
         .unwrap_or_default();
