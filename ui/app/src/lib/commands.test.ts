@@ -65,6 +65,11 @@ vi.mock('./stores.svelte', () => ({
 	}
 }));
 
+// It needs a document.
+vi.mock('./safe-html', () => ({
+	noteDocument: (html: string) => `safe ${html}`
+}));
+
 vi.mock('$app/navigation', () => ({
 	goto: vi.fn()
 }));
@@ -219,7 +224,7 @@ describe('buildCommands', () => {
 		expect(steps).toEqual(['save', 'copy vault-a a.md', 'save', 'copy vault-a a.md']);
 		const types = write.mock.calls[0][0][0].types;
 		expect(await types['text/plain'].text()).toBe('a');
-		expect(await types['text/html'].text()).toContain('<p>a</p>');
+		expect(await types['text/html'].text()).toBe('safe <p>a</p>');
 		expect(toastAdd.mock.calls).toEqual([
 			['Copied note as HTML.', 'success'],
 			['Copied the last saved text of the note. It has changes that could not be saved.', 'warning']
