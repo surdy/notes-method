@@ -1,4 +1,4 @@
-import type { NoteSummary } from './api';
+import type { NotePlace, NoteSummary } from './api';
 import { displayTitleFor } from './display-title';
 import { recordView, retitleView } from './recently-viewed';
 import {
@@ -31,8 +31,8 @@ tabs = $state<Tab[]>([]);
 activeTabIndex = $state(-1);
 selectedPath = $state<string | null>(null);
 
-/** Where in a note the reader wants to be, as the link said it after the first `#`. Until the view of that note has it. */
-place = $state<{ path: string; at: string } | null>(null);
+/** Where in a note the reader wants to be. Until the view of that note has it. */
+place = $state<{ path: string; at: NotePlace } | null>(null);
 
 private _recentlyClosed: string[] = [];
 
@@ -44,7 +44,7 @@ get activeViewMode(): ViewMode {
 return this.activeTab?.viewMode ?? 'source';
 }
 
-selectNote(path: string, at: string | null = null) {
+selectNote(path: string, at: NotePlace | null = null) {
 this._applyTabState(openTab(this._tabState(), path, vaultStore.notes));
 this.place = at ? { path, at } : null;
 this._persistTabs();
@@ -58,7 +58,7 @@ displayTitleFor({ path, frontmatter: note.frontmatter ?? null })
 }
 }
 
-takePlace(path: string): string | null {
+takePlace(path: string): NotePlace | null {
 if (this.place?.path !== path) return null;
 const { at } = this.place;
 this.place = null;

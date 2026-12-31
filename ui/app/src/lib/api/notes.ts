@@ -105,12 +105,25 @@ const PAGE_TRIES = 4;
 /** As the daemon says, but nobody waits longer for one of them. */
 const MOST_PAUSE_MS = 5_000;
 
-/**
- * The answer with the page of a note, which `readPage` reads. `at` is what a link has after its first `#`: the page then says where
- * that is. An older daemon does not.
- */
-export async function getNotePage(vault: string, path: string, signal?: AbortSignal, at: string | null = null): Promise<Response> {
-	const query = at === null ? '' : `?at=${encodeURIComponent(at)}`;
+/** Where a search has found its text in a note: how many bytes of the file are there from its start on. */
+export interface SearchHit {
+	rest: number;
+	text: string;
+}
+
+/** Where a reader wants to be: what a link has after its first `#`, or the place of a search result. */
+export type NotePlace = string | SearchHit;
+
+/** The answer with the page of a note, which `readPage` reads. With `at` the page says where that is. An older daemon does not. */
+export async function getNotePage(vault: string, path: string, signal?: AbortSignal, at: NotePlace | null = null): Promise<Response> {
+	const params = new URLSearchParams();
+	if (typeof at === 'string') {
+		params.set('at', at);
+	} else if (at) {
+		params.set('hit_rest', String(at.rest));
+		params.set('hit_text', at.text);
+	}
+	const query = params.size > 0 ? `?${params}` : '';
 	for (let tries = 1; ; tries += 1) {
 		const res = await apiFetch(
 			`${API_BASE}/api/v/${encodeURIComponent(vault)}/page/${encodePath(path)}${query}`,
@@ -124,10 +137,17 @@ export async function getNotePage(vault: string, path: string, signal?: AbortSig
 	}
 }
 
-/** How many lines a note has below the one where a place starts, and the hash of what was counted. Null if there is no such place. */
-export async function getLinesBelow(vault: string, path: string, at: string): Promise<{ lines: number; hash: string } | null> {
-	const { lines_below: lines, hash } = await (await getNotePage(vault, path, undefined, at)).json();
-	return Number.isSafeInteger(lines) && lines >= 0 ? { lines, hash } : null;
+/**
+ * How many lines a note has below the one where a place starts, and the hash of what was counted. `column` is that of a search result in
+ * its line, or null if it can be another one. Null if there is no such place.
+ */
+export async function getLinesBelow(
+	vault: string,
+	path: string,
+	at: NotePlace
+): Promise<{ lines: number; column: number | null; hash: string } | null> {
+	const { lines_below: lines, hash, hit } = await (await getNotePage(vault, path, undefined, at)).json();
+	return Number.isSafeInteger(lines) && lines >= 0 ? { lines, column: hit?.column ?? null, hash } : null;
 }
 
 function pause(ms: number, signal?: AbortSignal): Promise<void> {
@@ -153,7 +173,16 @@ export async function getNoteHtmlInline(vault: string, path: string): Promise<st
 	return res.text();
 }
 
-export async function searchNotes(vault: string, query: string): Promise<NoteSummary[]> {
+export interface SearchResult {
+	path: string;
+	title: string;
+	/** With `<b>` around what was found. */
+	snippet?: string;
+	/** Not if only the title has it. Older daemons do not say. */
+	hit?: SearchHit;
+}
+
+export async function searchNotes(vault: string, query: string): Promise<SearchResult[]> {
 	const res = await apiFetch(
 		`${API_BASE}/api/v/${encodeURIComponent(vault)}/search?q=${encodeURIComponent(query)}`
 	);

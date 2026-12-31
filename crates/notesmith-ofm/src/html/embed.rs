@@ -4,7 +4,7 @@
 
 use super::parts::Parts;
 use super::{Context, Writer, is_alone, is_from_right, size};
-use crate::clean;
+use crate::clean::{self, Reader};
 use crate::footnote::Footnotes;
 use crate::part::Part;
 use crate::source::{Steps, offset};
@@ -534,7 +534,12 @@ impl Writer<'_> {
                 self.html
                     .split_off(place.start, place.directions, place.notes, place.embedded);
             self.embeds.take(PER_BYTE_OF_HTML * own.text.len() as u64)?;
-            let cleaned = own.cleaned(file, self.resolver, clean::Place::Embedded, None)?;
+            let (cleaned, _) = own.cleaned(
+                file,
+                self.resolver,
+                clean::Place::Embedded,
+                Reader::default(),
+            )?;
             self.html.push(&cleaned);
             if self.html.embedded.try_reserve(1).is_err() {
                 return Err(Refusal::OutOfMemory);
@@ -568,7 +573,8 @@ impl Writer<'_> {
             own.finish()?
         } else {
             self.embeds.take(PER_BYTE_OF_HTML * own.text.len() as u64)?;
-            own.cleaned(file, self.resolver, clean::Place::Part, None)?
+            own.cleaned(file, self.resolver, clean::Place::Part, Reader::default())?
+                .0
         };
         if let Some(parts) = &mut self.parts {
             let direction = direction.filter(|_| parts.is_from_right(&html) == Some(true));

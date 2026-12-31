@@ -141,7 +141,7 @@ export function foldBox(box: Element) {
 }
 
 /** Opens all that `element` is folded away in. */
-export function unfoldAround(element: Element) {
+export function unfoldAround(element: Node) {
 	for (let box = element.parentElement?.closest(FOLDS); box; box = box.parentElement?.closest(FOLDS)) {
 		if (isFolded(box)) foldBox(box);
 	}

@@ -369,6 +369,12 @@ impl Elements {
         part.is_some_and(|it| !(it.element.is(PART) && it.element.is(SCOPE)))
     }
 
+    /// Where the tag of the first open table is on the page.
+    pub(crate) fn outermost_table(&self) -> Option<usize> {
+        let table = self.open.iter().find(|it| it.element.name == "table");
+        table.map(|it| it.tag.0 as usize)
+    }
+
     pub(crate) fn is_in_button(&self) -> bool {
         self.find("button", |it| it.is(SCOPE)).is_some()
     }
@@ -838,6 +844,10 @@ impl Elements {
     fn table(&self) -> Option<u32> {
         let table = self.open.iter().rev().find(|it| it.element.name == "table");
         table.map(|it| it.tag.0)
+    }
+
+    pub(crate) fn innermost_table(&self) -> Option<usize> {
+        self.table().map(|it| it as usize)
     }
 
     /// Something comes in the innermost table that a browser moves before it.

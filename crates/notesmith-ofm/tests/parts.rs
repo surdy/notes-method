@@ -1,6 +1,9 @@
 //! The page of a note in parts. `notesmith-ofm-browser` puts them together, as the app does.
 
-use notesmith_ofm::html::{MOST_PARTS, Options, Page, Part, write, write_parts, write_parts_at};
+use notesmith_ofm::html::{
+    Asked, At, LONGEST_HEADING, MOST_HEADINGS, MOST_PARTS, Options, Page, Part, write, write_parts,
+    write_parts_at, write_parts_for,
+};
 use notesmith_ofm::{Files, Refusal, Resolver, parse};
 use std::borrow::Cow;
 use std::cell::RefCell;
@@ -689,13 +692,87 @@ fn there_are_not_too_many_parts() {
     assert!(page[100].frame.ends_with(" c.md</div>"));
 }
 
-/// As for a page in one text.
+/// As for a page in one text, and with all that can be asked for. Nothing takes more if the note is deeper.
 #[test]
 fn little_stack_is_needed() {
     let text = "> [!note] ![[a]] *b*\n> - ![[a#^c]] d ^c\n\n|![[a]]|\n|-|\n\ne[^1]\n\n[^1]: ![[a]]";
-    let run = move || assert!(Vault::new(&[("a.md", "")]).page(text).len() > 100);
+    let around = |start: &str, count: usize, end: &str| {
+        let (start, end) = (start.repeat(count), end.repeat(count));
+        format!("{start}rocket{end}\n\n![[a]]\n\n# a\n")
+    };
+    let mut texts = vec![(text.to_string(), 100)];
+    for count in [99, 101, 199, 201, 2_000] {
+        texts.extend(
+            [
+                around("> ", count, ""),
+                around("- ", count, ""),
+                around("> - ", count / 2, ""),
+                around("*a ", count, " a*"),
+                around("^[a ", count, "]"),
+                around("[", count, "](x)"),
+                around("<div>", count, "</div>"),
+                around("<b><i>", count, ""),
+                around("<ul><li><table><td>", count, ""),
+                around("> - *a <div>", count / 2, ""),
+            ]
+            .map(|text| (text, 1)),
+        );
+    }
+    let run = move || {
+        for (text, least) in &texts {
+            let vault = Vault::new(&[("a.md", "")]);
+            let asked = Asked {
+                at: text.find("rocket").map(At::Byte),
+                has_headings: true,
+            };
+            let note = parse(text).unwrap();
+            let page = write_parts_for(&note, "a.md", &Options::default(), KEY, &vault, asked);
+            assert!(page.unwrap().parts.len() >= *least);
+        }
+    };
     let thread = std::thread::Builder::new().stack_size(64 << 10);
     thread.spawn(run).unwrap().join().unwrap();
+}
+
+/// Where the stack is when the writer asks for a file, which it does in each of the notes that are in one another.
+#[derive(Default)]
+struct Deep(RefCell<Vec<usize>>);
+
+#[inline(never)]
+fn stack() -> usize {
+    let here = 0_u8;
+    std::ptr::from_ref(std::hint::black_box(&here)).addr()
+}
+
+impl Resolver for Deep {
+    fn file(&self, _: &str, _: &str) -> Option<String> {
+        self.0.borrow_mut().push(stack());
+        Some("a.md".to_string())
+    }
+
+    fn text(&self, _: &str, _: usize) -> Option<Cow<'_, str>> {
+        None
+    }
+}
+
+/// How much of a small stack is left depends on the computer, so the one above can end well on one and not on another one. This is the
+/// same everywhere.
+#[test]
+fn notes_in_one_another_take_little_stack() {
+    let note = parse("> [!note] a\n> - ![[a]]").unwrap();
+    let vault = Deep::default();
+    let start = stack();
+    let asked = Asked {
+        at: Some(At::Byte(10)),
+        has_headings: true,
+    };
+    write_parts_for(&note, "a.md", &Options::default(), KEY, &vault, asked).unwrap();
+    let all: Vec<_> = vault.0.borrow().iter().map(|it| start - it).collect();
+    // The page, and five notes. Without optimization it is 24,480 bytes, with 4,000 for each note. To read the innermost note takes 24,000 more.
+    assert_eq!(all.len(), 6);
+    assert!(all[5] < 28 << 10, "{all:?}");
+    let most = all.windows(2).map(|it| it[1] - it[0]).max();
+    assert!(most < Some(4_500), "{all:?}");
 }
 
 /// The page in one text. That is only the same as long as no note has HTML.
@@ -1010,4 +1087,491 @@ fn a_table_behind_a_comment_in_an_embedded_note() {
     assert!(page[1].html.contains("<td>b</td>"), "{page:?}");
     let page = vault.text("![[b]]", Options::default());
     assert!(page.contains("<td>b</td>"), "{page}");
+}
+
+fn asked(source: &str, asked: Asked) -> Page {
+    let vault = Vault::new(&[("b.md", "# Inner\n\nrocket\n")]);
+    let note = parse(source).unwrap();
+    write_parts_for(&note, "a.md", &Options::default(), KEY, &vault, asked).unwrap()
+}
+
+#[test]
+fn the_headings_are_listed_as_they_are_shown() {
+    let source = "---\na: b\n---\n# One *two* `a  b` $x$ ==c== [[b|link]] [d](e) \\* &amp; %%no%% <b>f</b>\n\n\
+        One\n===\n\n## Same\n\n## Same\n\n> # Quote #tag\n\n- # Item\n\n> [!note]- T\n> ## Callout\n\n\
+        ![[b]]\n\n<h2>html</h2>\n\n#\n\n```\n# code\n```\n\na[^1]\n\n[^1]: # Foot\n\n# [[b#c]]\n";
+    let page = asked(
+        source,
+        Asked {
+            has_headings: true,
+            ..Asked::default()
+        },
+    );
+    let found: Vec<_> = page
+        .headings
+        .iter()
+        .map(|it| (it.level, it.text.as_str()))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            (1, "One two a  b x c link d * &  f"),
+            (1, "One"),
+            (2, "Same"),
+            (2, "Same"),
+            (1, "Quote #tag"),
+            (1, "Item"),
+            (2, "Callout"),
+            (1, ""),
+            (1, "Foot"),
+            (1, "b > c"),
+        ]
+    );
+    let mut html = page.parts[0].html.clone();
+    for heading in &page.headings {
+        let mark = format!(" data-ns-heading=\"00000000000000ab {}\"", heading.start);
+        assert!(html.contains(&mark), "{heading:?}");
+        html = html.replace(&mark, "");
+        assert!(source.is_char_boundary(heading.start));
+    }
+    // All else is the same, and embedded notes have none.
+    let plain = asked(source, Asked::default());
+    assert_eq!(html, plain.parts[0].html);
+    assert_eq!(page.parts[1..], plain.parts[1..]);
+    assert!(plain.headings.is_empty());
+}
+
+#[test]
+fn many_and_long_headings_have_a_limit() {
+    let source = format!("# {}\n\n{}", "ä".repeat(5_000), "# a\n".repeat(12_000));
+    let page = asked(
+        &source,
+        Asked {
+            has_headings: true,
+            ..Asked::default()
+        },
+    );
+    assert_eq!(page.headings.len(), MOST_HEADINGS);
+    assert_eq!(page.headings[0].text, "ä".repeat(LONGEST_HEADING / 2));
+}
+
+/// The start of the element for the first `rocket`, and how much text is before it there.
+fn hit(source: &str) -> (String, Option<usize>) {
+    let at = source.find("rocket").unwrap();
+    let page = asked(
+        source,
+        Asked {
+            at: Some(At::Byte(at)),
+            has_headings: false,
+        },
+    );
+    assert_eq!(page.at, Some(at));
+    let plain = asked(source, Asked::default());
+    let mark = " data-ns-at=\"00000000000000ab\"";
+    let html = &page.parts[0].html;
+    let without = html.replace("<span data-ns-at=\"00000000000000ab\"></span>", "");
+    assert_eq!(without.replace(mark, ""), plain.parts[0].html, "{source:?}");
+    let tag = html.split_once(mark).map(|(before, _)| {
+        let (_, tag) = before.rsplit_once('<').unwrap();
+        tag.to_string()
+    });
+    (tag.unwrap_or_default(), page.before)
+}
+
+#[test]
+fn a_place_in_the_text_is_found() {
+    for (source, tag, before) in [
+        ("a rocket", "p", Some(2)),
+        (
+            "one\n\ntwo\n\n*x* 😀 &amp; \\* a rocket\n\nb",
+            "p",
+            Some(11),
+        ),
+        ("one\ntwo rocket", "p", Some(8)),
+        ("# a rocket", "h1", Some(2)),
+        ("> [!note]- T\n> a\n>\n> b rocket", "p", Some(2)),
+        ("> [!note]- a rocket\n> b", "div", Some(2)),
+        ("- a\n- b\n  - [ ] c rocket", "li", Some(2)),
+        ("|a|b|\n|-|-|\n|c|d rocket|", "table", Some(15)),
+        ("```js\nlet a;\nrocket()\n```", "pre", Some(7)),
+        ("```\na\u{a0}<b>\nrocket\n```", "pre", Some(6)),
+        ("    a\n    rocket", "pre", Some(2)),
+        ("a `b rocket`", "p", Some(4)),
+        ("$$\na rocket\n$$", "div", Some(2)),
+        ("a [[b|my rocket]]", "p", Some(5)),
+        ("a #rocket", "p", Some(3)),
+        ("a [[b#rocket]]", "p", Some(6)),
+        ("a [[ro#ro#rocket]]", "p", Some(12)),
+        ("a [[b# c # rocket]] b", "p", Some(13)),
+        ("a [[b#rocket|c]]", "p", None),
+        ("a [[rocket|b]]", "p", None),
+        ("a <b title='>'>x</b> rocket", "p", Some(4)),
+        ("a[^1]\n\nb\n\n[^1]: c rocket", "p", Some(2)),
+        // In what the page does not show: the block before it or around it.
+        ("a\n\nb %%rocket%% c", "p", None),
+        ("a\n\n%%\nrocket\n%%\n\nb", "p", None),
+        ("a [b](rocket)", "p", None),
+        ("a\n\n[b]: rocket\n", "p", None),
+        ("%%rocket%%", "p", None),
+        // From the start of the page, as no element has the place.
+        ("---\na: rocket\n---\n\nb", "", Some(3)),
+        // Not in the note that is embedded.
+        ("![[b]]\n\nrocket", "p", Some(0)),
+        ("a\n\n<div>b <i>rocket</i></div>", "span", Some(2)),
+        ("a\n\n<!-- rocket -->\n\nb", "span", None),
+    ] {
+        assert_eq!(hit(source), (tag.to_string(), before), "{source:?}");
+    }
+}
+
+/// Where the length in the note is another one than on the page.
+#[test]
+fn the_text_before_a_place_counts_as_it_is_shown() {
+    let entities = "&#65;".repeat(20);
+    let mut wrong = Vec::new();
+    for (source, tag, before) in [
+        (
+            format!("<p>{entities}rocket then rocket</p>"),
+            "span",
+            Some(20),
+        ),
+        (format!("{entities}rocket"), "p", Some(20)),
+        // Without a `;`, one that is none, one of two characters, and one that makes one again.
+        ("<p>&amp &#x1F600 &nbspx rocket</p>".into(), "span", Some(8)),
+        ("<p>&nix; &a rocket</p>".into(), "span", Some(9)),
+        (
+            "<p>&fjlig; &NotEqualTilde; rocket</p>".into(),
+            "span",
+            Some(6),
+        ),
+        ("<p>&amp;lt; rocket</p>".into(), "span", Some(5)),
+        ("<p>&<x>lt;</x> rocket</p>".into(), "span", Some(5)),
+        ("<p>&#0; &#128; rocket</p>".into(), "span", Some(4)),
+        // It is a part of the name in the note, but on the page it is behind an `&`.
+        ("<p>&rocket</p>".into(), "span", Some(1)),
+        ("<p>&notinrocket</p>".into(), "span", Some(3)),
+        // In a character reference, which is not shown.
+        ("<p>a &rocket; b</p>".into(), "span", Some(3)),
+        // Code with colours is read again.
+        (
+            "<pre><code class=\"language-js\">\n&#13;\r\na<b>&amp;</b> rocket</code></pre>".into(),
+            "span",
+            Some(5),
+        ),
+        // Signs of two units, and one that is made of several.
+        (
+            "<p>\u{1f600}\u{1f469}\u{200d}\u{1f680} rocket</p>".into(),
+            "span",
+            Some(8),
+        ),
+        // Line endings.
+        ("<p>a\r\nb\r\nrocket</p>".into(), "span", Some(4)),
+        ("a\r\nb rocket".into(), "p", Some(4)),
+        ("<pre>\nab\nrocket</pre>".into(), "span", Some(3)),
+        ("<pre>\r\nab\r\nrocket</pre>".into(), "span", Some(3)),
+        ("<pre>&#10;ab rocket</pre>".into(), "span", Some(3)),
+        ("<pre>&#13;ab rocket</pre>".into(), "span", Some(4)),
+        ("<textarea>\na</textarea>rocket".into(), "span", Some(1)),
+        // What is not on the page, or has another tag there.
+        (
+            "<p>a<!-- <b>x</b> & -->b rocket</p>".into(),
+            "span",
+            Some(3),
+        ),
+        ("<p>a<!-- > -->b rocket</p>".into(), "span", Some(3)),
+        (
+            "<div><style>p > a { }</style>b rocket</div>".into(),
+            "span",
+            Some(2),
+        ),
+        (
+            "<div><script>'<p>'</script>b rocket</div>".into(),
+            "span",
+            Some(2),
+        ),
+        (
+            "<p>a<x-y title=\"a > b\">b</x-y> rocket</p>".into(),
+            "span",
+            Some(3),
+        ),
+        ("<p title='&#65;>'>a\0b rocket</p>".into(), "span", Some(3)),
+        ("<p>a < b > c rocket</p>".into(), "span", Some(10)),
+        (
+            "<p>a<svg><text>xyz</text></svg> rocket</p>".into(),
+            "span",
+            Some(2),
+        ),
+        ("<p><b>a<p>b rocket".into(), "span", Some(3)),
+        ("a <b title='rocket'>x</b>".into(), "p", None),
+        ("a <script>rocket</script>".into(), "p", None),
+        ("<div>a <!-- rocket --></div>".into(), "span", None),
+        // A browser moves text that is in a table and in none of its cells, and the page has it there.
+        (
+            "<table><tr><td>a</td><td>rocket</td></tr></table>".into(),
+            "span",
+            Some(1),
+        ),
+        (
+            "<table>x<tr><td>a</td><td>rocket</td></tr></table>".into(),
+            "span",
+            Some(2),
+        ),
+        (
+            "<table><tr><td>a</td><td>rocket</td></tr>x</table>".into(),
+            "span",
+            Some(2),
+        ),
+        (
+            "<table><tr><td>a</td></tr>rocket</table>".into(),
+            "span",
+            Some(0),
+        ),
+        (
+            "<table><tr><td>rocket</td></tr><textarea>x</textarea></table>".into(),
+            "span",
+            None,
+        ),
+        (
+            "<table><tr><td>rocket</td></tr> < </table>".into(),
+            "span",
+            Some(3),
+        ),
+        ("<table>x</table><p>rocket</p>".into(), "span", Some(1)),
+        (
+            "a <table><tr><td>b</td></tr>c rocket</table>".into(),
+            "p",
+            Some(4),
+        ),
+        (
+            "<table><tr><td>a</td></tr>b &amp rocket d<tr><td>e</td></tr></table>".into(),
+            "span",
+            Some(4),
+        ),
+        (
+            "<table><tr><td>a</td></tr>b< rocket<tr><td>c</td></tr></table>".into(),
+            "span",
+            Some(3),
+        ),
+        (
+            "<table><tr><td>a</td></tr><x-y> <x-y>b</x-y> </x-y><tr><td>rocket</td></tr></table>"
+                .into(),
+            "span",
+            Some(4),
+        ),
+        (
+            "<table><caption>a rocket</caption>b</table>".into(),
+            "span",
+            Some(3),
+        ),
+        (
+            "<table>b<caption>a</caption><tr><td>c</td></tr>rocket</table>".into(),
+            "span",
+            Some(1),
+        ),
+        (
+            "<table><tr><td>a</td></tr>rocket<b>x</b></table>".into(),
+            "span",
+            Some(0),
+        ),
+        // In the cell of another table.
+        (
+            "<table><tr><td>a<table><tr><td>b</td></tr>rocket</table></td></tr></table>".into(),
+            "span",
+            Some(1),
+        ),
+        (
+            "<table><tr><td>a<table><tr><td>rocket</td></tr>b</table></td></tr></table>".into(),
+            "span",
+            Some(2),
+        ),
+        (
+            "<table>c<tr><td>a<table><tr><td>rocket</td></tr>b</table></td></tr></table>".into(),
+            "span",
+            Some(3),
+        ),
+        // The page has it where the note has it, and the browser does not, because something else is before it that moves.
+        (
+            "<table><b>a</b>rocket<tr><td>b</td></tr></table>".into(),
+            "span",
+            None,
+        ),
+        (
+            "<table><tr><td>rocket</td></tr><b>a</b> b</table>".into(),
+            "span",
+            None,
+        ),
+        (
+            "<table><tr><td>rocket</td></tr><b>a</b><tr><x-y> </x-y></tr></table>".into(),
+            "span",
+            None,
+        ),
+        (
+            "<table><b>a</b>c<tr><td>b<table>d<tr><td>rocket</td></tr></table></td></tr></table>"
+                .into(),
+            "span",
+            None,
+        ),
+        (
+            "<table><tr><td>rocket</td></tr><b></b><x-y> </x-y></table>".into(),
+            "span",
+            None,
+        ),
+        // The element of the place is in a value, so it counts from the start of the page. A cell that starts within the tag of another one, and quotation marks without an end.
+        (
+            "<table><tr><td<b>a rocket</td></tr></table>".into(),
+            "span",
+            Some(2),
+        ),
+        ("<p>a</p><p title=\"b\n\nc rocket".into(), "", Some(3)),
+        ("<p title=\"b\n\nc\">d rocket</p>".into(), "", Some(2)),
+        (
+            "<div title=\"b\n\n# c\n\nd\">e rocket</div>".into(),
+            "p",
+            Some(5),
+        ),
+        (
+            "ab\n\n<table><tr>\n\nb rocket\n\n</tr></table>".into(),
+            "p",
+            None,
+        ),
+    ] {
+        let found = hit(&source);
+        if found != (tag.to_string(), before) {
+            wrong.push((source, found));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[test]
+fn a_text_in_a_character_reference_is_not_on_the_page() {
+    for source in ["<p>&amp; amp</p>", "&amp; amp", "<p>&ampx amp</p>"] {
+        let at = Some(At::Byte(source.find("amp").unwrap()));
+        let page = asked(
+            source,
+            Asked {
+                at,
+                has_headings: false,
+            },
+        );
+        assert_eq!(page.before, None, "{source:?}");
+        assert!(!page.parts[0].html.contains('\0'), "{source:?}");
+    }
+}
+
+/// The mark is never a text of the page, and a text that looks like it is none.
+#[test]
+fn a_place_right_behind_a_tag_is_marked_once() {
+    const MARK: &str = "data-ns-at=\"00000000000000ab\"";
+    let long = format!("a\n\n<p>x {MARK}></span> y</p> a rocket");
+    let code = format!("<pre><code class=\"language-js\">x {MARK} rocket</code></pre>");
+    for (source, before) in [
+        ("a[^1]\n\n[^1]: <!--x--> rocket then rocket\n", 1),
+        ("a[^1]\n\n[^1]: <p>x</p> rocket then rocket\n", 2),
+        ("a[^1]\n\n[^1]: x\n\n    <!--x--> rocket\n", 1),
+        ("- <!--x--> rocket", 1),
+        ("- <div>a rocket</div>", 2),
+        ("1. a\n2. <div>a rocket</div>", 2),
+        ("> <div>a rocket</div>", 2),
+        ("> [!note] T\n> <div>a rocket</div>", 2),
+        (long.as_str(), 37),
+        (code.as_str(), 32),
+    ] {
+        let page = asked(
+            source,
+            Asked {
+                at: source.find("rocket").map(At::Byte),
+                has_headings: false,
+            },
+        );
+        assert_eq!(page.before, Some(before), "{source:?}");
+        let html = &page.parts[0].html;
+        let span = format!("<span {MARK}></span>");
+        assert_eq!(html.matches(&span).count(), 1, "{html}");
+        let plain = asked(source, Asked::default());
+        assert_eq!(html.replace(&span, ""), plain.parts[0].html);
+    }
+}
+
+/// Whatever can be asked for changes nothing but the marks, also where a tag of the note goes on into what the writer has marked.
+#[test]
+fn a_page_is_the_same_with_all_that_is_asked_for() {
+    const MARKS: [&str; 3] = ["heading", "mark", "at"];
+    let sources = [
+        "<td title=\"a\n\n# b\n\nc rocket\">d</td>",
+        "<div title=\"a\n\n# b\n\n- [ ] c\n\n# d\n\ne rocket",
+        "<div title=\"a\n\n# b\n\n`c` rocket",
+        "<div title='a\n\n# b\n\n- [ ] c\n\n# d' lang=x>e rocket</div>",
+        "<div title=\"a\n\n# b\" lang=x>c rocket",
+        "<div\n\n# b\n\nc>d rocket",
+        "<div title=\n\n# b\n\nc>d rocket",
+        "<div title=\"a\n\n- [ ] c\n\n# d\" lang=x>e rocket",
+        "<div title=\"a\n\n# b\n",
+        "<table><tr><td>\n\n# a\n\n</td></tr>b rocket\n\n# c\n\n- [ ] d\n\n</table>",
+        "<table><tr>\n\n# a\n\n- [ ] b rocket\n\n<td>c</td></tr></table>",
+        "<pre><code class=\"language-js\">a ![[b]] rocket\n\n# c\n\n</code></pre>",
+        "<table>a<td<b>![[b]] rocket</table>\n\n# c",
+        // A style is written anew from what is left of its value.
+        "<div style='c\\6flor: red; /*\n\n# b\n\n- [ ] c\n\n# d\n\n*/ font-size: 2\\65m' lang=x>e rocket</div>",
+        "<div style='font-family: \"a\n\n# b\n\n- [ ] c\"; color: r\\65 d'>d rocket</div>",
+        "<div style=\"color: r\\65 d; /*\n\n# b\n\n- [ ] c rocket\" lang=x>e",
+    ];
+    for source in sources {
+        let without = |html: &str| {
+            let mut left = html.replace("<span data-ns-at=\"00000000000000ab\"></span>", "");
+            for mark in MARKS {
+                let start = format!(" data-ns-{mark}=\"00000000000000ab");
+                while let Some(at) = left.find(&start) {
+                    let end = at + start.len() + left[at + start.len()..].find('"').unwrap() + 1;
+                    left.replace_range(at..end, "");
+                }
+            }
+            left
+        };
+        let plain = asked(source, Asked::default());
+        let vault = Vault::new(&[("b.md", "# Inner\n\nrocket\n")]);
+        for at in source.char_indices().map(|(at, _)| at) {
+            let page = asked(
+                source,
+                Asked {
+                    at: Some(At::Byte(at)),
+                    has_headings: true,
+                },
+            );
+            let html = &page.parts[0].html;
+            assert_eq!(
+                without(html),
+                without(&plain.parts[0].html),
+                "{source:?} {at}"
+            );
+            assert!(!without(html).contains("00000000000000ab"), "{html}");
+            assert!(!html.contains('\0'), "{html}");
+        }
+        if !source.contains("![[") {
+            // Neither do the marks that a page in parts always has.
+            let whole = vault.text(source, Options::default());
+            assert_eq!(without(&plain.parts[0].html), whole, "{source:?}");
+        }
+    }
+}
+
+/// A `<` that is only a sign is written as an entity.
+#[test]
+fn a_sign_is_found() {
+    for (source, before) in [
+        ("<p>a < b < c</p>", Some(2)),
+        ("<table><tr><td>a</td></tr>b < c < d</table>", Some(2)),
+        ("<table><b>x</b><tr><td>a</td></tr>b < c</table>", None),
+    ] {
+        let at = source.find("< ").map(At::Byte);
+        let page = asked(
+            source,
+            Asked {
+                at,
+                has_headings: false,
+            },
+        );
+        assert_eq!(page.before, before, "{source:?}");
+        assert!(!page.parts[0].html.contains('\0'), "{source:?}");
+    }
 }

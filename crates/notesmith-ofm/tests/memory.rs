@@ -221,6 +221,11 @@ fn each_request_fails() {
             let at = Some("^k");
             try_each(|| html::write_parts_at(&note, "a.md", &Options::default(), 1, &NoFiles, at));
         }
+        let asked = html::Asked {
+            at: Some(html::At::Byte(text.len() / 2)),
+            has_headings: true,
+        };
+        try_each(|| html::write_parts_for(&note, "a.md", &Options::default(), 1, &NoFiles, asked));
         let of_metadata = try_each(|| metadata::extract(&note, "a.md", &NoFiles));
         most = most.max(of_note + of_page + of_metadata);
     }

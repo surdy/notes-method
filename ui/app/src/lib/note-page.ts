@@ -40,6 +40,14 @@ export interface PageTask {
 	group: 'open' | 'done';
 }
 
+export interface PageHeading {
+	/** The byte of the file where it starts. */
+	mark: number;
+	level: number;
+	/** What the page shows of it. */
+	text: string;
+}
+
 export type PageAnswer =
 	| {
 			parts: PagePart[];
@@ -48,6 +56,10 @@ export type PageAnswer =
 			/** Of the whole file. */
 			hash: string;
 			tasks: PageTask[];
+			/** Those of the note itself, in its order. Older daemons do not say. */
+			headings?: PageHeading[];
+			/** If the page was asked for with the place of a search: how much text its element has before it, if that is on the page. */
+			hit?: { before: number | null };
 	  }
 	| { refused: string };
 
@@ -58,6 +70,8 @@ export interface ShownPage {
 	files: WeakMap<Element, string>;
 	/** Where the reader wants to be, if the page was asked for with a place. */
 	place: Element | null;
+	/** By the marks in the answer. A heading that the page does not have is missing. */
+	headings: Map<number, Element>;
 }
 
 /**
@@ -71,6 +85,8 @@ export const LIMITS = {
 	bytes: 16 * 1024 * 1024,
 	parts: 5000,
 	tasks: 100_000,
+	/** The library stops there too. */
+	headings: 10_000,
 	/** Elements and texts. Some elements count as more, see `HEAVY`. */
 	nodes: 500_000,
 	/** Of sound and films. The others are only their names: with 2,000 of them, WebKit does nothing else for 20 seconds. */
@@ -103,6 +119,8 @@ const PART = 'data-ns-part';
 const MARK = 'data-ns-mark';
 /** On the element where the reader wants to be: the key. */
 const AT = 'data-ns-at';
+/** On a heading of the note itself: the key and the place in the file. */
+const HEADING = 'data-ns-heading';
 /** In a frame, the element for the note. */
 const PLACE = 'markdown-preview-view';
 
@@ -132,7 +150,7 @@ const SHAPE_ATTRIBUTES = [
 /** What the behaviour and the styles of the page go by. */
 const DATA = [
 	...['data-callout', 'data-callout-fold', 'data-callout-metadata', 'data-footnote-id'],
-	...['data-footref', 'data-heading', 'data-highlight', 'data-href', 'data-task', PART, MARK, AT]
+	...['data-footref', 'data-heading', 'data-highlight', 'data-href', 'data-task', PART, MARK, AT, HEADING]
 ];
 
 /** They say how something looks or what it is. What an address does is in `prepare`. */
@@ -247,8 +265,8 @@ class AnswerCount {
 	private readonly most: number;
 
 	constructor(private readonly limits: typeof LIMITS) {
-		// A part has three values and a task has five.
-		this.most = 4 * limits.parts + 6 * limits.tasks + 100;
+		// A part and a heading have three values and a task has five.
+		this.most = 4 * limits.parts + 6 * limits.tasks + 4 * limits.headings + 100;
 	}
 
 	add(bytes: Uint8Array) {
@@ -282,6 +300,11 @@ function pageAnswer(value: unknown, limits: typeof LIMITS): PageAnswer {
 			(group === 'open' || group === 'done')
 		);
 	};
+	const isHeading = (it: unknown) => {
+		const { mark, level, text } = Object(it) as Record<string, unknown>;
+		return Number.isSafeInteger(mark) && [1, 2, 3, 4, 5, 6].includes(level as number) && typeof text === 'string';
+	};
+	const { headings = [], hit } = answer;
 	const isAnswer =
 		typeof key === 'string' &&
 		typeof hash === 'string' &&
@@ -289,11 +312,15 @@ function pageAnswer(value: unknown, limits: typeof LIMITS): PageAnswer {
 		Array.isArray(tasks) &&
 		parts.length > 0 &&
 		parts.every(isPart) &&
-		tasks.every(isTask);
+		tasks.every(isTask) &&
+		Array.isArray(headings) &&
+		headings.every(isHeading);
 	if (!isAnswer) throw new Error('The daemon sent no page.');
 	if (parts.length > limits.parts) throw new TooMuch('it has too many embedded notes');
 	if (tasks.length > limits.tasks) throw new TooMuch('it has too many tasks');
-	return { parts, key, hash, tasks };
+	const { before } = Object(hit) as Record<string, unknown>;
+	const found = hit ? { hit: { before: Number.isSafeInteger(before) ? (before as number) : null } } : {};
+	return { parts, key, hash, tasks, headings: headings.slice(0, limits.headings), ...found };
 }
 
 /** Whether both show the same, wherever the reader wants to be. The key is another one in each answer. */
@@ -331,12 +358,12 @@ const AT_ONCE = 40_000;
 export async function showPage(
 	element: Element,
 	answer: PageAnswer,
-	{ vault, source, limits = LIMITS, signal, dress, again }: ShowOptions
+	{ vault, source, limits = LIMITS, signal, dress, again, poured }: ShowOptions
 ): Promise<ShownPage> {
-	const shown: ShownPage = { tasks: new WeakMap(), files: new WeakMap(), place: null };
+	const shown: ShownPage = { tasks: new WeakMap(), files: new WeakMap(), place: null, headings: new Map() };
 	try {
 		if ('refused' in answer) throw new TooMuch(answer.refused);
-		await new PageBuilder(answer, element, mediaAddress(vault), limits, shown, signal, dress, again).build();
+		await new PageBuilder(answer, element, mediaAddress(vault), limits, shown, signal, dress, again, poured).build();
 	} catch (cause) {
 		if (!(cause instanceof TooMuch)) throw cause;
 		const why = document.createElement('p');
@@ -417,6 +444,8 @@ export interface ShowOptions {
 	signal?: AbortSignal;
 	/** Gets each piece of the page before it is shown, with what is known of it by then. */
 	dress?: (nodes: DocumentFragment, shown: ShownPage, pause: () => Promise<void>) => Promise<void> | void;
+	/** Another stretch of the page can be seen, if the element had none before. */
+	poured?: () => void;
 	/** The element has a page already. It stays until the new one is complete. */
 	again?: null | {
 		/** Does the last things to the page, which is not shown yet. */
@@ -434,6 +463,7 @@ type Cleaned = {
 	marked: [Element, string][];
 	/** Those with a place, and what they say. */
 	placed: [Element, string][];
+	headings: [Element, string][];
 	depth: number;
 	nodes: number;
 	/** The elements that go on from the piece before, each in the one before, and those that go on in the next piece. */
@@ -474,6 +504,7 @@ class PageBuilder {
 		private readonly signal: AbortSignal | undefined,
 		private readonly dress: ShowOptions['dress'],
 		private readonly again: ShowOptions['again'],
+		private readonly poured: ShowOptions['poured'],
 		/** For names, as the app has some too. */
 		private readonly prefix = `note-${(pages += 1)}-`
 	) {
@@ -501,6 +532,11 @@ class PageBuilder {
 		await this.read(this.answer.parts[0].html, holder, async (piece, open) => {
 			marked.push(...piece.marked);
 			this.shown.place ??= piece.placed.find(([, key]) => key === this.answer.key)?.[0] ?? null;
+			for (const [element, value] of piece.headings) {
+				const mark = this.number(value);
+				// Of a footnote that is there twice, the first.
+				if (mark !== null && !this.shown.headings.has(mark)) this.shown.headings.set(mark, element);
+			}
 			for (const [at, asked] of piece.asked.entries()) {
 				// A few letters can ask for many large parts.
 				if (at > 0) await showIfDue(childWith(holder, asked.span));
@@ -553,7 +589,10 @@ class PageBuilder {
 				rest.into.append(rest.nodes);
 			};
 			if (this.again) this.again.swap(change);
-			else change();
+			else {
+				change();
+				this.poured?.();
+			}
 			if (this.room > 0) continue;
 			// Now, or the browser would do it for some of them together.
 			this.element.getBoundingClientRect();
@@ -1070,7 +1109,7 @@ export function cleanPart(html: string, address: MediaAddress, prefix = 'note-')
 		if (isButton || has('frontmatter') || element.closest('svg')) element.remove();
 	}
 
-	const cleaned: Cleaned = { body, asked: [], marked: [], placed: [], depth: 0, nodes: 0, starts, ends };
+	const cleaned: Cleaned = { body, asked: [], marked: [], placed: [], headings: [], depth: 0, nodes: 0, starts, ends };
 	const walker = body.ownerDocument.createTreeWalker(body, NodeFilter.SHOW_ALL);
 	let depth = 0;
 	for (;;) {
@@ -1095,6 +1134,8 @@ export function cleanPart(html: string, address: MediaAddress, prefix = 'note-')
 		const place = take(element, AT);
 		// One that goes on from the piece before is there already.
 		if (place !== null && !starts.includes(element)) cleaned.placed.push([element, place]);
+		const heading = take(element, HEADING);
+		if (heading !== null && !starts.includes(element)) cleaned.headings.push([element, heading]);
 		prepare(element, address, prefix);
 	}
 	return cleaned;

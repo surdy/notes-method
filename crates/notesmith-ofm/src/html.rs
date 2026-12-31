@@ -8,7 +8,7 @@ use crate::address::{file_in_vault, in_vault, meaning, part, shows, trim};
 use crate::bare::{self, missing_scheme};
 use crate::callout;
 use crate::chars::is_white_space;
-use crate::clean::{Place, clean, leaves_nothing};
+use crate::clean::{Place, Reader, clean, leaves_nothing};
 use crate::entity::{self, Rules};
 use crate::footnote::{self, Footnotes, Number, lower_case};
 use crate::maths;
@@ -29,7 +29,10 @@ pub use embed::media_type;
 
 use embed::Embeds;
 use parts::Parts;
-pub use parts::{MOST_PARTS, Page, Part, write_parts, write_parts_at};
+pub use parts::{
+    Asked, At, Heading, LONGEST_HEADING, MOST_HEADINGS, MOST_PARTS, Page, Part, write_parts,
+    write_parts_at, write_parts_for,
+};
 
 /// The settings of Obsidian that change a page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -103,6 +106,9 @@ pub fn write(
 }
 
 /// With `parts`, embedded notes go there and not on the page.
+///
+/// Little of this may be on the stack while the page is written, as for `Writer::write_note`. So what is before and after that is in functions of
+/// their own, which must not be a part of this one.
 fn write_with(
     note: &Document,
     path: &str,
@@ -111,12 +117,29 @@ fn write_with(
     parts: Option<Parts>,
 ) -> Result<(String, Option<Parts>), Refusal> {
     let footnotes = Footnotes::of(note)?;
-    let text = note.source(note.root());
     let place = if parts.is_some() {
         Place::Part
     } else {
         Place::Page
     };
+    let mut writer = first_writer(note, path, options, resolver, parts, &footnotes)?;
+    for writer in &mut writer {
+        writer.write_all();
+    }
+    finished(writer, place)
+}
+
+/// The one writer for the note that the page is of. It is not on the stack.
+#[inline(never)]
+fn first_writer<'a>(
+    note: &'a Document<'a>,
+    path: &'a str,
+    options: &Options,
+    resolver: &'a dyn Resolver,
+    parts: Option<Parts>,
+    footnotes: &'a Footnotes,
+) -> Result<Vec<Writer<'a>>, Refusal> {
+    let text = note.source(note.root());
     let others = parts.as_ref().map_or(0, |it| it.others);
     let whole = options.most_html.min(MOST_HTML);
     let most = whole.checked_sub(others).ok_or(Refusal::TooMuchHtml)?;
@@ -129,19 +152,46 @@ fn write_with(
         is_in_html: false,
         parts,
     };
-    let mut writer = Writer::new(note, &footnotes, context, Html::new(text.len(), most));
-    writer.write_all();
+    let mut writer = Writer::new(note, footnotes, context, Html::new(text.len(), most));
+    if let Some(parts::Wanted::Byte { byte, .. }) = writer.parts.as_ref().and_then(|it| it.at) {
+        writer.html.hit = text.get(byte..).map(|rest| rest.as_ptr() as usize);
+    }
+    let mut all = Vec::new();
+    let memory = all.try_reserve_exact(1);
+    memory.map_err(|_| Refusal::OutOfMemory)?;
+    all.push(writer);
+    Ok(all)
+}
+
+/// The page that this one writer has written.
+#[inline(never)]
+fn finished(mut writer: Vec<Writer>, place: Place) -> Result<(String, Option<Parts>), Refusal> {
+    // There is always one.
+    let mut writer = writer.pop().ok_or(Refusal::OutOfMemory)?;
     let at = writer.html.place();
     let mark = match writer.parts.as_ref().filter(|_| at.is_some()) {
         Some(parts) => parts.place()?,
         None => String::new(),
     };
-    let html = if writer.html.notes.is_empty() && !writer.html.has_marks {
-        with_place(writer.html.finish()?, at, &mark)?
+    let (html, before) = if writer.html.notes.is_empty() && !writer.html.has_marks {
+        let html = &writer.html;
+        let found = html.found.map(|it| it as usize);
+        let start = html.place.map_or(0, |it| it as usize);
+        let before = found.and_then(|it| length_shown(&html.text, start, it));
+        (with_place(writer.html.finish()?, at, &mark)?, before)
     } else {
-        let at = at.map(|at| (at, mark.as_str()));
-        writer.html.cleaned(path, resolver, place, at)?
+        let hit = writer.html.found.map(|it| writer.html.finished(it));
+        let reader = Reader {
+            place: at.map(|at| (at, mark.as_str())),
+            hit,
+        };
+        writer
+            .html
+            .cleaned(writer.path, writer.resolver, place, reader)?
     };
+    if let Some(parts) = &mut writer.parts {
+        parts.before = before;
+    }
     Ok((html, writer.parts))
 }
 
@@ -213,6 +263,14 @@ enum Entry {
     Footnote(NodeId),
     /// See [`Inner::early`].
     Early(u32),
+}
+
+/// What a page shows from a file of the vault.
+enum Embedded {
+    /// `![[link]]`
+    Link,
+    /// `![alt](address)`, with its address there.
+    Address(String),
 }
 
 struct Writer<'a> {
@@ -364,7 +422,12 @@ impl Writer<'_> {
         let note = self.note;
         let mut next = Some(top);
         while let Some(id) = next.filter(|_| self.html.refusal.is_none()) {
-            self.start(id);
+            // Not in there, as another note can start here.
+            match self.start(id) {
+                Some(Embedded::Link) => self.embed(id),
+                Some(Embedded::Address(address)) => self.embed_by_address(id, &address),
+                None => {}
+            }
             next = note
                 .first_child(id)
                 .filter(|_| !is_written_at_once(note.kind(id)) && !self.is_beyond(id));
@@ -743,7 +806,10 @@ impl Writer<'_> {
         self.html.push("\"");
     }
 
-    fn start(&mut self, id: NodeId) {
+    /// Gives what comes here from a file. That can be a note, for which all of this is called again. So this must not call the writer of it, and
+    /// must not be a part of what does: it takes much of the stack.
+    #[inline(never)]
+    fn start(&mut self, id: NodeId) -> Option<Embedded> {
         let kind = self.note.kind(id);
         let text = self.note.source(id);
         let parent = self.note.parent(id).map(|parent| self.note.kind(parent));
@@ -756,11 +822,11 @@ impl Writer<'_> {
                 self.trim = Trim::No;
                 self.is_after_line = false;
             }
-            return;
+            return None;
         }
         if kind == Kind::TaskMark {
             self.checkbox(id);
-            return;
+            return None;
         }
         // A text loses its white space also as the first of what is in the next node, but nothing else does, and no text that is
         // further in. By captures that are not in the corpus yet.
@@ -819,7 +885,7 @@ impl Writer<'_> {
                     };
                     match of_vault {
                         Ok(Some(address)) if kind == Kind::Link => self.link(id, &address, &title),
-                        Ok(Some(address)) => self.embed_by_address(id, &address),
+                        Ok(Some(address)) => return Some(Embedded::Address(address)),
                         Ok(None) => {
                             let target = Target::New(&address, &title);
                             self.external(id, kind == Kind::Image, target);
@@ -844,13 +910,20 @@ impl Writer<'_> {
             Kind::Wikilink => {
                 self.leave_link(id);
                 match Wikilink::of(self.note, id) {
-                    Ok(link) => self.wikilink(&link),
+                    Ok(link) => {
+                        let is_new = matches!(link.shown, Cow::Owned(_));
+                        let is_in_it = is_new && self.html.move_hit(text, &link.shown);
+                        self.wikilink(&link);
+                        if is_in_it {
+                            self.html.hit = None;
+                        }
+                    }
                     Err(refusal) => self.html.refusal = Some(refusal),
                 }
                 self.trim = Trim::No;
                 self.is_after_line = false;
             }
-            Kind::Embed => self.embed(id),
+            Kind::Embed => return Some(Embedded::Link),
             // Upper case counts only at the start of a text, and here a line ending is a part of one. By captures that are not in the
             // corpus yet.
             Kind::Address if self.is_after_line && bare::has_scheme_in_upper_case(text) => {
@@ -950,6 +1023,13 @@ impl Writer<'_> {
                 self.open(id, digit(level));
                 let content = self.note.content(id);
                 self.html.push_attribute("data-heading", content);
+                let is_listed = !self.embeds.is_embedded();
+                if let Some(parts) = self.parts.as_ref().filter(|_| is_listed) {
+                    if parts.has_headings && parts.headings.len() < parts::MOST_HEADINGS {
+                        parts.push_mark(&mut self.html, "heading", self.note.span(id).start);
+                        self.html.said = Some(String::new());
+                    }
+                }
                 self.html.push(r#" dir="auto">"#);
             }
             Kind::ThematicBreak => {
@@ -1019,21 +1099,50 @@ impl Writer<'_> {
             Kind::HardBreak => self.line_break(),
             Kind::Text => self.texts(text),
         }
+        None
     }
 
     /// The start of the tag of a block. It says so if the reader wants to be there.
     fn open(&mut self, id: NodeId, tag: &str) {
         self.html.push(tag);
-        // An item of a footnote can come twice.
-        if self.html.place.is_none() && self.is_place(id) {
+        if self.is_place(id) {
             self.html.place = Some(offset(self.html.text.len()));
         }
     }
 
-    /// Embedded notes have nodes with the same number.
-    fn is_place(&self, id: NodeId) -> bool {
-        let at = self.parts.as_ref().and_then(|it| it.at);
-        at == Some(id) && !self.embeds.is_embedded()
+    fn is_place(&mut self, id: NodeId) -> bool {
+        // Embedded notes have nodes with the same number.
+        let parts = self.parts.as_mut().filter(|_| !self.embeds.is_embedded());
+        match parts.and_then(|it| it.at.as_mut()) {
+            // An item of a footnote can come twice.
+            Some(parts::Wanted::Node(at)) => *at == id && self.html.place.is_none(),
+            Some(parts::Wanted::Byte { byte, last }) => {
+                let start = self.note.span(id).start;
+                // The blocks of footnotes come last, wherever they stand.
+                let is_nearer = start <= *byte && last.is_none_or(|last| last <= start);
+                let is_it = is_nearer && self.html.found.is_none();
+                if is_it {
+                    *last = Some(start);
+                }
+                is_it
+            }
+            None => false,
+        }
+    }
+
+    fn end_heading(&mut self, id: NodeId, level: u8) {
+        let (Some(said), Some(parts)) = (self.html.said.take(), &mut self.parts) else {
+            return;
+        };
+        if parts.headings.try_reserve(1).is_err() {
+            self.html.refusal = Some(Refusal::OutOfMemory);
+            return;
+        }
+        parts.headings.push(parts::Heading {
+            start: self.note.span(id).start,
+            level,
+            text: said,
+        });
     }
 
     fn child(&self, id: NodeId, kind: Kind) -> Option<NodeId> {
@@ -1645,6 +1754,7 @@ impl Writer<'_> {
                 self.html.push("</h");
                 self.html.push(digit(level));
                 self.html.push(">");
+                self.end_heading(id, level);
             }
             Kind::IndentedCode | Kind::FencedCode => {
                 self.code = Code::No;
@@ -2152,6 +2262,12 @@ pub(crate) struct Html {
     place: Option<u32>,
     /// It has what only [`clean`] takes off, see [`mark_of_embed`](crate::clean::mark_of_embed).
     has_marks: bool,
+    /// The text of the heading that is written now, if somebody wants to have it.
+    said: Option<String>,
+    /// Where a text of the note is that somebody looks for: its address in memory, by which it is known in whatever slice it comes.
+    hit: Option<usize>,
+    /// Where that is on the page.
+    found: Option<u32>,
 }
 
 impl Html {
@@ -2166,6 +2282,9 @@ impl Html {
             embedded: Vec::new(),
             place: None,
             has_marks: false,
+            said: None,
+            hit: None,
+            found: None,
         };
         html.reserve((note + note / 8 + 512).min(most));
         html
@@ -2200,6 +2319,9 @@ impl Html {
     /// HTML of the note.
     fn push_note(&mut self, html: &str) {
         let start = offset(self.text.len());
+        let (before, html) = self.at_hit(html);
+        self.push(before);
+        self.note_hit(html);
         self.push(html);
         let end = offset(self.text.len());
         if let Some(last) = self.notes.last_mut().filter(|it| it.1 == start) {
@@ -2226,6 +2348,14 @@ impl Html {
 
     /// As a browser writes text. It drops a NUL when it reads one, which some programs do not.
     pub(crate) fn push_text(&mut self, text: &str) {
+        self.say(text);
+        let (before, text) = self.at_hit(text);
+        self.push_plain(before);
+        self.note_hit(text);
+        self.push_plain(text);
+    }
+
+    fn push_plain(&mut self, text: &str) {
         self.push_escaped(text, |character| match character {
             '&' => Some("&amp;"),
             '<' => Some("&lt;"),
@@ -2234,6 +2364,61 @@ impl Html {
             '\0' => Some(""),
             _ => None,
         });
+    }
+
+    /// The same text in the list of headings. A heading has no line endings.
+    fn say(&mut self, text: &str) {
+        let Some(said) = &mut self.said else {
+            return;
+        };
+        let left = parts::LONGEST_HEADING.saturating_sub(said.len());
+        let end = text.char_indices().map(|(at, it)| at + it.len_utf8());
+        let end = end.take_while(|end| *end <= left).last().unwrap_or(0);
+        let text = text.get(..end).unwrap_or_default();
+        if let Err(refusal) = wikilink::push(said, text) {
+            self.refusal = Some(refusal);
+        }
+    }
+
+    /// The text up to what is looked for, and from there on. The second is all of it if that is not in it.
+    fn at_hit<'t>(&self, text: &'t str) -> (&'t str, &'t str) {
+        let start = text.as_ptr() as usize;
+        let at = self.hit.and_then(|hit| hit.checked_sub(start));
+        at.filter(|at| *at < text.len())
+            .and_then(|at| text.split_at_checked(at))
+            .unwrap_or(("", text))
+    }
+
+    /// If what is looked for is in the `source` of a link, it is at the same place of the name that is `shown` for that from now on. The
+    /// name has the same letters, but ` > ` for each `#`. Until that name is gone, it has to be taken back.
+    fn move_hit(&mut self, source: &str, shown: &str) -> bool {
+        let Some(at) = self
+            .hit
+            .and_then(|hit| hit.checked_sub(source.as_ptr() as usize))
+            .filter(|at| *at < source.len())
+        else {
+            return false;
+        };
+        let is_name = |it: &char| !it.is_whitespace() && !matches!(it, '#' | '>' | '[');
+        let before = source.get(..at).unwrap_or_default();
+        let count = before.chars().filter(is_name).count();
+        let mut names = shown.char_indices().filter(|(_, it)| is_name(it));
+        let is_same = |(at, _): &(usize, char)| {
+            let rest = source.get(before.len()..).unwrap_or_default();
+            shown.get(*at..).and_then(|it| it.chars().next()) == rest.chars().next()
+        };
+        let place = names.nth(count).filter(is_same);
+        self.hit = place.map(|(at, _)| shown.as_ptr() as usize + at);
+        true
+    }
+
+    /// Before the second of these goes on the page.
+    fn note_hit(&mut self, text: &str) {
+        if !text.is_empty() && self.hit == Some(text.as_ptr() as usize) {
+            // A definition can be there twice. The first is the one that counts.
+            self.hit = None;
+            self.found = Some(offset(self.text.len()));
+        }
     }
 
     /// The colours have cost code each U+00A0, by `code-blocks/unicode-nbsp-in-coloured-code` and
@@ -2361,21 +2546,25 @@ impl Html {
         self.push(text.get(start..).unwrap_or_default());
     }
 
-    /// Where `place` is when the page has its directions, each of which makes it a letter shorter.
+    /// Where [`Self::place`] is when the page is finished.
     fn place(&self) -> Option<usize> {
-        let place = self.place?;
-        let before = self.directions.iter().filter(|it| *it / 2 < place).count();
-        (place as usize).checked_sub(before)
+        self.place.map(|it| self.finished(it))
     }
 
-    /// The page with the HTML of the note, as far as it is allowed. `mark` is what it says at the place of the reader.
+    /// Where this place is when the page has its directions, each of which makes it a letter shorter.
+    fn finished(&self, place: u32) -> usize {
+        let before = self.directions.iter().filter(|it| *it / 2 < place).count();
+        (place as usize).saturating_sub(before)
+    }
+
+    /// The page with the HTML of the note, as far as it is allowed, and [`Page::before`].
     fn cleaned(
         mut self,
         path: &str,
         resolver: &dyn Resolver,
         place: Place,
-        mark: Option<(usize, &str)>,
-    ) -> Result<String, Refusal> {
+        reader: Reader,
+    ) -> Result<(String, Option<usize>), Refusal> {
         let (mut notes, mut embedded) = (
             std::mem::take(&mut self.notes),
             std::mem::take(&mut self.embedded),
@@ -2390,7 +2579,7 @@ impl Html {
         let most = self.most;
         let page = self.finish()?;
         let file = |address: &str| file_by_address(path, resolver, address);
-        clean(&page, &notes, &embedded, most, place, mark, &file)
+        clean(&page, &notes, &embedded, most, place, reader, &file)
     }
 
     /// Takes all from this place on into one of its own.
@@ -2448,6 +2637,47 @@ impl Html {
             ))),
         }
     }
+}
+
+/// How much text a browser shows between two places of this page, in UTF-16 code units. The first can be in a tag: then it is the start of that
+/// element. All `<` and `>` that the page has are those of its tags.
+pub(crate) fn length_shown(page: &str, from: usize, to: usize) -> Option<usize> {
+    let before = page.get(..from)?;
+    let tag = before
+        .rfind('<')
+        .filter(|tag| before.rfind('>') < Some(*tag));
+    let between = page.get(tag.unwrap_or(from)..to)?;
+    let mut pieces = between.split('<');
+    let first = length_of_text(pieces.next().unwrap_or_default(), false);
+    let others = pieces.map(|piece| {
+        let (tag, text) = piece.split_once('>').unwrap_or_default();
+        let name = tag.split(' ').next().unwrap_or_default();
+        length_of_text(text, matches!(name, "pre" | "textarea" | "listing"))
+    });
+    Some(first + others.sum::<usize>())
+}
+
+/// Without the line ending at the start, if `is_cut`: a browser drops it there.
+fn length_of_text(text: &str, is_cut: bool) -> usize {
+    // Each line ending is a line feed for a browser.
+    let plain = |text: &str| text.encode_utf16().count() - text.matches("\r\n").count();
+    let mut starts_with_line = text.starts_with(['\r', '\n']);
+    let (mut length, mut start, mut at) = (0, 0, 0);
+    while let Some(found) = text.get(at..).and_then(|rest| rest.find('&')) {
+        at += found;
+        let rest = text.get(at..).unwrap_or_default();
+        let Some((end, meaning)) = entity::find(rest, Rules::Text, &mut Steps::default()) else {
+            at += 1;
+            continue;
+        };
+        starts_with_line |= at == 0 && meaning.characters().eq(['\n']);
+        length += plain(text.get(start..at).unwrap_or_default());
+        length += meaning.characters().map(char::len_utf16).sum::<usize>();
+        at += end;
+        start = at;
+    }
+    length += plain(text.get(start..).unwrap_or_default());
+    length - usize::from(is_cut && starts_with_line)
 }
 
 fn with_place(mut page: String, at: Option<usize>, mark: &str) -> Result<String, Refusal> {
