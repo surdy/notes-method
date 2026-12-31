@@ -457,6 +457,7 @@ pub async fn search_notes(
                     note_type: String::new(),
                     score: 0.0,
                     snippet: String::new(),
+                    hit: None,
                 })
             })
             .map_err(internal_error)?;

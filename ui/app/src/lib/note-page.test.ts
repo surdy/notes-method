@@ -51,7 +51,7 @@ async function shown(page: PageAnswer, limits: Partial<typeof LIMITS> = {}) {
 	const isText = element.firstElementChild?.firstElementChild?.localName === 'strong' && element.lastElementChild?.localName === 'pre';
 	expect(replace.mock.calls.length).toBeLessThanOrEqual(isText ? 2 : 1);
 	expect(replace).toHaveBeenCalled();
-	expect(element.querySelector('[data-ns-part], [data-ns-mark], [data-ns-at]')).toBeNull();
+	expect(element.querySelector('[data-ns-part], [data-ns-mark], [data-ns-at], [data-ns-heading]')).toBeNull();
 	return { element, ...result };
 }
 const html = async (page: PageAnswer) => (await shown(page)).element.innerHTML;
@@ -643,7 +643,7 @@ describe('readPage', () => {
 
 	it('reads an answer', async () => {
 		const page = { ...answer('ä "\\" [,{', 'b'), tasks: [task(1)] };
-		expect(await read(JSON.stringify(page))).toEqual(page);
+		expect(await read(JSON.stringify(page))).toEqual({ ...page, headings: [] });
 		expect(await read('{"refused": "too much HTML", "more": 1}')).toEqual({ refused: 'too much HTML' });
 	});
 
@@ -910,5 +910,33 @@ describe('images, sound and films', () => {
 		);
 		expect(cleaned('<audio src="data:audio/ogg,x"></audio>').innerHTML).toBe('<audio src="data:audio/ogg,x"></audio>');
 		expect(cleaned('<audio src="data:image/png,x"></audio>').innerHTML).toBe('<audio></audio>');
+	});
+});
+
+describe('headings', () => {
+	const heading = (mark: string, text = 'h', name = 'h2') => `<${name} data-ns-heading="${mark}">${text}</${name}>`;
+
+	it('are known by their marks, but only those of the note itself', async () => {
+		const html = `${heading('key 3', 'a')}<blockquote>${heading('key 9', 'b')}</blockquote>${heading('other 4')}${heading('key 9', 'c')}${ask(1)}`;
+		const { headings } = await shown(answer(html, heading('key 5')));
+		expect([...headings].map(([mark, { textContent }]) => [mark, textContent])).toEqual([
+			[3, 'a'],
+			[9, 'b']
+		]);
+	});
+
+	it('come with the answer, if the daemon knows them', async () => {
+		const read = (more: object) => readPage(new Response(JSON.stringify({ ...answer('a'), ...more })));
+		const headings = [{ mark: 3, level: 2, text: 'a' }];
+		expect(await read({ headings })).toMatchObject({ headings });
+		expect(await read({})).toMatchObject({ headings: [] });
+		for (const wrong of [{ ...headings[0], level: 7 }, { ...headings[0], mark: '3' }, { mark: 3, level: 2 }, null]) {
+			await expect(read({ headings: [wrong] })).rejects.toThrow('no page');
+		}
+		const most = Array.from({ length: LIMITS.headings + 5 }, (_, mark) => ({ mark, level: 1, text: '' }));
+		expect((await read({ headings: most })) as object).toHaveProperty('headings.length', LIMITS.headings);
+		expect(await read({ hit: { column: 1, before: 3 } })).toMatchObject({ hit: { before: 3 } });
+		expect(await read({ hit: { column: 1, before: null } })).toMatchObject({ hit: { before: null } });
+		expect(await read({})).not.toHaveProperty('hit');
 	});
 });
