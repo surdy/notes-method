@@ -519,8 +519,16 @@ fn markup_that_is_shown_as_text_has_no_folder() {
         );
     }
     // Whoever writes such a mark gets no file.
-    let html = copy("![[a.png|A cat]] <img src=\"copied-file:0:0\"> <img src=\"copied-file:0\">");
-    assert!(html.contains("A cat") && !html.contains("a.png"), "{html}");
+    let source =
+        "![[a.png]] <img src=\"copied-file:0:0\"> ![](copied-file:0:0) ![](<copied-file:0:0>)";
+    let options = Options {
+        footnotes: 7,
+        ..Options::default()
+    };
+    let bytes = |_: &str, _: usize| Some(b"GIF89a".to_vec());
+    let note = parse(source).unwrap();
+    let html = write_copy(&note, "a.md", &options, &Vault::new(&FILES), &bytes).unwrap();
+    assert_eq!(html.matches("<img").count(), 1, "{html}");
 }
 
 #[test]
@@ -586,6 +594,8 @@ fn what_nobody_can_see_is_left_out() {
         "<div style=\"color:transparent\"><p style=\"color:inherit;font-size:20px\">SECRET</p></div>",
         "<div style=\"color:transparent\"><font color=\"transparent\">SECRET</font></div>",
         "<a href=\"https://a.example\" style=\"color:transparent\">SECRET</a>",
+        "a <b style=\"color:transparent\">![[m.mp3|SECRET]] ![[a.pdf|SECRET]]</b>",
+        "<b style=\"color:transparent\">a <audio controls src=\"https://a.example/SECRET\"></audio></b>",
         "<h1 style=\"font-size:0\">SECRET</h1>",
         "<img src=\"https://a.example/SECRET.png\" style=\"width:0\">",
         "<img src=\"https://a.example/SECRET.png\" width=\"1\" height=\"1\">",
@@ -656,6 +666,8 @@ fn what_somebody_can_see_stays() {
         "<div style=\"color:transparent\">\n\n- SEEN\n\n> [!tip] SEEN\n> SEEN\n\n[SEEN](https://a.example) ==SEEN== no\n\n</div>",
     );
     assert_eq!(html.matches("SEEN").count(), 5, "{html}");
+    let quote = copy("<div style=\"color:transparent\">\n\n> SEEN\n\n</div>");
+    assert!(quote.contains("SEEN"), "{quote}");
     assert!(!html.contains("no"), "{html}");
     assert!(
         html.contains("<li dir=\"auto\" style=\"color:#1f2937\">SEEN"),
