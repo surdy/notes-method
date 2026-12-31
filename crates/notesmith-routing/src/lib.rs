@@ -1,6 +1,6 @@
 //! notesmith-routing: YAML-driven routing rules, destination resolver, and archive workflow
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use globset::Glob;
@@ -263,17 +263,38 @@ impl RoutingEngine {
         self.apply_inner(vault_root, note_path, engine, false)
     }
 
-    /// Why [`Self::apply`] would refuse, without a change. Whoever files several notes asks for all of them first, so that not
-    /// only some are filed.
-    pub fn check(
+    /// Why [`Self::apply`] would refuse one of these notes, filed one after the other, without a change. So that not only some are
+    /// filed. A full disk or a note that somebody saves meanwhile cannot be known here.
+    pub fn check_all(
         &self,
         vault_root: &Path,
-        note_path: &str,
+        paths: &[String],
         engine: &dyn notesmith_core::VaultEngine,
     ) -> Result<(), RoutingError> {
-        let content = engine.read(vault_root, &VaultPath::new(note_path))?;
-        let plan = self.plan_route(note_path, &content, false)?;
-        resolve_destination(vault_root, note_path, &plan.destination, &plan.on_exists)?;
+        // The places of those before.
+        let (mut left, mut taken) = (HashSet::new(), HashSet::new());
+        for path in paths {
+            let from = VaultPath::new(path.clone());
+            let content = engine.read(vault_root, &from)?;
+            let hash = blake3::hash(content.as_bytes()).to_hex();
+            let plan = self.plan_route(path, &content, false)?;
+            let to = plan.destination;
+            let replace = plan.on_exists == OnExists::Overwrite;
+            let at = VaultPath::new(to.clone());
+            // With another text by now it is read again when it is filed.
+            notesmith_vault::check_move(vault_root, &from, &at, hash.as_str(), replace)?;
+            if taken.contains(&to) {
+                if plan.on_exists == OnExists::Skip {
+                    return Err(RoutingError::DestinationExists { path: to });
+                }
+            } else if !left.contains(&to) {
+                resolve_destination(vault_root, path, &to, &plan.on_exists)?;
+            }
+            if to != *path {
+                left.insert(path.clone());
+            }
+            taken.insert(to);
+        }
         Ok(())
     }
 

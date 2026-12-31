@@ -140,30 +140,14 @@ fn move_changed_with(
     replace: bool,
     between: impl FnOnce(),
 ) -> Result<WriteResult> {
-    let from_abs = from.resolve_for_writing(root)?;
-    let to_abs = to.resolve_for_writing(root)?;
-    if from_abs.is_dir() {
-        return Err(refused(from, "it is a folder, not a note"));
-    }
     // Before a folder is created for a move that is refused.
-    if let Some(conflict) = conflict(&from_abs, from, Some(expected_hash))? {
+    if let Some(conflict) = check_move(root, from, to, expected_hash, replace)? {
         return Ok(conflict);
     }
-    refuse_read_only(&from_abs, from)?;
-    if replace {
-        refuse_read_only(&to_abs, to)?;
-    }
-    let (Some(old_folder), Some(new_folder)) = (from_abs.parent(), to_abs.parent()) else {
-        return Err(refused(from, "it names no file"));
-    };
-    // Otherwise each try would leave another copy.
-    if !may_change_folder(old_folder) {
-        return Err(folder_closed(from));
-    }
-    create_folders(new_folder).map_err(|err| write_error(err, to))?;
-    // The lock below is only for one of them.
-    if file_system_of(old_folder) != file_system_of(new_folder) {
-        return Err(refused(to, OTHER_FILE_SYSTEM));
+    let from_abs = from.resolve_for_writing(root)?;
+    let to_abs = to.resolve_for_writing(root)?;
+    if let Some(folder) = to_abs.parent() {
+        create_folders(folder).map_err(|err| write_error(err, to))?;
     }
     // All that is slow, or that a full disk stops, comes before anything changes.
     let temp = TempFile::write_like(&from_abs, &to_abs, content.as_bytes())
@@ -191,6 +175,54 @@ fn move_changed_with(
     Ok(WriteResult::Written {
         hash: blake3::hash(content.as_bytes()).to_hex().to_string(),
     })
+}
+
+/// Why [`VaultEngine::move_changed`] would refuse, as far as that can be known before: what is at `to` is not looked at without
+/// `replace`, and a full disk shows only when something is written. The result is a conflict if the note has another text.
+pub fn check_move(
+    root: &Path,
+    from: &VaultPath,
+    to: &VaultPath,
+    expected_hash: &str,
+    replace: bool,
+) -> Result<Option<WriteResult>> {
+    let from_abs = from.resolve_for_writing(root)?;
+    let to_abs = to.resolve_for_writing(root)?;
+    if from_abs.is_dir() {
+        return Err(refused(from, "it is a folder, not a note"));
+    }
+    if let Some(conflict) = conflict(&from_abs, from, Some(expected_hash))? {
+        return Ok(Some(conflict));
+    }
+    refuse_read_only(&from_abs, from)?;
+    if replace {
+        refuse_read_only(&to_abs, to)?;
+        if to_abs.is_dir() {
+            return Err(write_error(ErrorKind::IsADirectory.into(), to));
+        }
+    }
+    let (Some(old_folder), Some(new_folder)) = (from_abs.parent(), to_abs.parent()) else {
+        return Err(refused(from, "it names no file"));
+    };
+    // Otherwise each try would leave another copy.
+    if !may_change_folder(old_folder) {
+        return Err(folder_closed(from));
+    }
+    // The others are made in this one. A link that leads nowhere is there as well, and no folder.
+    let is_there = |it: &&Path| it.symlink_metadata().is_ok();
+    let there = new_folder.ancestors().find(is_there);
+    let there = there.unwrap_or(new_folder);
+    if !there.is_dir() {
+        return Err(write_error(ErrorKind::NotADirectory.into(), to));
+    }
+    if !may_change_folder(there) {
+        return Err(folder_closed(to));
+    }
+    // The lock of a move is only for one of them.
+    if file_system_of(old_folder) != file_system_of(there) {
+        return Err(refused(to, OTHER_FILE_SYSTEM));
+    }
+    Ok(None)
 }
 
 const OTHER_FILE_SYSTEM: &str =

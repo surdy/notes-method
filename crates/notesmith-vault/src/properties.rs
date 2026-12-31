@@ -32,6 +32,16 @@ impl Properties {
         }
     }
 
+    /// The property that has the tags, or would have them: `tags`, `Tags` or the like. If there are more, the first counts for everybody
+    /// who reads them. No other name is looked up like this.
+    pub fn tags_name(&self) -> &str {
+        let is_tags = |name: &&String| name.eq_ignore_ascii_case("tags");
+        self.names
+            .iter()
+            .find(is_tags)
+            .map_or("tags", String::as_str)
+    }
+
     /// `top` is the note up to the end of its properties. So what is below them has no say in it, not even if it is too large to be read.
     pub(crate) fn of(top: &str) -> Self {
         Self::read(top).unwrap_or_else(|refusal| Self {

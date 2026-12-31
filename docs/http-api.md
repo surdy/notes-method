@@ -588,7 +588,7 @@ Replace a note's content. It is saved as it was sent, apart from the [dates](#sa
 
 ### `PATCH /api/v/{vault}/notes/{path...}`
 
-Set properties of a note, and its [dates](#save-pipeline). `tags` is also the property `Tags` of a note, and keeps the name that the note has. Only the lines of properties that get another value change. New ones go to the end of the properties, and a note without properties gets some.
+Set properties of a note, and its [dates](#save-pipeline). `tags`, in any case of its letters, is the property that has the tags of the note: if that is written `Tags`, it is changed and keeps its name. Only a request with both `tags` and `Tags` means each of them. Only the lines of properties that get another value change. New ones go to the end of the properties, and a note without properties gets some.
 
 **Request body:**
 ```json
@@ -1681,7 +1681,7 @@ A text that somebody saves at the same moment is never replaced by an older one:
 **Errors:** as for `route/preview`, and
 - `409` — there is a file at the destination already, or the note was saved again each time it was to be filed; it stays as it is
 
-If one of the notes cannot be filed, none is: the daemon looks at all of them before it moves the first. Only what happens after that, such as two notes of the request with the same destination, or another program that changes a note, can stop it half way. Notes that were filed until then stay filed.
+The daemon looks at all notes of the request before it moves the first. If one cannot be read, has no rule, or may not be changed or moved, for example because it or a folder is read-only, or if two would get the same place, none is filed. **It can still stop half way** for reasons that show only when a note is moved: a full disk, a name that is too long for the file system, or another program that changes a note or a folder meanwhile. Then the notes before that one stay filed, and the answer has only the error. A note that is named twice is filed once.
 
 ---
 

@@ -22,8 +22,8 @@ pub mod wikilink_rewrite;
 pub use change_file::{change_file, copy_file, replace_file};
 pub use change_note::{change_note, change_note_if};
 pub use engine::{
-    FileStamp, InFolder, NativeVaultEngine, delete_unchanged, file_paths, is_gone, note_paths,
-    note_stamps, notes_and_files, notes_in_folder, real_folder,
+    FileStamp, InFolder, NativeVaultEngine, check_move, delete_unchanged, file_paths, is_gone,
+    note_paths, note_stamps, notes_and_files, notes_in_folder, real_folder,
 };
 pub use frontmatter::extract_frontmatter;
 pub use managed_section::{

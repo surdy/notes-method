@@ -428,6 +428,123 @@ async fn if_one_note_cannot_be_filed_none_is() {
         assert_eq!(server.text("o.md"), other);
         assert!(!server.root.join("Out/n.md").exists());
     }
+
+    // Two for one place, and one that is named twice.
+    fs::remove_dir_all(server.root.join("Out")).unwrap();
+    fs::create_dir_all(server.root.join("In")).unwrap();
+    fs::write(server.root.join("In/n.md"), note).unwrap();
+    let body = json!({ "paths": ["n.md", "In/n.md"] });
+    let answer = server.send(Method::POST, "route/apply", &body).await;
+    assert_eq!(answer.0, StatusCode::CONFLICT, "{}", answer.1);
+    assert_eq!(server.text("n.md"), note);
+    let body = json!({ "paths": ["n.md", "o.md", "n.md"] });
+    let (status, answer) = server.send(Method::POST, "route/apply", &body).await;
+    assert!(status.is_success(), "{answer}");
+    assert_eq!(answer["routed"], 2);
+}
+
+/// What the move itself would refuse.
+#[cfg(unix)]
+#[tokio::test]
+async fn if_one_note_may_not_be_changed_or_moved_none_is_filed() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    let server = Server::start().await;
+    fs::write(
+        server.root.join(".notesmith/routing.yaml"),
+        "version: 1\nrules:\n  - id: file\n    when:\n      field_exists: to\n    then:\n      move_to: \"{{ to }}/{{ filename }}\"\n",
+    )
+    .unwrap();
+    let note = |to: &str| format!("---\nto: {to}\n---\n");
+    let path = |name: &str| server.root.join(name);
+    let allow = |name: &str, mode| {
+        fs::set_permissions(path(name), fs::Permissions::from_mode(mode)).unwrap();
+    };
+    for folder in ["closed", "here"] {
+        fs::create_dir(path(folder)).unwrap();
+    }
+    let outside = TempDir::new().unwrap();
+    symlink(outside.path(), path("link")).unwrap();
+    symlink(outside.path().join("gone"), path("dead")).unwrap();
+    fs::write(path("file"), "").unwrap();
+    for (name, to) in [
+        ("read-only.md", "Out"),
+        ("closed/n.md", "Out"),
+        ("into-closed.md", "closed"),
+        ("into-new-in-closed.md", "closed/a/b"),
+        ("onto-file.md", "file"),
+        ("out.md", "link"),
+        ("onto-dead.md", "dead"),
+        ("up.md", "'..'"),
+    ] {
+        fs::write(path(name), note(to)).unwrap();
+    }
+    allow("read-only.md", 0o444);
+    allow("closed", 0o555);
+    let is_root = fs::write(path("closed/x"), "").is_ok();
+    for (name, wanted) in [
+        ("read-only.md", StatusCode::FORBIDDEN),
+        ("closed/n.md", StatusCode::FORBIDDEN),
+        ("into-closed.md", StatusCode::FORBIDDEN),
+        ("into-new-in-closed.md", StatusCode::FORBIDDEN),
+        ("onto-file.md", StatusCode::BAD_REQUEST),
+        ("up.md", StatusCode::BAD_REQUEST),
+        ("onto-dead.md", StatusCode::BAD_REQUEST),
+    ] {
+        if is_root && name.contains("closed") {
+            continue;
+        }
+        fs::write(path("first.md"), note("Out")).unwrap();
+        let body = json!({ "paths": ["first.md", name] });
+        let (status, answer) = server.send(Method::POST, "route/apply", &body).await;
+        assert_eq!(status, wanted, "{name}: {answer}");
+        assert_eq!(server.text("first.md"), note("Out"), "{name}");
+        assert!(!path("Out").exists(), "{name}");
+    }
+    allow("closed", 0o755);
+
+    // A link to a folder is how notes are kept elsewhere.
+    let body = json!({ "paths": ["first.md", "out.md"] });
+    let (status, answer) = server.send(Method::POST, "route/apply", &body).await;
+    assert!(status.is_success(), "{answer}");
+    assert_eq!(server.text("Out/first.md"), note("Out"));
+    assert!(outside.path().join("out.md").exists());
+}
+
+#[tokio::test]
+async fn who_changes_the_tags_changes_those_that_count() {
+    let server = Server::start().await;
+    let own = "Tags: [a, b]\nx: 1\ntags: [a, c]\n";
+    for (asked, wanted) in [
+        (
+            json!({ "tags": ["a", "c"] }),
+            "Tags:\n- a\n- c\nx: 1\ntags: [a, c]\n",
+        ),
+        (json!({ "TAGS": ["d"] }), "Tags:\n- d\nx: 1\ntags: [a, c]\n"),
+        (json!({ "tags": ["a", "b"] }), own),
+        (
+            json!({ "Tags": ["a", "b"], "x": 1, "tags": ["a", "c"] }),
+            own,
+        ),
+        (
+            json!({ "Tags": ["a", "b"], "tags": ["d"] }),
+            "Tags: [a, b]\nx: 1\ntags:\n- d\n",
+        ),
+        // Only the tags are looked up like this.
+        (
+            json!({ "X": 2 }),
+            "Tags: [a, b]\nx: 1\ntags: [a, c]\nX: 2\n",
+        ),
+    ] {
+        server.put(&format!("---\n{own}---\n"));
+        let body = json!({ "frontmatter": asked });
+        hash_in(server.send(Method::PATCH, "notes/n.md", &body).await);
+        let found = server.text("n.md");
+        assert!(
+            found.starts_with(&format!("---\n{wanted}created: ")),
+            "{asked}: {found}"
+        );
+    }
 }
 
 #[tokio::test]

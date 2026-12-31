@@ -588,9 +588,17 @@ pub async fn put_note(
 
 /// The properties without those that [`get_note`] tells just so. JSON has no place for all that a note can say, such as `.inf`, the
 /// notation of a number or a tag. So who sends back what they were told does not ask for a change.
+///
+/// Whoever asks for tags means the property that has them, however it is written. Only who asks for both `tags` and `Tags` means each.
 fn without_told(asked: &Map<String, Value>, content: &str) -> Map<String, Value> {
-    let told = Properties::of_note(content).frontmatter;
-    let told = told.and_then(|mut told| {
+    let known = Properties::of_note(content);
+    let is_tags = |key: &str| key.eq_ignore_ascii_case("tags");
+    let is_one = asked.keys().filter(|key| is_tags(key)).count() == 1;
+    let own_name = |key: &str| match is_one && is_tags(key) {
+        true => known.tags_name().to_string(),
+        false => key.to_string(),
+    };
+    let told = known.frontmatter.clone().and_then(|mut told| {
         keep_negative_zeros(content, &mut told);
         serde_json::to_value(told).ok()
     });
@@ -600,10 +608,9 @@ fn without_told(asked: &Map<String, Value>, content: &str) -> Map<String, Value>
         let text = Value::to_string;
         old.is_some_and(|old| text(old) == text(value))
     };
-    let asked = asked.iter().filter(|(key, value)| !is_told(key, value));
-    asked
-        .map(|(key, value)| (key.clone(), value.clone()))
-        .collect()
+    let asked = asked.iter().map(|(key, value)| (own_name(key), value));
+    let asked = asked.filter(|(key, value)| !is_told(key, value));
+    asked.map(|(key, value)| (key, value.clone())).collect()
 }
 
 pub async fn patch_note(
