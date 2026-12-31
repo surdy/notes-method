@@ -358,6 +358,13 @@ mod tests {
     }
 
     #[test]
+    fn only_the_links_of_a_note_change() {
+        let note = "---\r\nb: '[[Foo]]'  # x\r\na: 1\n---\r\n\r\n[[Foo]]  \r\n\n\n";
+        let wanted = note.replace("\n[[Foo]]", "\n[[Bar]]");
+        assert_eq!(rewrite_content(note, "Foo", "Bar"), (wanted, 1));
+    }
+
+    #[test]
     fn basename_match_rewrites_path_prefixed() {
         // Bare old target matches `[[folder/Foo]]` and rewrites only the basename.
         let (out, n) = rewrite("see [[folder/Foo]] and [[Foo]]", "Foo", "Bar");

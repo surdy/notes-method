@@ -6054,7 +6054,7 @@ mod tests {
     const OWN_FACT: &str = "---\r\ntype: fact # do not touch\r\ntags: [fact,  drinks]\r\nscope: 'user'\r\nrating: 3\r\n\
         title: \"Tea\"\r\ndescription: I prefer tea.\r\ncertainty: explicit\r\nsource: User statement\r\nstatus: active\r\n\
         confirmed: 2026-01-01\r\nsupersedes: ''\r\ncreated: 2026-01-01\r\nupdated: 2026-01-01 # u\r\n---\r\n\r\n# Tea  \r\n\r\n\
-        I prefer tea.\r\n\r\n\r\nMore  \r\n\ttext\r\n\r\n";
+        I prefer  \r\ntea.\r\n\r\n\r\nMore  \r\n\ttext\r\n\r\n";
 
     fn own_fact(root: &Path) -> (LocalOps, String) {
         std::fs::create_dir_all(root.join("facts")).unwrap();
@@ -6077,7 +6077,7 @@ mod tests {
             (
                 Some("I prefer coffee."),
                 None,
-                "I prefer tea.\r\n\r\n",
+                "I prefer  \r\ntea.\r\n\r\n",
                 "I prefer coffee.\r\n\r\n",
             ),
             (None, None, "", ""),
