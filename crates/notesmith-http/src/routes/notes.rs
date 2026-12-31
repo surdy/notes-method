@@ -15,7 +15,7 @@ use notesmith_index::SearchResult;
 use notesmith_index::note_properties::note_properties;
 use notesmith_vault::{
     Properties, WikilinkRewriteResult, append_text, apply_save_pipeline, keep_negative_zeros,
-    parse_note_with, rename_new, same_entry, set_properties, syntax::count_from_body,
+    parse_note_with, rename_new, same_entry, set_told_properties, syntax::count_from_body,
 };
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
@@ -586,27 +586,37 @@ pub async fn put_note(
     Ok(Json(response))
 }
 
-/// The properties without those that [`get_note`] tells just so. JSON has no place for all that a note can say, such as `.inf`, the
-/// notation of a number or a tag. So who sends back what they were told does not ask for a change.
+/// The properties as [`get_note`] tells them. JSON has no place for all that a note can say, such as `.inf`, the notation of a number or a
+/// tag. So who sends back what they were told does not ask for a change.
+fn told(known: &Properties, content: &str) -> Map<String, Value> {
+    let told = known.frontmatter.clone().and_then(|mut told| {
+        keep_negative_zeros(content, &mut told);
+        serde_json::to_value(told).ok()
+    });
+    match told {
+        Some(Value::Object(told)) => told,
+        _ => Map::new(),
+    }
+}
+
+/// The properties without those that were told just so.
 ///
 /// Whoever asks for tags means the property that has them, however it is written. Only who asks for both `tags` and `Tags` means each.
-fn without_told(asked: &Map<String, Value>, content: &str) -> Map<String, Value> {
-    let known = Properties::of_note(content);
+fn without_told(
+    asked: &Map<String, Value>,
+    known: &Properties,
+    told: &Map<String, Value>,
+) -> Map<String, Value> {
     let is_tags = |key: &str| key.eq_ignore_ascii_case("tags");
     let is_one = asked.keys().filter(|key| is_tags(key)).count() == 1;
     let own_name = |key: &str| match is_one && is_tags(key) {
         true => known.tags_name().to_string(),
         false => key.to_string(),
     };
-    let told = known.frontmatter.clone().and_then(|mut told| {
-        keep_negative_zeros(content, &mut told);
-        serde_json::to_value(told).ok()
-    });
     let is_told = |key: &str, value: &Value| {
-        let old = told.as_ref().and_then(|told| told.get(key));
         // -0 and 0 are the same number, but not the same text.
         let text = Value::to_string;
-        old.is_some_and(|old| text(old) == text(value))
+        told.get(key).is_some_and(|old| text(old) == text(value))
     };
     let asked = asked.iter().map(|(key, value)| (own_name(key), value));
     let asked = asked.filter(|(key, value)| !is_told(key, value));
@@ -628,9 +638,12 @@ pub async fn patch_note(
 
     let note_path = VaultPath::new(note_path);
     let patched = |current_content: &str| {
-        let updates = without_told(&request.frontmatter, current_content);
+        let known = Properties::of_note(current_content);
+        let told = told(&known, current_content);
+        let updates = without_told(&request.frontmatter, &known, &told);
         let updates = json_frontmatter_to_mapping(&updates).map_err(internal_error)?;
-        let merged = set_properties(current_content, &updates)
+        let told = json_frontmatter_to_mapping(&told).map_err(internal_error)?;
+        let merged = set_told_properties(current_content, &updates, &told)
             .map_err(|reason| not_changeable(&note_path, &reason))?;
         Ok(apply_save_pipeline(&merged))
     };

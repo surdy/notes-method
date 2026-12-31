@@ -560,34 +560,28 @@ fn apply_action_mutations(properties: &mut Changes, action: &RoutingAction) {
         .names()
         .find(|it| it.eq_ignore_ascii_case("tags"));
     let name = name.unwrap_or_else(|| "tags".to_string());
-    // What is no tag for us, such as an empty item, is still the author's and stays.
-    let old = match properties.get(&name) {
-        None | Some(Value::Null) => Vec::new(),
-        Some(Value::Sequence(items)) => items.clone(),
-        Some(one) => vec![one.clone()],
-    };
-    let mut tags = old.clone();
-    // `#one` is the tag `one`, as in the condition of a rule.
+    // What is no tag for us, such as an empty item, is still the author's and stays, and so does the text of all that the rule does not
+    // name. `#one` is the tag `one`, as in the condition of a rule.
     let is = |item: &Value, tag: &String| {
         scalar_to_string(item).is_some_and(|text| {
             let name = text.trim();
             text == *tag || name.strip_prefix('#').unwrap_or(name) == tag
         })
     };
-    tags.retain(|item| !action.remove_tags.iter().any(|tag| is(item, tag)));
+    let goes = |item: &Value| action.remove_tags.iter().any(|tag| is(item, tag));
+    let old = match properties.get(&name) {
+        None | Some(Value::Null) => &[][..],
+        Some(Value::Sequence(items)) => items,
+        Some(one) => std::slice::from_ref(one),
+    };
+    let mut new: Vec<Value> = Vec::new();
     for tag in &action.add_tags {
-        if !tags.iter().any(|item| is(item, tag)) {
-            tags.push(tag.as_str().into());
+        let mut there = old.iter().filter(|item| !goes(item)).chain(&new);
+        if !there.any(|item| is(item, tag)) {
+            new.push(tag.as_str().into());
         }
     }
-    // `tags: one` is not written as a list if no tag changes.
-    if tags == old {
-        return;
-    }
-    match tags.is_empty() {
-        true => properties.remove(&name),
-        false => properties.set(&name, tags),
-    }
+    properties.change_items(&name, goes, new);
 }
 
 fn stamp_archived_fields(properties: &mut Changes, time: &str) {
@@ -1172,13 +1166,13 @@ tags: [meeting, inbox]
         for (tags, destination, wanted) in [
             ("tags: [old]", "new/after/n.md", "tags:\n- new"),
             ("tags: old", "new/after/n.md", "tags:\n- new"),
-            ("tags: ['#old', a]", "a-new/after/n.md", "tags:\n- a\n- new"),
-            ("Tags: [a, old]", "a-new/after/n.md", "Tags:\n- a\n- new"),
+            ("tags: ['#old', a]", "a-new/after/n.md", "tags: [a, new]"),
+            ("Tags: [a, old]", "a-new/after/n.md", "Tags: [a, new]"),
             // These are no tags, but stay.
             (
                 "tags: ['2024', x y, old]",
                 "new/after/n.md",
-                "tags:\n- '2024'\n- x y\n- new",
+                "tags: ['2024', x y, new]",
             ),
         ] {
             let note = format!("---\nkind: before\ngone: 1\n{tags}\n---\ntext");
@@ -1186,6 +1180,55 @@ tags: [meeting, inbox]
             assert_eq!(plan.destination, destination, "{tags}");
             let changed = format!("---\nkind: after\n{wanted}\n---\ntext");
             assert_eq!(plan.updated_content, changed);
+        }
+    }
+
+    /// The bytes count here: another value can be read as the same.
+    #[test]
+    fn tags_that_a_rule_does_not_name_keep_their_bytes() {
+        let tags = |all: &[&str]| all.iter().map(|tag| tag.to_string()).collect();
+        let changed = |note: &str, add: &[&str], remove: &[&str]| {
+            let routing = RoutingEngine::from_config(make_config(vec![RoutingRule {
+                id: "tags".to_string(),
+                auto: false,
+                on_exists: None,
+                when: Predicate::All(Vec::new()),
+                then: RoutingAction {
+                    add_tags: tags(add),
+                    remove_tags: tags(remove),
+                    ..RoutingAction::default()
+                },
+            }]));
+            let plan = routing.plan_route("n.md", note, false);
+            plan.unwrap().updated_content
+        };
+        for item in [
+            "{a: -0}",
+            "-0",
+            "1.0",
+            "1e3",
+            "0x10",
+            ".inf",
+            "2024-01-01",
+            "!t x",
+            "'q'",
+            "~",
+        ] {
+            for end in ["\n", "\r\n"] {
+                let note =
+                    |tags: &str| format!("---\ntags:{tags}\nz: 1\n---\nb").replace('\n', end);
+                let brackets = note(&format!(" [old, {item}] # c"));
+                let wanted = note(&format!(" [old, {item}, new] # c"));
+                assert_eq!(changed(&brackets, &["new", "old", "new"], &[]), wanted);
+                let wanted = note(&format!(" [{item}, old] # c"));
+                assert_eq!(changed(&brackets, &["old"], &["old"]), wanted);
+                let wanted = note(&format!(" [{item}] # c"));
+                assert_eq!(changed(&brackets, &[], &["old"]), wanted);
+                let lines = note(&format!("\n  - old\n  - {item} # c"));
+                let wanted = note(&format!("\n  - {item} # c\n  - new"));
+                assert_eq!(changed(&lines, &["new"], &["old"]), wanted);
+                assert_eq!(changed(&lines, &["old"], &["other"]), lines);
+            }
         }
     }
 
@@ -1295,9 +1338,7 @@ tags: [meeting, inbox]
                 .unwrap();
         assert!(content.contains("status: filed"));
         assert!(!content.contains("temp_notes"));
-        assert!(content.contains("- meeting"));
-        assert!(content.contains("- archived"));
-        assert!(!content.contains("- inbox"));
+        assert!(content.contains("tags: [meeting, archived]\n"));
         // Routing is filing, not archiving: a routed note stays active.
         assert!(!content.contains("archived: true"));
         assert!(!content.contains("archived-at:"));

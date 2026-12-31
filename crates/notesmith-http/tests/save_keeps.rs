@@ -341,7 +341,7 @@ async fn properties_from_outside_change_only_their_own_lines() {
         .unwrap();
     let wanted = note
         .replace("'one'", "'two'")
-        .replace("\r\n  - x\r\n", "\r\n- x\r\n- y\r\n")
+        .replace("\r\n  - x\r\n", "\r\n  - x\r\n  - y\r\n")
         .replace("long ago", updated)
         .replace("created: x\r\n", "created: x\r\nnew: 1\r\n");
     assert_eq!(found, wanted);
@@ -518,7 +518,7 @@ async fn who_changes_the_tags_changes_those_that_count() {
     for (asked, wanted) in [
         (
             json!({ "tags": ["a", "c"] }),
-            "Tags:\n- a\n- c\nx: 1\ntags: [a, c]\n",
+            "Tags: [a, c]\nx: 1\ntags: [a, c]\n",
         ),
         (json!({ "TAGS": ["d"] }), "Tags:\n- d\nx: 1\ntags: [a, c]\n"),
         (json!({ "tags": ["a", "b"] }), own),
@@ -667,6 +667,14 @@ async fn who_is_told_that_a_value_was_set_finds_it() {
                 assert_eq!(found, note);
             } else if is_told {
                 assert_eq!(any_value::lines(&found, "k"), format!("k:{old}"));
+            } else if old == " [!t topic]" && new.contains(r#""topic""#) && new.starts_with('[') {
+                // The item comes back as it was told, without its tag, and so stays as it is written.
+                assert!(
+                    any_value::lines(&found, "k").contains("!t topic"),
+                    "{found}"
+                );
+                let (_, told) = server.send(Method::GET, "notes/n.md", &Value::Null).await;
+                assert_eq!(told["frontmatter"]["k"].to_string(), *new);
             } else {
                 any_value::assert_is(&found, "k", (old, said), new);
             }
@@ -744,6 +752,22 @@ async fn a_negative_zero_is_told_and_can_become_zero() {
             r#"{"a":{"b":0},"c":0}"#,
         ),
         ("'-0'", r#""-0""#, "0"),
+        // The names have another order in the note than in the parser.
+        (
+            "{z: 7, 2: -0}",
+            r#"{"2":-0.0,"z":7}"#,
+            r#"{"2":0,"z":-0.0}"#,
+        ),
+        (
+            "{z: 7, 2: -0}",
+            r#"{"2":-0.0,"z":7}"#,
+            r#"{"2":-0.0,"z":-0.0}"#,
+        ),
+        (
+            "[{z: 7, 2: -0, 1.5: 0}]",
+            r#"[{"1.5":0,"2":-0.0,"z":7}]"#,
+            r#"[{"1.5":-0.0,"2":0,"z":7}]"#,
+        ),
     ] {
         let note = format!("---\nk: {old}\n---\nb");
         server.put(&note);
@@ -754,9 +778,82 @@ async fn a_negative_zero_is_told_and_can_become_zero() {
         hash_in(server.send(Method::PATCH, "notes/n.md", &body).await);
         let (_, read) = server.send(Method::GET, "notes/n.md", &Value::Null).await;
         // A whole number is told as one, as it is for Obsidian.
-        let new = new.to_string().replace("0.0", "0");
+        let whole = |text: &str| text.replace("0.0", "0");
+        let new = new.to_string();
+        let new: Vec<_> = new.split("-0.0").map(whole).collect();
+        let new = new.join("-0.0");
         assert_eq!(read["frontmatter"]["k"].to_string(), new);
     }
+}
+
+/// The name of an entry can stand elsewhere in the note.
+#[tokio::test]
+async fn a_negative_zero_behind_an_alias_is_told_and_can_become_zero() {
+    let server = Server::start().await;
+    let note =
+        |zero: &str| format!("---\nroot: &root 2\nk: {{*root : {zero}, z: 7}}\ncreated: x\n---\nb");
+    server.put(&note("-0"));
+    let read = async || {
+        let (_, read) = server.send(Method::GET, "notes/n.md", &Value::Null).await;
+        read["frontmatter"]["k"].to_string()
+    };
+    assert_eq!(read().await, r#"{"2":-0.0,"z":7}"#);
+
+    let told = json!({ "frontmatter": { "k": { "2": -0.0, "z": 7 } } });
+    hash_in(server.send(Method::PATCH, "notes/n.md", &told).await);
+    let wanted = note("-0").replace("---\nb", "updated: ");
+    assert!(server.text("n.md").starts_with(&wanted));
+
+    let zero = json!({ "frontmatter": { "k": { "2": 0, "z": 7 } } });
+    hash_in(server.send(Method::PATCH, "notes/n.md", &zero).await);
+    assert_eq!(read().await, r#"{"2":0,"z":7}"#);
+    let found = server.text("n.md");
+    assert!(!found.contains("-0,"), "{found}");
+    assert!(found.contains("root: &root 2\n"), "{found}");
+}
+
+/// One odd value does not hide the others, and what is told of it can come back.
+#[tokio::test]
+async fn a_value_with_a_tag_of_yaml_is_told() {
+    let server = Server::start().await;
+    let note = "---\nk: !t x\nl: [!t y, 'z']\nm: 1\ncreated: x\n---\nb";
+    server.put(note);
+    let (_, read) = server.send(Method::GET, "notes/n.md", &Value::Null).await;
+    let told = &read["frontmatter"];
+    assert_eq!(
+        (&told["m"], &told["l"][1]),
+        (&json!(1), &json!("z")),
+        "{read}"
+    );
+    let body = json!({ "frontmatter": told });
+    hash_in(server.send(Method::PATCH, "notes/n.md", &body).await);
+    let found = server.text("n.md");
+    let wanted = note.replace("---\nb", "updated: ");
+    assert!(found.starts_with(&wanted), "{found}");
+
+    let mut items = told["l"].as_array().unwrap().clone();
+    items.push("new".into());
+    let body = json!({ "frontmatter": { "l": items } });
+    hash_in(server.send(Method::PATCH, "notes/n.md", &body).await);
+    let found = server.text("n.md");
+    assert!(found.contains("\nl: [!t y, 'z', new]\n"), "{found}");
+}
+
+#[tokio::test]
+async fn who_changes_one_item_of_a_list_keeps_the_others() {
+    let server = Server::start().await;
+    let odd = "'q', 1.0, 0x10, .inf, {a: -0}, 2024-01-01";
+    let note = format!("---\nk: [old, {odd}] # c\ncreated: x\n---\nb");
+    server.put(&note);
+    let (_, read) = server.send(Method::GET, "notes/n.md", &Value::Null).await;
+    let mut items = read["frontmatter"]["k"].as_array().unwrap().clone();
+    items.push("new".into());
+    items.remove(0);
+    let body = json!({ "frontmatter": { "k": items } });
+    hash_in(server.send(Method::PATCH, "notes/n.md", &body).await);
+    let found = server.text("n.md");
+    let wanted = format!("---\nk: [{odd}, new] # c\ncreated: x\nupdated: ");
+    assert!(found.starts_with(&wanted), "{found}");
 }
 
 #[tokio::test]
