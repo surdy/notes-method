@@ -141,7 +141,13 @@ A note can come from anywhere: a web clip, a shared vault, another server. So Re
 
 ### Links to headings and blocks
 
-A link such as `[[Note#Heading]]`, `[[#Heading]]` or `[[Note#^block-id]]` goes to that place of the note, by the same rules as an embed. If the place is in something that is folded, such as a callout, that is opened. If there is no such place, the note is only opened. A note that is open in Source mode or Live Preview, or was not open yet, is shown there from the line of that place on, also from a link in one of these two modes to another note. If the editor has a text of the note that is not saved yet, the line is followed into that text; if the changes could also have changed where the place is, such as a new heading above it, the note is only opened. The previous reading view only opens the note.
+A link such as `[[Note#Heading]]`, `[[#Heading]]` or `[[Note#^block-id]]` goes to that place of the note, by the same rules as an embed. If the place is in something that is folded, such as a callout, that is opened. If there is no such place, the note is only opened. A note that is open in Source mode or Live Preview, or was not open yet, is shown there from the line of that place on, also from a link in one of these two modes. In these two modes, a link to a place in the note that is open itself saves the note first, as only the daemon knows the places; if it cannot be saved, the link goes nowhere. If the editor has a text of the note that is not saved yet, the line is followed into that text; if the changes could also have changed where the place is, such as a new heading above it, the note is only opened. The previous reading view only opens the note.
+
+### Outline and search results
+
+The outline (**TOC** in the right panel) has the headings of the note itself, with the text that the page shows, also those in callouts, quotes, lists and footnotes. A click goes there. In a long note that is still being drawn, it goes there as soon as that heading is on the page. Headings of embedded notes and headings that are written as HTML are not in the outline.
+
+A result under **Content matches** in the search box opens the note at the text that was found, and marks it: in Reading View on the page, and in the other two modes as a selection. What is folded around it is opened. If the page does not show that text, such as a comment or the address of a link, it goes to the block that it is in, or to the one before it. If the text of the note has changed so that it is not sure which of several such texts was found, it goes to the line and marks none. If only the title or the properties of a note match, the note is only opened. In both views, whoever scrolls, types or goes to another place while Notesmith still looks for this one stays there. The same goes for the previous reading view, which also has no outline.
 
 ### Interactive task checkboxes
 

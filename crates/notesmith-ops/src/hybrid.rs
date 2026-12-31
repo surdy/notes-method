@@ -223,6 +223,7 @@ mod tests {
             note_type: "note".into(),
             score: 1.0,
             snippet: snippet.into(),
+            hit: None,
         }
     }
 

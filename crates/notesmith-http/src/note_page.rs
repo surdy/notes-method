@@ -23,7 +23,7 @@ use notesmith_core::{
 };
 use notesmith_ofm::{
     Files, Resolver,
-    html::{MOST_HTML, Options, media_type, write_parts_at},
+    html::{Asked, At, MOST_HTML, Options, media_type, write_parts_for},
     normal_path, parse,
 };
 use notesmith_vault::syntax::extract;
@@ -59,6 +59,57 @@ pub(crate) struct NotePage {
     pub strict_line_breaks: bool,
     /// Where the reader wants to be, as in a link after the first `#`.
     pub at: Option<String>,
+    /// Or a place that a search has found.
+    pub hit: Option<Hit>,
+}
+
+/// As in [`notesmith_index::Hit`].
+pub(crate) struct Hit {
+    /// How many bytes the file has from there on.
+    pub rest: usize,
+    pub text: String,
+}
+
+impl Hit {
+    fn last_before(&self, text: &str, at: usize) -> Option<usize> {
+        let mut end = (at + self.text.len()).saturating_sub(1).min(text.len());
+        while !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        text.get(..end)?.rfind(&self.text)
+    }
+
+    fn first_from(&self, text: &str, at: usize) -> Option<usize> {
+        let mut start = at.min(text.len());
+        while !text.is_char_boundary(start) {
+            start += 1;
+        }
+        Some(start + text.get(start..)?.find(&self.text)?)
+    }
+
+    /// Where it is in the text, and whether that is sure. The text can be newer than what was searched, so it is the same text that is the
+    /// nearest, and if there are several, it can be another one.
+    fn find(&self, text: &str) -> Option<(usize, bool)> {
+        if self.text.is_empty() {
+            return None;
+        }
+        let at = text.len().saturating_sub(self.rest);
+        // A text that is shorter now has no such place.
+        let is_there = text.len() >= self.rest;
+        let rest = text.get(at..).filter(|_| is_there);
+        if rest.is_some_and(|rest| rest.starts_with(&self.text)) {
+            return Some((at, true));
+        }
+        // They can overlap, as `a a` does in `a a a`. So one step is one character.
+        let before = self.last_before(text, at);
+        let nearest = match (before, self.first_from(text, at)) {
+            (Some(before), Some(after)) if at - before <= after - at => before,
+            (before, after) => after.or(before)?,
+        };
+        let is_only = self.last_before(text, nearest).is_none()
+            && self.first_from(text, nearest + 1).is_none();
+        Some((nearest, is_only))
+    }
 }
 
 #[derive(Serialize)]
@@ -70,6 +121,25 @@ struct Answer<'a> {
     /// How many lines are below the one where the place starts that was asked for.
     #[serde(skip_serializing_if = "Option::is_none")]
     lines_below: Option<usize>,
+    headings: Vec<Heading>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    hit: Option<Place>,
+}
+
+#[derive(Serialize)]
+struct Heading {
+    mark: usize,
+    level: u8,
+    text: String,
+}
+
+/// Where the text of a search is. Both are only there if it is sure that it is this one.
+#[derive(Serialize)]
+struct Place {
+    /// How much its line has before it, in UTF-16 code units.
+    column: Option<usize>,
+    /// How much text the element with the place has before it, if the page shows it.
+    before: Option<usize>,
 }
 
 #[derive(Serialize)]
@@ -134,7 +204,14 @@ impl NotePage {
             footnotes: random(),
         };
         let vault = Embedded::new(self);
-        let page = write_parts_at(&note, path, &options, key, &vault, self.at.as_deref());
+        let hit = self.hit.as_ref().and_then(|it| it.find(text));
+        let asked = Asked {
+            at: hit
+                .map(|(at, _)| At::Byte(at))
+                .or(self.at.as_deref().map(At::Link)),
+            has_headings: true,
+        };
+        let page = write_parts_for(&note, path, &options, key, &vault, asked);
         let page = page.map_err(refused)?;
         let part = |(number, part)| {
             let part: &notesmith_ofm::html::Part = part;
@@ -164,6 +241,19 @@ impl NotePage {
                 })
                 .collect(),
             lines_below: below.map(line_endings),
+            headings: page
+                .headings
+                .into_iter()
+                .map(|it| Heading {
+                    mark: it.start,
+                    level: it.level,
+                    text: it.text.trim().to_string(),
+                })
+                .collect(),
+            hit: hit.map(|(at, is_sure)| Place {
+                column: is_sure.then(|| column(text, at)),
+                before: page.before.filter(|_| is_sure),
+            }),
         };
         let json = json(&answer).map_err(|error| error.to_string())?;
         if json.len() > MOST_ANSWER {
@@ -177,6 +267,12 @@ impl NotePage {
 fn line_endings(text: &str) -> usize {
     let returns = text.matches('\r').count() - text.matches("\r\n").count();
     text.matches('\n').count() + returns
+}
+
+fn column(text: &str, at: usize) -> usize {
+    let before = text.get(..at).unwrap_or_default();
+    let line = before.rsplit(['\n', '\r']).next().unwrap_or_default();
+    line.encode_utf16().count()
 }
 
 fn json(answer: &impl Serialize) -> Result<Vec<u8>, NotesmithError> {
@@ -492,6 +588,7 @@ mod tests {
             statuses: Default::default(),
             strict_line_breaks: false,
             at: None,
+            hit: None,
         };
         let mut vault = Embedded::new(&page);
         vault.left.set(25);
@@ -519,5 +616,41 @@ mod tests {
         let all: Vec<u64> = (0..200).map(|_| random()).collect();
         assert_eq!(all.iter().fold(0, |bits, it| bits | it), u64::MAX);
         assert_eq!(all.iter().fold(u64::MAX, |bits, it| bits & it), 0);
+    }
+
+    #[test]
+    fn a_text_that_is_there_several_times_is_not_sure() {
+        for (text, rest, found) in [
+            // Where it was.
+            ("a red red red", 7, Some((6, true))),
+            // They overlap. The text was `red red`, and there is more below it now.
+            ("head\nred red red\nend changed\n", 12, Some((9, false))),
+            ("red red red", 0, Some((4, false))),
+            ("red red red", 99, Some((0, false))),
+            ("x red red y", 99, Some((2, true))),
+            ("x red red y", 0, Some((2, true))),
+            ("red red x red red y", 10, Some((10, false))),
+            ("red red ............ red red", 20, Some((0, false))),
+            // In the middle of a character.
+            ("\u{1f600}red red", 9, Some((4, true))),
+            ("red red\u{1f600}\u{1f600}", 3, Some((0, true))),
+            ("red", 3, None),
+            ("", 3, None),
+        ] {
+            let hit = Hit {
+                rest,
+                text: "red red".to_string(),
+            };
+            assert_eq!(hit.find(text), found, "{text:?} {rest}");
+        }
+        let hit = |text: &str| Hit {
+            rest: 1,
+            text: text.to_string(),
+        };
+        assert_eq!(
+            hit("\u{e4}\u{e4}").find("\u{e4}\u{e4}\u{e4}"),
+            Some((2, false))
+        );
+        assert_eq!(hit("").find("a"), None);
     }
 }
