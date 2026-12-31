@@ -24,11 +24,47 @@ pub(crate) enum Item {
 pub(crate) struct Matching<'a, I> {
     /// What somebody was told of the old items. An item that comes back like that is the old one. Not used if it has another length.
     pub told: &'a [Yaml],
-    /// For each old item a text that is the same as `key_of` a new one if they are the same. None if no new one can be.
-    pub keys: Vec<Option<String>>,
-    pub key_of: fn(&Yaml) -> Option<String>,
+    /// For each old item what it can be looked up by. None if no new one can be the same.
+    pub keys: Vec<Option<Key>>,
+    pub key_of: fn(&Yaml) -> Option<Key>,
     /// Whether they are really the same.
     pub is: I,
+}
+
+/// Two values that are the same have the same `exact` text. Only numbers that somebody has rounded are looked up by the other one.
+pub(crate) struct Key {
+    /// With all digits.
+    pub exact: String,
+    /// With each number as the nearest `f64`.
+    pub rounded: String,
+    /// For an old value, whether a number in it has more digits than an `f64`. For a new one, whether there is an `f64` in it.
+    pub is_rounded: bool,
+}
+
+impl Key {
+    pub fn of(text: String) -> Self {
+        Self {
+            rounded: text.clone(),
+            exact: text,
+            is_rounded: false,
+        }
+    }
+
+    /// Of a list, or of entries with their names.
+    pub fn of_all(parts: impl Iterator<Item = Option<(String, Self)>>) -> Option<Self> {
+        let mut parts = parts.collect::<Option<Vec<_>>>()?;
+        // The two readers have entries in another order. Items have no name, and stay as they are.
+        parts.sort_by(|(one, _), (other, _)| one.cmp(other));
+        let all = |text: fn(&Self) -> &str| {
+            let texts = parts.iter().map(|(name, key)| format!("{name}{}", text(key)));
+            format!("[{}]", texts.collect::<Vec<_>>().join(","))
+        };
+        Some(Self {
+            exact: all(|key| &key.exact),
+            rounded: all(|key| &key.rounded),
+            is_rounded: parts.iter().any(|(_, key)| key.is_rounded),
+        })
+    }
 }
 
 /// The items of the new list. Each takes an old one that is the same, if there is one left: that at the same place, counted from the
@@ -63,9 +99,13 @@ pub(crate) fn same_items(new: &[Yaml], with: Matching<impl Fn(usize, &Yaml) -> b
         by_told.entry(told).or_default().push(at);
     }
     let mut by_key: HashMap<&str, Vec<usize>> = HashMap::new();
+    let mut by_rounded: HashMap<&str, Vec<usize>> = HashMap::new();
     for (at, key) in with.keys.iter().enumerate() {
         if let Some(key) = key {
-            by_key.entry(key).or_default().push(at);
+            by_key.entry(&key.exact).or_default().push(at);
+            if key.is_rounded {
+                by_rounded.entry(&key.rounded).or_default().push(at);
+            }
         }
     }
     // For each new value the places where it is, and the old items that are the same. Of these, all before the first left are used.
@@ -77,8 +117,10 @@ pub(crate) fn same_items(new: &[Yaml], with: Matching<impl Fn(usize, &Yaml) -> b
         let one = &new[places[0]];
         if places.iter().any(|to| taken[*to].is_none()) {
             let key = (with.key_of)(one);
-            let same = key.and_then(|key| by_key.get(key.as_str()));
-            let same = same.into_iter().flatten().copied();
+            let exact = key.as_ref().and_then(|key| by_key.get(key.exact.as_str()));
+            let rounded = key.as_ref().filter(|key| key.is_rounded);
+            let rounded = rounded.and_then(|key| by_rounded.get(key.rounded.as_str()));
+            let same = exact.into_iter().chain(rounded).flatten().copied();
             let mut left: Vec<_> = same
                 .filter(|at| !is_used[*at] && (with.is)(*at, one))
                 .chain(by_told.get(text).into_iter().flatten().copied())
@@ -117,10 +159,11 @@ pub(crate) fn with_items(
     old: &[Range<usize>],
     items: &[Item],
     style: Style,
+    indent: &str,
 ) -> Option<(usize, String)> {
     match note.as_bytes().get(list.start)? {
         b'[' => {
-            let changed = Brackets::read(note, &list, old)?.with(items, style)?;
+            let changed = Brackets::read(note, &list, old)?.with(items, style, indent)?;
             Some((list.end, format!("{above}{changed}")))
         }
         b'-' => Lines::read(note, &list, old)?.with(above, items, style),
@@ -158,7 +201,7 @@ pub(crate) fn own_comments(
 }
 
 /// Of whole lines those with a comment.
-pub(crate) fn only_comments(lines: &str) -> String {
+fn only_comments(lines: &str) -> String {
     let lines = lines.split_inclusive('\n');
     lines.filter(|line| !line.trim().is_empty()).collect()
 }
@@ -302,10 +345,17 @@ impl<'n> Lines<'n> {
             let end = dash + written.trim_end_matches([' ', '\t', '\n', '\r']).len();
             let mut end = next_line(note, end)?;
             // Empty lines below belong to nobody, unless they are a part of the text.
-            while keeps_empty_lines(written) {
-                match next_line(note, end) {
-                    Some(next) if note[end..next].trim().is_empty() => end = next,
-                    _ => break,
+            if keeps_empty_lines(written) {
+                let mut below = end;
+                while let Some(next) = next_line(note, below) {
+                    if !note[below..next].trim().is_empty() {
+                        break;
+                    }
+                    below = next;
+                }
+                // At the end of the properties they do not count.
+                if !note[below..].starts_with("---") {
+                    end = below;
                 }
             }
             items.push(line..end);
@@ -504,7 +554,8 @@ impl<'n> Brackets<'n> {
         Some(found)
     }
 
-    fn with(&self, items: &[Item], style: Style) -> Option<String> {
+    /// `indent` is that of the name.
+    fn with(&self, items: &[Item], style: Style, indent: &str) -> Option<String> {
         let count = self.items.len();
         let places = places_between(items, count);
         let first = &self.between[0];
@@ -572,7 +623,8 @@ impl<'n> Brackets<'n> {
                 // A comment goes to the end of its line.
                 if is_comment && !lead.contains('\n') {
                     changed.push_str(self.line_end);
-                    if lead.is_empty() {
+                    // The line has to be further in than the name.
+                    for _ in lead.len()..=indent.len() {
                         changed.push(' ');
                     }
                 }

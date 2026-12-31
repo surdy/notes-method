@@ -13,9 +13,7 @@ use std::collections::HashMap;
 use std::ops::Range;
 
 use crate::frontmatter::extract_frontmatter;
-use crate::list_edit::{
-    Item, Matching, Single, only_comments, own_comments, same_items, skip, with_items,
-};
+use crate::list_edit::{Item, Key, Matching, Single, own_comments, same_items, skip, with_items};
 use crate::save_pipeline::parse_frontmatter_mapping;
 
 /// Why no property was changed.
@@ -299,6 +297,8 @@ pub(crate) enum Style {
 #[derive(Clone, Copy, PartialEq)]
 enum Lists {
     InPlace,
+    /// In place, but its last item is written anew: at the end of the properties, a text below `|+` has no empty lines.
+    NewEnd,
     Whole,
 }
 
@@ -313,6 +313,7 @@ fn apply(
     let with = |lists, style| apply_with(note, changes, told, lists, style);
     with(Lists::InPlace, Style::Yaml)
         .or_else(|_| with(Lists::InPlace, Style::Json))
+        .or_else(|_| with(Lists::NewEnd, Style::Yaml))
         .or_else(|_| with(Lists::Whole, Style::Yaml))
         .or_else(|_| with(Lists::Whole, Style::Json))
 }
@@ -373,6 +374,12 @@ fn apply_with(
             (Some(place), Wanted::Items { items, was_list }) => {
                 let whole = match lists {
                     Lists::InPlace => None,
+                    Lists::NewEnd => {
+                        let (last, others) = items.split_last().unwrap_or((&Item::Old(0), &[]));
+                        let last = std::slice::from_ref(last);
+                        let last = place.whole_list(note, key, last, *was_list)?;
+                        Some([others, &last].concat())
+                    }
                     Lists::Whole => Some(place.whole_list(note, key, items, *was_list)?),
                 };
                 let items = whole.as_deref().unwrap_or(items);
@@ -683,15 +690,16 @@ impl Place<'_> {
         let start = self.after_colon(note, key, indent)?;
         let end = self.end(note, start);
         let span = self.value.span();
+        self.has_clear_comments(note, start)?;
         let written = &note[start..end];
         if was_list {
             let old = self
                 .places_of_items(note)
-                .filter(|_| lists == Lists::InPlace);
+                .filter(|_| lists != Lists::Whole);
             if let Some(old) = old.filter(|old| !old.is_empty() || has_comment(written)) {
                 // Who sets a list does not ask for its tag.
                 let above = without_tag(&note[start..span.start]);
-                let changed = with_items(note, &above, span, &old, items, style);
+                let changed = with_items(note, &above, span, &old, items, style, indent);
                 let (end, text) = changed.ok_or_else(error)?;
                 return Ok((start..end, text));
             }
@@ -705,12 +713,17 @@ impl Place<'_> {
                 return Err(error());
             }
         }
+        let value = match span.is_empty() {
+            true => start..end,
+            false => skip(note, start).min(end)..end,
+        };
+        // Between its anchor and the value.
+        if note.get(value.start..span.start).is_some_and(has_comment) {
+            return Err(error());
+        }
         let single = Single {
             start,
-            value: match span.is_empty() {
-                true => start..end,
-                false => skip(note, start).min(end)..end,
-            },
+            value,
             has_comment: !was_list && !matches!(self.value.data(), Data::Null),
         };
         single.with(note, items, style, indent).ok_or_else(error)
@@ -720,19 +733,36 @@ impl Place<'_> {
     fn own_comments(&self, note: &str, key: &str, indent: &str) -> Result<String, NotChangeable> {
         let start = self.after_colon(note, key, indent)?;
         let span = self.value.span();
-        let above = &note[start..skip(note, start).min(span.start.max(start))];
-        let mut comments = match above.split_once('\n') {
-            Some((_, below)) if !span.is_empty() => {
-                // The last line is that of the value.
-                only_comments(&below[..below.rfind('\n').map_or(0, |at| at + 1)])
+        let error = || NotChangeable::NoPlace(key.to_string());
+        self.has_clear_comments(note, start)?;
+        let mut comments = String::new();
+        if !span.is_empty() {
+            // Not that on the line of the name. The last line is that of the value.
+            let mut lines = note[start..span.start].split_inclusive('\n').skip(1);
+            for line in lines.by_ref().filter(|line| line.ends_with('\n')) {
+                if line.trim_start().starts_with('#') {
+                    comments.push_str(line);
+                } else if has_comment(line) {
+                    return Err(error());
+                }
             }
-            _ => String::new(),
-        };
+        }
         if let Some(old) = self.places_of_items(note) {
             let own = own_comments(note, &span, &old);
-            comments.push_str(&own.ok_or_else(|| NotChangeable::NoPlace(key.to_string()))?);
+            comments.push_str(&own.ok_or_else(error)?);
         }
         Ok(comments)
+    }
+
+    /// For some programs a CR alone ends a comment, and for others it does not. So nobody can say what is a comment then.
+    fn has_clear_comments(&self, note: &str, start: usize) -> Result<(), NotChangeable> {
+        let rest = &note[self.end(note, start)..];
+        let line = rest.split_inclusive('\n').next().unwrap_or_default();
+        let all = &note[start..note.len() - rest.len() + line.len()];
+        match has_comment(all) && all.replace("\r\n", "").contains('\r') {
+            true => Err(NotChangeable::Unreadable),
+            false => Ok(()),
+        }
     }
 
     /// The items as values. Only plain texts are sure to be the same then.
@@ -796,7 +826,7 @@ impl Place<'_> {
     ) -> Result<(Range<usize>, String), NotChangeable> {
         let error = || NotChangeable::NoPlace(key.to_string());
         let start = self.after_colon(note, key, indent)?;
-        if let Some((range, before)) = self.on_its_line(note, start) {
+        if let Some((range, before)) = self.on_one_line(note, start, only_on_its_line) {
             if !matches!(new, Yaml::Sequence(_) | Yaml::Mapping(_) | Yaml::Tagged(_)) {
                 let old = &note[range.clone()];
                 let value = short(new, old, style).ok_or_else(error)?;
@@ -809,16 +839,23 @@ impl Place<'_> {
         let line_end = note[start..].find('\n');
         let line_end = line_end.map_or("\n", |at| ending_at(note, start + at));
         let line = self.lines(note, key, indent)?;
-        if matches!(self.value.data(), Data::List(_)) && has_comment(&note[start..line.end]) {
-            return self.replace_list(note, key, new, style, indent);
+        let has_comments = match self.value.data() {
+            Data::List(_) => has_comment(&note[start..line.end]),
+            _ => note
+                .get(start..self.value.span().start)
+                .is_some_and(has_comment),
+        };
+        if has_comments {
+            return self.replace_with_comments(note, key, new, style, indent);
         }
         let value = value_of(new, style).ok_or_else(error)?;
         let value = value.replace('\n', &format!("{line_end}{indent}"));
         Ok((start..self.end(note, start), value))
     }
 
-    /// A value that is no list in place of a list with comments. Those on the lines of the items go with them, and all others stay.
-    fn replace_list(
+    /// A value that is no list, in place of one that has comments in it or above it. In a list, those on the lines of the items go with
+    /// them. All others stay.
+    fn replace_with_comments(
         &self,
         note: &str,
         key: &str,
@@ -834,12 +871,18 @@ impl Place<'_> {
 
         let span = self.value.span();
         let line = |at: usize| note[at..].split(['\n', '\r']).next().unwrap_or_default();
-        let is_lines = note[span.start..].starts_with('-');
-        // Those on the line of the name, behind the `[` and behind the `]`. Only one of them has a place.
-        let end = self.end(note, start);
-        let mut comments = vec![line(start)];
-        if !is_lines {
-            comments.extend([line(span.start + 1), line(end)]);
+        // Those on the line of the name, behind the `[` and behind the value. Only one of them has a place.
+        let above = note[start..span.start].split(['\n', '\r']).next();
+        let above = above.unwrap_or_default();
+        let hash = above.find('#').unwrap_or(above.len());
+        let anchor = above[..hash].trim_end_matches([' ', '\t']).len();
+        let is_list = matches!(self.value.data(), Data::List(_));
+        let mut comments = vec![&above[anchor..]];
+        if is_list && note[span.start..].starts_with('[') {
+            comments.push(line(span.start + 1));
+        }
+        if !is_list || !note[span.start..].starts_with('-') {
+            comments.push(line(self.end(note, start)));
         }
         comments.retain(|comment| comment.trim_start().starts_with('#'));
         let comment = match comments[..] {
@@ -847,9 +890,6 @@ impl Place<'_> {
             [one] => one,
             _ => return Err(error()),
         };
-        if comment.is_empty() && has_comment(line(start)) && is_lines {
-            return Err(error());
-        }
 
         let value = value_of(new, style).ok_or_else(error)?;
         let value = value.replace('\n', &format!("{line_end}{indent}"));
@@ -862,9 +902,14 @@ impl Place<'_> {
         Ok((start..self.lines(note, key, indent)?.end, changed))
     }
 
-    /// Where the value is, if it is only a text, a number or the like without an anchor or a tag, and all on the line of its name.
-    /// Also what has to be before a new one.
-    fn on_its_line(&self, note: &str, start: usize) -> Option<(Range<usize>, &'static str)> {
+    /// Where the value is, if it is only a text, a number or the like without an anchor or a tag, and all on one line. That can be the line
+    /// of its name only, or also one below, with comments above it. Also what has to be before a new one.
+    fn on_one_line(
+        &self,
+        note: &str,
+        start: usize,
+        only_on_its_line: bool,
+    ) -> Option<(Range<usize>, &'static str)> {
         if matches!(self.value.data(), Data::List(_) | Data::Mapping(_)) {
             return None;
         }
@@ -877,7 +922,10 @@ impl Place<'_> {
         let between = note.get(start..span.start)?;
         let old = &note[span.clone()];
         let is_simple = !between.is_empty()
-            && between.bytes().all(|byte| matches!(byte, b' ' | b'\t'))
+            && match only_on_its_line {
+                true => between.bytes().all(|byte| matches!(byte, b' ' | b'\t')),
+                false => skip(note, start) == span.start,
+            }
             && !old.contains(['\n', '\r'])
             && !old.starts_with(['*', '|', '>', '&', '!']);
         is_simple.then_some((span, ""))
@@ -1077,66 +1125,78 @@ fn has_comment(written: &str) -> bool {
     marks.any(|(at, _)| at == 0 || !written[..at].ends_with(|it: char| !it.is_whitespace()))
 }
 
-/// A text that is the same as the `wanted_key` of each value for which `is` is true. So those that are the same can be looked up. None if
-/// there is no such value.
-fn found_key(start: usize, found: Value, note: &str) -> Option<String> {
+/// What the value can be looked up by among others, see [`wanted_key`]. None if there is no other value for which `is` is true.
+fn found_key(start: usize, found: Value, note: &str) -> Option<Key> {
     let span = found.span();
     if has_mark(note, start, &span) {
         return None;
     }
-    Some(match found.data() {
-        Data::Null => "~".to_string(),
-        Data::Bool(value) => value.to_string(),
-        Data::Number(_) => match &note[span] {
-            ".nan" => number_key(f64::NAN),
-            ".inf" => number_key(f64::INFINITY),
-            "-.inf" => number_key(f64::NEG_INFINITY),
-            written => number_key(written.parse().ok()?),
-        },
-        Data::Text(text) => format!("{text:?}"),
-        Data::List(items) => {
-            let keys = items_of(items, span.start).map(|(start, it)| found_key(start, it, note));
-            format!("[{}]", keys.collect::<Option<Vec<_>>>()?.join(","))
+    match found.data() {
+        Data::Null => Some(Key::of("~".to_string())),
+        Data::Bool(value) => Some(Key::of(value.to_string())),
+        Data::Number(_) => {
+            let (exact, rounded) = number_key(&note[span])?;
+            let short = number_key(&format!("{rounded:?}"));
+            Some(Key {
+                is_rounded: short.is_some_and(|(short, _)| short != exact),
+                exact,
+                rounded: format!("{rounded:?}"),
+            })
         }
-        Data::Mapping(entries) => {
-            let keys = entries.map(|(key, value)| {
-                let value = found_key(key.span().end, value, note)?;
-                Some(format!("{:?}:{value}", key.text().unwrap_or_default()))
-            });
-            key_of_entries(keys.collect::<Option<_>>()?)
-        }
-        _ => return None,
-    })
+        Data::Text(text) => Some(Key::of(format!("{text:?}"))),
+        Data::List(items) => Key::of_all(
+            items_of(items, span.start)
+                .map(|(start, it)| Some((String::new(), found_key(start, it, note)?))),
+        ),
+        Data::Mapping(entries) => Key::of_all(entries.map(|(key, value)| {
+            let name = format!("{:?}:", key.text().unwrap_or_default());
+            Some((name, found_key(key.span().end, value, note)?))
+        })),
+        _ => None,
+    }
 }
 
-fn wanted_key(wanted: &Yaml) -> Option<String> {
-    Some(match wanted {
-        Yaml::Null => "~".to_string(),
-        Yaml::Bool(value) => value.to_string(),
-        Yaml::Number(number) => number_key(number.as_f64()?),
-        Yaml::String(text) => format!("{text:?}"),
+fn wanted_key(wanted: &Yaml) -> Option<Key> {
+    match wanted {
+        Yaml::Null => Some(Key::of("~".to_string())),
+        Yaml::Bool(value) => Some(Key::of(value.to_string())),
+        Yaml::Number(number) => {
+            let (exact, rounded) = number_key(&number.to_string())?;
+            Some(Key {
+                exact,
+                rounded: format!("{rounded:?}"),
+                is_rounded: number.is_f64(),
+            })
+        }
+        Yaml::String(text) => Some(Key::of(format!("{text:?}"))),
         Yaml::Sequence(items) => {
-            let keys = items.iter().map(wanted_key);
-            format!("[{}]", keys.collect::<Option<Vec<_>>>()?.join(","))
+            Key::of_all(items.iter().map(|it| Some((String::new(), wanted_key(it)?))))
         }
-        Yaml::Mapping(entries) => {
-            let keys = entries
-                .iter()
-                .map(|(key, value)| Some(format!("{:?}:{}", name_of(key)?, wanted_key(value)?)));
-            key_of_entries(keys.collect::<Option<_>>()?)
-        }
-        Yaml::Tagged(_) => return None,
-    })
+        Yaml::Mapping(entries) => Key::of_all(entries.iter().map(|(key, value)| {
+            Some((format!("{:?}:", name_of(key)?), wanted_key(value)?))
+        })),
+        Yaml::Tagged(_) => None,
+    }
 }
 
-/// The two have them in another order.
-fn key_of_entries(mut entries: Vec<String>) -> String {
-    entries.sort_unstable();
-    format!("{{{}}}", entries.join(","))
-}
-
-fn number_key(number: f64) -> String {
-    format!("{number:?}")
+/// A text for exactly this number, and the nearest `f64`. None if it is written in a way that is never the same as another number.
+fn number_key(written: &str) -> Option<(String, f64)> {
+    let special = match written {
+        ".nan" => Some(f64::NAN),
+        ".inf" => Some(f64::INFINITY),
+        "-.inf" => Some(f64::NEG_INFINITY),
+        _ => None,
+    };
+    if let Some(number) = special {
+        return Some((written.to_string(), number));
+    }
+    let Decimal {
+        is_negative,
+        digits,
+        exponent,
+    } = Decimal::read(written)?;
+    let sign = if is_negative { "-" } else { "" };
+    Some((format!("{sign}{digits}e{exponent}"), written.parse().ok()?))
 }
 
 /// Whether this value of the note is the wanted one. `start` is where the name or the value before it ends.
