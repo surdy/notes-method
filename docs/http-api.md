@@ -836,7 +836,9 @@ The `hash` in an answer is always that of the file as it was saved.
 
 Changing properties, with `PATCH`, routing rules, archiving or the memory tools, follows the same rule: only the lines of the properties that get another value are written. Lists in both ways of writing, texts in quotes or over several lines and empty values can all be changed, added and taken away. In rare cases that is not possible without changing something else, for example if another property refers to the value with an alias, or if all properties are in `{…}`. Then nothing is saved, and the answer says so.
 
-A value that is there already stays as it is written. For numbers that means the same number by all its digits: `1.0` stays if 1 is asked for, and `1e3` for 1000. A number in another notation, such as `0x1F`, is written anew if a request has it. JSON clients and the daemon keep all digits only of whole numbers with 64 bits or less, and about 16 of others, so send a longer number as text if all digits count, and only if it is to change.
+A value that is there already stays as it is written, for example `1.0` if 1 is asked for, and `1e3` for 1000. Whole numbers with 64 bits or less are compared by all their digits. All other numbers have only about 16 digits in JSON: if the number in the note begins with the same ones, it stays as it is, so a change of the further digits alone has no effect. Send such a number as text, or change it in the note.
+
+`PATCH` with what `GET` has just told in `frontmatter` changes nothing but the dates, also where JSON cannot say all that is in the note: `.inf` is `null` there, and `0x1F` is 31.
 
 The memory tools write only the properties that a request names. All others of the fact stay as they are, and none is added.
 

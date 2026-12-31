@@ -10,11 +10,12 @@ use axum::{
     http::StatusCode,
     response::{Html, IntoResponse, Response},
 };
-use notesmith_core::{Note, VaultEngine, VaultName, VaultPath};
+use notesmith_core::{Frontmatter, Note, VaultEngine, VaultName, VaultPath};
 use notesmith_index::SearchResult;
 use notesmith_vault::{
-    WikilinkRewriteResult, append_text, apply_save_pipeline, parse_note_with, rename_new,
-    same_entry, set_properties, syntax::count_from_body,
+    WikilinkRewriteResult, append_text, apply_save_pipeline, extract_frontmatter,
+    keep_negative_zeros, parse_note_with, rename_new, same_entry, set_properties,
+    syntax::count_from_body,
 };
 use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
@@ -553,6 +554,9 @@ pub async fn get_note(
     let mut note = parse_note_with(&vault_id, &vault_path, &content, &statuses);
     // The editor looks for the lines of the tasks in the body.
     count_from_body(&mut note, &content);
+    if let Some(properties) = &mut note.frontmatter {
+        keep_negative_zeros(&content, properties);
+    }
     let before_body = content[..content.len() - note.body.len()].to_string();
     Ok(Json(WholeNote { note, before_body }))
 }
@@ -651,6 +655,27 @@ pub async fn put_note(
     Ok(Json(response))
 }
 
+/// The properties without those that [`get_note`] tells just so. JSON has no place for all that a note can say, such as `.inf`, the
+/// notation of a number or a tag. So who sends back what they were told does not ask for a change.
+fn without_told(asked: &Map<String, Value>, content: &str) -> Map<String, Value> {
+    let (yaml, _) = extract_frontmatter(content);
+    let told = yaml.and_then(|yaml| serde_yaml::from_str::<Frontmatter>(&yaml).ok());
+    let told = told.and_then(|mut told| {
+        keep_negative_zeros(content, &mut told);
+        serde_json::to_value(told).ok()
+    });
+    let is_told = |key: &str, value: &Value| {
+        let old = told.as_ref().and_then(|told| told.get(key));
+        // -0 and 0 are the same number, but not the same text.
+        let text = Value::to_string;
+        old.is_some_and(|old| text(old) == text(value))
+    };
+    let asked = asked.iter().filter(|(key, value)| !is_told(key, value));
+    asked
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect()
+}
+
 pub async fn patch_note(
     State(state): State<SharedAppState>,
     Path((vault_name, note_path)): Path<(String, String)>,
@@ -665,8 +690,9 @@ pub async fn patch_note(
     })?;
 
     let note_path = VaultPath::new(note_path);
-    let updates = json_frontmatter_to_mapping(&request.frontmatter).map_err(internal_error)?;
     let patched = |current_content: &str| {
+        let updates = without_told(&request.frontmatter, current_content);
+        let updates = json_frontmatter_to_mapping(&updates).map_err(internal_error)?;
         let merged = set_properties(current_content, &updates)
             .map_err(|reason| not_changeable(&note_path, &reason))?;
         Ok(apply_save_pipeline(&merged))

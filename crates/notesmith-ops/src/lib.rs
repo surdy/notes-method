@@ -6222,7 +6222,8 @@ mod tests {
                 let asked = json!({ "status": "retracted" });
                 let (answer, found) = updated(&ops, dir.path(), &fact, &asked);
                 if answer.is_err() {
-                    assert_eq!((*said, found), (None, fact));
+                    assert!(super::any_value::may_be_refused((old, *said)), "{old:?}");
+                    assert_eq!(found, fact);
                     continue;
                 }
                 assert_eq!(found, fact.replace(status, "status: retracted\n"));
