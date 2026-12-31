@@ -83,6 +83,8 @@ Found in the captures, by #316. `tools/ofm-compare` compares each byte with them
   its name beside that. So no list of languages is needed.
 - White space at the end of a class goes, also U+00A0, U+3000 and U+FEFF (#323): a language of only U+00A0 has the class `language-`, and `a` with one behind it is `a`.
 - **U+00A0 in code** with a language becomes a space, because Obsidian colours it. Without one it stays.
+- **An embed in code with a language**, which only HTML can have, is the text that a link in its place would show, with the size: `![[lamp.png|x|100]]` is `x|100` (#323). Obsidian colours the code before it loads the file. An
+  image with an address has no text. `![[lamp.png|lamp.png|100]]` is only `100` here, as the page does not say that the name was written twice.
 - **Colours of code** are not written. The judge does not count them (`code-highlighting`), and
   programs that make them are large. **Decided: the library has no highlighter.** Whether Notesmith
   wants colours is up to the UI, for which the class with the language is enough.
@@ -627,6 +629,12 @@ a browser does and writes a new one:
   `<b>` once more in the next block. So nothing is left to repair, with one exception: a browser puts what is in a table but in no cell
   before the table. Therefore a document that has the page in it must not be written as HTML and read again (below, `<div><h1><table><h1>x`). Also there, nothing around the page can be closed, and nothing of
   it is open behind it, also if the page is put into a longer text, with the limit in the next point. That holds whether or not `open.rs` is right about a browser. If it is wrong, a page looks different.
+- **White space beside text in a table (#323).** A browser moves text out of a table, but not white space, and decides that for all of a text up to the next tag or comment. In
+  `<table><tr><td>a</td></tr>`, line ending, `<!-- c -->b</table>` the line ending stays and `b` moves. The comment is not on our page, so there the two would be one text that moves. Therefore text that moves is written
+  where it ends up, right before the table, and white space that stays in the table. A text that is looked for (#325) is found there, and what is before it is counted as the page has it. White space in an element that is not on our page, such as `<x>`, moves with that.
+  **Known, and not as in Obsidian:** behind an element that moves out of the same table, such as a `<b>`, text is still left to the browser, because before the table it would come before that element. So white space beside
+  it can move with it, or the other way round. All text is there and in the right order.
+  An end tag without a start between the two texts, such as `</col>`, was tried and given up: that all tags have their partner is what makes a page safe inside another one.
 - **Where a page can go (#325).** It can begin with `<li>x`, as in Obsidian. So whoever puts it somewhere has a rule to keep, which the docs of
   `html::Part` have too:
   - into the tree of an element, by `innerHTML` or as a fragment: always safe
@@ -668,7 +676,12 @@ a browser does and writes a new one:
   What does not belong into a table is in what is around the table, as a browser moves it there.
 - **A table ends its paragraph**, as in a browser that reads the page in the standard way. In Obsidian it is in the paragraph, and so is text of the table that is outside of its cells: `a <table>b</table>` is `a b` there.
   Here `b` is behind the paragraph and before the table. To have it in the paragraph, what is written already would have to change for a text that comes later. The empty `<p>` that the end tag of the paragraph
-  leaves has no `dir`.
+  leaves has no `dir`. It has that for the first `</p>` only: a second one makes an empty paragraph in Obsidian too, with its `dir`.
+- **A value that goes on behind its block** (#323), because its second `"` is missing, ends at the next `"` that the author typed, in HTML or in text, where `&quot;` and `\"` are the same to Obsidian. Obsidian gives the directions later, so those of the writer are not there for it: they
+  neither end the value nor are they in it. Any other `"` of the writer, such as in the tag of a link or a heading, ends it in Obsidian, and the text up to there is gone. If one of these comes first, or none at all, the value has no end for us: the first `"` of the page counts,
+  whatever it is of, which is mostly the direction of the next paragraph, and all text behind it is shown. So never more text is lost than in Obsidian (`an_open_value_takes_no_more_than_in_obsidian`).
+  Who wrote a `"` goes by where it is and not by how it looks, as somebody can type ` dir="auto"`: outside of the HTML of the note, what is between a `<` and a `>` is a tag of the writer, because in its texts and values both are escaped, and the rest is typed (`OwnTags`).
+  A value never goes beyond its page: an embedded note is read alone first, and for what is before it the page ends there. With `'` it is the same, but the writer has none outside of values, so without a second one all that is behind it is gone, as in Obsidian.
 
 What the HTML standard says in 13.2.4.3 and 13.2.6 about elements that start again (`a`, `b`, `code`, `nobr` and so on, in the
 "list of active formatting elements"), and what becomes of it on a page:
@@ -756,11 +769,9 @@ More of the same day:
 - **`svg`, `math`, `template`, `noscript`, `xmp` and `plaintext` go with their content.** Why is above, under "How it is made safe".
 - **Broken HTML** in three cases is not what a browser makes of the note, by the table under "How it is made safe":
   a heading directly in a heading, a link in a link with a table between them, and more than 8 blocks in a link that is not closed.
-- **A value that goes on over a blank line** ends otherwise, `raw-html/malformed-element-attribute-with-blank-line`.
-  The `<p>` that the writer starts behind the blank line is in the value then. Obsidian's has no `dir="auto"` yet,
-  because it adds that later, and ours has, with a quote that ends the value: `<div title="a`, blank line, `b">c</div>` shows
-  `b">c`. It is one capture alone, and does no harm: `>` is escaped, and what stays is
-  an attribute.
+- **A value that goes on over a blank line** ended otherwise, `raw-html/malformed-element-attribute-with-blank-line`, as the direction of the `<p>`
+  that the writer starts behind the blank line had a quote that ended the value. Since the round of 2026-12-30 (#323) it is as in Obsidian, see
+  "A value that goes on behind its block" above.
 
 Decided on **2026-12-27**, all known from trial captures (batch 16, 467 texts that are not in the corpus):
 
@@ -884,6 +895,7 @@ A base (`.base`) has a card, where Obsidian has a table with a toolbar (`embed-f
 - **Each part has exactly one place.** The cleaner can take a `<span>` away, as in a `<select>` or an unclosed `<textarea>`. Then the part goes too with all in it, and the numbers have no gap. What it cost stays paid.
 - **Checkboxes of the note itself** have `data-ns-mark="{key} {place}"`, the place of the character in the box in bytes. One in a footnote that is in both lists is there twice. Those of embedded notes have none, as they are in other files.
 - **A note can write neither.** From its HTML every attribute goes whose name starts with `data-ns-`, in every part. The key is another one for each page and chosen by the caller, so an attribute without it is not of the writer.
+- **The writer's own attributes are not in the text that is cleaned** (#323). Beside the page, `Html` has a list of the places where they belong, and the cleaner writes each with the tag of the writer that it belongs to. A tag, a value or a `<textarea>` of the note that is still open there takes that tag, but no attribute and no key, and nothing has to tell a mark from a text that looks like one. So the page is the same with and without them.
 - **The limits are those of one page**, for all parts together, with frames and names. There are at most `MOST_PARTS`, 5,000 with the first, because each costs the app a call of its own cleaner. Without that there were up to 200,001 in `examples/vault.rs`. A note or a card after that has only the icon and the name in its `<span>`, without a `div`, and stays on the page.
 - **With nothing but a table**, the frame has the direction of the first letter in it, also if that is in a note within it.
 - **A part is what its note is alone**, but for the numbers and the ids of footnotes. `tests/parts.rs` has that for random notes, and `clean/parts.rs` with HTML in them.

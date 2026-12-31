@@ -1281,7 +1281,7 @@ fn the_text_before_a_place_counts_as_it_is_shown() {
         ("a <b title='rocket'>x</b>".into(), "p", None),
         ("a <script>rocket</script>".into(), "p", None),
         ("<div>a <!-- rocket --></div>".into(), "span", None),
-        // A browser moves text that is in a table and in none of its cells.
+        // A browser moves text that is in a table and in none of its cells, and the page has it there.
         (
             "<table><tr><td>a</td><td>rocket</td></tr></table>".into(),
             "span",
@@ -1290,17 +1290,17 @@ fn the_text_before_a_place_counts_as_it_is_shown() {
         (
             "<table>x<tr><td>a</td><td>rocket</td></tr></table>".into(),
             "span",
-            None,
+            Some(2),
         ),
         (
             "<table><tr><td>a</td><td>rocket</td></tr>x</table>".into(),
             "span",
-            None,
+            Some(2),
         ),
         (
             "<table><tr><td>a</td></tr>rocket</table>".into(),
             "span",
-            None,
+            Some(0),
         ),
         (
             "<table><tr><td>rocket</td></tr><textarea>x</textarea></table>".into(),
@@ -1310,9 +1310,112 @@ fn the_text_before_a_place_counts_as_it_is_shown() {
         (
             "<table><tr><td>rocket</td></tr> < </table>".into(),
             "span",
-            None,
+            Some(3),
         ),
         ("<table>x</table><p>rocket</p>".into(), "span", Some(1)),
+        (
+            "a <table><tr><td>b</td></tr>c rocket</table>".into(),
+            "p",
+            Some(4),
+        ),
+        (
+            "<table><tr><td>a</td></tr>b &amp rocket d<tr><td>e</td></tr></table>".into(),
+            "span",
+            Some(4),
+        ),
+        (
+            "<table><tr><td>a</td></tr>b< rocket<tr><td>c</td></tr></table>".into(),
+            "span",
+            Some(3),
+        ),
+        (
+            "<table><tr><td>a</td></tr><x-y> <x-y>b</x-y> </x-y><tr><td>rocket</td></tr></table>"
+                .into(),
+            "span",
+            Some(4),
+        ),
+        (
+            // White space in an element that goes before the table goes with it, so there is no number. That goes for the element with the place too.
+            "<table>a<caption>rocket</caption><b> </b></table>".into(),
+            "span",
+            None,
+        ),
+        (
+            "<table><i>\n\nb</i> <tr><td>rocket</table>".into(),
+            "p",
+            None,
+        ),
+        (
+            "<table><caption>a rocket</caption>b</table>".into(),
+            "span",
+            Some(3),
+        ),
+        (
+            "<table>b<caption>a</caption><tr><td>c</td></tr>rocket</table>".into(),
+            "span",
+            Some(1),
+        ),
+        (
+            "<table><tr><td>a</td></tr>rocket<b>x</b></table>".into(),
+            "span",
+            Some(0),
+        ),
+        // In the cell of another table.
+        (
+            "<table><tr><td>a<table><tr><td>b</td></tr>rocket</table></td></tr></table>".into(),
+            "span",
+            Some(1),
+        ),
+        (
+            "<table><tr><td>a<table><tr><td>rocket</td></tr>b</table></td></tr></table>".into(),
+            "span",
+            Some(2),
+        ),
+        (
+            "<table>c<tr><td>a<table><tr><td>rocket</td></tr>b</table></td></tr></table>".into(),
+            "span",
+            Some(3),
+        ),
+        // The page has it where the note has it, and the browser does not, because something else is before it that moves.
+        (
+            "<table><b>a</b>rocket<tr><td>b</td></tr></table>".into(),
+            "span",
+            None,
+        ),
+        (
+            "<table><tr><td>rocket</td></tr><b>a</b> b</table>".into(),
+            "span",
+            None,
+        ),
+        (
+            "<table><tr><td>rocket</td></tr><b>a</b><tr><x-y> </x-y></tr></table>".into(),
+            "span",
+            None,
+        ),
+        (
+            "<table><b>a</b>c<tr><td>b<table>d<tr><td>rocket</td></tr></table></td></tr></table>"
+                .into(),
+            "span",
+            None,
+        ),
+        (
+            "<table><tr><td>rocket</td></tr><b></b><x-y> </x-y></table>".into(),
+            "span",
+            None,
+        ),
+        // The element of the place is in a value, so it counts from the start of the page. A cell that starts within the tag of another one, and quotation marks without an end.
+        (
+            "<table><tr><td<b>a rocket</td></tr></table>".into(),
+            "span",
+            Some(2),
+        ),
+        ("<p>a</p><p title=\"b\n\nc rocket".into(), "", Some(3)),
+        ("<p title=\"b\n\nc\">d rocket</p>".into(), "", Some(2)),
+        (
+            "<div title=\"b\n\n# c\n\nd\">e rocket</div>".into(),
+            "p",
+            Some(5),
+        ),
         (
             "ab\n\n<table><tr>\n\nb rocket\n\n</tr></table>".into(),
             "p",
@@ -1375,4 +1478,130 @@ fn a_place_right_behind_a_tag_is_marked_once() {
         let plain = asked(source, Asked::default());
         assert_eq!(html.replace(&span, ""), plain.parts[0].html);
     }
+}
+
+/// Whatever can be asked for changes nothing but the marks, also where a tag of the note goes on into what the writer has marked.
+#[test]
+fn a_page_is_the_same_with_all_that_is_asked_for() {
+    const MARKS: [&str; 4] = ["heading", "mark", "at", "part"];
+    let sources = [
+        "<td title=\"a\n\n# b\n\nc rocket\">d</td>",
+        "<div title=\"a\n\n# b\n\n- [ ] c\n\n# d\n\ne rocket",
+        "<div title=\"a\n\n# b\n\n`c` rocket",
+        "<div title='a\n\n# b\n\n- [ ] c\n\n# d' lang=x>e rocket</div>",
+        "<div title=\"a\n\n# b\" lang=x>c rocket",
+        "<div\n\n# b\n\nc>d rocket",
+        "<div title=\n\n# b\n\nc>d rocket",
+        "<div title=\"a\n\n- [ ] c\n\n# d\" lang=x>e rocket",
+        "<div title=\"a\n\n# b\n",
+        "<table><tr><td>\n\n# a\n\n</td></tr>b rocket\n\n# c\n\n- [ ] d\n\n</table>",
+        "<table><tr>\n\n# a\n\n- [ ] b rocket\n\n<td>c</td></tr></table>",
+        "<pre><code class=\"language-js\">a ![[b]] rocket\n\n# c\n\n</code></pre>",
+        "<table>a<td<b>![[b]] rocket</table>\n\n# c",
+        // The author typed what looks like a mark.
+        "<div title='a\n\n# b data-ns-heading=foo\n\nc'>rocket",
+        "<div title='a\n\n# b data-ns-mark=\"foo\" data-ns-heading=\"\n\n- [ ] c'>rocket",
+        "<textarea>a\n\n# b data-ns-heading=\"foo\"\n\n- [ ] c rocket",
+        "<select><option>a\n\n# b\n\n- [ ] c rocket",
+        "<title>a\n\n# b\n\n- [ ] c rocket</title>",
+        "<textarea>a\n\n![[b]]\n\n# b rocket",
+        "<div title='a\n\n![[b]]\n\n# b'>rocket",
+    ];
+    for source in sources {
+        let without = |html: &str| {
+            let mut left = html.replace("<span data-ns-at=\"00000000000000ab\"></span>", "");
+            for mark in MARKS {
+                let start = format!(" data-ns-{mark}=\"00000000000000ab");
+                while let Some(at) = left.find(&start) {
+                    let end = at + start.len() + left[at + start.len()..].find('"').unwrap() + 1;
+                    left.replace_range(at..end, "");
+                }
+            }
+            left
+        };
+        let plain = asked(source, Asked::default());
+        for at in source.char_indices().map(|(at, _)| at) {
+            let page = asked(
+                source,
+                Asked {
+                    at: Some(At::Byte(at)),
+                    has_headings: true,
+                },
+            );
+            let html = &page.parts[0].html;
+            assert_eq!(
+                without(html),
+                without(&plain.parts[0].html),
+                "{source:?} {at}"
+            );
+            assert!(!without(html).contains("00000000000000ab"), "{html}");
+            assert!(!html.contains('\0'), "{html}");
+        }
+    }
+}
+
+/// The value of an attribute has all that the author typed, and nothing of the marks.
+#[test]
+fn a_typed_mark_is_text() {
+    for typed in [
+        "data-ns-heading=foo",
+        "data-ns-mark=foo",
+        "data-ns-heading",
+        "data-ns-part=\"0 1\"",
+        "dir=auto",
+        "dir=\"auto\"",
+    ] {
+        let source = format!("<div title='a\n\n# b {typed}\n\nc'>d");
+        let value = format!("&quot;b {}&quot;", typed.replace('"', "&quot;"));
+        let html = asked(
+            &source,
+            Asked {
+                at: None,
+                has_headings: true,
+            },
+        )
+        .parts[0]
+            .html
+            .clone();
+        assert!(html.contains(&value), "{value}\n{html}");
+        assert!(!html.contains("00ab"), "{html}");
+    }
+}
+
+/// A `<` that is only a sign is written as an entity.
+#[test]
+fn a_sign_is_found() {
+    for (source, before) in [
+        ("<p>a < b < c</p>", Some(2)),
+        ("<table><tr><td>a</td></tr>b < c < d</table>", Some(2)),
+        ("<table><b>x</b><tr><td>a</td></tr>b < c</table>", None),
+    ] {
+        let at = source.find("< ").map(At::Byte);
+        let page = asked(
+            source,
+            Asked {
+                at,
+                has_headings: false,
+            },
+        );
+        assert_eq!(page.before, before, "{source:?}");
+        assert!(!page.parts[0].html.contains('\0'), "{source:?}");
+    }
+}
+
+/// Four times as many typed marks take four times as long, and not sixteen times.
+#[test]
+fn typed_marks_are_read_once() {
+    let time = |count: usize| {
+        let typed = "\" data-ns-heading=x".repeat(count);
+        let source = format!("<div title='a\n\n# b{typed}\n\nc'>d");
+        let run = || {
+            let started = std::time::Instant::now();
+            asked(&source, Asked::default());
+            started.elapsed()
+        };
+        (0..3).map(|_| run()).min().unwrap()
+    };
+    let is_quadratic = (0..3).all(|_| time(16_000) > time(4_000) * 9);
+    assert!(!is_quadratic);
 }
