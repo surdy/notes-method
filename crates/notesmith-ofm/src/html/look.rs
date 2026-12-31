@@ -13,7 +13,7 @@ use super::css::{
     Letters, Resets, Said, between_commas, decide, declared, is_reset, is_word, length, number,
     only_token, part, tokens,
 };
-use super::room::{Frame, Room};
+use super::room::{Frame, Kind, Room};
 
 /// Paler than this, as a part of what is there without it, and nobody can read it.
 const PALEST: f64 = 0.05;
@@ -26,6 +26,8 @@ const PAGE: Letters = Letters {
 };
 /// How large the text is for a browser, and so for `medium`.
 const MEDIUM: f64 = 16.0;
+/// In `px`. Some browsers make smaller letters as large as this, and others less.
+const SMALLEST_OF_BROWSER: f64 = 9.0;
 /// How high a line is at least if the note leaves that to the browser.
 const LOWEST_LINE: f64 = 1.1;
 /// `style.rs` lets no more through in one declaration.
@@ -43,16 +45,15 @@ pub(super) struct Look {
     /// Of a background that is only where the letters are.
     behind: f64,
     letters: Letters,
+    /// How large they are at most, where that is not sure.
+    largest: f64,
     room: Room,
     is_in_highlight: bool,
-    /// Whether the text would have no colour, or no size, without what the page says for the element itself.
-    needs_colour: bool,
-    needs_size: bool,
 }
 
 /// How large the text of an element is, if the note does not say it.
 #[derive(Clone, Copy, Default)]
-pub(super) enum Size {
+pub(super) enum Letter {
     #[default]
     Around,
     /// In `px`.
@@ -61,7 +62,7 @@ pub(super) enum Size {
     Of(f64),
 }
 
-impl Size {
+impl Letter {
     fn from(self, around: f64) -> f64 {
         match self {
             Self::Around => around,
@@ -76,10 +77,10 @@ impl Size {
 pub(super) struct Own {
     /// By the page. With that is what the browser has, and what the page does not say otherwise.
     pub(super) has_colour: bool,
-    pub(super) size: Size,
+    pub(super) size: Letter,
     /// By the browser alone, for a note that takes back what the page says.
     pub(super) has_colour_of_browser: bool,
-    pub(super) size_of_browser: Size,
+    pub(super) size_of_browser: Letter,
     /// How high its lines are, if that is not as around it.
     pub(super) line: Option<f64>,
     pub(super) has_background: bool,
@@ -97,65 +98,67 @@ impl Look {
         shadows: [Colour::NONE; MOST_SHADOWS],
         behind: 0.0,
         letters: PAGE,
+        largest: PAGE.size,
         room: Room::PAGE,
         is_in_highlight: false,
-        needs_colour: false,
-        needs_size: false,
     };
 
     /// Whether anything of the element is there to be seen, also a picture.
     pub(super) fn is_there(&self) -> bool {
-        self.opacity >= PALEST && !self.room.is_shut()
+        self.opacity >= PALEST && !self.room.is_shut
     }
 
-    /// Whether this picture, film or sound is large enough to be seen.
-    pub(super) fn has_room(&self) -> bool {
-        self.room.has_picture()
+    /// Whether this picture, film or sound surely has no size.
+    pub(super) fn is_nothing(&self) -> bool {
+        self.room.is_nothing
     }
 
-    /// Whether a sound that is directly in it can be seen.
-    pub(super) fn has_room_inside(&self) -> bool {
-        self.room.has_any()
+    /// Whether that is so for each that is directly in it.
+    pub(super) fn is_empty(&self) -> bool {
+        self.room.is_empty()
     }
 
     pub(super) fn is_in_highlight(&self) -> bool {
         self.is_in_highlight
     }
 
-    pub(super) fn needs_colour(&self) -> bool {
-        self.needs_colour
-    }
-
-    pub(super) fn needs_size(&self) -> bool {
-        self.needs_size
-    }
-
     pub(super) fn shows_text(&self) -> bool {
+        self.has_colour() && self.has_size()
+    }
+
+    pub(super) fn has_colour(&self) -> bool {
         let shadows = self.shadows.iter().map(|it| it.with(self.colour));
         let strongest = shadows.fold(self.colour.max(self.behind), f64::max);
-        self.opacity * strongest >= PALEST && self.letters.size >= SMALLEST
+        self.opacity * strongest >= PALEST
     }
 
-    /// Of a cell, in `px`, if the note says it so.
-    pub(super) fn width(&self) -> Option<f64> {
-        self.room.width_of_cell()
-    }
-
-    /// For a column of the table that this is of, by the look of its `col`.
-    pub(super) fn narrow(&mut self, column: &Self) {
-        self.room.narrow(&column.room);
+    pub(super) fn has_size(&self) -> bool {
+        self.letters.size >= SMALLEST
     }
 
     /// Of an element in this one.
     pub(super) fn inside(&self, own: &Own, style: &str) -> Self {
         let style = style.to_ascii_lowercase();
         let letters = Letters {
-            size: self.size_in(own.size, own, &style),
+            size: size_in(self.letters, own, &style, f64::min),
             line: self.line_in(own, &style),
         };
         let colour = self.colour_in(own.has_colour, own, &style);
         let own_opacity = opacity_in(&style, self.own_opacity);
-        let has_nothing = |of_text: f64, least: f64| of_text < least;
+        let around = Letters {
+            size: self.largest,
+            ..self.letters
+        };
+        let largest = size_in(around, own, &style, f64::max);
+        let for_room = Letters {
+            // No browser makes letters smaller, if they have a size at all.
+            size: if largest > 0.0 {
+                largest.max(SMALLEST_OF_BROWSER)
+            } else {
+                0.0
+            },
+            ..letters
+        };
         let mut look = Self {
             opacity: self.opacity,
             own_opacity,
@@ -163,36 +166,16 @@ impl Look {
             shadows: self.shadows_in(own, &style),
             behind: 0.0,
             letters,
-            room: self.room.inside(&own.frame, &style, letters),
+            largest,
+            room: self.room.inside(&own.frame, &style, for_room),
             is_in_highlight: self.is_in_highlight || own.is_highlight,
-            needs_colour: own.has_colour && has_nothing(self.colour_in(false, own, &style), PALEST),
-            needs_size: matches!(own.size, Size::Fixed(_))
-                && has_nothing(self.size_in(Size::Around, own, &style), SMALLEST),
         };
         look.behind = self.behind_in(own, &style, colour);
         // Without a box of its own, nothing is paler.
-        if !own.frame.is_only_content() {
+        if own.frame.kind != Kind::Content {
             look.opacity *= own_opacity;
         }
         look
-    }
-
-    fn size_in(&self, page: Size, own: &Own, style: &str) -> f64 {
-        let around = self.letters.size;
-        let resets = Resets {
-            inherit: around,
-            initial: MEDIUM,
-            unset: around,
-            revert: own.size_of_browser.from(around),
-            revert_layer: page.from(around),
-        };
-        let said = declared(style, &["font-size", "font"]).map(|(name, value)| {
-            resets.find(value).or_else(|| match name {
-                "font" => font(value, self.letters).map(|(it, is_sure)| (it.size, is_sure)),
-                _ => size_of(only_token(value)?, self.letters),
-            })
-        });
-        decide(said, page.from(around), f64::min)
     }
 
     fn line_in(&self, own: &Own, style: &str) -> f64 {
@@ -256,7 +239,7 @@ impl Look {
 
     /// How strong a background is that only the letters have.
     fn behind_in(&self, own: &Own, style: &str, colour_of_text: f64) -> f64 {
-        if own.frame.is_only_content() {
+        if own.frame.kind == Kind::Content {
             return self.behind;
         }
         let around = if own.has_background { 0.0 } else { self.behind };
@@ -419,6 +402,26 @@ fn image(value: &str, text: f64) -> Said<Back> {
         }
     }
     Some((Back::all(Paint::of(strength, strongest, true)), is_sure))
+}
+
+/// `pick` says which of two counts if it is not sure.
+fn size_in(letters: Letters, own: &Own, style: &str, pick: fn(f64, f64) -> f64) -> f64 {
+    let around = letters.size;
+    let page = own.size.from(around);
+    let resets = Resets {
+        inherit: around,
+        initial: MEDIUM,
+        unset: around,
+        revert: own.size_of_browser.from(around),
+        revert_layer: page,
+    };
+    let said = declared(style, &["font-size", "font"]).map(|(name, value)| {
+        resets.find(value).or_else(|| match name {
+            "font" => font(value, letters).map(|(it, is_sure)| (it.size, is_sure)),
+            _ => size_of(only_token(value)?, letters),
+        })
+    });
+    decide(said, page, pick)
 }
 
 fn opacity_in(style: &str, around: f64) -> f64 {

@@ -791,65 +791,70 @@ fn a_link_in_a_highlight_is_as_pale_as_its_text() {
     }
 }
 
-/// The page makes no picture wider than what it is in.
+/// Only what the note says of the picture itself, or that a block around it has no width at all.
 #[test]
-fn pictures_without_room_are_left_out() {
-    let hidden = [
-        ("width:0", "width:100%"),
-        ("width:0", ""),
-        ("width:100px", "width:2%"),
-        ("width:100px;width:nonsense", "inline-size:2%"),
-        ("max-width:2px", ""),
-        ("max-inline-size:100px", "width:5%;max-width:2%"),
-        ("width:20px;padding:0 10px", ""),
-        ("padding-left:100%", ""),
-        ("margin:0 50%", ""),
-        ("width:20px;border:10px solid", ""),
-        ("width:20px;border-width:10px;border-style:solid", ""),
-        ("padding-inline:50%", ""),
-        ("width:min-content", ""),
-        ("", "width:20px;padding:10px"),
-        ("", "width:20px;border:solid 10px"),
-        ("", "height:20px;padding:10px 0"),
-        ("", "width:0;width:5"),
-        ("", "width:0!important;width:50px"),
-        ("", "height:1px;min-height:2px"),
-        ("", "max-width:100px;max-width:1px"),
-        ("", "width:0;min-width:1px"),
-        ("font-size:0", "width:20em"),
-        // Some browsers take it for a part of the picture.
-        ("", "height:1%"),
-    ];
+fn pictures_that_surely_have_no_size_are_left_out() {
     let picture = |around: &str, style: &str| {
         let picture = "<img src='https://a.example/PICTURE.png'";
         format!("<div style='{around}'>{picture} style='{style}'></div>")
     };
-    for (around, style) in hidden {
+    for (around, style) in [
+        ("", "width:0"),
+        ("", "width:0%"),
+        ("", "width:0ch"),
+        ("", "width:2px"),
+        ("", "width:.1em"),
+        ("", "height:1pt"),
+        ("", "max-width:1px"),
+        ("", "max-height:0"),
+        ("", "width:0;width:5"),
+        ("", "width:0!important;width:50px"),
+        ("", "height:1px;min-height:2px"),
+        ("", "width:0;min-width:1px"),
+        ("", "width:0;padding:10px"),
+        ("font-size:0", "width:20em"),
+        ("width:0", "width:100%"),
+        ("width:0", "width:100px"),
+        ("width:0", ""),
+        ("width:0;padding:0 20px", ""),
+        ("max-inline-size:0%", "width:50%"),
+        ("width:0;width:nonsense!", ""),
+    ] {
         let source = picture(around, style);
         let copy = copy(&source);
         assert!(!copy.contains("PICTURE"), "{source}: {copy}");
     }
-    let seen = [
+    for (around, style) in [
         ("width:0", "max-width:none"),
         ("width:0", "max-width:50px"),
         ("width:0", "min-width:50px"),
-        ("width:100px", "width:10%"),
         ("width:0;width:auto", ""),
         ("width:0;min-width:100px", ""),
-        ("width:nonsense", ""),
-        ("width:20px;padding:0 5px", ""),
-        ("width:20px;padding:0 10px;box-sizing:content-box", ""),
-        ("width:20px;border:10px none", ""),
+        ("width:0;min-width:min-content", ""),
         ("width:0;width:revert", ""),
-        ("padding:10px 20px", "width:50%"),
+        ("width:0;width:revert-rule", ""),
+        ("width:nonsense", ""),
         ("", "width:0;width:50px"),
         ("", "width:0;min-width:50px"),
+        ("", "width:0;width:max-content"),
+        ("", "width:0;width:stretch"),
         ("", "height:0;height:auto"),
-        ("", "width:20px;padding:10px;box-sizing:content-box"),
-        ("", "margin:0 50px"),
-        ("font-size:0", "width:20px"),
-    ];
-    for (around, style) in seen {
+        // A part of a height that nobody knows means nothing.
+        ("", "height:0;height:1%"),
+        ("", "max-height:.5%"),
+        ("", "height:0%"),
+        ("", "max-height:0%"),
+        ("font-size:1px", "width:2em"),
+        // Small, and not surely nothing. For these, all would have to be laid out.
+        ("width:100px", "width:2%"),
+        ("width:2px", ""),
+        ("width:20px;padding:0 10px", ""),
+        ("padding-left:100%", ""),
+        ("margin:0 50%", ""),
+        ("width:min-content", ""),
+        ("", "width:20px;padding:10px"),
+        ("", "width:.1ch"),
+    ] {
         let source = picture(around, style);
         let copy = copy(&source);
         assert!(copy.contains("PICTURE"), "{source}: {copy}");
@@ -863,47 +868,46 @@ fn pictures_without_room_are_left_out() {
             "<div style='width:0'><img src=PICTURE width=100></div>",
             false,
         ),
-        // A width means nothing for a part of a line.
-        ("<span style='width:0'><img src=PICTURE></span>", true),
-        (
-            "<span style='width:0'><b style='width:inherit'><img src=PICTURE></b></span>",
-            true,
-        ),
         (
             "<div style='width:0'><div style='width:50px'><img src=PICTURE></div></div>",
             true,
         ),
+        // A width means nothing for a part of a line.
+        ("<span style='width:0'><img src=PICTURE></span>", true),
         (
-            "<div style='width:30px'><ul><li><img src=PICTURE></ul></div>",
+            "<span style='width:0'><b><img src=PICTURE style='width:inherit'></b></span>",
             true,
         ),
         (
-            "<div style='width:20px'><ul><li><img src=PICTURE></ul></div>",
+            "<div style='width:0'><img src=PICTURE style='max-width:none;width:inherit'></div>",
             false,
         ),
         ("<img src=PICTURE width='2%'>", true),
         ("<img src=PICTURE width='0%'>", false),
-        (
-            "<div style='width:100px'><img src=PICTURE width='2%'></div>",
-            false,
-        ),
+        ("<img src=PICTURE height='0%'>", true),
+        ("<img src=PICTURE width=1>", false),
         ("<img src=PICTURE width=0 style='width:auto'>", true),
-        ("<img src=PICTURE width=20 border=10>", false),
+        // How wide these are goes by all that is in them.
         (
             "<table><tr><td style='width:0'><img src=PICTURE></table>",
-            false,
-        ),
-        ("<table><tr><td width=0><img src=PICTURE></table>", true),
-        (
-            "<table><tr><td width=1>a<tr><td><img src=PICTURE></table>",
-            false,
+            true,
         ),
         (
-            "<table><col style='width:1px'><tr><td><img src=PICTURE></table>",
-            false,
+            "<table style='width:0'><tr><td><img src=PICTURE></table>",
+            true,
         ),
-        ("<table width=1><tr><td><img src=PICTURE></table>", false),
-        ("<table><tr><td>a<td><img src=PICTURE></table>", true),
+        (
+            "<div style='width:0'><table><tr><td><img src=PICTURE></table></div>",
+            true,
+        ),
+        (
+            "<div style='width:0'><button><img src=PICTURE></button></div>",
+            true,
+        ),
+        (
+            "<div style='width:0'><fieldset><img src=PICTURE></fieldset></div>",
+            true,
+        ),
         (
             "<div style='width:0'><video controls src=PICTURE></video></div>",
             false,
@@ -921,7 +925,31 @@ fn pictures_without_room_are_left_out() {
         let source = format!("<div style='{style}'>\n\n![[m.mp3]]\n\n</div>");
         whole(&source, &Vault::new(&FILES)).contains("m.mp3")
     };
-    assert!(sound("width:9px") && !sound("width:0"));
+    assert!(sound("width:1px") && !sound("width:0"));
+}
+
+/// Nothing is laid out for a copy, so these stay, whatever the styles around them may do.
+#[test]
+fn pictures_in_tables_and_boxes_stay() {
+    for source in [
+        "<table><col width=1><col width=200><tr><td>x<td>PICTURE</table>",
+        "<table><col width=200><col width=1><tr><td>PICTURE<td>x</table>",
+        "<table><col style='width:1px'><col><tr><td>x<td>PICTURE</table>",
+        "<table><tr><td width=1>x<td>PICTURE</table>",
+        "<table><tr><td style='width:0'>x<tr><td>PICTURE</table>",
+        "<table width=1><tr><td>PICTURE</table>",
+        "<table style='width:150px;border-spacing:100px'><tr><td>PICTURE</table>",
+        "<div style='width:min-content'>Visible PICTURE</div>",
+        "<div style='width:fit-content'>PICTURE</div>",
+        "<div style='width:100px'><blockquote style='margin:revert'>PICTURE</blockquote></div>",
+        "<blockquote style='width:50px;padding:revert'>PICTURE</blockquote>",
+        "<div style='width:20px'><ul><li>PICTURE</ul></div>",
+        "<div style='width:30px;padding:10px'><figure>PICTURE</figure></div>",
+    ] {
+        let source = source.replace("PICTURE", "<img src='https://a.example/PICTURE.png'>");
+        let copy = copy(&source);
+        assert!(copy.contains("PICTURE.png"), "{source}: {copy}");
+    }
 }
 
 /// Text runs out of what is too narrow for it, but for some elements that cut it off.
@@ -930,18 +958,17 @@ fn text_that_is_cut_off_is_left_out() {
     for (source, is_seen) in [
         ("<div style='width:0'>TEXT</div>", true),
         ("<pre style='width:0'>TEXT</pre>", true),
-        ("<pre style='width:0;padding:0'>TEXT</pre>", false),
-        ("<div style='width:0'><marquee>TEXT</marquee></div>", false),
         ("<marquee style='width:0'>TEXT</marquee>", false),
         ("<marquee width=0>TEXT</marquee>", false),
+        (
+            "<marquee style='width:0;padding:0 50px'>TEXT</marquee>",
+            true,
+        ),
+        ("<marquee style='width:5%'>TEXT</marquee>", true),
         ("<textarea style='width:0'>TEXT</textarea>", false),
         ("<div style='width:0'><textarea>TEXT</textarea></div>", true),
         (
             "<div style='width:0'><table><tr><td>TEXT</table></div>",
-            false,
-        ),
-        (
-            "<div style='width:9px'><table><tr><td>TEXT</table></div>",
             true,
         ),
         (
@@ -953,6 +980,72 @@ fn text_that_is_cut_off_is_left_out() {
         let copy = copy(source);
         assert_eq!(copy.contains("TEXT"), is_seen, "{source}: {copy}");
     }
+}
+
+/// The reading view shows it by a style that the copy does not have for that element, or that it has otherwise.
+#[test]
+fn what_is_shown_has_a_colour_and_a_size_in_the_copy() {
+    let hidden = "color:transparent;font-size:0";
+    let check = |source: &str, expected: &str| {
+        let source = format!("<div style='{hidden}'>{source}</div>");
+        let copy = copy(&source);
+        assert!(copy.contains(expected), "{source}: {copy}");
+    };
+    // With the style that the note has.
+    let seen = "style='color:red;font-size:9px'";
+    let of_note = "color:red;font-size:9px\">SEEN";
+    for element in [
+        "<div class='callout' STYLE>SEEN</div>",
+        "<div class='callout'><div class='callout-title' STYLE>SEEN</div></div>",
+        "<details STYLE>SEEN</details>",
+        "<details><summary STYLE>SEEN</summary></details>",
+        "<fieldset STYLE>SEEN</fieldset>",
+        "<fieldset><legend STYLE>SEEN</legend></fieldset>",
+        "<code STYLE>SEEN</code>",
+        "<pre STYLE>SEEN</pre>",
+        "<a href='https://a.example' STYLE>SEEN</a>",
+        "<span class='math' STYLE>SEEN</span>",
+        "<div class='markdown-embed-title' STYLE>SEEN</div>",
+        "<table><tr><td STYLE>SEEN</table>",
+        "<ul><li class='task-list-item' STYLE>SEEN</ul>",
+    ] {
+        let source = element.replace("STYLE", seen);
+        let copy = copy(&format!("<div style='{hidden}'>{source}</div>"));
+        let is_code = element.contains("math");
+        assert!(
+            copy.contains(of_note) || is_code && copy.contains("color:red"),
+            "{copy}"
+        );
+    }
+    check(
+        "<div class='callout' style='color:initial;font-size:initial'>SEEN</div>",
+        "color:initial;font-size:initial\">SEEN",
+    );
+    // These are not in a copy, and so their styles neither.
+    let of_ours = "<span style=\"color:#1f2937;font-size:16px\">SEEN</span>";
+    check(&format!("<button {seen}>SEEN</button>"), of_ours);
+    check(&format!("<label {seen}>SEEN</label>"), of_ours);
+    check(&format!("<marquee {seen}>SEEN</marquee>"), of_ours);
+    check(
+        &format!("<div class='callout-content' {seen}>SEEN</div>"),
+        of_ours,
+    );
+    check(&format!("<a {seen} href='app:x'>SEEN</a>"), of_ours);
+    check(&format!("<select {seen}><option>SEEN</select>"), "SEEN");
+    check(
+        &format!("<button {seen}><span style='color:#0000'>NOT</span><b>SEEN</b></button>"),
+        "<span style=\"color:#1f2937;font-size:16px\"><span style=\"color:#0000\"></span><b>SEEN</b></span>",
+    );
+    // A browser draws it without the colour of the text.
+    check(
+        "<input type=checkbox>",
+        "<span style=\"color:#1f2937;font-size:16px\">\u{2610} </span>",
+    );
+    // Nor does it become seen in the copy only.
+    let copy = copy(&format!(
+        "<div style='{hidden}'><button>NOT</button> <code>NOT</code></div>"
+    ));
+    assert!(!copy.contains("NOT"), "{copy}");
 }
 
 /// Browsers show it only if they do not know the element around it.

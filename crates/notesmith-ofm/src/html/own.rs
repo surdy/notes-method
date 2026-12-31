@@ -1,15 +1,13 @@
 //! How the page has an element before the note says anything, as far as [`Look`] needs it: by `note.css` of the app, and by what browsers do.
 
 use super::copy::Tag;
-use super::css::number;
-use super::look::{Look, Own, Size};
-use super::room::{Columns, Frame, Kind, Width};
+use super::look::{Letter, Look, Own};
+use super::room::{Frame, Kind, Size, size_of_attribute};
 
-/// `columns` is of a table.
-pub(super) fn own_look(tag: &Tag, around: &Look, columns: Columns) -> Own {
+pub(super) fn own_look(tag: &Tag, around: &Look) -> Own {
     let has_class = |all: &[&str]| all.iter().any(|it| tag.has_class(it));
     let mut own = Own {
-        frame: frame(tag, columns),
+        frame: frame(tag),
         ..Own::default()
     };
     (own.has_colour_of_browser, own.has_colour) = match tag.name {
@@ -42,24 +40,24 @@ pub(super) fn own_look(tag: &Tag, around: &Look, columns: Columns) -> Own {
     let both = |size| (size, size);
     (own.size_of_browser, own.size) = match tag.name {
         // The app has fixed sizes for these three.
-        "h1" => (Size::Of(2.0), Size::Fixed(37.6)),
-        "h2" => (Size::Of(1.5), Size::Fixed(24.8)),
-        "h3" => (Size::Of(1.17), Size::Fixed(19.2)),
-        "h5" => both(Size::Of(0.83)),
-        "h6" => both(Size::Of(0.67)),
-        "small" | "sub" | "sup" => both(Size::Of(1.0 / 1.2)),
-        "big" => both(Size::Of(1.2)),
-        "rt" => both(Size::Of(0.5)),
-        "button" | "select" | "textarea" => (Size::Fixed(13.0), Size::Around),
+        "h1" => (Letter::Of(2.0), Letter::Fixed(37.6)),
+        "h2" => (Letter::Of(1.5), Letter::Fixed(24.8)),
+        "h3" => (Letter::Of(1.17), Letter::Fixed(19.2)),
+        "h5" => both(Letter::Of(0.83)),
+        "h6" => both(Letter::Of(0.67)),
+        "small" | "sub" | "sup" => both(Letter::Of(1.0 / 1.2)),
+        "big" => both(Letter::Of(1.2)),
+        "rt" => both(Letter::Of(0.5)),
+        "button" | "select" | "textarea" => (Letter::Fixed(13.0), Letter::Around),
         "font" => {
             let size = tag.value("size").and_then(size_of_font);
-            (Size::Around, size.map_or(Size::Around, Size::Fixed))
+            (Letter::Around, size.map_or(Letter::Around, Letter::Fixed))
         }
-        "code" => (Size::Around, Size::Of(0.9)),
+        "code" => (Letter::Around, Letter::Of(0.9)),
         _ if has_class(&["math-inline", "math-block", "footnotes"]) => {
-            (Size::Around, Size::Of(0.9))
+            (Letter::Around, Letter::Of(0.9))
         }
-        _ => (Size::Around, Size::Around),
+        _ => (Letter::Around, Letter::Around),
     };
     own.line = match tag.name {
         "h1" => Some(1.12),
@@ -107,167 +105,66 @@ fn size_of_font(value: &str) -> Option<f64> {
     })
 }
 
-fn frame(tag: &Tag, columns: Columns) -> Frame {
-    let across = |right, left| [0.0, right, 0.0, left];
-    let block = Frame {
-        kind: Kind::Block,
-        ..Frame::default()
-    };
+fn frame(tag: &Tag) -> Frame {
+    let attribute = |name| tag.value(name).map_or(Size::Auto, size_of_attribute);
     let has_class = |all: &[&str]| all.iter().any(|it| tag.has_class(it));
-    let width = attribute(tag, "width");
-    match tag.name {
-        "slot" => Frame {
-            kind: Kind::Content,
-            ..block
-        },
-        "img" | "video" | "audio" => {
-            let line = match tag.value("border").map(size_of_attribute) {
-                Some(Width::Px(line)) if tag.name == "img" => line,
-                _ => 0.0,
+    let (width, height) = match tag.name {
+        "img" | "video" => {
+            // A part of a height means nothing, as nothing around it has one that is known.
+            let is_part = tag.value("height").is_some_and(|it| it.contains('%'));
+            let height = if is_part {
+                Size::Auto
+            } else {
+                attribute("height")
             };
-            Frame {
-                kind: Kind::Picture,
-                width: if tag.name == "audio" {
-                    Width::Auto
-                } else {
-                    width
-                },
-                height: match tag.name {
-                    "audio" => Width::Auto,
-                    _ => attribute(tag, "height"),
-                },
-                border: [line; 4],
-                ..block
-            }
+            (attribute("width"), height)
         }
-        "table" => Frame {
-            kind: Kind::Table,
-            width: not_zero(width),
-            border: across(1.0, 1.0),
-            columns,
-            ..block
-        },
-        "thead" | "tbody" | "tfoot" | "tr" => Frame {
-            kind: Kind::Rows,
-            ..block
-        },
-        "col" | "colgroup" => Frame {
-            kind: Kind::Rows,
-            width,
-            ..block
-        },
-        "td" | "th" => Frame {
-            kind: Kind::Cell,
-            width: not_zero(width),
-            padding: across(12.0, 12.0),
-            border: across(1.0, 1.0),
-            ..block
-        },
-        "button" => Frame {
-            kind: Kind::Loose,
-            padding: across(6.0, 6.0),
-            border: across(2.0, 2.0),
-            ..block
-        },
-        "legend" => Frame {
-            kind: Kind::Loose,
-            padding: across(2.0, 2.0),
-            ..block
-        },
-        "select" | "textarea" => Frame {
-            kind: Kind::Control,
-            cuts: true,
-            ..block
-        },
-        "marquee" => Frame {
-            kind: Kind::Moving,
-            cuts: true,
-            width,
-            ..block
-        },
-        "pre" => Frame {
-            padding_of_text: across(1.0, 1.0),
-            border: across(1.0, 1.0),
-            cuts: true,
-            ..block
-        },
-        "ul" | "ol" => Frame {
-            padding_of_text: across(0.0, 1.5),
-            ..block
-        },
-        "menu" | "dir" => Frame {
-            padding: across(0.0, 40.0),
-            ..block
-        },
-        "dd" => Frame {
-            margin: across(0.0, 40.0),
-            ..block
-        },
-        "figure" => Frame {
-            margin: across(40.0, 40.0),
-            ..block
-        },
-        "blockquote" => Frame {
-            padding_of_text: across(1.0, 1.0),
-            border: across(0.0, 3.0),
-            ..block
-        },
-        "fieldset" => Frame {
-            margin: across(2.0, 2.0),
-            padding_of_text: across(0.75, 0.75),
-            border: across(2.0, 2.0),
-            ..block
-        },
-        _ if tag.is_embedded_note() => Frame {
-            padding_of_text: across(0.0, 1.0),
-            border: across(0.0, 3.0),
-            ..block
-        },
-        _ if has_class(&["callout"]) => Frame {
-            padding: across(16.0, 16.0),
-            border: across(1.0, 4.0),
-            ..block
-        },
-        // Beside it is a picture of the page.
-        _ if has_class(&["callout-title"]) => Frame {
-            padding: across(0.0, 26.0),
-            ..block
-        },
-        _ if has_class(&["math-block"]) => Frame {
-            padding_of_text: across(1.0, 1.0),
-            border: across(1.0, 1.0),
-            cuts: true,
-            ..block
-        },
-        "address" | "article" | "aside" | "caption" | "center" | "details" | "div" | "dl"
-        | "dt" | "figcaption" | "footer" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "header"
-        | "hgroup" | "hr" | "li" | "main" | "nav" | "optgroup" | "option" | "p" | "section"
-        | "summary" => block,
-        _ => Frame::default(),
+        "marquee" => (attribute("width"), Size::Auto),
+        _ => (Size::Auto, Size::Auto),
+    };
+    let kind = match tag.name {
+        "slot" => Kind::Content,
+        "img" | "video" | "audio" => Kind::Picture,
+        "marquee" | "select" | "textarea" => Kind::Cutting,
+        // What is in these is beside one another.
+        _ if has_class(&["callout-title", "file-embed-title", "embed-title"]) => Kind::Other,
+        _ if tag.is_embedded_note() || has_class(&["math-block"]) => Kind::Block,
+        "address" | "article" | "aside" | "blockquote" | "center" | "dd" | "details" | "dir"
+        | "div" | "dl" | "dt" | "figcaption" | "figure" | "footer" | "h1" | "h2" | "h3" | "h4"
+        | "h5" | "h6" | "header" | "hgroup" | "li" | "main" | "menu" | "nav" | "ol" | "p"
+        | "pre" | "section" | "summary" | "ul" => Kind::Block,
+        "a" | "abbr" | "acronym" | "b" | "bdi" | "bdo" | "big" | "cite" | "code" | "del"
+        | "dfn" | "em" | "font" | "i" | "ins" | "kbd" | "label" | "mark" | "output" | "q" | "s"
+        | "samp" | "small" | "span" | "strike" | "strong" | "sub" | "sup" | "time" | "tt" | "u"
+        | "var" => Kind::Inline,
+        _ => Kind::Other,
+    };
+    Frame {
+        kind,
+        width,
+        height,
     }
 }
 
-/// For a table and its parts, such a one is nothing.
-fn not_zero(width: Width) -> Width {
-    match width {
-        Width::Px(0.0) | Width::Part(0.0) => Width::Auto,
-        width => width,
-    }
-}
-
-fn attribute(tag: &Tag, name: &str) -> Width {
-    tag.value(name).map_or(Width::Auto, size_of_attribute)
-}
-
-/// A number, and all behind it but a `%` means nothing.
-fn size_of_attribute(value: &str) -> Width {
-    let value = value.trim_start();
-    let digits = value.trim_start_matches(|it: char| it.is_ascii_digit() || it == '.');
-    let length = value.len() - digits.len();
-    let size = value.get(..length).and_then(number);
-    match size {
-        Some((size, "")) if digits.starts_with('%') => Width::Part(size / 100.0),
-        Some((size, "")) => Width::Px(size),
-        _ => Width::Auto,
+/// How the element is in a copy, where only the browser says something for it. What the page has besides is in the style of the copy.
+pub(super) fn own_look_in_copy(tag: &Tag, own: &Own) -> Own {
+    // These are attributes, and the copy has them too.
+    let is_font = tag.name == "font";
+    Own {
+        has_colour: if is_font {
+            own.has_colour
+        } else {
+            own.has_colour_of_browser
+        },
+        size: if is_font {
+            own.size
+        } else {
+            own.size_of_browser
+        },
+        has_colour_of_browser: own.has_colour_of_browser,
+        size_of_browser: own.size_of_browser,
+        has_background: tag.name == "mark" || tag.value("bgcolor").is_some(),
+        frame: own.frame,
+        ..Own::default()
     }
 }
