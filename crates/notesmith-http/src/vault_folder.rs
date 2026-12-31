@@ -253,9 +253,17 @@ pub struct VaultProblems {
     newest_loads: Arc<Mutex<HashMap<String, BegunLoad>>>,
     config: Arc<tokio::sync::Mutex<Option<String>>>,
     pub(crate) loads: Loads,
+    ongoing: Arc<Ongoing>,
+    /// The files that the watcher of the configuration was told of.
+    #[cfg(test)]
+    pub(crate) seen_files: Arc<Mutex<std::collections::HashSet<PathBuf>>>,
     #[cfg(test)]
     pub(crate) answer_time: Option<Duration>,
 }
+
+/// To be kept as long as the configuration is followed, or a vault of it is loaded. So a test can
+/// wait until nothing of that goes on any more, and not for a time in which that may not be over.
+pub(crate) type Ongoing = Arc<()>;
 
 /// To be kept while the list of vaults in the configuration is changed or followed. It has the
 /// text that a request wrote last, which is whole.
@@ -362,6 +370,15 @@ impl VaultProblems {
             is_loading: false,
         };
         lock(&self.problems).insert(vault_name.to_string(), problem);
+    }
+
+    pub(crate) fn ongoing(&self) -> Ongoing {
+        Ongoing::clone(&self.ongoing)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn count_ongoing(&self) -> usize {
+        Ongoing::strong_count(&self.ongoing) - 1
     }
 
     pub(crate) async fn config_turn(&self) -> ConfigTurn {
@@ -920,14 +937,19 @@ mod tests {
         assert!(problems.no_answer("other", path).is_none());
 
         // The next ones do not wait again, and start no other thread.
-        let began = std::time::Instant::now();
         for _ in 0..50 {
             let check = || panic!("a second check was started");
-            let again = problems.check("stuck", path, check).await;
-            assert_eq!(again.unwrap_err().kind, Kind::NoAnswer);
+            let again = problems.check("stuck", path, check);
+            // It has the answer at once, or never.
+            let again = tokio::time::timeout(Duration::ZERO, again).await;
+            assert_eq!(again.unwrap().unwrap_err().kind, Kind::NoAnswer);
         }
-        assert!(began.elapsed() < Duration::from_millis(250));
-        assert_eq!(problems.check("other", path, || Ok(())).await, Ok(()));
+        // The same, for checks that are answered, however busy this computer is.
+        let patient = VaultProblems {
+            answer_time: None,
+            ..problems.clone()
+        };
+        assert_eq!(patient.check("other", path, || Ok(())).await, Ok(()));
 
         release.send(()).unwrap();
         while lock(&problems.checks)["stuck"].answer.has_changed().is_ok() {
@@ -936,7 +958,7 @@ mod tests {
         assert!(problems.no_answer("stuck", path).is_none());
         let missing = path.join("missing");
         let check = move || check_vault_folder(&missing);
-        let next = problems.check("stuck", path, check).await;
+        let next = patient.check("stuck", path, check).await;
         assert_eq!(next.unwrap_err().kind, Kind::Missing);
     }
 
