@@ -1026,6 +1026,52 @@ mod tests {
         );
     }
 
+    /// What the list of all tags of a vault has in Obsidian 1.16.2, asked by its public API for a note with these properties.
+    #[test]
+    fn tags_of_properties_are_those_of_obsidian() {
+        for (note, wanted) in [
+            ("---\ntags: [one, two]\n---\n", &["one", "two"][..]),
+            ("---\ntags: one\n---\n", &["one"]),
+            ("---\nTags: [one]\n---\n", &["one"]),
+            ("---\nTAGS: one\n---\n", &["one"]),
+            ("---\ntag: one\n---\n", &[]),
+            ("---\nTag: one\n---\n", &[]),
+            ("---\ntag: one\ntags: two\n---\n", &["two"]),
+            ("---\ntags: '#one'\n---\n", &["one"]),
+            ("---\ntags: ['#one', two]\n---\n", &["one", "two"]),
+            ("---\ntags: '#one #two'\n---\n", &[]),
+            ("---\ntags: one, two\n---\n", &[]),
+            ("---\ntags: one,two\n---\n", &[]),
+            ("---\ntags: one two\n---\n", &[]),
+            ("---\ntags: [one two, three]\n---\n", &["three"]),
+            ("---\ntags: 2024\n---\n", &[]),
+            ("---\ntags: [2024, a1]\n---\n", &["a1"]),
+            ("---\ntags: ['2024']\n---\n", &[]),
+            ("---\ntags: {a: b}\n---\n", &[]),
+            ("---\ntags: [{a: b}, c]\n---\n", &["c"]),
+            ("---\ntags: [a/b]\n---\n", &["a/b"]),
+            // In the text too, and so there once.
+            ("---\ntags: [one, two]\n---\n#one #three\n", &["one", "three", "two"]),
+            ("---\ntags: [one, one]\n---\n#one #one\n", &["one"]),
+        ] {
+            let conn = test_connection();
+            let parsed = notesmith_vault::parse_note(
+                &notesmith_core::VaultName::new(VAULT_NAME),
+                &notesmith_core::VaultPath::new("n.md"),
+                note,
+            );
+            CacheIndexer::new(&conn)
+                .index_note(VAULT_NAME, &parsed)
+                .unwrap();
+            let mut tags = conn
+                .prepare("SELECT tag FROM tags WHERE vault_name = ?1 AND note_path = 'n.md' ORDER BY tag")
+                .unwrap();
+            let tags = tags.query_map([VAULT_NAME], |row| row.get(0)).unwrap();
+            let tags: Vec<String> = tags.map(Result::unwrap).collect();
+            assert_eq!(tags, wanted, "{note:?}");
+        }
+    }
+
     #[test]
     fn frontmatter_wikilinks_index_as_link_edges() {
         let conn = test_connection();
