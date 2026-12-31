@@ -76,7 +76,7 @@ mod tests {
         assert!(html.starts_with("<!DOCTYPE html>"), "html was: {html}");
         assert!(!html.contains("status: draft"), "html was: {html}");
         assert!(html.contains(">Heading</h1>"), "html was: {html}");
-        assert!(html.contains(">Alias <div "), "html was: {html}");
+        assert!(html.contains(">Alias <section "), "html was: {html}");
         assert!(html.contains("<em>in it</em>"), "html was: {html}");
         assert_eq!(
             payload.plain_text,
