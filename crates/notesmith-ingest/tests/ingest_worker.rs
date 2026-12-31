@@ -519,6 +519,22 @@ fn a_note_keeps_what_the_user_added_when_its_document_is_renamed() {
         fs::rename(raw(from), raw(name)).unwrap();
         assert_eq!(worker(root).run().unwrap().renamed(), 1);
         assert!(!root.join(format!("ingested/{from}.md")).exists());
+
+        // The title was the name of the file, until the user writes another one.
+        let note = root.join(format!("ingested/{name}.md"));
+        let text = fs::read_to_string(&note).unwrap();
+        let mut lines = text.split_inclusive('\n');
+        let title = lines.find(|line| line.starts_with("title:")).unwrap();
+        if name == "renamed" {
+            assert!(title.contains("renamed"), "{title}");
+            fs::write(
+                &note,
+                text.replacen(title, "title: \"My title\" # own\n", 1),
+            )
+            .unwrap();
+        } else {
+            assert_eq!(title, "title: \"My title\" # own\n");
+        }
     }
 
     let found = fs::read_to_string(root.join("ingested/again.md")).unwrap();
