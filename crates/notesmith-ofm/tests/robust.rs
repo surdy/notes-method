@@ -431,6 +431,9 @@ fn time_grows_with_the_note() {
             "paragraphs",
             "wikilinks",
             "open wikilinks",
+            "typed values behind an open one",
+            "typed values without a text behind an open one",
+            "typed directions in values behind an open one",
         ]
         .contains(name)
         {

@@ -2797,8 +2797,8 @@ fn tables_alone_in_an_element() {
         ),
         (
             "<div><table>b<tr><td>a</td></tr></table></div>",
-            // A browser moves the text before the table.
-            "<div><table>b<tbody><tr><td>a</td></tr></tbody></table></div>",
+            // The text moves before the table, as in a browser.
+            "<div>b<table><tbody><tr><td>a</td></tr></tbody></table></div>",
         ),
         (
             "<table><tr><td dir=\"auto\">a",
@@ -3667,63 +3667,63 @@ fn tags_that_go_on_over_blank_lines() {
     for (source, expected) in [
         (
             "<div title='a\n\nb'x>c d",
-            "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\">c d<p dir=\"auto\"></p></div>",
+            "<div title=\"a\n&lt;p&gt;b\">c d<p dir=\"auto\"></p></div>",
         ),
         (
             "<div title='a\n\nb' y>c d",
-            "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\">c d<p dir=\"auto\"></p></div>",
+            "<div title=\"a\n&lt;p&gt;b\">c d<p dir=\"auto\"></p></div>",
         ),
         (
             "<div title='a\n\nb' y=1>c d",
-            "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\">c d<p dir=\"auto\"></p></div>",
+            "<div title=\"a\n&lt;p&gt;b\">c d<p dir=\"auto\"></p></div>",
         ),
         (
             "<div title='a\n\nb' y= >c d",
-            "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\">c d<p dir=\"auto\"></p></div>",
+            "<div title=\"a\n&lt;p&gt;b\">c d<p dir=\"auto\"></p></div>",
         ),
         (
             "<div title='a\n\nb' y=>c d",
-            "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\">c d<p dir=\"auto\"></p></div>",
+            "<div title=\"a\n&lt;p&gt;b\">c d<p dir=\"auto\"></p></div>",
         ),
         (
             "<div title='a\n\nb'>c d",
-            "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\">c d<p dir=\"auto\"></p></div>",
+            "<div title=\"a\n&lt;p&gt;b\">c d<p dir=\"auto\"></p></div>",
         ),
         (
             "<div title='a\n\nb' y='1'>c d",
-            "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\">c d<p dir=\"auto\"></p></div>",
+            "<div title=\"a\n&lt;p&gt;b\">c d<p dir=\"auto\"></p></div>",
         ),
         (
             "<div title='a\n\nb' />c d",
-            "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\">c d<p dir=\"auto\"></p></div>",
+            "<div title=\"a\n&lt;p&gt;b\">c d<p dir=\"auto\"></p></div>",
         ),
         (
             "<div title='a\n\nb' y/>c d",
-            "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\">c d<p dir=\"auto\"></p></div>",
+            "<div title=\"a\n&lt;p&gt;b\">c d<p dir=\"auto\"></p></div>",
         ),
         (
             "<div title='a\n\nb' y=1/>c d",
-            "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\">c d<p dir=\"auto\"></p></div>",
+            "<div title=\"a\n&lt;p&gt;b\">c d<p dir=\"auto\"></p></div>",
         ),
         (
             "<div title='a\n\nb' class=x>c d",
-            "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\" class=\"x\">c d<p dir=\"auto\"></p></div>",
+            "<div title=\"a\n&lt;p&gt;b\" class=\"x\">c d<p dir=\"auto\"></p></div>",
         ),
         (
             "<div title='a\n\nb' class=x&gt;>c d",
-            "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\" class=\"x\">&gt;c d<p dir=\"auto\"></p></div>",
+            "<div title=\"a\n&lt;p&gt;b\" class=\"x\">&gt;c d<p dir=\"auto\"></p></div>",
         ),
         (
             "<div title='a\n\nb' y\\>c d",
-            "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\">c d<p dir=\"auto\"></p></div>",
+            "<div title=\"a\n&lt;p&gt;b\">c d<p dir=\"auto\"></p></div>",
         ),
         (
             "<div title='a\n\nb' id=\\>c d",
-            "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\" id=\"\">c d<p dir=\"auto\"></p></div>",
+            "<div title=\"a\n&lt;p&gt;b\" id=\"\">c d<p dir=\"auto\"></p></div>",
         ),
         (
             "<div title='a\n\nb' id=1 >c d",
-            "<div title=\"a\n&lt;p dir=&quot;auto&quot;&gt;b\" id=\"1\">c d<p dir=\"auto\"></p></div>",
+            "<div title=\"a\n&lt;p&gt;b\" id=\"1\">c d<p dir=\"auto\"></p></div>",
         ),
     ] {
         assert_eq!(page(source, false), expected, "{source:?}");
@@ -5634,5 +5634,398 @@ fn items_around_a_lone_table_have_its_direction() {
             !page.contains(" >") && !page.contains("\t>") && !page.contains(" d "),
             "{page}"
         );
+    }
+}
+
+/// What does not belong into a table, a browser moves before it, but not white space. That goes for all of a text up to the next tag or
+/// comment, also if that is gone. By captures that are not in the corpus yet, as all of these.
+#[test]
+fn white_space_beside_text_that_moves_out_of_a_table() {
+    let row = "<tr><td>a</td></tr>";
+    // If something is gone that was between them, a browser would take both for one text. So what moves is written before the table.
+    for (inside, before, stays) in [
+        ("\n<!-- c --> b", " b", "\n"),
+        ("b<!-- c -->\n", "b", "\n"),
+        ("b<!-- c -->\n<!-- c -->d", "bd", "\n"),
+        ("\n</td>b", "b", "\n"),
+        ("b</td>\n", "b", "\n"),
+        ("\n<script>x</script>b", "b", "\n"),
+        ("\n<?a?>b", "b", "\n"),
+        // One text, or two that go to the same place.
+        ("\nb\n", "\nb\n", ""),
+        ("b\n<!-- c -->d", "b\nd", ""),
+        ("b <!-- c --> d", "b  d", ""),
+        (" <!-- c --> ", "", "  "),
+        // An element moves by itself, and what comes behind it cannot be written before it.
+        ("\n<!-- c --><b>b</b>", "", "\n<b>b</b>"),
+        ("c<!-- c -->\n<b>b</b> d", "c", "\n<b>b</b> d"),
+        ("</p>\n<!-- c -->b", "", "<p dir=\"auto\"></p>\nb"),
+        ("<b>b</td></b>\n<!-- c -->d", "", "<b>b</b>\nd"),
+        // A `<` that starts no tag is text.
+        (" < b", " &lt; b", ""),
+        (" <!-- c --> < b", " &lt; b", " "),
+        (" < <!-- c --> ", " &lt; ", " "),
+        // White space in an element that is gone moves with that.
+        ("<x>\n</x>b", "\nb", ""),
+        ("<x>\n</x>", "\n", ""),
+        ("<x>b\n</x>", "b\n", ""),
+        ("b<x>\n</x>", "b\n", ""),
+        ("<x>b</x>\n", "b", "\n"),
+        ("<x>\n<X>\n</x>\n</x>b", "\n\n\nb", ""),
+        ("<x>\n</y>b</x>\n", "\nb", "\n"),
+        ("<x>b</td>\n</x>", "b\n", ""),
+        // These are over at once, or not even there.
+        ("<form>\n</td>b</form>", "b", "\n"),
+        ("<param>\n</td>b", "b", "\n"),
+    ] {
+        let expected = format!("{before}<table><tbody>{row}{stays}</tbody></table>")
+            .replace("<td>", "<td dir=\"ltr\">");
+        let found = page(&format!("<div><table>{row}{inside}</table></div>"), false);
+        // Whether the table is alone in the element is not asked here.
+        let found = found.replace(" style=\"overflow-x: auto;\" dir=\"ltr\"", "");
+        let found = found.replace("<td>", "<td dir=\"ltr\">");
+        assert_eq!(found, format!("<div>{expected}</div>"), "{inside:?}");
+    }
+    for (source, expected) in [
+        (
+            "<table><tr><td>a</td>b</td>\n<td>c</td></tr></table>",
+            "b<table><tbody><tr><td>a</td>\n<td>c</td></tr></tbody></table>",
+        ),
+        (
+            "<table>\n<tr>\n<td<b>a</b></td>\n</tr>\n</table>",
+            "a\n<table>\n<tbody><tr>\n</tr>\n</tbody></table>",
+        ),
+        (
+            "<table><tr><x>\nb</x>\n<td>a</td></tr></table>",
+            "\nb<table><tbody><tr>\n<td>a</td></tr></tbody></table>",
+        ),
+        // Another row ends what does not belong there.
+        (
+            "<table><tr><x>b</tr>\n</td>c<tr><td>a</td></tr></table>",
+            "bc<table><tbody><tr></tr>\n<tr><td>a</td></tr></tbody></table>",
+        ),
+        // And a row that starts, too.
+        (
+            "<table><tr><td>a</td></tr><x>b<tr>\n<!-- c -->d<td>e</td></tr></table>",
+            "bd<table><tbody><tr><td>a</td></tr><tr>\n<td>e</td></tr></tbody></table>",
+        ),
+        // It moves before the innermost table.
+        (
+            "<table><tr><td>z<table><tr><td>a</td></tr>\n<!-- c --> b</table></td><td>x</td></tr>y</table>",
+            "y<table><tbody><tr><td>z b<table><tbody><tr><td>a</td></tr>\n</tbody></table></td><td>x</td></tr></tbody></table>",
+        ),
+        // The cells around it are as ever.
+        (
+            "<table><tr><td>z<table><tr><td>a</td></tr>\n<!-- c --> b</table></td><td>x</td></tr></table>",
+            "<table><tbody><tr><td dir=\"ltr\">z b<table><tbody><tr><td dir=\"ltr\">a</td></tr>\n</tbody></table></td><td dir=\"ltr\">x</td></tr></tbody></table>",
+        ),
+        // Something else in one of them says nothing of the other.
+        (
+            "<table><tr><td><table><i>a</i></table></td></tr>\n<!-- c -->b</table>",
+            "b<table><tbody><tr><td><table><i>a</i></table></td></tr>\n</tbody></table>",
+        ),
+        // What starts again before a text is an element, too.
+        (
+            "<p><b>a</p><table>c</b>d<tr><td>e</td></tr></table>",
+            "<p dir=\"auto\"><b>a</b></p><table><b>c</b>d<tbody><tr><td>e</td></tr></tbody></table>",
+        ),
+        (
+            "<table><b>b</b><tr><td><table><i>a</i></table><table><i>a</i></table></td></tr>\n<!-- c -->d</table>",
+            "<table><b>b</b><tbody><tr><td><table><i>a</i></table><table><i>a</i></table></td></tr>\nd</tbody></table>",
+        ),
+        (
+            "<table><tr><td><table><i>a</i></table><table><i>a</i></table></td></tr><b>b</b>\n<!-- c -->d</table>",
+            "<table><tbody><tr><td><table><i>a</i></table><table><i>a</i></table></td></tr><b>b</b>\nd</tbody></table>",
+        ),
+        // An empty paragraph in a cell stays there.
+        (
+            "<table><tr><td></p></td></tr>\n<!-- c -->b</table>",
+            "b<table><tbody><tr><td><p dir=\"auto\"></p></td></tr>\n</tbody></table>",
+        ),
+        // In a cell and a caption nothing moves.
+        (
+            "<table><caption>\n<!-- c -->b</caption><tr><td>\n<!-- c -->b\n</td></tr></table>",
+            "<table><caption>\nb</caption><tbody><tr><td dir=\"ltr\">\nb\n</td></tr></tbody></table>",
+        ),
+    ] {
+        assert_eq!(page(source, false), expected, "{source:?}");
+    }
+}
+
+/// What moves before a table in a cell says nothing of the element around the outer one.
+#[test]
+fn an_element_around_such_a_table_is_as_ever() {
+    for text in [" b", "\n<!-- c --> b"] {
+        let inner = format!("<table><tr><td>a</td></tr>{text}</table>");
+        let found = page(
+            &format!("<div><table><tr><td>{inner}</td></tr></table></div>"),
+            false,
+        );
+        assert!(
+            found.starts_with("<div style=\"overflow-x: auto;\" dir=\"ltr\"><table>"),
+            "{found}"
+        );
+        // This one is not alone.
+        let source = format!("<div><table><tr><td>{inner}</td></tr></table> c</div>");
+        let found = page(&source, false);
+        assert!(found.starts_with("<div><table>"), "{found}");
+    }
+}
+
+/// A sign beside the table is text beside it.
+#[test]
+fn a_table_with_a_sign_beside_it_is_not_alone() {
+    let source = "<table><tr><td>a</td></tr> < </table>";
+    let expected = " &lt; <table><tbody><tr><td>a</td></tr></tbody></table>";
+    assert_eq!(page(source, false), expected);
+}
+
+/// A value without its second quotation mark goes on to the next one of the page, and Obsidian has no directions there yet. By captures
+/// that are not in the corpus yet.
+#[test]
+fn quotation_marks_that_go_on_behind_a_block() {
+    let end = ">e<p dir=\"auto\"></p></main>";
+    for (source, title) in [
+        (
+            "b>c</main>\n\nx",
+            "b&gt;c&lt;/main&gt;\n&lt;p&gt;x&lt;/p&gt;\n&lt;p&gt;&lt;b title=",
+        ),
+        (
+            "b>c</main>\n\n- x\n- y",
+            "b&gt;c&lt;/main&gt;\n&lt;ul&gt;\n&lt;li&gt;x&lt;/li&gt;\n&lt;li&gt;y&lt;/li&gt;\n&lt;/ul&gt;\n&lt;p&gt;&lt;b title=",
+        ),
+        (
+            "b>c</main>\n\n> x",
+            "b&gt;c&lt;/main&gt;\n&lt;blockquote&gt;\n&lt;p&gt;x&lt;/p&gt;\n&lt;/blockquote&gt;\n&lt;p&gt;&lt;b title=",
+        ),
+    ] {
+        let source = format!("<main title=\"{source}\n\n<b title=\"d\">e</b>");
+        let expected = format!("<main title=\"{title}\"{end}");
+        assert_eq!(page(&source, false), expected, "{source:?}");
+    }
+    let source = "<main title='b>c</main>\n\nx\n\n<b title='d'>e</b>";
+    let title = "b&gt;c&lt;/main&gt;\n&lt;p&gt;x&lt;/p&gt;\n&lt;p&gt;&lt;b title=";
+    assert_eq!(page(source, false), format!("<main title=\"{title}\"{end}"));
+    // A direction that the note says is a part of it.
+    let source = "<main title='b>c</main>\n\n<p dir=\"auto\">x</p>\n\n<b title='d'>e</b>";
+    let title =
+        "b&gt;c&lt;/main&gt;\n&lt;p dir=&quot;auto&quot;&gt;x&lt;/p&gt;\n&lt;p&gt;&lt;b title=";
+    assert_eq!(page(source, false), format!("<main title=\"{title}\"{end}"));
+    // Out of a callout.
+    let source = "> [!note] a\n> <main title=\"b>c</main>\n\nx <b title=\"d\">e</b>";
+    let title = "b&gt;c&lt;/main&gt;\n&lt;/div&gt;&lt;/div&gt;\n&lt;p&gt;x &lt;b title=";
+    let found = page(source, false);
+    assert!(
+        found.contains(&format!("<main title=\"{title}\"{end}</div></div>")),
+        "{found}"
+    );
+    // That of the note is one like any other, and so is one that the tag itself takes.
+    for (source, expected) in [
+        (
+            "<main title=\"b>c</main>\n\n<p dir=\"auto\">x</p>",
+            "<main title=\"b&gt;c&lt;/main&gt;\n&lt;p dir=\">x<p dir=\"auto\"></p></main>",
+        ),
+        (
+            "<main title=\"b>c</main>\n\n# x",
+            "<main title=\"b&gt;c&lt;/main&gt;\n&lt;h1 data-heading=\">x</main>",
+        ),
+    ] {
+        assert_eq!(page(source, false), expected, "{source:?}");
+    }
+}
+
+/// All that is no tag. In a value no `<` and no `>` stays as it is.
+fn shown_text(page: &str) -> String {
+    let parts = page.split('<').map(|it| it.rsplit('>').next().unwrap());
+    parts.collect()
+}
+
+/// It would take all that is behind it, as in Obsidian. By the list of broken HTML in `docs/obsidian-differences.md` it does not. The quotation
+/// marks of the writer's own tags end nothing either.
+#[test]
+fn a_quotation_mark_that_is_never_closed_does_not_take_the_note() {
+    for behind in [
+        "c",
+        "- c\n- d",
+        "c [[link]] d",
+        "c [link](http://e.com) d",
+        "c [link](b.md \"title\") d",
+        "## c",
+        "- [ ] c",
+        "> [!note] c\n> d",
+        "c ![[n0]] d",
+        "```js\nc\n```",
+        "```\nc\n```",
+        "c #tag d",
+        "| c | d |\n| --- | :-: |\n| e | f |",
+        // Nothing of the writer has this one, and all is gone with it, in Obsidian too.
+        "c it\u{2019}s d",
+    ] {
+        for open in [
+            "<div title=\"a\n\nb\n\n",
+            "> [!note] a\n> <div title=\"a\n\nb\n\n",
+        ] {
+            let source = format!("{open}{behind}\n\ne");
+            let found = page(&source, false);
+            check_elements(&found);
+            let text = shown_text(&found);
+            let words = ["b", "c", "link", "d", "e"];
+            for word in words
+                .iter()
+                .filter(|it| behind.contains(**it) || ["b", "e"].contains(it))
+            {
+                assert!(text.contains(word), "{word} of {source:?}: {found}");
+            }
+        }
+    }
+    // Links, headings and the like behind it are still what they are.
+    for (behind, element) in [
+        ("[[link]]", "<a class=\"internal-link\""),
+        ("## c", "<h2 "),
+        ("- [ ] c", "<ul class=\"contains-task-list\""),
+        ("```js\nc\n```", "<pre class=\"language-js\""),
+        ("![[n0]]", "class=\"internal-embed"),
+    ] {
+        let found = page(&format!("<div title=\"a\n\nb\n\n{behind}\n\ne"), false);
+        assert!(found.contains(element), "{behind:?}: {found}");
+    }
+}
+
+/// Whatever way the author typed it. By captures that are not in the corpus yet.
+#[test]
+fn an_escaped_quotation_mark_ends_an_open_value_too() {
+    for sign in ["\"", "&quot;", "&#34;", "\\\""] {
+        let source = format!("<div title=\"a\n\nb\n\nx {sign} y\n\nc");
+        let expected =
+            "<div title=\"a\n&lt;p&gt;b&lt;/p&gt;\n&lt;p&gt;x\">\n<p dir=\"auto\">c</p></div>";
+        assert_eq!(page(&source, false), expected, "{source:?}");
+    }
+}
+
+/// The author typed it, so it is no direction that Obsidian does not have yet.
+#[test]
+fn a_direction_in_a_text_is_a_text() {
+    for (source, expected) in [
+        // It ends the value.
+        (
+            "<div title=\"a\n\nb dir=\"auto\" c\n\nd \"e\" f",
+            "<div title=\"a\n&lt;p&gt;b dir=\">\n<p dir=\"auto\">d \"e\" f</p></div>",
+        ),
+        // With the other quotation marks it stays in it, and that of the paragraph does not.
+        (
+            "<div title='a\n\nb dir=\"auto\" c' d>e</div>",
+            "<div title=\"a\n&lt;p&gt;b dir=&quot;auto&quot; c\">e</div><p dir=\"auto\"></p>",
+        ),
+        // Straight behind HTML of the note, with a direction of the writer before that.
+        (
+            "<div title=\"a\n\n<i>b</i>\"c",
+            "<div title=\"a\n&lt;p&gt;&lt;i&gt;b&lt;/i&gt;\"></div>",
+        ),
+        // A tag that goes on up to there takes it.
+        (
+            "<div title=\"a\n\nb \" dir=\"auto\" lang=\"de\">c",
+            "<div title=\"a\n&lt;p&gt;b\" lang=\"de\" dir=\"auto\">c<p></p></div>",
+        ),
+    ] {
+        assert_eq!(page(source, false), expected, "{source:?}");
+    }
+}
+
+/// Notes of parts with a value that is never closed before them. In Obsidian the text is lost up to the first quotation mark, whoever wrote it, but for
+/// directions. Here it may never be more, and if the writer wrote that one, or nobody, nothing is lost.
+#[test]
+fn an_open_value_takes_no_more_than_in_obsidian() {
+    #[derive(Clone, Copy, PartialEq)]
+    enum By {
+        Nobody,
+        Author,
+        Writer,
+    }
+    const PARTS: [(&str, By); 24] = [
+        ("W", By::Nobody),
+        ("- W\n- x", By::Nobody),
+        ("> W", By::Nobody),
+        ("*W* it's", By::Nobody),
+        ("1. W", By::Nobody),
+        ("<i>W</i>", By::Nobody),
+        ("W dir=auto", By::Nobody),
+        ("say \"x\" W", By::Author),
+        ("x dir=\"auto\" W", By::Author),
+        (" dir=\"auto\"", By::Author),
+        ("<b title=\"x\">W</b>", By::Author),
+        ("<p dir=\"auto\">W</p>", By::Author),
+        ("- \"W", By::Author),
+        ("> [!note] W", By::Writer),
+        ("# W", By::Writer),
+        ("[[W]]", By::Writer),
+        ("[W](http://x.com)", By::Writer),
+        ("- [ ] W", By::Writer),
+        ("#W", By::Writer),
+        ("```js\nW\n```", By::Writer),
+        ("![[W]] W", By::Writer),
+        ("$x$ W", By::Writer),
+        ("[[x\"y]] W", By::Writer),
+        ("[W](b.md \"x\")", By::Writer),
+    ];
+    const OPEN: [&str; 6] = [
+        "<div title=\"a",
+        "x <b title=\"a",
+        "> [!note] x\n> <div title=\"a",
+        "- <span class=\"a",
+        "<div><a href=\"a",
+        "<p dir=\"rtl\" title = \"a",
+    ];
+    let mut random = 1_u64;
+    let mut next = |below: usize| {
+        random ^= random << 13;
+        random ^= random >> 7;
+        random ^= random << 17;
+        (random % below as u64) as usize
+    };
+    let mut counts = [0; 3];
+    for _ in 0..if cfg!(debug_assertions) {
+        20_000
+    } else {
+        200_000
+    } {
+        let parts: Vec<_> = (0..1 + next(7)).map(|_| PARTS[next(PARTS.len())]).collect();
+        let mut source = OPEN[next(OPEN.len())].to_string();
+        for (index, (part, _)) in parts.iter().enumerate() {
+            source.push_str("\n\n");
+            source.push_str(&part.replace('W', &format!("word{index}")));
+        }
+        let first = parts.iter().position(|it| it.1 != By::Nobody);
+        let by = first.map_or(By::Nobody, |it| parts[it].1);
+        counts[by as usize] += 1;
+        // What is in the part that ends the value can be in the tag still.
+        let from = first.filter(|_| by == By::Author).map_or(0, |it| it + 1);
+        let found = page(&source, false);
+        check_elements(&found);
+        let text = shown_text(&found);
+        for (index, (part, _)) in parts.iter().enumerate().skip(from) {
+            let word = format!("word{index}");
+            assert!(
+                !part.contains('W') || text.contains(&word),
+                "{word} of {source:?}: {found}"
+            );
+        }
+    }
+    assert!(counts.iter().all(|it| *it > 500), "{counts:?}");
+}
+
+/// Obsidian has the table in the paragraph, so the first `</p>` ends that. Only what is behind it makes another one.
+#[test]
+fn a_second_end_of_a_paragraph_with_a_table() {
+    let empty = "<p dir=\"auto\"></p>";
+    for (inside, cell, count) in [
+        ("a", "a", 1),
+        ("\n\na", "\n<p>a</p>", 2),
+        ("a\n\nb", "a\n<p>b</p>", 2),
+        ("\n\na\n\n", "\n<p>a</p>\n", 1),
+    ] {
+        let source = format!("<p><table><tr><td>{inside}</td></tr></table></p>");
+        let table = format!("<table><tbody><tr><td dir=\"ltr\">{cell}</td></tr></tbody></table>");
+        let expected = format!("{empty}{table}{}", empty.repeat(count));
+        assert_eq!(page(&source, false), expected, "{source:?}");
     }
 }

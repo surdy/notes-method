@@ -785,3 +785,125 @@ fn what_an_embedded_note_leaves_open_stays_in_it() {
     assert!(page.contains("x2"), "{page}");
     assert!(!page.contains("<!--"), "{page}");
 }
+
+/// By captures that are not in the corpus yet.
+#[test]
+fn a_note_in_code_with_a_language_is_its_link() {
+    // A link without a text has nothing to colour, so all stays, and the note is there.
+    let vault = Vault::new(&[("a.md", ""), ("b.md", "c d")]);
+    let page = vault.page("<code class=\"language-js\">![[b|]]</code>");
+    assert!(page.contains("c d"), "{page}");
+    // Beside another text it has none, nor has what is in it. A heading can have all of a note in it.
+    for text in ["c ![[d|e]]", "c <i>![[d|e]]</i>"] {
+        let vault = Vault::new(&[("a.md", ""), ("b.md", text), ("d.md", "f")]);
+        let page = vault.page("<div><code class=\"language-js\">\n\n# ![[b|]]\n\nx");
+        assert_eq!(
+            page,
+            "<div><code class=\"language-js is-loaded\">\n\nx</code></div>"
+        );
+    }
+    let code = |inside: &str| format!("<code class=\"language-js is-loaded\">{inside}</code>");
+    for text in [
+        "",
+        "c",
+        "# c\n\n![[d]]",
+        "<div>c</div>\n\n<span>d",
+        "<code class=\"language-js\">![[d]]</code>",
+    ] {
+        let vault = Vault::new(&[("a.md", ""), ("b.md", text), ("d.md", "e"), ("f.csv", "")]);
+        let page = vault.page("<div><code class=\"language-js\">\n\n![[b]] ![[b#c]]\n\n![[f.csv]]");
+        let expected = format!("<div>{}</div>", code("\nb b &gt; c\nf.csv"));
+        assert_eq!(page, expected, "{text:?}");
+        // In a line, and what is behind it stays.
+        let page = vault.page("<code class=\"language-js\">a ![[b|<b>]] b</code> ![[d]]");
+        let start = format!("<p dir=\"auto\">{} <span ", code("a &lt;b&gt; b"));
+        assert!(page.starts_with(&start), "{page}");
+        assert!(page.contains("<p dir=\"auto\">e</p>"), "{page}");
+        // In code that starts again.
+        let parts = vault.page("<pre><code class=\"language-js\">a</pre>\n\n![[b]]");
+        assert!(parts.ends_with(&code("\nb")), "{parts}");
+    }
+}
+
+/// A quotation mark that is left open in an embedded note takes nothing of the note around it, and one in that nothing behind its page.
+/// The embedded note is read alone, before the page has it.
+/// A quotation mark that is only in an embedded note ends no value of the note around it.
+#[test]
+fn an_embedded_note_ends_no_value_around_it() {
+    for text in [
+        "in \"x\" y",
+        "<b title=\"x\">in</b>",
+        "in dir=\"auto\"",
+        "<div title=\"in",
+        "\"",
+        "in",
+    ] {
+        let vault = Vault::new(&[("a.md", ""), ("b.md", text)]);
+        for open in [
+            "<div title=\"a\n\none",
+            "> [!note] x\n> <div title=\"a\n\none",
+        ] {
+            let page = vault.page(&format!("{open}\n\n![[b]]\n\ntwo"));
+            let (before, after) = page.split_once("internal-embed").expect(&page);
+            assert!(before.contains(">one<"), "{text:?} {open:?}: {page}");
+            assert!(after.contains(">two</p>"), "{text:?} {open:?}: {page}");
+            // One of the note itself does, but not beyond the embed.
+            let page = vault.page(&format!("{open} \"\n\nbetween\n\n![[b]]\n\ntwo"));
+            assert!(!page.contains(">one"), "{text:?} {open:?}: {page}");
+            assert!(page.contains(">between</p>"), "{text:?} {open:?}: {page}");
+            assert!(page.contains(">two</p>"), "{text:?} {open:?}: {page}");
+        }
+    }
+}
+
+#[test]
+fn an_open_value_stays_in_its_note() {
+    for open in [
+        "<div title=\"",
+        "<div title='",
+        "<a href=\"",
+        "<div title=\"x\n\n<b title=\"",
+        "<div title='\n\ny \"",
+        "<div title=\"\n\n> [!note] y\n> z",
+        "> [!note] <b title=\"y\n> <div class='",
+        "- [ ] x <b title=\"\n\ny",
+        "<!-- \" --><div title=",
+        "<div title=\"> <img src=x onerror=\"alert(1)",
+        "<code class=\"language-js\"><div title=\"\n\n",
+        "<table><tr><td title=\"a\n\nb",
+    ] {
+        for text in [
+            open.to_string(),
+            format!("{open}\n\nin"),
+            format!("in\n\n{open}"),
+        ] {
+            let vault = Vault::new(&[("a.md", ""), ("b.md", &text)]);
+            for source in [
+                "one\n\n![[b]]\n\ntwo \"three\" [[four]]",
+                "<div>\n\none\n\n![[b]]\n\ntwo \"three\" [[four]]\n\n</div>\n\nfive",
+                "> [!note] one\n> ![[b]]\n> two\n\nthree \"four\"",
+                "<i>one</i> ![[b]] <b title=\"two\">three</b>\n\nfour",
+            ] {
+                let page = vault.page(source);
+                let without = Vault::new(&[("a.md", ""), ("b.md", "in")]).page(source);
+                // What is behind the embed is there as if it said something else.
+                let behind = |page: &str| page.rsplit_once("two").map(|it| it.1.to_string());
+                assert_eq!(
+                    behind(&page),
+                    behind(&without),
+                    "{text:?} {source:?}: {page}"
+                );
+                assert!(page.contains("one") && !page.contains("<img"), "{page}");
+                let count = |sign: &str| page.matches(sign).count();
+                for name in ["div", "span", "p", "b", "a", "table", "code", "li"] {
+                    let start = count(&format!("<{name} ")) + count(&format!("<{name}>"));
+                    assert_eq!(
+                        start,
+                        count(&format!("</{name}>")),
+                        "{name} {text:?}: {page}"
+                    );
+                }
+            }
+        }
+    }
+}

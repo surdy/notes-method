@@ -1,7 +1,7 @@
 //! A page in parts: each is as safe as a page of its own, and they go together as the app does it, in the tree.
 
 use super::{Notes, PIECES, check_safe, random};
-use notesmith_ofm::html::{Options, Page, Part, write, write_parts};
+use notesmith_ofm::html::{Asked, At, Options, Page, Part, write, write_parts, write_parts_for};
 use notesmith_ofm::{Files, Resolver, parse};
 use notesmith_ofm_browser::{Node, tree};
 use std::borrow::Cow;
@@ -471,4 +471,145 @@ fn each_part_is_the_tree_that_was_meant() {
         }
     }
     assert!(count > 4_000, "{count}");
+}
+
+/// How much text a browser has from the element with the place to the first `rocket`.
+fn before_the_hit(html: &str) -> Option<usize> {
+    let mut nodes = tree(html).into_iter();
+    let is_place =
+        |node: &Node| matches!(node, Node::Element(_, _, it) if it.contains_key("data-ns-at"));
+    // Without it, from the start of the page.
+    if html.contains("data-ns-at") {
+        nodes.find(is_place)?;
+    }
+    let texts = nodes.filter_map(|it| match it {
+        Node::Text(_, text) => Some(text),
+        Node::Element(..) => None,
+    });
+    let text: String = texts.collect();
+    let at = text.find("rocket")?;
+    Some(text[..at].encode_utf16().count())
+}
+
+fn page_with_hit(source: &str, notes: &[String]) -> Page {
+    let note = parse(source).unwrap();
+    let asked = Asked {
+        at: source.find("rocket").map(At::Byte),
+        has_headings: true,
+    };
+    write_parts_for(
+        &note,
+        "a.md",
+        &Options::default(),
+        0xAB,
+        &Notes(notes),
+        asked,
+    )
+    .unwrap()
+}
+
+/// In a table a browser moves text, and white space that is in an element with it. Where that is not known, there is no number.
+#[test]
+fn a_hit_in_a_table_is_where_a_browser_has_it() {
+    const PIECES: [&str; 26] = [
+        "<table>",
+        "</table>",
+        "<tr>",
+        "<td>",
+        "</td>",
+        "</tr>",
+        "<tbody>",
+        "<caption>",
+        "</caption>",
+        "<b>",
+        "</b>",
+        "<i>",
+        "</i>",
+        "<p>",
+        "<div>",
+        "</div>",
+        "<x>",
+        "</x>",
+        "<br>",
+        " ",
+        "\n",
+        "a",
+        "b ",
+        " < ",
+        "&amp;",
+        "<b> </b>",
+    ];
+    let mut next = random(0x2545_F491_4F6C_DD1D);
+    let mut counts = [0, 0];
+    for _ in 0..if cfg!(debug_assertions) {
+        20_000
+    } else {
+        1_000_000
+    } {
+        let mut text = |count| -> String {
+            (0..next(count))
+                .map(|_| PIECES[next(PIECES.len())])
+                .collect()
+        };
+        let source = format!("<div>{}<table>{}rocket{}", text(4), text(12), text(10));
+        let page = page_with_hit(&source, &[]);
+        counts[usize::from(page.before.is_some())] += 1;
+        if page.before.is_some() {
+            let html = &page.parts[0].html;
+            assert_eq!(page.before, before_the_hit(html), "{source:?}\n{html}");
+        }
+    }
+    assert!(counts[1] > counts[0] / 4, "{counts:?}");
+}
+
+/// Nothing on the page says that somebody asked for a place, but the marks, and nothing shows them.
+#[test]
+fn marks_are_nowhere_but_in_their_attributes() {
+    const MORE: [&str; 13] = [
+        "\n\n# a\n\n",
+        "\n\n- [ ] b\n\n",
+        "\n\n![[n0]]\n\n",
+        "<textarea>",
+        "</textarea>",
+        "<div title='",
+        "<div title=\"",
+        "<div title=",
+        "\n\n# <div title=\n\n",
+        " data-ns-heading=c",
+        " data-ns-mark=\"d\"",
+        "<pre><code class=language-js>",
+        "rocket",
+    ];
+    let mut next = random(0x9E37_79B9_7F4A_7C15);
+    for _ in 0..if cfg!(debug_assertions) {
+        20_000
+    } else {
+        1_000_000
+    } {
+        let mut text = || -> String {
+            (0..next(12))
+                .map(|_| {
+                    if next(2) == 0 {
+                        MORE[next(MORE.len())]
+                    } else {
+                        PIECES[next(PIECES.len())]
+                    }
+                })
+                .collect()
+        };
+        let (source, notes) = (text(), [text(), text(), text()]);
+        for part in page_with_hit(&source, &notes).parts {
+            for html in [part.html, part.frame] {
+                for node in tree(&html) {
+                    let is_bad = match &node {
+                        Node::Text(_, text) => text.contains(KEY),
+                        Node::Element(_, _, all) => all.iter().any(|(name, value)| {
+                            !name.starts_with("data-ns-") && value.contains(KEY)
+                        }),
+                    };
+                    assert!(!is_bad, "{source:?} {notes:?}\n{html}");
+                }
+            }
+        }
+    }
 }
