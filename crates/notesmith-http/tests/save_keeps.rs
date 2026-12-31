@@ -613,6 +613,33 @@ async fn who_sends_back_the_properties_that_they_read_changes_only_the_dates() {
     assert!(read > 200, "{read}");
 }
 
+/// Otherwise 0 would be asked for by who sends it back, and it could not be told from who wants 0.
+#[tokio::test]
+async fn a_negative_zero_is_told_and_can_become_zero() {
+    let server = Server::start().await;
+    for (old, told, new) in [
+        ("-0", "-0.0", "0"),
+        ("-0", "-0.0", "0.0"),
+        ("[1, -0, 0]", "[1,-0.0,0]", "[1,0,0]"),
+        (
+            "{a: {b: -0}, c: 0}",
+            r#"{"a":{"b":-0.0},"c":0}"#,
+            r#"{"a":{"b":0},"c":0}"#,
+        ),
+        ("'-0'", r#""-0""#, "0"),
+    ] {
+        let note = format!("---\nk: {old}\n---\nb");
+        server.put(&note);
+        let (_, read) = server.send(Method::GET, "notes/n.md", &Value::Null).await;
+        assert_eq!(read["frontmatter"]["k"].to_string(), told);
+        let new: Value = serde_json::from_str(new).unwrap();
+        let body = json!({ "frontmatter": { "k": new } });
+        hash_in(server.send(Method::PATCH, "notes/n.md", &body).await);
+        let (_, read) = server.send(Method::GET, "notes/n.md", &Value::Null).await;
+        assert_eq!(read["frontmatter"]["k"].to_string(), new.to_string());
+    }
+}
+
 #[tokio::test]
 async fn whatever_a_template_has_the_new_note_has_it_too() {
     let server = Server::start().await;
