@@ -35,23 +35,28 @@ struct Open {
 impl Open {
     fn new(vault: &Vault) -> Self {
         let name = VaultName::new(&vault.name);
+        let read = |path: &str, text: &str| {
+            let path = VaultPath::new(path);
+            catch_unwind(|| notesmith_vault::parse_note(&name, &path, text))
+                .map_err(|_| "the vault parser panicked".to_string())
+        };
         let notes: BTreeMap<_, _> = vault
             .documents
             .iter()
             .map(|document| {
                 let note = text(document)
                     .map_err(|error| error.to_string())
-                    .and_then(|text| {
-                        let path = VaultPath::new(&document.path);
-                        catch_unwind(|| notesmith_vault::parse_note(&name, &path, text))
-                            .map_err(|_| "the vault parser panicked".to_string())
-                    });
+                    .and_then(|text| read(&document.path, text));
                 (document.path.clone(), note)
             })
             .collect();
+        // They are no cases, but links lead to them.
+        let made: Vec<_> = (vault.made.iter())
+            .filter_map(|(path, text)| read(path, text).ok())
+            .collect();
         Self {
             vault: vault.name.clone(),
-            index: index(&vault.name, notes.values().flatten()),
+            index: index(&vault.name, notes.values().flatten().chain(&made)),
             notes,
         }
     }
