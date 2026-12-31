@@ -393,6 +393,8 @@
 - font: 12px/-1 -a
 - font: 12px/20px -a
 - font-style: -a
+- font-family: rgb(-a)
+- font: 12px rgb(-a)
 - color: -red
 - text-align: -webkit-center
 - list-style-type: -a
@@ -480,6 +482,17 @@
 ~ margin: \2d 1px => 
 ~ margin: -\31px => 
 ~ margin: \2b 1px => 
+~ width: 50\% => 
+~ width: 50\25 => 
+~ width: 50\25 ; color: red => color: red
+~ width: 50\000025; color: red => color: red
+~ font-size: 120\% => 
+~ font: 120\25/2 serif => 
+~ color: rgb(10\% 20% 30%) => 
+~ color: hsl(120 50\25 50%); color: red => color: red
+~ background: linear-gradient(red, blue 50\25) => 
+~ background: linear-gradient(red, blue 50\%); color: red => color: red
+~ width: 50/**/% => 
 ~ font-family: 1\61 => 
 ~ font-family: \31 a => 
 ~ font-family: -\31 a => 
