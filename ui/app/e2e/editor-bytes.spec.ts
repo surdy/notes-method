@@ -99,7 +99,8 @@ const NOTES: Record<string, string> = {
 	'mixed line endings and no end': 'one\r\ntwo\nsay here\r\nfour\rfive\n\nlast',
 	'a byte order mark': '\uFEFFsay here\r\nb\r\n',
 	'a byte order mark and properties': `\uFEFF---\r\n${dates}\r\n---\r\nsay here`,
-	'signs that nobody sees': 'a\0b\v\f\x7f\x85\u2028\u2029\uFEFFc\nx\0\u00adsay here\0\0\u00a0\u200d\uffff\u202e\u0007\n\0\n'
+	// WebKit shows U+2028 and U+2029 as new lines, so they are below the cursor.
+	'signs that nobody sees': 'a\0b\v\f\x7f\x85\uFEFFc\nx\0\u00adsay here\0\0\u00a0\u200d\uffff\u202e\u0007\n\0\u2028\u2029d\n'
 };
 const saved = (file: string) => file.replace('updated: 2020-01-01', `updated: ${NOW}`);
 
@@ -115,7 +116,8 @@ for (const [name, file] of Object.entries(NOTES)) {
 			await page.keyboard.press('Enter');
 			await page.keyboard.type('line');
 			await page.keyboard.press('ControlOrMeta+s');
-			await expect.poll(() => daemon.file).toBe(saved(file.replace('here', `here new${end}line`)));
+			// Enter takes the spaces behind the cursor away.
+			await expect.poll(() => daemon.file).toBe(saved(file.replace(/here */, `here new${end}line`)));
 
 			// Undo leads over the saves to the note as it was.
 			for (let step = 0; step < 8; step += 1) await page.keyboard.press('ControlOrMeta+z');

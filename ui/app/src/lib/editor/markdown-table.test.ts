@@ -342,6 +342,11 @@ describe('markdownTableCellRange', () => {
 		expect(cell('body', 2, 1)).toBe(table.replace('|d|', '|<d>|'));
 	});
 
+	it('is right also if the lines do not start with a bar', () => {
+		const range = (columnIndex: number) => markdownTableCellRange('one | two\n-|-', { section: 'header', rowIndex: 0, columnIndex });
+		expect([range(0), range(1)]).toEqual([{ from: 0, to: 3 }, { from: 6, to: 9 }]);
+	});
+
 	it('is none if the row has no such cell', () => {
 		expect(cell('body', 0, 2)).toBeNull();
 		expect(cell('body', 3, 0)).toBeNull();

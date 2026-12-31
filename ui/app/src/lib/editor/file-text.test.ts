@@ -126,6 +126,14 @@ describe('a file in the editor', () => {
 		expect(fileText(run(state, undo))).toBe('x\nya\nb\r\nc\rd\n');
 	});
 
+	it('gives a break its ending back also if its line got longer meanwhile', () => {
+		let state = open('a\nb\r\nc\n');
+		state = change(state, { changes: { from: 3, to: 4 } });
+		state = change(state, { changes: { from: 3, insert: 'x' }, annotations: addedByOthers });
+		const back = fileText(run(state, undo));
+		expect(['a\nbx\r\nc\n', 'a\nb\r\nxc\n']).toContain(back);
+	});
+
 	it('moves lines without a change to the others', () => {
 		const state = open('a\r\nb\r\nc\n');
 		expect(fileText(run(state, moveLineDown))).toBe('b\r\na\r\nc\n');

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { isSavedAs, lineBefore, noteSource } from './note-source.ts';
+import { isSavedAs, lineBefore, linesAsHere, noteSource } from './note-source.ts';
 
 const DATES = 'created: 2026-01-01 10:00\nupdated: 2026-01-01 10:00';
 
@@ -62,10 +62,17 @@ describe('the text of the file', () => {
 		['---\na: 1\n---\nb', `---\na:  1\ncreated: ${NOW}\nupdated: ${NOW}\n---\nb`],
 		['---\na: 1\n---\nb', `---\na: 1\nb: ${NOW}\n---\nb`],
 		['---\nupdated: x # one\n---\nb', `---\nupdated: ${NOW} # two\ncreated: ${NOW}\n---\nb`],
+		['---\n"updated": x\n---\nb', `---\nupdated: ${NOW}\ncreated: ${NOW}\n---\nb`],
+		['---\ncreated: x\n---\nb', `---\ncreated: x\ncreated: ${NOW}\nupdated: ${NOW}\n---\nb`],
+		['---\nupdated: x\n---\nb', `---\nupdated: ${NOW}\ncreated: x\n---\nb`],
 		['---\ncreated: x\nupdated: y\n---\nb', `---\ncreated: ${NOW}\nupdated: ${NOW}\n---\nb`]
 	])('does not take %j for saved if the file is %j', (text, file) => {
 		expect(isSavedAs(text, as(file))).toBe(false);
 	});
+});
+
+it('has the lines of a file as the editor has them', () => {
+	expect(linesAsHere('\uFEFFa\r\nb\rc\n\uFEFF')).toBe('a\nb\nc\n\uFEFF');
 });
 
 describe('lineBefore', () => {
