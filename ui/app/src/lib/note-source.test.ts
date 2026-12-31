@@ -121,6 +121,33 @@ describe('the text of the file', () => {
 		}
 	});
 
+	// Here the note has no date yet, so the daemon would have added one.
+	it.each([
+		'a: "\nupdated: N\n  b"\ncreated: x',
+		"a: 'b\nupdated: N\n  c'\ncreated: x",
+		'a: !t "b\nupdated: N\n  c"\ncreated: x',
+		'a: [c,\nupdated: N\n  , b]\ncreated: x',
+		'a: [[c]\n  , d,\nupdated: N\n  , b]\ncreated: x',
+		'a: ["c]\nupdated: N\n  b"]\ncreated: x',
+		'a: [c # ]\nupdated: N\n  , b]\ncreated: x',
+		'a:\n  "b\\"c": "\nupdated: N\n  d"\ncreated: x',
+		'a:\n  - "\nupdated: N\n  d"\ncreated: x',
+		'a:\n  - b: |\n      t\n    c: "\nupdated: N\n  d"\ncreated: x',
+		'a:\n  ? "\nupdated: N\n  b"\n  : c\ncreated: x',
+		'# c\ra: "\nupdated: N\n  b"\ncreated: x',
+		// The daemon leaves such notes as they are.
+		'created: x\nupdated: x\nupdated: N'
+	])('does not take a line for the date that may be a part of a text, as in %j', (properties) => {
+		const of = (time: string) => `---\n${properties.replace('N', time)}\n---\nhere`;
+		expect(isSavedAs(of(OLD), as(of(NEW)))).toBe(false);
+	});
+
+	it('does not take lines for those of the daemon that it would not have added', () => {
+		const added = `created: ${NEW}\nupdated: ${NEW}\n`;
+		expect(isSavedAs('---\na: |+\n  b\n---\nc', as(`---\na: |+\n  b\n${added}---\nc`))).toBe(false);
+		expect(isSavedAs('---\na: |-\n  b\n---\nc', as(`---\na: |-\n  b\n${added}---\nc`))).toBe(true);
+	});
+
 	it('does not take it for a date that the daemon has set if the line has changed in another way', () => {
 		for (const [text, file] of [
 			['updated: [2024]', `updated: ${NEW}`],

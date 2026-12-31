@@ -274,20 +274,28 @@ class Model {
 	file = () => this.mark + this.there.map(({ text }) => text).join('');
 
 	/** The ending of a line that comes at this place. */
-	private newEnd(at: number): string {
+	newEnd(at: number): string {
 		const isEnd = ({ text }: { text: string }) => /[\r\n]/.test(text);
 		const near = (this.there.slice(at).find(isEnd) ?? this.there.slice(0, at).findLast(isEnd))?.text;
 		return near === undefined || near === '\r' ? this.usual : near;
 	}
 
-	edit(from: number, to: number, typed: string): ModelEvent {
-		const end = this.newEnd(from);
+	/** `end` is the ending of new lines. */
+	edit([from, to, typed]: Edit, end: string): ModelEvent {
 		const added = [...typed].map((text) => ({ text: text === '\n' ? end : text, isThere: true }));
 		const removed = this.there.slice(from, to);
 		const above = from === 0 ? 0 : this.signs.indexOf(this.there[from - 1]) + 1;
 		this.signs.splice(above, 0, ...added);
 		for (const sign of removed) sign.isThere = false;
 		return { added, removed, marks: [this.mark, this.mark] };
+	}
+
+	/** These do not touch each other, and are sorted. */
+	editAll(edits: Edit[]): ModelEvent {
+		const ends = edits.map(([from]) => this.newEnd(from));
+		const events = edits.map((edit, index) => ({ edit, end: ends[index] })).reverse().map(({ edit, end }) => this.edit(edit, end));
+		const all = (part: 'added' | 'removed') => events.flatMap((event) => event[part]);
+		return { added: all('added'), removed: all('removed'), marks: [this.mark, this.mark] };
 	}
 
 	/** All of it is another text now. */
@@ -327,6 +335,8 @@ class Model {
 	}
 }
 
+type Edit = [from: number, to: number, typed: string];
+
 interface ModelEvent {
 	added: { text: string; isThere: boolean }[];
 	removed: { text: string; isThere: boolean }[];
@@ -339,7 +349,7 @@ it('saves any file as it should be, also with changes by others, undo between th
 	const roll = dice(11);
 	const parts = ['a', 'b', ' ', '\uFEFF', '\t', '\u2028', 'é'];
 	const breaks = ['\n', '\r\n', '\r'];
-	const seen = { undo: 0, redo: 0, others: 0, reload: 0, same: 0, joined: 0, unclear: 0 };
+	const seen = { undo: 0, redo: 0, others: 0, reload: 0, same: 0, two: 0, joined: 0, unclear: 0 };
 	for (let round = 0; round < 4000; round += 1) {
 		const uneven = roll(3);
 		let file = ['', '\uFEFF', ''][roll(3)];
@@ -369,14 +379,21 @@ it('saves any file as it should be, also with changes by others, undo between th
 					seen.same += 1;
 				}
 				if (typed === '' && from === to) continue;
-				steps.push([isOthers ? 'others' : 'edit', from, to, typed]);
+				const edits: Edit[] = [[from, to, typed]];
+				if (roll(3) === 0 && to + 1 < length) {
+					const second = to + 1 + roll(length - to);
+					const end = Math.min(length, second + roll(4));
+					edits.push([second, end, isOthers ? 'W\nX' : ['', 'v\nw'][roll(2)]]);
+					seen.two += 1;
+				}
+				steps.push([isOthers ? 'others' : 'edit', ...edits]);
 				const depth = undoDepth(state);
 				state = change(state, {
-					changes: { from, to, insert: state.toText(typed) },
-					userEvent: typed === '' ? 'delete.selection' : 'input.type',
+					changes: edits.map(([from, to, typed]) => ({ from, to, insert: state.toText(typed) })),
+					userEvent: edits.every(([, , typed]) => typed === '') ? 'delete.selection' : 'input.type',
 					annotations: isOthers ? [addedByOthers] : []
 				});
-				const event = model.edit(from, to, typed);
+				const event = model.editAll(edits);
 				if (isOthers) {
 					seen.others += 1;
 					// The history forgets what has become nothing.
@@ -420,6 +437,6 @@ it('saves any file as it should be, also with changes by others, undo between th
 			if (fileText(state) !== wanted) expect(fileText(state), JSON.stringify(steps)).toBe(wanted);
 		}
 	}
-	expect(Math.min(seen.undo, seen.redo, seen.others, seen.reload, seen.same, seen.joined)).toBeGreaterThan(500);
+	expect(Math.min(seen.undo, seen.redo, seen.others, seen.reload, seen.same, seen.two, seen.joined)).toBeGreaterThan(500);
 	expect(seen.unclear).toBeLessThan(1000);
 });

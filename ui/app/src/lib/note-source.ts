@@ -60,7 +60,6 @@ function namesOf(lines: string[]): { names: Map<string, number>; indent: string 
 		if (line[spaces.length] === '#') continue;
 		if (/[\t\r]/.test(line[spaces.length])) return null;
 		indent ??= spaces;
-		if (spaces.length < indent.length) return null;
 		let rest = line.slice(spaces.length);
 		let column = spaces.length;
 		if (spaces === indent && !/^-(?:[ \t]|$)/.test(rest)) {

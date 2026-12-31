@@ -5,14 +5,14 @@
  * Each line keeps its own ending when text above it comes or goes, and gets it back with undo. A new line gets that of the line it is
  * in. A CR alone ends a line for the editor but not for the daemon and most programs, so it stays where it is and is never added.
  */
-import { invertedEffects } from '@codemirror/commands';
+import { invertedEffects, isolateHistory } from '@codemirror/commands';
 import {
+	EditorState,
 	StateEffect,
 	StateField,
 	Text,
-	type EditorState,
+	Transaction,
 	type Extension,
-	type Transaction,
 	type TransactionSpec
 } from '@codemirror/state';
 
@@ -31,6 +31,8 @@ interface FileText {
 	/** The breaks that were taken away, by their places. */
 	gone: GoneBreaks[];
 	nextId: number;
+	/** The last change is not in the history. */
+	isByOthers: boolean;
 }
 
 /**
@@ -132,6 +134,7 @@ function follow(value: FileText, tr: Transaction): Step {
 		}
 	}
 	if (!tr.docChanged) return { value, back: back.slice(0, 1) };
+	value = { ...value, isByOthers: tr.annotation(Transaction.addToHistory) === false };
 
 	const before = tr.startState.doc;
 	let [added, removed] = [0, 0];
@@ -172,7 +175,7 @@ function follow(value: FileText, tr: Transaction): Step {
 			gone.push({ ...value.gone[next], at: value.gone[next].at + fromB - fromA });
 		}
 		const [above, below]: GoneBreaks[] = [fromB, toB].map((at) => ({ at, ids: [], kinds: [] }));
-		let isAbove = isBack && returning.length > 0;
+		let isAbove = isBack;
 		const take = (id: number, kind: number) => {
 			if (returned.has(id)) {
 				isAbove = false;
@@ -228,7 +231,8 @@ const start = ({ mark, usual, kinds }: Pick<FileText, 'mark' | 'usual' | 'kinds'
 	isAllUsual: kinds.every((kind) => kind === usual),
 	ids: Int32Array.from(kinds.keys()),
 	gone: [],
-	nextId: kinds.length
+	nextId: kinds.length,
+	isByOthers: false
 });
 
 const field = StateField.define<FileText>({
@@ -236,10 +240,18 @@ const field = StateField.define<FileText>({
 	update: (value, tr) => (tr.docChanged || tr.effects.length > 0 ? step(tr).value : value)
 });
 
+/**
+ * Undo does not take back at once what somebody did before and after a change of others. There the history does not tell which of the
+ * breaks was above the other.
+ */
+const undoApart = EditorState.transactionExtender.of((tr) =>
+	tr.docChanged && tr.startState.field(field).isByOthers ? { annotations: isolateHistory.of('before') } : null
+);
+
 /** The text of a file for a new editor state. */
 export function openFile(file: string): { doc: Text; extension: Extension } {
 	const { doc, ...rest } = read(file);
-	return { doc, extension: [field.init(() => start(rest)), invertedEffects.of((tr) => step(tr).back)] };
+	return { doc, extension: [field.init(() => start(rest)), invertedEffects.of((tr) => step(tr).back), undoApart] };
 }
 
 /** The file with what the editor has now. */
