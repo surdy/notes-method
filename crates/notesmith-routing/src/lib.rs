@@ -1101,7 +1101,7 @@ tags: [meeting, inbox]
             ] {
                 let plan = rule(add, remove).plan_route("n.md", &note, false);
                 let Ok(plan) = plan else {
-                    assert_eq!(said, None, "{old:?}");
+                    assert!(super::any_value::may_be_refused((old, said)), "{old:?}");
                     continue;
                 };
                 let before = match super::any_value::value(&note, "tags") {

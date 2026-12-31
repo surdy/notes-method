@@ -31,8 +31,8 @@ pub use managed_section::{
 pub use new_note::{CreatedNote, create_note, create_note_at, numbered};
 pub use parser::{parse_note, parse_note_with};
 pub use property_edit::{
-    Changes, NotChangeable, append_text, change_properties, ends_with_line, line_ending, note_with,
-    set_properties,
+    Changes, NotChangeable, append_text, change_properties, ends_with_line, keep_negative_zeros,
+    line_ending, note_with, set_properties,
 };
 pub use rename::{rename_new, same_entry};
 pub use save_pipeline::{

@@ -633,7 +633,8 @@ fn whatever_the_value_was_a_note_that_followed_its_document_says_where_it_is() {
             let report = worker(root).run().unwrap();
             let found = fs::read_to_string(&new).unwrap();
             if report.renamed() == 0 {
-                assert_eq!((said, fs::read_to_string(&old).unwrap()), (None, note));
+                assert!(any_value::may_be_refused((value, said)), "{value:?}");
+                assert_eq!(fs::read_to_string(&old).unwrap(), note);
             } else {
                 assert_eq!(any_value::value(&found, "source_path"), "raw/new.pdf");
                 match key {
