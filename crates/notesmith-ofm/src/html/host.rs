@@ -1,56 +1,72 @@
-//! Which addresses of the web lead to another computer, for sure.
+//! How far away the computer is that an address of the web leads to.
 //!
-//! A copy goes to others, and a picture in it loads by itself. On the computer of whoever opens it, a request to that same computer could do
-//! something there. Browsers read many spellings of its address as one, such as `127.1`, `0x7f.1`, `%31%32%37.0.0.1` and `localho\u{17f}t`. So nothing
-//! here looks for those: **what is not known to be another computer is none**.
+//! A copy goes to others, and a picture in it loads by itself. On the computer of whoever opens it, a request to that same computer, or to another one in
+//! their network, could do something there. A link does that only if they click on it, so it may lead into their network, but not to the computer itself.
+//! Browsers read many spellings of that as one, such as `127.1`, `0x7f.1`, `%31%32%37.0.0.1` and `localho\u{17f}t`. So nothing
+//! here looks for those: **what is not known to be another computer counts as this one**.
 
 use std::borrow::Cow;
 use std::net::Ipv6Addr;
 use unicode_normalization::UnicodeNormalization;
 
+/// In the order of how far that is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Reach {
+    /// The computer itself on which somebody opens the address, or perhaps that.
+    Itself,
+    /// Another one in the network that it is in.
+    Near,
+    /// Any other.
+    Far,
+}
+
 /// Names that every network has for itself end like this. In order.
-const NEAR: [&str; 8] = [
+const NEAR: [&str; 6] = ["home", "home.arpa", "internal", "intranet", "lan", "local"];
+/// The computer itself can have such names too. Some programs for containers give it the last two.
+const ITSELF: [&str; 5] = [
     "arpa",
-    "home",
-    "internal",
-    "intranet",
-    "lan",
-    "local",
     "localdomain",
     "localhost",
+    "docker.internal",
+    "containers.internal",
 ];
 
 /// `rest` is what an address has behind its `http://` or `https://`.
 ///
 /// Another name can still lead to this computer, if whoever has the name wants that. Nobody can see that in an address.
-pub(super) fn is_elsewhere(rest: &str) -> bool {
+pub(super) fn reach_of(rest: &str) -> Reach {
     // A browser drops some of these, wherever they are.
     if rest.chars().any(char::is_control) {
-        return false;
+        return Reach::Itself;
     }
     let end = rest.find(['/', '\\', '?', '#']).unwrap_or(rest.len());
     let (server, path) = rest.split_at_checked(end).unwrap_or_default();
     // Not all programs take it for a `/`. For the others, what is behind it is still of the server.
     if path.starts_with('\\') {
-        return false;
+        return Reach::Itself;
     }
     let host = match server.rsplit_once('@') {
         // Nor do all agree where the name of the user ends then.
-        Some((user, _)) if user.contains('@') => return false,
+        Some((user, _)) if user.contains('@') => return Reach::Itself,
         Some((_, host)) => host,
         None => server,
     };
     let Some(host) = decoded(host) else {
-        return false;
+        return Reach::Itself;
     };
     if let Some(six) = host.strip_prefix('[') {
         let six = six.split_once(']').filter(|(_, port)| is_port(port));
-        return six.is_some_and(|(it, _)| it.parse().is_ok_and(|it| !is_near_six(&it)));
+        let address = six.and_then(|(it, _)| it.parse().ok());
+        return address.map_or(Reach::Itself, |it| of_six(&it));
     }
     let (name, port) = host
         .split_at_checked(host.find(':').unwrap_or(host.len()))
         .unwrap_or_default();
-    is_port(port) && is_name_elsewhere(name)
+    if is_port(port) {
+        of_name(name)
+    } else {
+        Reach::Itself
+    }
 }
 
 /// With what `%` and two digits stand for, as a browser reads a host. None if that is no text.
@@ -67,7 +83,7 @@ fn is_port(text: &str) -> bool {
     (text.is_empty() || text.starts_with(':')) && digits.bytes().all(|it| it.is_ascii_digit())
 }
 
-fn is_name_elsewhere(name: &str) -> bool {
+fn of_name(name: &str) -> Reach {
     // As browsers make other letters into those of a name: `\u{17f}` is an `s`, and `\u{ff11}` a `1`.
     let name: String = name.nfkc().flat_map(char::to_lowercase).nfkc().collect();
     let name = name.replace('\u{3002}', ".");
@@ -75,24 +91,39 @@ fn is_name_elsewhere(name: &str) -> bool {
     let is_known =
         |it: char| !it.is_ascii() || it.is_ascii_alphanumeric() || matches!(it, '-' | '_' | '.');
     if !name.chars().all(is_known) || name.split('.').any(str::is_empty) {
-        return false;
+        return Reach::Itself;
     }
-    // One word is a name in the network of whoever reads it, and the computer itself has one too.
-    let Some((_, last)) = name.rsplit_once('.') else {
-        return four(name).is_some_and(|it| !is_near_four(it));
-    };
-    if !last.is_ascii() {
-        // Browsers drop some characters that nobody sees, and these are no letters, but for some. Without them it could be another name.
-        let is_letter = |it: char| !it.is_ascii() && it.is_alphabetic() && !is_blank_letter(it);
-        return last.chars().all(is_letter);
-    }
+    let last = name.rsplit('.').next().unwrap_or_default();
+    // Browsers drop some characters that nobody sees, and these are no letters, but for some. Without them it could be another name.
+    let is_letter = |it: char| !it.is_ascii() && it.is_alphabetic() && !is_blank_letter(it);
     let hexadecimal = last.strip_prefix("0x");
     let is_number = last.bytes().all(|it| it.is_ascii_digit())
         || hexadecimal.is_some_and(|it| it.bytes().all(|it| it.is_ascii_hexdigit()));
     if is_number {
-        return four(name).is_some_and(|it| !is_near_four(it));
+        return four(name).map_or(Reach::Itself, of_four);
     }
-    NEAR.binary_search(&last).is_err()
+    let is_in = |all: &[&str]| {
+        let mut all = all.iter();
+        all.any(|it| {
+            name.strip_suffix(it)
+                .is_some_and(|start| start.is_empty() || start.ends_with('.'))
+        })
+    };
+    // One word is a name in the network of whoever reads it.
+    if name.contains('.') && !is_in(&NEAR) && !is_in(&ITSELF) {
+        let is_known = last.is_ascii() || last.chars().all(is_letter);
+        return if is_known { Reach::Far } else { Reach::Itself };
+    }
+    // Many computers have names such as `ip6-localhost` for themselves.
+    let is_own = |it: &str| name.contains(it);
+    let is_itself =
+        is_in(&ITSELF) && !is_in(&NEAR[1..2]) || ["localhost", "loopback"].into_iter().any(is_own);
+    let is_known = name.chars().all(|it| it.is_ascii() || is_letter(it));
+    if is_itself || !is_known {
+        Reach::Itself
+    } else {
+        Reach::Near
+    }
 }
 
 /// Letters by their kind, but nothing is there to be seen.
@@ -139,34 +170,39 @@ fn number_of(text: &str) -> Option<u64> {
     }
 }
 
-/// Of this computer, or of any network for itself: one of those is that of this computer too. And those of no single one.
-fn is_near_four(address: u32) -> bool {
+fn of_four(address: u32) -> Reach {
     let [a, b, _, _] = address.to_be_bytes();
-    match a {
-        0 | 10 | 127 | 224.. => true,
-        100 => b & 0xc0 == 64,
-        169 => b == 254,
-        172 => b & 0xf0 == 16,
-        192 => b == 168,
-        _ => false,
+    match (a, b) {
+        // The last ones are for many computers at once.
+        (0 | 127 | 224.., _) => Reach::Itself,
+        (10, _) | (100, 64..=127) | (169, 254) | (172, 16..=31) | (192, 168) => Reach::Near,
+        _ => Reach::Far,
     }
 }
 
-/// The same, also if one of the four numbers is in it, in any of the ways that there are for that.
-fn is_near_six(address: &Ipv6Addr) -> bool {
-    let [a, b, c, _, _, f, g, h] = address.segments();
-    let four = |high: u16, low: u16| is_near_four(u32::from(high) << 16 | u32::from(low));
-    let is_start = |length: usize| address.segments().iter().take(length).all(|it| *it == 0);
-    address.is_loopback()
-        // `fc00::/7`, and `fe80::/10` with all behind it.
-        || a & 0xfe00 == 0xfc00
-        || a >= 0xfe80
-        || is_start(4) && four(g, h)
-        || (a, b) == (0x64, 0xff9b) && four(g, h)
-        || a == 0x2002 && four(b, c)
+/// Also by one of the four numbers in it, in any of the ways that there are for that.
+fn of_six(address: &Ipv6Addr) -> Reach {
+    let [a, b, c, d, e, f, g, h] = address.segments();
+    let itself = match a {
+        // For many computers at once.
+        0xff00.. => Reach::Itself,
+        0xfc00..=0xfdff | 0xfe80..=0xfeff => Reach::Near,
+        _ => Reach::Far,
+    };
+    let four = |high: u16, low: u16| of_four(u32::from(high) << 16 | u32::from(low));
+    let inside = match (a, b, c, d) {
+        // `::1` and `::` are such numbers too.
+        (0, 0, 0, 0) => four(g, h),
+        (0x64, 0xff9b, 0, 0) if (e, f) == (0, 0) => four(g, h),
+        // Each network has the number at a place of its own there.
+        (0x64, 0xff9b, _, _) => Reach::Itself,
+        (0x2002, high, low, _) => four(high, low),
         // Teredo has it with all bits the other way round.
-        || (a, b) == (0x2001, 0) && four(!g, !h)
-        || is_start(5) && f == 0xffff && four(g, h)
+        (0x2001, 0, _, _) => four(!g, !h),
+        _ if e & 0xfcff == 0 && f == 0x5efe => four(g, h),
+        _ => Reach::Far,
+    };
+    itself.min(inside)
 }
 
 #[cfg(test)]
@@ -192,8 +228,17 @@ mod tests {
             "a.local\u{200b}host",
             "localhost\u{3002}",
             "localhost.localdomain",
-            "computer",
-            "computer.local",
+            "localhost4",
+            "a.localdomain",
+            "ip6-localhost",
+            "ip6-loopback:80",
+            "localhost.lan",
+            "host.docker.internal",
+            "host.containers.internal",
+            "1.0.0.127.in-addr.arpa",
+            "comp\u{ad}uter",
+            "\u{3164}computer",
+            "a\u{200b}.local",
             "127.0.0.1",
             "127.1",
             "127.0.0.1.",
@@ -232,23 +277,8 @@ mod tests {
             "127.0.0.1 ",
             "127.0.0.1:80/",
             "a.example:8x",
-            "10.0.0.1",
-            "10.255.255.255",
-            "0xa.1",
-            "100.64.0.1",
-            "100.127.0.1",
-            "169.254.169.254",
-            "172.16.0.1",
-            "172.31.0.1",
-            "192.168.1.5",
-            "3232235777",
             "224.0.0.1",
             "255.255.255.255",
-            "[::ffff:192.168.1.5]",
-            "[fc00::1]",
-            "[fd12::1]",
-            "[fe80::1]",
-            "[fec0::1]",
             "[ff02::1]",
             "[::1]",
             "[::1]:80",
@@ -262,6 +292,12 @@ mod tests {
             "[64:ff9b::127.0.0.1]",
             "[2002:7f00:1::]",
             "[2001:0:1::80ff:fffe]",
+            "[fe80::5efe:127.0.0.1]",
+            "[fe80::200:5efe:7f00:1]",
+            "[fd00::5efe:0.0.0.0]",
+            "[2001:db8::5efe:127.0.0.1]",
+            "[64:ff9b:1::1]",
+            "[fe80::1%25eth0]",
             "[::1%25lo]",
             "[::1",
             "[::1]a.example",
@@ -269,7 +305,50 @@ mod tests {
             ".example",
             "a b.example",
         ] {
-            assert!(!is_elsewhere(own), "{own}");
+            assert_eq!(reach_of(own), Reach::Itself, "{own}");
+        }
+    }
+
+    #[test]
+    fn others_in_the_same_network() {
+        for near in [
+            "computer",
+            "computer.local",
+            "10.0.0.1",
+            "10.255.255.255",
+            "0xa.1",
+            "100.64.0.1",
+            "100.127.0.1",
+            "169.254.169.254",
+            "172.16.0.1",
+            "172.31.0.1",
+            "192.168.1.5",
+            "3232235777",
+            "[::ffff:192.168.1.5]",
+            "[fc00::1]",
+            "[fd12::1]",
+            "[fe80::1]",
+            "[fec0::1]",
+            "COMPUTER:8080/x",
+            "computer.",
+            "my-nas_2",
+            "m\u{fc}ller",
+            "xn--mller-kva.local",
+            "printer.lan",
+            "a.b.internal",
+            "a.intranet",
+            "router.home",
+            "a.home.arpa",
+            "home.arpa",
+            "%63omputer",
+            "u:p@192.168.1.5",
+            "192.168.257",
+            "[::10.0.0.1]",
+            "[64:ff9b::10.0.0.1]",
+            "[2002:c0a8:105::]",
+            "[fe80::5efe:9.0.0.1]",
+        ] {
+            assert_eq!(reach_of(near), Reach::Near, "{near}");
         }
     }
 
@@ -306,7 +385,7 @@ mod tests {
             "[::ffff:9.0.0.1]",
             "[fb00::1]",
         ] {
-            assert!(is_elsewhere(other), "{other}");
+            assert_eq!(reach_of(other), Reach::Far, "{other}");
         }
     }
 }

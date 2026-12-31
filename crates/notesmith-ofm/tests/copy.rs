@@ -149,9 +149,8 @@ fn links() {
         "http://%31%32%37.0.0.1/",
         "http://localho\u{17f}t/",
         "http://a.example\\@127.0.0.1/",
-        "http://computer/",
-        "http://computer.local/",
-        "http://192.168.1.5:27183/",
+        "http://ip6-localhost/",
+        "http://[fe80::5efe:127.0.0.1]/",
         "https://",
         "mailto:",
     ] {
@@ -163,8 +162,18 @@ fn links() {
         "http://93.184.216.34/",
         "HTTPS://a.example/",
         "tel:+1",
+        // In the network of whoever reads it. Nothing goes there until somebody clicks on it.
+        "http://computer/",
+        "http://computer.local/",
+        "http://192.168.1.5:27183/",
+        "https://10.0.0.1/",
+        "http://172.20.0.1/",
+        "http://169.254.1.1/",
     ] {
         check_text(&format!("[a](<{address}>)"), &to(address, "a"));
+    }
+    for address in ["http://[fd12::1]/", "http://[fe80::1]:80/"] {
+        check_text(&format!("<a href=\"{address}\">a</a>"), &to(address, "a"));
     }
 }
 
@@ -317,9 +326,39 @@ fn pictures_of_the_web_stay() {
         "http://localho\u{17f}t/a.png",
         "http:/\t/127.0.0.1/a.png",
         "\nhttp://127.0.0.1/a.png",
+        // It would load by itself, also from the network of whoever reads it.
+        "http://computer/a.png",
+        "http://nas.local/a.png",
+        "http://192.168.1.5/a.png",
+        "http://[fe80::1]/a.png",
     ] {
         let html = copy(&format!("a <img src=\"{address}\" alt=\"A cat\"> b"));
         assert!(!html.contains("<img") && html.contains("A cat"), "{html}");
+    }
+    // The link around it is one, and so is the address of a film.
+    let html = copy(
+        "<a href=\"http://nas.local/x\"><img src=\"http://nas.local/a.png\" alt=\"A cat\"></a>",
+    );
+    assert!(
+        html.contains("<a href=\"http://nas.local/x\"") && html.contains("A cat"),
+        "{html}"
+    );
+    assert!(!html.contains("a.png"), "{html}");
+    for (address, is_link) in [
+        ("http://nas.local/v.mp4", true),
+        ("http://192.168.1.5/v.mp4", true),
+        ("http://localhost/v.mp4", false),
+        ("http://127.1/v.mp4", false),
+    ] {
+        for name in ["video", "audio"] {
+            let html = copy(&format!("<{name} src=\"{address}\" controls></{name}>"));
+            assert_eq!(
+                html.contains(&format!("<a href=\"{address}\"")),
+                is_link,
+                "{html}"
+            );
+            assert!(!html.contains("src="), "{html}");
+        }
     }
 }
 

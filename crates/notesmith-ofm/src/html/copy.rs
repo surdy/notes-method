@@ -12,7 +12,7 @@
 //! The other program has no styles for it, and drops those in the head. So each element has its own, without variables or anything else that is
 //! new, and the most simple elements have none.
 
-use super::host::is_elsewhere;
+use super::host::{Reach, reach_of};
 use super::look::{Look, Own};
 use super::own::{own_look, own_look_in_copy};
 use super::{Html, MOST_HTML, Options, Page, picture, write_parts};
@@ -920,15 +920,22 @@ fn colours_of(kind: &str) -> (&'static str, &'static str) {
     }
 }
 
-/// Whether a link of a copy can lead there. Nothing on the computer of whoever opens it, such as the daemon of Notesmith.
+/// Whether a link of a copy can lead there. Nothing on the computer of whoever opens it, such as the daemon of Notesmith. It can be in their network, as
+/// nothing goes there until they click on it.
 fn link(address: &str) -> bool {
     let has = |start: &str| after(address, start).is_some_and(|rest| !rest.is_empty());
-    is_of_web(address) || ["mailto:", "tel:", "sms:"].into_iter().any(has)
+    reach(address) >= Some(Reach::Near) || ["mailto:", "tel:", "sms:"].into_iter().any(has)
 }
 
+/// Whether a picture of a copy can be there. It loads by itself, so not in the network of whoever opens it either.
 fn is_of_web(address: &str) -> bool {
+    reach(address) == Some(Reach::Far)
+}
+
+/// Nothing if it is none of the web.
+fn reach(address: &str) -> Option<Reach> {
     let rest = after(address, "https://").or_else(|| after(address, "http://"));
-    rest.is_some_and(is_elsewhere)
+    rest.map(reach_of)
 }
 
 /// What is behind this start, in whatever case that is.

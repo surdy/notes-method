@@ -45,6 +45,8 @@ nobody thought of it. Not in it: classes, `data-*`, `id` but for footnotes, path
 round: a picture is left out only if it surely has no size, by a width or height of its own, or because a block around it has a width of 0. Nothing is laid out for that, no table, column, padding or margin, so a picture in an
 ordinary note is never lost by it. Text that the reading view shows has a colour and a size in the copy too, whatever styles the copy does not have. The
 resolver for it gives out no addresses, only numbers that stand for files. An embedded note is read by the same rules as for the reading view: not if it is outside of the vault, hidden, or in a reserved folder.
+A link stays if it leads to another computer, also to one in a private network (decided on 2026-12-31: nothing goes there until somebody clicks). To the computer of the reader itself, or perhaps to it, there is none. What loads by itself, so
+each picture, stays only if it is from outside of all private networks (`html/host.rs`).
 A note can begin with an `<li>` without a list, so the page stands in an `<article>`, and each embedded note in a `<section>`.
 
 **Why not from `write`:** the plan was that at first. But in one text an embedded note with HTML falls out of its paragraph and out of its box (difference 10). From
