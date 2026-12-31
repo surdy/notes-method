@@ -165,6 +165,11 @@ function follow(value: FileText, tr: Transaction): Step {
 		to += until - from;
 		from = until;
 	};
+	// Those that come back can have been noted a bit beside the place where the history puts them.
+	const stayGone = ({ at, ids, kinds }: GoneBreaks, moved: number) => {
+		const isGone = (_: number, index: number) => !returned.has(ids[index]);
+		if (ids.some(isGone)) gone.push({ at: at + moved, ids: ids.filter(isGone), kinds: kinds.filter(isGone) });
+	};
 	tr.changes.iterChanges((fromA, toA, fromB, toB, inserted) => {
 		const first = before.lineAt(fromA).number;
 		const last = toA === fromA ? first : before.lineAt(toA).number;
@@ -172,7 +177,7 @@ function follow(value: FileText, tr: Transaction): Step {
 
 		// All that is gone from here now, in the order that it had.
 		for (; next < value.gone.length && value.gone[next].at < fromA; next += 1) {
-			gone.push({ ...value.gone[next], at: value.gone[next].at + fromB - fromA });
+			stayGone(value.gone[next], fromB - fromA);
 		}
 		const [above, below]: GoneBreaks[] = [fromB, toB].map((at) => ({ at, ids: [], kinds: [] }));
 		let isAbove = isBack;
@@ -215,7 +220,7 @@ function follow(value: FileText, tr: Transaction): Step {
 		shift = toB - toA;
 	}, true);
 	stay(value.kinds.length);
-	for (; next < value.gone.length; next += 1) gone.push({ ...value.gone[next], at: value.gone[next].at + shift });
+	for (; next < value.gone.length; next += 1) stayGone(value.gone[next], shift);
 
 	const all = kindsOfFile?.length === kinds.length ? kindsOfFile : kinds;
 	return {

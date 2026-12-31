@@ -79,6 +79,17 @@ describe('a save that is sent later', () => {
 		expect(await queue.hasQueued('v', (path) => path === 'left.md')).toBe(false);
 	});
 
+	it('says of a text that waits whether it has the line endings of the file', async () => {
+		const { answers, queue } = setup();
+		answers.push(500, 500);
+		for (const isExact of [true, false]) {
+			await queue.save('v', 'exact.md', `${isExact}`, { expectedHash: 'v0', ...(isExact ? { isExact } : {}) });
+			const saves = (await offlineQueue.getAll()).filter(({ path }) => path === 'exact.md');
+			expect(saves).toMatchObject([{ content: `${isExact}`, isExact }]);
+		}
+		await queue.forget('v', 'exact.md');
+	});
+
 	it('sends nothing that was forgotten', async () => {
 		const { queue, answers, told, save, retry } = setup();
 		answers.push(500, 'new');
@@ -246,17 +257,6 @@ describe('what the queue sends', () => {
 		expect(await waiting()).toEqual([]);
 		notes['b.md'] = { body: 'mine\n', hash: 'v1' };
 		expect(await save('b.md')).toEqual({ path: 'b.md', hash: 'v1' });
-	});
-
-	it('says of a text that waits whether it has the line endings of the file', async () => {
-		const { answers, queue } = setup();
-		answers.push(500, 500);
-		for (const isExact of [true, false]) {
-			await queue.save('v', 'exact.md', `${isExact}`, { expectedHash: 'v0', ...(isExact ? { isExact } : {}) });
-			const saves = (await offlineQueue.getAll()).filter(({ path }) => path === 'exact.md');
-			expect(saves).toMatchObject([{ content: `${isExact}`, isExact }]);
-		}
-		await queue.forget('v', 'exact.md');
 	});
 
 	it('does not send a save of an earlier version that does not say its version', async () => {
