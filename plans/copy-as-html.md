@@ -41,7 +41,7 @@ switch of the reading view in [`viewer-switch.md`](viewer-switch.md).
 | HTML in the note | what DOMPurify leaves, also SVG | what the library leaves, without fields, sound and film |
 
 **Rules.** The copied page is made from the finished page in parts (`write_parts`), the same that the reading view gets, by a list of what may be there: elements, and for each its attributes. So nothing gets in only because
-nobody thought of it. Not in it: classes, `data-*`, `id` but for footnotes, paths of files, addresses of the daemon or with a token, scripts, fields, buttons, frames, and text that nobody sees on the page, also because of styles (`html/look.rs`). The
+nobody thought of it. Not in it: classes, `data-*`, `id` but for footnotes, paths of files, addresses of the daemon or with a token, scripts, fields, buttons, frames, and text that nobody sees on the page, also because of styles (`html/look.rs`, and `html/room.rs` for pictures). A style that is not surely understood never makes that something is seen. The
 resolver for it gives out no addresses, only numbers that stand for files. An embedded note is read by the same rules as for the reading view: not if it is outside of the vault, hidden, or in a reserved folder.
 A note can begin with an `<li>` without a list, so the page stands in an `<article>`, and each embedded note in a `<section>`.
 

@@ -155,7 +155,10 @@ The previous reading view has other rules:
 | Callouts and `<details>` that are folded | open |
 | Formulas and Mermaid diagrams | their source |
 | Buttons, fields, sound and video | only their text; of sound and video from the web the address |
-| Properties, comments, progress bars, and what is hidden, also by styles that make it too pale or too small to read | left out. Text that only blends in with what is behind it, such as white on white, stays: check a note from somebody else before you pass it on |
+| Properties, comments, progress bars, and what is hidden, also by styles that make it too pale or too small to read | left out |
+| Pictures without room by the styles of the note, such as in a box that has no width | left out |
+| What a style may hide, because browsers disagree on it, or because a size depends on how the page is laid out | left out in doubt |
+| What only blends in with what is behind it, such as white text on white, a picture that only the other columns of a table leave no room, and what a picture itself shows in a place that nobody can see | stays: check a note from somebody else before you pass it on |
 
 As plain text, for programs that take no HTML, the copy is the Markdown of the note without its properties. That is the text as it was written, so comments and hidden text are in it.
 

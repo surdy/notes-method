@@ -611,6 +611,357 @@ fn what_nobody_can_see_is_left_out() {
     }
 }
 
+/// A style can take back what was said before it. What browsers have for these was looked up in Chromium and WebKit.
+#[test]
+fn what_is_taken_back_counts_as_a_browser_has_it() {
+    let hidden = [
+        ("font-size:0", "font-size:16px;font:revert"),
+        ("font-size:0", "font-size:revert"),
+        (
+            "font-size:0",
+            "font-size:16px!important;font:revert-layer!important",
+        ),
+        ("font-size:0", "font-size:16px;font:unset"),
+        ("font-size:0", "font-size:math"),
+        ("font-size:0", "font:16px serif,"),
+        ("font-size:0", "font:bold bold 16px serif"),
+        ("font-size:0", "font:16px inherit"),
+        ("font-size:0", "font-size:5em;line-height:10"),
+        ("font-size:0", "font-size:10lh"),
+        ("color:transparent", "color:red;color:revert"),
+        ("color:transparent", "color:rgb(1 2 a)"),
+        ("color:transparent", "color:rgb(1, 2%, 3)"),
+        ("color:transparent", "color:hsl(1, 2, 3)"),
+        ("color:transparent", "color:color(nothing 1 1 1)"),
+        ("color:transparent", "color:lab(50deg 1 1)"),
+        (
+            "color:transparent",
+            "color:color-mix(in srgb, red 0%, blue 0%)",
+        ),
+        ("color:transparent", "color:device-cmyk(0 0 0 1)"),
+        ("color:transparent", "color:rgb(from currentcolor r g b)"),
+        ("color:red;text-shadow:0 0 1px", "color:transparent"),
+        (
+            "text-shadow:0 0 1px red",
+            "color:transparent;text-shadow:initial",
+        ),
+        ("color:transparent", "text-shadow:0 red 0"),
+        ("color:transparent", "text-shadow:0 0 1px red red"),
+        ("color:transparent", "background:red text;background:blue"),
+        (
+            "color:transparent",
+            "background:red text;background-color:#0000",
+        ),
+        ("color:transparent", "background:red text text blue"),
+        (
+            "color:transparent",
+            "background:linear-gradient(red, foo) text",
+        ),
+        (
+            "color:transparent",
+            "background:linear-gradient(#0000 99%, red) text",
+        ),
+        (
+            "color:transparent",
+            "background:linear-gradient(red, red) 0 0/1px 1px no-repeat text",
+        ),
+        ("color:transparent;background:red text", "background:blue"),
+        (
+            "color:transparent;background:red text",
+            "background-image:linear-gradient(red, blue)",
+        ),
+        // Not every browser knows these.
+        ("color:transparent", "color:accentcolor"),
+        ("font-size:0", "font-size:16px;font-size:revert-rule"),
+    ];
+    for (around, style) in hidden {
+        let source = format!("<div style='{around}'><span style='{style}'>SECRET</span></div>");
+        let copy = copy(&source);
+        assert!(!copy.contains("SECRET"), "{source}: {copy}");
+    }
+    let seen = [
+        ("font-size:20px", "font-size:0;font:revert"),
+        ("font-size:20px", "font-size:revert"),
+        ("font-size:0", "font-size:16px;font:16px inherit"),
+        ("font-size:0", "font:16px a inherit"),
+        ("font-size:0", "font:16px\"a\""),
+        (
+            "font-size:0",
+            "font:oblique 10deg small-caps 700 condensed 16px/2 \"a, b\", c d",
+        ),
+        ("font-size:0", "font-size:initial"),
+        ("color:transparent", "color:rgb(none 2% 3 / 50%)"),
+        ("color:transparent", "color:hsl(.5turn 20% 30%)"),
+        ("color:transparent", "color:oklch(from red l c h)"),
+        (
+            "color:transparent",
+            "color:color-mix(in oklch longer hue, 20% red, #0000)",
+        ),
+        ("color:transparent", "color:windowtext"),
+        ("color:transparent", "color:contrast-color(red)"),
+        ("color:transparent", "text-shadow:0 0 1px#f00"),
+        ("color:red", "color:transparent;color:revert"),
+        (
+            "color:transparent",
+            "background:linear-gradient(red, blue)text",
+        ),
+        (
+            "color:transparent",
+            "background:linear-gradient(to right, red, blue) text, #fff",
+        ),
+        ("color:transparent;background:red text", "font-size:20px"),
+        ("opacity:.5", "opacity:inherit"),
+        ("opacity:.5", "opacity:0;opacity:revert"),
+    ];
+    for (around, style) in seen {
+        let source = format!("<div style='{around}'><span style='{style}'>SEEN</span></div>");
+        let copy = copy(&source);
+        assert!(copy.contains("SEEN"), "{source}: {copy}");
+    }
+    // What the browser and the page have for the element itself.
+    for (source, is_seen) in [
+        (
+            "<div style='font-size:0'><h1 style='font-size:revert'>TEXT</h1></div>",
+            false,
+        ),
+        (
+            "<div style='font-size:0'><h1 style='font-size:revert-layer'>TEXT</h1></div>",
+            true,
+        ),
+        (
+            "<div style='font-size:0'><button style='font:revert'>TEXT</button></div>",
+            true,
+        ),
+        (
+            "<div style='font-size:0'><button>TEXT</button></div>",
+            false,
+        ),
+        (
+            "<div style='font-size:0'><font size=5 style='font-size:revert'>TEXT</font></div>",
+            false,
+        ),
+        (
+            "<div style='font-size:0'><font size=5 style='font-size:revert-layer'>TEXT</font></div>",
+            true,
+        ),
+        (
+            "<div style='color:#0000'><font color=red style='color:revert'>TEXT</font></div>",
+            false,
+        ),
+        (
+            "<div style='color:#0000'><a href='https://a.example' style='color:revert'>TEXT</a></div>",
+            true,
+        ),
+        (
+            "<div style='color:#0000'><blockquote style='color:revert'>TEXT</blockquote></div>",
+            false,
+        ),
+        (
+            "<div style='color:#0000'><blockquote style='color:revert-layer'>TEXT</blockquote></div>",
+            true,
+        ),
+        (
+            "<div style='color:#0000;text-shadow:0 0 1px red'><button>TEXT</button></div>",
+            false,
+        ),
+        // It has no box that could be paler.
+        ("<slot style='opacity:0'>TEXT</slot>", true),
+        (
+            "<div style='color:#0000;background:red text'><mark style='color:inherit'>TEXT</mark></div>",
+            false,
+        ),
+    ] {
+        let copy = copy(source);
+        assert_eq!(copy.contains("TEXT"), is_seen, "{source}: {copy}");
+    }
+    // The copy has it too: what the page says for the element is behind what the note takes back.
+    let copy = copy("<div style='font-size:0'><h1 style='font-size:revert-layer'>TEXT</h1></div>");
+    let style = "<h1 dir=\"auto\" style=\"font-size:revert-layer;font-size:16px!important\">TEXT";
+    assert!(copy.contains(style), "{copy}");
+}
+
+/// In a link of a highlight with a colour, the page has the colour of the text around it.
+#[test]
+fn a_link_in_a_highlight_is_as_pale_as_its_text() {
+    let link = "<b style='color:transparent'><a href='https://a.example'>SECRET</a></b>";
+    for (start, is_seen) in [("a ==", true), ("a ==\u{1f534}", false)] {
+        let copy = copy(&format!("{start}b {link}=="));
+        assert!(copy.contains("<mark"), "{copy}");
+        assert_eq!(copy.contains("SECRET"), is_seen, "{copy}");
+    }
+}
+
+/// The page makes no picture wider than what it is in.
+#[test]
+fn pictures_without_room_are_left_out() {
+    let hidden = [
+        ("width:0", "width:100%"),
+        ("width:0", ""),
+        ("width:100px", "width:2%"),
+        ("width:100px;width:nonsense", "inline-size:2%"),
+        ("max-width:2px", ""),
+        ("max-inline-size:100px", "width:5%;max-width:2%"),
+        ("width:20px;padding:0 10px", ""),
+        ("padding-left:100%", ""),
+        ("margin:0 50%", ""),
+        ("width:20px;border:10px solid", ""),
+        ("width:20px;border-width:10px;border-style:solid", ""),
+        ("padding-inline:50%", ""),
+        ("width:min-content", ""),
+        ("", "width:20px;padding:10px"),
+        ("", "width:20px;border:solid 10px"),
+        ("", "height:20px;padding:10px 0"),
+        ("", "width:0;width:5"),
+        ("", "width:0!important;width:50px"),
+        ("", "height:1px;min-height:2px"),
+        ("", "max-width:100px;max-width:1px"),
+        ("", "width:0;min-width:1px"),
+        ("font-size:0", "width:20em"),
+        // Some browsers take it for a part of the picture.
+        ("", "height:1%"),
+    ];
+    let picture = |around: &str, style: &str| {
+        let picture = "<img src='https://a.example/PICTURE.png'";
+        format!("<div style='{around}'>{picture} style='{style}'></div>")
+    };
+    for (around, style) in hidden {
+        let source = picture(around, style);
+        let copy = copy(&source);
+        assert!(!copy.contains("PICTURE"), "{source}: {copy}");
+    }
+    let seen = [
+        ("width:0", "max-width:none"),
+        ("width:0", "max-width:50px"),
+        ("width:0", "min-width:50px"),
+        ("width:100px", "width:10%"),
+        ("width:0;width:auto", ""),
+        ("width:0;min-width:100px", ""),
+        ("width:nonsense", ""),
+        ("width:20px;padding:0 5px", ""),
+        ("width:20px;padding:0 10px;box-sizing:content-box", ""),
+        ("width:20px;border:10px none", ""),
+        ("width:0;width:revert", ""),
+        ("padding:10px 20px", "width:50%"),
+        ("", "width:0;width:50px"),
+        ("", "width:0;min-width:50px"),
+        ("", "height:0;height:auto"),
+        ("", "width:20px;padding:10px;box-sizing:content-box"),
+        ("", "margin:0 50px"),
+        ("font-size:0", "width:20px"),
+    ];
+    for (around, style) in seen {
+        let source = picture(around, style);
+        let copy = copy(&source);
+        assert!(copy.contains("PICTURE"), "{source}: {copy}");
+    }
+    for (source, is_seen) in [
+        (
+            "<div style='width:0'><p><b><img src=PICTURE></b></p></div>",
+            false,
+        ),
+        (
+            "<div style='width:0'><img src=PICTURE width=100></div>",
+            false,
+        ),
+        // A width means nothing for a part of a line.
+        ("<span style='width:0'><img src=PICTURE></span>", true),
+        (
+            "<span style='width:0'><b style='width:inherit'><img src=PICTURE></b></span>",
+            true,
+        ),
+        (
+            "<div style='width:0'><div style='width:50px'><img src=PICTURE></div></div>",
+            true,
+        ),
+        (
+            "<div style='width:30px'><ul><li><img src=PICTURE></ul></div>",
+            true,
+        ),
+        (
+            "<div style='width:20px'><ul><li><img src=PICTURE></ul></div>",
+            false,
+        ),
+        ("<img src=PICTURE width='2%'>", true),
+        ("<img src=PICTURE width='0%'>", false),
+        (
+            "<div style='width:100px'><img src=PICTURE width='2%'></div>",
+            false,
+        ),
+        ("<img src=PICTURE width=0 style='width:auto'>", true),
+        ("<img src=PICTURE width=20 border=10>", false),
+        (
+            "<table><tr><td style='width:0'><img src=PICTURE></table>",
+            false,
+        ),
+        ("<table><tr><td width=0><img src=PICTURE></table>", true),
+        (
+            "<table><tr><td width=1>a<tr><td><img src=PICTURE></table>",
+            false,
+        ),
+        (
+            "<table><col style='width:1px'><tr><td><img src=PICTURE></table>",
+            false,
+        ),
+        ("<table width=1><tr><td><img src=PICTURE></table>", false),
+        ("<table><tr><td>a<td><img src=PICTURE></table>", true),
+        (
+            "<div style='width:0'><video controls src=PICTURE></video></div>",
+            false,
+        ),
+        (
+            "<div style='width:9px'><audio controls src=PICTURE></audio></div>",
+            true,
+        ),
+    ] {
+        let source = source.replace("PICTURE", "'https://a.example/PICTURE.png'");
+        let copy = copy(&source);
+        assert_eq!(copy.contains("PICTURE"), is_seen, "{source}: {copy}");
+    }
+    let sound = |style: &str| {
+        let source = format!("<div style='{style}'>\n\n![[m.mp3]]\n\n</div>");
+        whole(&source, &Vault::new(&FILES)).contains("m.mp3")
+    };
+    assert!(sound("width:9px") && !sound("width:0"));
+}
+
+/// Text runs out of what is too narrow for it, but for some elements that cut it off.
+#[test]
+fn text_that_is_cut_off_is_left_out() {
+    for (source, is_seen) in [
+        ("<div style='width:0'>TEXT</div>", true),
+        ("<pre style='width:0'>TEXT</pre>", true),
+        ("<pre style='width:0;padding:0'>TEXT</pre>", false),
+        ("<div style='width:0'><marquee>TEXT</marquee></div>", false),
+        ("<marquee style='width:0'>TEXT</marquee>", false),
+        ("<marquee width=0>TEXT</marquee>", false),
+        ("<textarea style='width:0'>TEXT</textarea>", false),
+        ("<div style='width:0'><textarea>TEXT</textarea></div>", true),
+        (
+            "<div style='width:0'><table><tr><td>TEXT</table></div>",
+            false,
+        ),
+        (
+            "<div style='width:9px'><table><tr><td>TEXT</table></div>",
+            true,
+        ),
+        (
+            "<table style='width:0'><tr><td style='width:0'>TEXT</table>",
+            true,
+        ),
+        ("<button style='width:0'>TEXT</button>", true),
+    ] {
+        let copy = copy(source);
+        assert_eq!(copy.contains("TEXT"), is_seen, "{source}: {copy}");
+    }
+}
+
+/// Browsers show it only if they do not know the element around it.
+#[test]
+fn the_other_text_of_a_ruby_is_left_out() {
+    let html = copy("<ruby>SEEN<rp>(SECRET</rp><rt>ABOVE</rt><rp>)</rp></ruby>");
+    assert!(html.contains("<ruby>SEEN<rt>ABOVE</rt></ruby>"), "{html}");
+}
+
 /// Nothing that can be read goes, also if something around it says that it cannot.
 #[test]
 fn what_somebody_can_see_stays() {

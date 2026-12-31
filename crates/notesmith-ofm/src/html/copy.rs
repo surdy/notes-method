@@ -13,12 +13,14 @@
 //! new, and the most simple elements have none.
 
 use super::host::is_elsewhere;
-use super::look::{Look, Own, has_no_room};
+use super::look::Look;
+use super::own::own_look;
+use super::room::Columns;
 use super::{Html, MOST_HTML, Options, Page, picture, write_parts};
 use crate::{Document, Refusal, Resolver};
 use std::borrow::Cow;
 use std::cell::RefCell;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// It can begin with an `<li>` that is in no list. The `article` keeps a browser from looking for one further out.
 const START: &str = concat!(
@@ -70,10 +72,10 @@ macro_rules! kept {
 ///
 /// Not there, so that only their text stays: what somebody can use or that moves (`button`, `select`, `textarea`, `marquee` and others). `details`,
 /// `audio`, `video` and `input` have rules of their own.
-static KEPT: [(&str, &str); 76] = kept![
+static KEPT: [(&str, &str); 75] = kept![
     "a" "abbr" "acronym" "address" "article" "aside" "b" "bdi" "bdo" "big" "blockquote" "br" "caption" "center" "cite" "code" "col"
     "colgroup" "dd" "del" "dfn" "dir" "div" "dl" "dt" "em" "figcaption" "figure" "font" "footer" "h1" "h2" "h3" "h4" "h5" "h6" "header"
-    "hgroup" "hr" "i" "ins" "kbd" "li" "main" "mark" "menu" "nav" "ol" "p" "pre" "q" "rp" "rt" "ruby" "s" "samp" "section" "small"
+    "hgroup" "hr" "i" "ins" "kbd" "li" "main" "mark" "menu" "nav" "ol" "p" "pre" "q" "rt" "ruby" "s" "samp" "section" "small"
     "span" "strike" "strong" "sub" "sup" "table" "tbody" "td" "tfoot" "th" "thead" "time" "tr" "tt" "u" "ul" "var" "wbr"
 ];
 
@@ -180,6 +182,7 @@ impl Files<'_> {
 
 fn copy_of(page: &Page, most: usize, files: &Files) -> Result<String, Refusal> {
     let length = page.parts.iter().map(|it| it.html.len()).sum();
+    let (with_blocks, columns) = looked_through(page)?;
     let mut copy = Copy {
         html: Html::new(length, most),
         page,
@@ -188,13 +191,14 @@ fn copy_of(page: &Page, most: usize, files: &Files) -> Result<String, Refusal> {
         skipped: 0,
         links: 0,
         pre: 0,
-        with_blocks: with_blocks(page)?,
+        with_blocks,
+        columns,
         files,
         bytes_left: MOST_PICTURES,
         no_pictures: HashSet::new(),
         name: None,
         look: Look::PAGE,
-        restored: "",
+        restored: ("", ""),
     };
     copy.html.push(START);
     if let Some(note) = page.parts.first() {
@@ -218,15 +222,23 @@ fn copy_of(page: &Page, most: usize, files: &Files) -> Result<String, Refusal> {
 
 /// The paragraphs of the page that have an embedded note in them, by where the names of their tags are in memory. That note has blocks, and as HTML
 /// in one text they would end the paragraph.
-fn with_blocks(page: &Page) -> Result<HashSet<usize>, Refusal> {
+///
+/// Also how many columns each table has, by the same places.
+fn looked_through(page: &Page) -> Result<(HashSet<usize>, HashMap<usize, Columns>), Refusal> {
     let mut found = HashSet::new();
+    let mut columns = HashMap::new();
     for part in &page.parts {
         let mut open: Vec<&str> = Vec::new();
+        // Of each table that is open: its place, and how many cells the row has.
+        let mut tables: Vec<(usize, usize)> = Vec::new();
         for piece in Pieces(&part.html) {
             let Piece::Tag(tag) = piece else { continue };
             if tag.is_end {
                 if open.last().is_some_and(|name| *name == tag.name) {
                     open.pop();
+                    if tag.name == "table" {
+                        tables.pop();
+                    }
                 }
                 continue;
             }
@@ -240,13 +252,36 @@ fn with_blocks(page: &Page) -> Result<HashSet<usize>, Refusal> {
                     }
                 }
             }
+            match (tag.name, tables.last_mut()) {
+                ("table", _) => {
+                    let memory = tables.try_reserve(1);
+                    memory.map_err(|_| Refusal::OutOfMemory)?;
+                    tables.push((place_of(tag.name), 0));
+                }
+                ("tr", Some((_, cells))) => *cells = 0,
+                ("td" | "th", Some((table, cells))) => {
+                    let count = tag.value("colspan").and_then(|it| it.trim().parse().ok());
+                    *cells += count.unwrap_or(1).clamp(1, 1000);
+                    let memory = columns.try_reserve(1);
+                    memory.map_err(|_| Refusal::OutOfMemory)?;
+                    let all: &mut Columns = columns.entry(*table).or_default();
+                    all.count = all.count.max(*cells);
+                    let style = tag.value("style").unwrap_or_default();
+                    let own = own_look(&tag, &Look::PAGE, Columns::default());
+                    let width = Look::PAGE.inside(&own, style).width();
+                    if let Some(width) = width {
+                        all.width = Some(all.width.map_or(width, |it| it.max(width)));
+                    }
+                }
+                _ => {}
+            }
             if !VOID.contains(&tag.name) {
                 open.try_reserve(1).map_err(|_| Refusal::OutOfMemory)?;
                 open.push(tag.name);
             }
         }
     }
-    Ok(found)
+    Ok((found, columns))
 }
 
 fn place_of(name: &str) -> usize {
@@ -273,6 +308,7 @@ struct Copy<'p> {
     links: usize,
     pre: usize,
     with_blocks: HashSet<usize>,
+    columns: HashMap<usize, Columns>,
     files: &'p Files<'p>,
     /// Of [`MOST_PICTURES`].
     bytes_left: usize,
@@ -283,7 +319,8 @@ struct Copy<'p> {
     /// Of the element whose tag was read last.
     look: Look,
     /// For that element, if the page shows its text and that around it not: the styles that make it so in the copy.
-    restored: &'static str,
+    /// Before those of the note, or after them.
+    restored: (&'static str, &'static str),
 }
 
 /// An element of the page whose end has not come yet.
@@ -314,17 +351,24 @@ impl<'p> Copy<'p> {
     /// Finds out how the element with this tag looks.
     fn look_at(&mut self, tag: &Tag) {
         let around = self.look_around();
-        let own = own_look(tag);
+        let columns = self.columns.get(&place_of(tag.name)).copied();
+        let own = own_look(tag, &around, columns.unwrap_or_default());
         let style = tag.value("style").map(meaning).unwrap_or_default();
-        self.look = around.inside(own, &style);
+        self.look = around.inside(&own, &style);
+        // A note can take back what it says itself, and in the copy that is with what the page says.
+        let is_taken_back = style.to_ascii_lowercase().contains("revert");
         self.restored = match (
-            own.has_colour && !around.has_colour(),
-            own.size.is_some() && !around.has_size(),
+            self.look.needs_colour(),
+            self.look.needs_size(),
+            is_taken_back,
         ) {
-            (false, false) => "",
-            (true, false) => "color:#1f2937",
-            (false, true) => "font-size:16px",
-            (true, true) => "color:#1f2937;font-size:16px",
+            (false, false, _) => ("", ""),
+            (true, false, false) => ("color:#1f2937", ""),
+            (false, true, false) => ("font-size:16px", ""),
+            (true, true, false) => ("color:#1f2937;font-size:16px", ""),
+            (true, false, true) => ("", "color:#1f2937!important"),
+            (false, true, true) => ("", "font-size:16px!important"),
+            (true, true, true) => ("", "color:#1f2937!important;font-size:16px!important"),
         };
     }
 
@@ -380,6 +424,12 @@ impl<'p> Copy<'p> {
                 self.push_open(tag, "", true)
             };
         }
+        if matches!(tag.name, "col" | "colgroup") {
+            let table = self.open.iter_mut().rev().find(|it| it.name == "table");
+            if let Some(table) = table {
+                table.look.narrow(&self.look);
+            }
+        }
         if is_void {
             self.void(tag);
             return Ok(());
@@ -398,7 +448,8 @@ impl<'p> Copy<'p> {
                 self.name = Some(name);
                 return self.push_open(tag, "", false);
             }
-            if self.look.shows_text() {
+            let is_shown = !tag.has_class("media-embed") || self.look.has_room_inside();
+            if is_shown && self.look.shows_text() {
                 self.push_name(name);
             }
             return self.push_open(tag, "", true);
@@ -499,7 +550,7 @@ impl<'p> Copy<'p> {
         }
         let of_note = tag.value("style").unwrap_or_default();
         let mut start = " style=\"";
-        for style in [self.restored, own, of_note] {
+        for style in [self.restored.0, own, of_note, self.restored.1] {
             if !style.is_empty() {
                 self.html.push(start);
                 self.html.push(style);
@@ -580,8 +631,7 @@ impl<'p> Copy<'p> {
 
     fn picture(&mut self, tag: &Tag) {
         let name = self.name.take();
-        let style = tag.value("style").map(meaning).unwrap_or_default();
-        if has_no_room(&style, tag.value("width"), tag.value("height")) {
+        if !self.look.has_room() {
             return;
         }
         let source = tag.value("src").map(meaning).unwrap_or_default();
@@ -705,8 +755,8 @@ impl<'p> Copy<'p> {
         self.html.push("<div");
         self.push_direction(tag);
         self.html.push(" style=\"");
-        if !self.restored.is_empty() {
-            self.html.push(self.restored);
+        if !self.restored.0.is_empty() {
+            self.html.push(self.restored.0);
             self.html.push(";");
         }
         self.html
@@ -731,7 +781,7 @@ impl<'p> Copy<'p> {
 
     /// Of a film or a sound in HTML of the note.
     fn address(&mut self, tag: &Tag) {
-        if !self.look.shows_text() {
+        if !self.look.shows_text() || !self.look.has_room() {
             return;
         }
         let address = tag.value("src").map(meaning).unwrap_or_default();
@@ -778,12 +828,12 @@ const IN_BOXES: [&str; 3] = [
 
 /// With all that is in it: what the page does not show, and what only the app can use.
 ///
-/// These are all of the elements in `open.rs` whose text no browser shows. That of a `meter` or a `progress` is for browsers that do not know them, and a
+/// These are all of the elements in `open.rs` whose text no browser shows. That of a `meter`, a `progress` or an `rp` is for browsers that do not know them, and a
 /// `title` belongs in the head. That of `audio` and `video` is left out too, but they can have an address.
 fn is_left_out(tag: &Tag) -> bool {
     let is_hidden = |name| tag.value(name).is_some();
     let is_ours = |class| tag.has_class(class);
-    matches!(tag.name, "svg" | "meter" | "progress" | "title")
+    matches!(tag.name, "svg" | "meter" | "progress" | "rp" | "title")
         // Without them, nothing of it is on the page.
         || tag.name == "audio" && !is_hidden("controls")
         || ["hidden", "popover"].into_iter().any(is_hidden)
@@ -807,65 +857,6 @@ fn colours_of(kind: &str) -> (&'static str, &'static str) {
         "quote" | "cite" => ("#57606a", "#f6f8fa"),
         _ => ("#1d4ed8", "#eff6ff"),
     }
-}
-
-/// How the page has this element, as far as [`Look`] needs it: by `note.css` of the app, and by what browsers do.
-fn own_look(tag: &Tag) -> Own {
-    let is_link = || tag.value("href").is_some() || tag.has_class("tag");
-    let mut own = Own {
-        has_colour: match tag.name {
-            "li" | "blockquote" | "mark" => true,
-            "a" => is_link(),
-            "div" => ["callout", "callout-title"]
-                .iter()
-                .any(|it| tag.has_class(it)),
-            // Browsers take nearly anything for a colour there.
-            "font" => tag.value("color").is_some_and(|it| {
-                let it = it.trim();
-                !it.is_empty() && !it.eq_ignore_ascii_case("transparent")
-            }),
-            // Of what is not there.
-            _ => ["mod-empty", "mod-empty-attachment"]
-                .iter()
-                .any(|it| tag.has_class(it)),
-        },
-        ..Own::default()
-    };
-    match tag.name {
-        // The app has fixed sizes for these three.
-        "h1" => own.size = Some(28.0),
-        "h2" => own.size = Some(22.0),
-        "h3" => own.size = Some(19.0),
-        "font" => own.size = tag.value("size").and_then(size_of_font),
-        "small" | "sub" | "sup" => own.factor = Some(1.0 / 1.2),
-        "big" => own.factor = Some(1.2),
-        "rt" => own.factor = Some(0.5),
-        "code" => own.factor = Some(0.9),
-        _ => {}
-    }
-    own
-}
-
-/// By a number up to 7, also one that is added to 3.
-fn size_of_font(value: &str) -> Option<f64> {
-    let value = value.trim_start();
-    let digits = value.trim_start_matches(['+', '-']);
-    let end = digits.find(|it: char| !it.is_ascii_digit());
-    let number: i64 = digits.get(..end.unwrap_or(digits.len()))?.parse().ok()?;
-    let number = match value.chars().next() {
-        Some('+') => number.saturating_add(3),
-        Some('-') => 3 - number,
-        _ => number,
-    };
-    Some(match number {
-        ..=1 => 10.0,
-        2 => 13.0,
-        3 => 16.0,
-        4 => 18.0,
-        5 => 24.0,
-        6 => 32.0,
-        _ => 48.0,
-    })
 }
 
 /// Whether a link of a copy can lead there. Nothing on the computer of whoever opens it, such as the daemon of Notesmith.
@@ -901,8 +892,8 @@ enum Piece<'p> {
     Tag(Tag<'p>),
 }
 
-struct Tag<'p> {
-    name: &'p str,
+pub(super) struct Tag<'p> {
+    pub(super) name: &'p str,
     is_end: bool,
     /// Behind the name.
     attributes: &'p str,
@@ -943,12 +934,12 @@ impl<'p> Tag<'p> {
         })
     }
 
-    fn value(&self, name: &str) -> Option<&'p str> {
+    pub(super) fn value(&self, name: &str) -> Option<&'p str> {
         self.attributes()
             .find_map(|(it, value)| (it == name).then_some(value))
     }
 
-    fn has_class(&self, class: &str) -> bool {
+    pub(super) fn has_class(&self, class: &str) -> bool {
         let classes = self.value("class").unwrap_or_default();
         classes.split(' ').any(|it| it == class)
     }
@@ -965,7 +956,7 @@ impl<'p> Tag<'p> {
         (start..start + text.len()).contains(&place_of(self.name))
     }
 
-    fn is_embedded_note(&self) -> bool {
+    pub(super) fn is_embedded_note(&self) -> bool {
         self.name == "span" && self.has_class("internal-embed") && self.has_class("markdown-embed")
     }
 }

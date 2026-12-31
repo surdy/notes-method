@@ -1,42 +1,92 @@
-//! Whether somebody who reads the page can see a text there, by the styles of the note.
+//! Whether somebody who reads the page can see something there, by the styles of the note.
 //!
 //! What nobody can see is not in a copy: whoever copies a note would give it away without knowing. Several styles can do that together, and one further
-//! in can undo it, so this goes along with the elements. It knows what `style.rs` lets through, and what the page has styles for itself. A value
-//! that a browser does not take counts for nothing here either.
+//! in can undo it, so this goes along with the elements. It knows what `style.rs` lets through, and what the page has styles for itself.
 //!
-//! **Not found:** text in the colour of what is behind it, such as white on white. To know that, the page would have to be drawn.
+//! **What is not surely understood never makes that something is seen**, see [`decide`]. A value that a browser does not take counts for nothing.
+//!
+//! **Not found:** text in the colour of what is behind it, such as white on white, and what a picture shows itself. To know that, the page would
+//! have to be drawn.
+
+use super::colour::{Colour, colour, gradient};
+use super::css::{
+    Letters, Resets, Said, between_commas, decide, declared, is_reset, is_word, length, number,
+    only_token, part, tokens,
+};
+use super::room::{Frame, Room};
 
 /// Paler than this, as a part of what is there without it, and nobody can read it.
 const PALEST: f64 = 0.05;
-/// In `px`. Smaller, and nobody can read it.
-const SMALLEST: f64 = 3.0;
-/// How large the text of the page is.
-const ORDINARY: f64 = 16.0;
-/// How many functions of a colour can be in one another. What is deeper counts as not to be seen.
-const DEEPEST: usize = 8;
+/// In `px`. Smaller, and nobody can read it, or see what a picture has.
+pub(super) const SMALLEST: f64 = 3.0;
+/// The text of the page.
+const PAGE: Letters = Letters {
+    size: 16.5,
+    line: 1.62,
+};
+/// How large the text is for a browser, and so for `medium`.
+const MEDIUM: f64 = 16.0;
+/// How high a line is at least if the note leaves that to the browser.
+const LOWEST_LINE: f64 = 1.1;
+/// `style.rs` lets no more through in one declaration.
+const MOST_SHADOWS: usize = 4;
 
-/// How the text in an element looks. The numbers are parts of 1, but for the size.
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// How what is in an element looks. The numbers are parts of 1.
+#[derive(Clone, Copy)]
 pub(super) struct Look {
     /// Of all that is in it. Nothing further in can undo that.
     opacity: f64,
     /// Of this element alone.
     own_opacity: f64,
     colour: f64,
-    shadow: f64,
+    shadows: [Colour; MOST_SHADOWS],
     /// Of a background that is only where the letters are.
     behind: f64,
-    size: f64,
+    letters: Letters,
+    room: Room,
+    is_in_highlight: bool,
+    /// Whether the text would have no colour, or no size, without what the page says for the element itself.
+    needs_colour: bool,
+    needs_size: bool,
 }
 
-/// What the page says for an element itself, before the note does.
+/// How large the text of an element is, if the note does not say it.
+#[derive(Clone, Copy, Default)]
+pub(super) enum Size {
+    #[default]
+    Around,
+    /// In `px`.
+    Fixed(f64),
+    /// As a part of the text around it.
+    Of(f64),
+}
+
+impl Size {
+    fn from(self, around: f64) -> f64 {
+        match self {
+            Self::Around => around,
+            Self::Fixed(size) => size,
+            Self::Of(part) => part * around,
+        }
+    }
+}
+
+/// What is said for an element itself, before the note does.
 #[derive(Clone, Copy, Default)]
 pub(super) struct Own {
+    /// By the page. With that is what the browser has, and what the page does not say otherwise.
     pub(super) has_colour: bool,
-    /// In `px`.
-    pub(super) size: Option<f64>,
-    /// Of the text around it.
-    pub(super) factor: Option<f64>,
+    pub(super) size: Size,
+    /// By the browser alone, for a note that takes back what the page says.
+    pub(super) has_colour_of_browser: bool,
+    pub(super) size_of_browser: Size,
+    /// How high its lines are, if that is not as around it.
+    pub(super) line: Option<f64>,
+    pub(super) has_background: bool,
+    pub(super) has_no_shadow: bool,
+    /// An ordinary one has no colour.
+    pub(super) is_highlight: bool,
+    pub(super) frame: Frame,
 }
 
 impl Look {
@@ -44,226 +94,384 @@ impl Look {
         opacity: 1.0,
         own_opacity: 1.0,
         colour: 1.0,
-        shadow: 0.0,
+        shadows: [Colour::NONE; MOST_SHADOWS],
         behind: 0.0,
-        size: ORDINARY,
+        letters: PAGE,
+        room: Room::PAGE,
+        is_in_highlight: false,
+        needs_colour: false,
+        needs_size: false,
     };
 
     /// Whether anything of the element is there to be seen, also a picture.
     pub(super) fn is_there(&self) -> bool {
-        self.opacity >= PALEST
+        self.opacity >= PALEST && !self.room.is_shut()
     }
 
-    pub(super) fn has_colour(&self) -> bool {
-        self.colour >= PALEST
+    /// Whether this picture, film or sound is large enough to be seen.
+    pub(super) fn has_room(&self) -> bool {
+        self.room.has_picture()
     }
 
-    pub(super) fn has_size(&self) -> bool {
-        self.size >= SMALLEST
+    /// Whether a sound that is directly in it can be seen.
+    pub(super) fn has_room_inside(&self) -> bool {
+        self.room.has_any()
+    }
+
+    pub(super) fn is_in_highlight(&self) -> bool {
+        self.is_in_highlight
+    }
+
+    pub(super) fn needs_colour(&self) -> bool {
+        self.needs_colour
+    }
+
+    pub(super) fn needs_size(&self) -> bool {
+        self.needs_size
     }
 
     pub(super) fn shows_text(&self) -> bool {
-        let strongest = self.colour.max(self.shadow).max(self.behind);
-        self.opacity * strongest >= PALEST && self.has_size()
+        let shadows = self.shadows.iter().map(|it| it.with(self.colour));
+        let strongest = shadows.fold(self.colour.max(self.behind), f64::max);
+        self.opacity * strongest >= PALEST && self.letters.size >= SMALLEST
+    }
+
+    /// Of a cell, in `px`, if the note says it so.
+    pub(super) fn width(&self) -> Option<f64> {
+        self.room.width_of_cell()
+    }
+
+    /// For a column of the table that this is of, by the look of its `col`.
+    pub(super) fn narrow(&mut self, column: &Self) {
+        self.room.narrow(&column.room);
     }
 
     /// Of an element in this one.
-    pub(super) fn inside(&self, own: Own, style: &str) -> Self {
-        let size = own.size.unwrap_or(self.size * own.factor.unwrap_or(1.0));
-        let mut look = Self {
-            own_opacity: 1.0,
-            colour: if own.has_colour { 1.0 } else { self.colour },
-            size,
-            ..*self
-        };
-        if style.is_empty() {
-            return look;
-        }
+    pub(super) fn inside(&self, own: &Own, style: &str) -> Self {
         let style = style.to_ascii_lowercase();
-        let of = |names: &'static [&'static str]| last(&style, names);
-        let size = of(&["font-size", "font"]).find_map(|(name, value)| match name {
-            "font" => size_of_font(value, self.size),
-            _ => size_of(only_word(value)?, self.size),
-        });
-        look.size = size.unwrap_or(look.size);
-        let colour = of(&["color"]).find_map(|(_, it)| colour(only_word(it)?, self.colour, 0));
-        look.colour = colour.unwrap_or(look.colour);
-        let shadow = of(&["text-shadow"]).find_map(|(_, it)| shadow(it, self.shadow, look.colour));
-        look.shadow = shadow.unwrap_or(look.shadow);
-        let opacity = of(&["opacity"]).find_map(|(_, it)| match only_word(it)? {
-            "inherit" => Some(self.own_opacity),
-            "initial" | "unset" | "revert" | "revert-layer" => Some(1.0),
-            number => part(number),
-        });
-        look.own_opacity = opacity.unwrap_or(1.0);
-        look.opacity = self.opacity * look.own_opacity;
-        if of(&["background"]).any(|(_, it)| words(it).any(|word| word == "text")) {
-            let all = of(&["background", "background-color", "background-image"]);
-            let strongest = all.map(|(_, it)| strongest(it, look.colour));
-            look.behind = strongest.fold(look.behind, f64::max);
+        let letters = Letters {
+            size: self.size_in(own.size, own, &style),
+            line: self.line_in(own, &style),
+        };
+        let colour = self.colour_in(own.has_colour, own, &style);
+        let own_opacity = opacity_in(&style, self.own_opacity);
+        let has_nothing = |of_text: f64, least: f64| of_text < least;
+        let mut look = Self {
+            opacity: self.opacity,
+            own_opacity,
+            colour,
+            shadows: self.shadows_in(own, &style),
+            behind: 0.0,
+            letters,
+            room: self.room.inside(&own.frame, &style, letters),
+            is_in_highlight: self.is_in_highlight || own.is_highlight,
+            needs_colour: own.has_colour && has_nothing(self.colour_in(false, own, &style), PALEST),
+            needs_size: matches!(own.size, Size::Fixed(_))
+                && has_nothing(self.size_in(Size::Around, own, &style), SMALLEST),
+        };
+        look.behind = self.behind_in(own, &style, colour);
+        // Without a box of its own, nothing is paler.
+        if !own.frame.is_only_content() {
+            look.opacity *= own_opacity;
         }
         look
     }
-}
 
-/// Whether a style, or else the `width` or `height` of an image, leaves nothing of it to be seen.
-pub(super) fn has_no_room(style: &str, width: Option<&str>, height: Option<&str>) -> bool {
-    let style = style.to_ascii_lowercase();
-    let of_style = |names| {
-        last(&style, names).find_map(|(_, value)| {
-            let word = only_word(value)?;
-            match word.strip_suffix('%') {
-                // Of a page that is a few hundred wide.
-                Some(number) => Some(number.parse::<f64>().ok()? * 3.0),
-                None => length(word, ORDINARY),
-            }
-        })
-    };
-    let of_attribute = |value: Option<&str>| {
-        let value = value?.trim_start();
-        let digits = value.trim_start_matches(|it: char| it.is_ascii_digit() || it == '.');
-        value.get(..value.len() - digits.len())?.parse().ok()
-    };
-    let is_nothing = |size: Option<f64>| size.is_some_and(|it| it < SMALLEST);
-    is_nothing(of_style(&["width", "inline-size"]).or_else(|| of_attribute(width)))
-        || is_nothing(of_style(&["height", "block-size"]).or_else(|| of_attribute(height)))
-        || is_nothing(of_style(&["max-width", "max-inline-size"]))
-        || is_nothing(of_style(&["max-height", "max-block-size"]))
-}
+    fn size_in(&self, page: Size, own: &Own, style: &str) -> f64 {
+        let around = self.letters.size;
+        let resets = Resets {
+            inherit: around,
+            initial: MEDIUM,
+            unset: around,
+            revert: own.size_of_browser.from(around),
+            revert_layer: page.from(around),
+        };
+        let said = declared(style, &["font-size", "font"]).map(|(name, value)| {
+            resets.find(value).or_else(|| match name {
+                "font" => font(value, self.letters).map(|(it, is_sure)| (it.size, is_sure)),
+                _ => size_of(only_token(value)?, self.letters),
+            })
+        });
+        decide(said, page.from(around), f64::min)
+    }
 
-/// The declarations of these properties, and the one that counts most first.
-fn last<'s>(
-    style: &'s str,
-    names: &'static [&'static str],
-) -> impl Iterator<Item = (&'s str, &'s str)> {
-    let all = move |important: bool| {
-        // No value has a `;` in quotes, see `style.rs`.
-        style.rsplit(';').filter_map(move |it| {
-            let (name, value) = it.split_once(':')?;
-            let name = name.trim();
-            let (value, is_important) = match value.split_once('!') {
-                Some((value, word)) if word.trim() == "important" => (value, true),
-                Some(_) => return None,
-                None => (value, false),
-            };
-            (names.contains(&name) && is_important == important).then_some((name, value.trim()))
-        })
-    };
-    all(true).chain(all(false))
-}
+    fn line_in(&self, own: &Own, style: &str) -> f64 {
+        let around = self.letters.line;
+        let page = own.line.unwrap_or(around);
+        let resets = Resets {
+            inherit: around,
+            initial: LOWEST_LINE,
+            unset: around,
+            revert: around,
+            revert_layer: page,
+        };
+        let said = declared(style, &["line-height", "font"]).map(|(name, value)| {
+            resets.find(value).or_else(|| match name {
+                "font" => font(value, self.letters).map(|(it, is_sure)| (it.line, is_sure)),
+                _ => line_of(only_token(value)?),
+            })
+        });
+        decide(said, page, f64::min)
+    }
 
-/// Split where this is, but not in brackets or in quotes.
-fn split(text: &str, is_end: impl Fn(char) -> bool) -> impl Iterator<Item = &str> {
-    let mut rest = Some(text);
-    std::iter::from_fn(move || {
-        let all = rest?;
-        let (mut depth, mut quote) = (0_usize, None);
-        for (at, character) in all.char_indices() {
-            match (quote, character) {
-                (Some(open), _) if open == character => quote = None,
-                (Some(_), _) => {}
-                (None, '"' | '\'') => quote = Some(character),
-                (None, '(') => depth += 1,
-                (None, ')') => depth = depth.saturating_sub(1),
-                (None, _) if depth == 0 && is_end(character) => {
-                    let (before, behind) = all.split_at_checked(at)?;
-                    rest = behind.get(character.len_utf8()..);
-                    return Some(before);
+    fn colour_in(&self, has_colour: bool, own: &Own, style: &str) -> f64 {
+        let or_around = |has_colour| if has_colour { 1.0 } else { self.colour };
+        let resets = Resets {
+            inherit: self.colour,
+            initial: 1.0,
+            unset: self.colour,
+            revert: or_around(own.has_colour_of_browser),
+            revert_layer: or_around(has_colour),
+        };
+        let said = declared(style, &["color"]).map(|(_, value)| {
+            let token = only_token(value)?;
+            let of_colour = |(it, is_sure): (Colour, bool)| (it.with(self.colour), is_sure);
+            let said = resets.find(value).or_else(|| colour(token).map(of_colour));
+            said.or_else(|| is_word(token).then_some((self.colour, false)))
+        });
+        decide(said, or_around(has_colour), f64::min)
+    }
+
+    fn shadows_in(&self, own: &Own, style: &str) -> [Colour; MOST_SHADOWS] {
+        const NONE: [Colour; MOST_SHADOWS] = [Colour::NONE; MOST_SHADOWS];
+        let own = if own.has_no_shadow {
+            NONE
+        } else {
+            self.shadows
+        };
+        let resets = Resets {
+            inherit: self.shadows,
+            initial: NONE,
+            unset: self.shadows,
+            revert: own,
+            revert_layer: own,
+        };
+        let said = declared(style, &["text-shadow"]).map(|(_, value)| {
+            let said = resets.find(value).or_else(|| shadows(value));
+            said.or_else(|| is_word(value).then_some((NONE, value == "none")))
+        });
+        // Which of two is the stronger one depends on the text further in.
+        decide(said, own, |_, _| NONE)
+    }
+
+    /// How strong a background is that only the letters have.
+    fn behind_in(&self, own: &Own, style: &str, colour_of_text: f64) -> f64 {
+        if own.frame.is_only_content() {
+            return self.behind;
+        }
+        let around = if own.has_background { 0.0 } else { self.behind };
+        let of_name = |names| {
+            declared(style, names).map(move |(name, value)| match name {
+                _ if is_word(value) && is_reset(value) => {
+                    let paint = if value == "inherit" {
+                        Paint::OTHER
+                    } else {
+                        Paint::NONE
+                    };
+                    Some((Back::all(paint), true))
                 }
-                _ => {}
+                "background" => background(value, colour_of_text),
+                "background-image" => image(value, colour_of_text),
+                _ => {
+                    let (colour, is_sure) = colour(only_token(value)?)?;
+                    let strength = colour.with(colour_of_text);
+                    let paint = Paint::of(strength, strength, true);
+                    Some((Back::all(paint), is_sure))
+                }
+            })
+        };
+        let lesser = |_, _| Back::all(Paint::OTHER);
+        let back = decide(of_name(&["background"]), Back::all(Paint::NONE), lesser);
+        let is_shorthand = |names| {
+            let first = declared(style, names).next();
+            first.is_none_or(|(name, _)| name == "background")
+        };
+        let mut image = back.image;
+        if !is_shorthand(&["background", "background-image"]) {
+            let of_image = of_name(&["background", "background-image"]);
+            image = decide(of_image, Back::all(Paint::NONE), lesser).image;
+            image.strength *= f64::from(u8::from(back.is_for_text));
+        }
+        let mut colour = back.colour;
+        if !is_shorthand(&["background", "background-color"]) {
+            let of_colour = of_name(&["background", "background-color"]);
+            colour = decide(of_colour, Back::all(Paint::NONE), lesser).colour;
+            colour.strength *= f64::from(u8::from(back.is_for_text));
+        }
+        if image.is_there || colour.is_there {
+            // It is over that of what this is in.
+            image.strength.max(colour.strength)
+        } else {
+            around
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Paint {
+    /// Where the letters are, and nothing if it is elsewhere too.
+    strength: f64,
+    is_there: bool,
+}
+
+impl Paint {
+    const NONE: Self = Self::of(0.0, 0.0, true);
+    const OTHER: Self = Self {
+        strength: 0.0,
+        is_there: true,
+    };
+
+    /// `strongest` is where there is the most of it.
+    const fn of(strength: f64, strongest: f64, is_for_text: bool) -> Self {
+        Self {
+            strength: if is_for_text { strength } else { 0.0 },
+            is_there: strongest > 0.0,
+        }
+    }
+}
+
+/// A background. The image is over the colour.
+#[derive(Clone, Copy)]
+struct Back {
+    image: Paint,
+    colour: Paint,
+    /// Whether all of it is only where the letters are.
+    is_for_text: bool,
+}
+
+impl Back {
+    const fn all(paint: Paint) -> Self {
+        Self {
+            image: paint,
+            colour: paint,
+            is_for_text: false,
+        }
+    }
+}
+
+/// Of the property that says all about a background in one.
+fn background(value: &str, text: f64) -> Said<Back> {
+    let mut back = Back::all(Paint::NONE);
+    back.is_for_text = true;
+    let mut is_sure = true;
+    let mut layers = between_commas(value).peekable();
+    while let Some(layer) = layers.next() {
+        let (mut image, mut colour_of_layer, mut boxes) = (None, None, 0);
+        let mut is_text = false;
+        let (mut has_repeat, mut is_empty) = (false, true);
+        for token in tokens(layer) {
+            is_empty = false;
+            match token {
+                "border-box" | "padding-box" | "content-box" | "text" => {
+                    boxes += 1;
+                    is_sure &= !is_text;
+                    is_text = token == "text";
+                }
+                "none" if image.is_none() => image = Some((0.0, 0.0)),
+                "repeat" | "repeat-x" | "repeat-y" | "scroll" if !has_repeat => has_repeat = true,
+                _ => {
+                    if let Some((strength, is_known)) = gradient(token, text) {
+                        is_sure &= is_known;
+                        image.replace(strength).is_none().then_some(())?;
+                    } else if let Some((colour, is_known)) = colour(token) {
+                        is_sure &= is_known;
+                        let other = colour_of_layer.replace(colour.with(text));
+                        other.is_none().then_some(())?;
+                    } else if token.contains('(') || token.starts_with('#') {
+                        return None;
+                    } else {
+                        // Where it is and how large, which can be next to nothing.
+                        is_sure = false;
+                    }
+                }
             }
         }
-        rest = None;
-        Some(all)
-    })
-}
-
-fn words(text: &str) -> impl Iterator<Item = &str> {
-    split(text, |it| it.is_ascii_whitespace()).filter(|it| !it.is_empty())
-}
-
-fn only_word(text: &str) -> Option<&str> {
-    let mut words = words(text);
-    words.next().filter(|_| words.next().is_none())
-}
-
-/// As a part of 1.
-fn part(text: &str) -> Option<f64> {
-    let number = match text.strip_suffix('%') {
-        Some(number) => number.parse::<f64>().ok()? / 100.0,
-        None => text.parse().ok()?,
-    };
-    text.starts_with(|it: char| !it.is_ascii_alphabetic())
-        .then_some(number.clamp(0.0, 1.0))
-}
-
-/// In `px`, for text of this size.
-fn length(text: &str, size: f64) -> Option<f64> {
-    let digits = text.trim_end_matches(|it: char| it.is_ascii_alphabetic());
-    let number: f64 = digits.parse().ok()?;
-    let unit = match text.get(digits.len()..)? {
-        "" if number == 0.0 => 0.0,
-        "px" => 1.0,
-        "pt" => 4.0 / 3.0,
-        "pc" => 16.0,
-        "in" => 96.0,
-        "cm" => 96.0 / 2.54,
-        "mm" => 9.6 / 2.54,
-        "q" => 2.4 / 2.54,
-        "rem" => ORDINARY,
-        "em" => size,
-        "ex" | "ch" => size / 2.0,
-        "lh" => size * 1.5,
-        _ => return None,
-    };
-    Some(number * unit)
-}
-
-fn size_of(word: &str, around: f64) -> Option<f64> {
-    if let Some(number) = word.strip_suffix('%') {
-        return Some(number.parse::<f64>().ok()? / 100.0 * around);
+        if is_empty || boxes > 2 || colour_of_layer.is_some() && layers.peek().is_some() {
+            return None;
+        }
+        let (strength, strongest) = image.unwrap_or_default();
+        let image = Paint::of(strength, strongest, is_text);
+        let is_covered = !back.is_for_text;
+        if !is_covered {
+            back.image.strength = back.image.strength.max(image.strength);
+        }
+        back.image.is_there |= image.is_there;
+        back.is_for_text &= is_text || !image.is_there && layers.peek().is_some();
+        if let Some(strength) = colour_of_layer {
+            back.colour = Paint::of(strength, strength, back.is_for_text);
+        }
     }
-    Some(match word {
+    Some((back, is_sure))
+}
+
+fn image(value: &str, text: f64) -> Said<Back> {
+    let (mut strength, mut strongest) = (0.0_f64, 0.0_f64);
+    let mut is_sure = true;
+    for one in between_commas(value) {
+        let one = only_token(one)?;
+        if one != "none" {
+            let unknown = is_word(one) && colour(one).is_none();
+            let nothing = unknown.then_some(((0.0, 1.0), false));
+            let (of_one, is_known) = gradient(one, text).or(nothing)?;
+            is_sure &= is_known;
+            strength = strength.max(of_one.0);
+            strongest = strongest.max(of_one.1);
+        }
+    }
+    Some((Back::all(Paint::of(strength, strongest, true)), is_sure))
+}
+
+fn opacity_in(style: &str, around: f64) -> f64 {
+    let resets = Resets {
+        inherit: around,
+        initial: 1.0,
+        unset: 1.0,
+        revert: 1.0,
+        revert_layer: 1.0,
+    };
+    let said = declared(style, &["opacity"]).map(|(_, value)| {
+        let token = only_token(value)?;
+        let said = resets.find(token);
+        said.or_else(|| part(token).map(|it| (it, true)))
+            .or_else(|| is_word(token).then_some((1.0, false)))
+    });
+    decide(said, 1.0, f64::min)
+}
+
+fn line_of(token: &str) -> Said<f64> {
+    match number(token) {
+        Some((number, "")) => Some((number, true)),
+        Some(_) => None,
+        None if token == "normal" => Some((LOWEST_LINE, true)),
+        None => is_word(token).then_some((LOWEST_LINE, false)),
+    }
+}
+
+fn size_of(token: &str, around: Letters) -> Said<f64> {
+    if let Some((number, "%")) = number(token) {
+        return Some((number / 100.0 * around.size, true));
+    }
+    let size = match token {
         "xx-small" => 9.0,
         "x-small" => 10.0,
         "small" => 13.0,
-        "medium" | "initial" => ORDINARY,
+        "medium" => MEDIUM,
         "large" => 18.0,
         "x-large" => 24.0,
         "xx-large" => 32.0,
         "xxx-large" => 48.0,
-        "smaller" => around / 1.2,
-        "larger" => around * 1.2,
-        "inherit" | "unset" => around,
-        _ => return length(word, around),
-    })
+        "smaller" => around.size / 1.2,
+        "larger" => around.size * 1.2,
+        // It is smaller in a formula only.
+        "math" => around.size,
+        _ if is_word(token) => return Some((around.size, false)),
+        _ => length(token, around)?,
+    };
+    Some((size, true))
 }
 
 /// Of the property that says all about the letters in one. The size and the name of a font have to be there.
-fn size_of_font(value: &str, around: f64) -> Option<f64> {
-    const BEFORE: [&str; 21] = [
-        "bold",
-        "bolder",
-        "condensed",
-        "expanded",
-        "extra-condensed",
-        "extra-expanded",
-        "italic",
-        "lighter",
-        "normal",
-        "oblique",
-        "semi-condensed",
-        "semi-expanded",
-        "small-caps",
-        "ultra-condensed",
-        "ultra-expanded",
-        "100",
-        "200",
-        "300",
-        "400",
-        "500",
-        "600",
-    ];
+fn font(value: &str, around: Letters) -> Said<Letters> {
     const OF_THE_SYSTEM: [&str; 6] = [
         "caption",
         "icon",
@@ -272,360 +480,96 @@ fn size_of_font(value: &str, around: f64) -> Option<f64> {
         "small-caption",
         "status-bar",
     ];
-    if let Some(word) = only_word(value) {
-        return match word {
-            "inherit" | "unset" | "initial" => size_of(word, around),
-            _ => OF_THE_SYSTEM.contains(&word).then_some(13.0),
+    if let Some(word) = only_token(value) {
+        let letters = Letters {
+            size: 13.0,
+            line: LOWEST_LINE,
+        };
+        let is_known = OF_THE_SYSTEM.contains(&word);
+        return match is_known {
+            true => Some((letters, true)),
+            false => is_word(word).then_some((around, false)),
         };
     }
-    // Behind a `/` is the height of a line.
-    let value = value.replace('/', " / ");
-    let mut words = words(&value).peekable();
-    let is_before = |word: &str| {
-        let is_weight = word
-            .parse::<f64>()
-            .is_ok_and(|it| (1.0..=1000.0).contains(&it));
-        BEFORE.contains(&word) || is_weight || word.ends_with("deg")
-    };
-    while words.next_if(|word| is_before(word)).is_some() {}
-    let size = words
-        .next()
-        .filter(|word| !matches!(*word, "inherit" | "unset" | "initial"));
-    let size = size_of(size?, around)?;
-    if words.next_if_eq(&"/").is_some() {
-        words.next()?;
-    }
-    words.next().map(|_| size)
-}
-
-/// How much of a colour is there, and none for what is no colour. `current` is that of the text.
-fn colour(text: &str, current: f64, depth: usize) -> Option<f64> {
-    if depth > DEEPEST {
-        return Some(0.0);
-    }
-    if let Some(digits) = text.strip_prefix('#') {
-        if !digits.bytes().all(|it| it.is_ascii_hexdigit()) {
-            return None;
+    let mut all = tokens(value).peekable();
+    // Slant, small capitals, weight and width, in any order. Each can be there once, or be `normal`.
+    let (mut found, mut count) = ([false; 4], 0);
+    while let Some(kind) = all.peek().and_then(|it| kind_of_letters(it)) {
+        let word = all.next();
+        count += 1;
+        if let Some(kind) = kind {
+            let is_again = std::mem::replace(found.get_mut(kind)?, true);
+            (!is_again).then_some(())?;
         }
-        let number = u32::from_str_radix(digits, 16).ok()?;
-        return match digits.len() {
-            3 | 6 => Some(1.0),
-            4 => Some(f64::from(number & 0xf) / 15.0),
-            8 => Some(f64::from(number & 0xff) / 255.0),
-            _ => None,
-        };
-    }
-    let Some((name, inside)) = text.split_once('(') else {
-        return match text {
-            "transparent" => Some(0.0),
-            "currentcolor" | "inherit" | "unset" | "revert" | "revert-layer" => Some(current),
-            "initial" => Some(1.0),
-            _ => is_name_of_colour(text).then_some(1.0),
-        };
-    };
-    let inside = inside.strip_suffix(')')?;
-    let inner = |it: &str| colour(it, current, depth + 1);
-    match name {
-        "rgb" | "rgba" | "hsl" | "hsla" => of_numbers(inside, 3, true, inner),
-        "hwb" | "lab" | "lch" | "oklab" | "oklch" => of_numbers(inside, 3, false, inner),
-        "color" => of_numbers(inside, 4, false, inner),
-        "color-mix" => mixed(inside, inner),
-        // Whoever copies may have seen either of them.
-        "light-dark" => {
-            let mut both = split(inside, |it| it == ',').map(|it| inner(only_word(it)?));
-            let pair = (both.next()??, both.next()??);
-            both.next().is_none().then_some(pair.0.min(pair.1))
+        let is_slant = |it: &&str| matches!(number(it), Some((0.0..=90.0, "deg")));
+        if word == Some("oblique") {
+            all.next_if(is_slant);
         }
-        "contrast-color" => inner(only_word(inside)?).map(|_| 1.0),
-        _ => None,
     }
-}
-
-/// Of a colour with so many numbers, or words that stand for one.
-fn of_numbers(
-    inside: &str,
-    count: usize,
-    has_commas: bool,
-    inner: impl Fn(&str) -> Option<f64>,
-) -> Option<f64> {
-    let numbers = split(inside, |it| it == ',').count();
-    if numbers > 1 {
-        let opacity = split(inside, |it| it == ',').nth(count);
-        return match (has_commas, numbers) {
-            (true, 3) => Some(1.0),
-            (true, 4) => part(opacity?.trim()),
-            _ => None,
-        };
+    (count <= 4).then_some(())?;
+    let size = all.next().filter(|it| !is_reset(it))?;
+    let (size, is_sure) = size_of(size, around)?;
+    let mut line = LOWEST_LINE;
+    if all.next_if_eq(&"/").is_some() {
+        (line, _) = line_of(all.next()?).filter(|(_, is_sure)| *is_sure)?;
     }
-    let mut parts = split(inside, |it| it == '/');
-    let numbers = parts.next()?;
-    let opacity = parts.next().map(only_word);
-    if parts.next().is_some() {
-        return None;
-    }
-    let mut all = words(numbers);
-    let mut others = words(numbers).count();
-    let mut origin = 1.0;
-    if all.next() == Some("from") {
-        origin = inner(all.next()?)?;
-        others -= 2;
-    }
-    if others != count {
-        return None;
-    }
-    match opacity {
-        None | Some(Some("alpha")) => Some(origin),
-        // It can also stand for another number of that colour, which can be a zero too.
-        Some(Some(it)) => Some(part(it).unwrap_or(0.0)),
-        Some(None) => None,
-    }
-}
-
-/// Of several colours, each with how much there is of it.
-fn mixed(inside: &str, inner: impl Fn(&str) -> Option<f64>) -> Option<f64> {
-    let colours = || {
-        let is_way = |it: &&str| words(it).next() == Some("in");
-        split(inside, |it| it == ',').skip_while(is_way)
-    };
-    let share = |it: &str| words(it).find_map(|it| it.strip_suffix('%')?.parse::<f64>().ok());
-    let count = colours().count();
-    let said: f64 = colours().filter_map(share).sum();
-    let without = colours().filter(|it| share(it).is_none()).count();
-    let rest = (100.0 - said).max(0.0) / without.max(1) as f64;
-    let sum = said
-        + if without > 0 {
-            rest * without as f64
-        } else {
-            0.0
-        };
-    if count < 2 || sum <= 0.0 {
-        return None;
-    }
-    let mut all = 0.0;
-    for one in colours() {
-        let mut colour = words(one).filter(|it| !it.ends_with('%'));
-        let opacity = inner(colour.next()?)?;
-        if colour.next().is_some() {
-            return None;
+    let first = all.next()?;
+    let start = first.as_ptr() as usize - value.as_ptr() as usize;
+    let mut is_known = true;
+    for family in between_commas(value.get(start..)?) {
+        let mut names = tokens(family);
+        let first = names.next()?;
+        if first.starts_with(['"', '\'']) {
+            names.next().is_none().then_some(())?;
+            continue;
         }
-        all += opacity * share(one).unwrap_or(rest) / sum;
+        let is_general = is_reset(first) || first == "default";
+        let mut count = 0;
+        for name in std::iter::once(first).chain(names) {
+            is_word(name).then_some(())?;
+            count += 1;
+        }
+        // Words that each property has are no names, but can be a part of one.
+        (!is_general || count > 1).then_some(())?;
+        is_known &= !is_general;
     }
-    // With less than all, the rest is nothing.
-    Some(all * (sum / 100.0).min(1.0))
+    Some((Letters { size, line }, is_sure && is_known))
 }
 
-fn shadow(value: &str, around: f64, colour_of_text: f64) -> Option<f64> {
-    match value {
-        "none" | "initial" => return Some(0.0),
-        "inherit" | "unset" | "revert" | "revert-layer" => return Some(around),
-        _ => {}
-    }
-    let mut strongest = 0.0;
-    for one in split(value, |it| it == ',') {
-        let mut lengths = 0;
-        let mut of_shadow = None;
-        for word in words(one) {
-            if length(word, ORDINARY).is_some() {
+/// What a word before the size in a `font` is for. Nothing if it is not one of these, and nothing in it if it is for any of them.
+fn kind_of_letters(token: &str) -> Option<Option<usize>> {
+    Some(match token {
+        "normal" => None,
+        "italic" | "oblique" => Some(0),
+        "small-caps" => Some(1),
+        "bold" | "bolder" | "lighter" => Some(2),
+        "condensed" | "expanded" | "extra-condensed" | "extra-expanded" | "semi-condensed"
+        | "semi-expanded" | "ultra-condensed" | "ultra-expanded" => Some(3),
+        _ => match number(token) {
+            Some((1.0..=1000.0, "")) => Some(2),
+            _ => return None,
+        },
+    })
+}
+
+fn shadows(value: &str) -> Said<[Colour; MOST_SHADOWS]> {
+    let mut all = [Colour::NONE; MOST_SHADOWS];
+    let mut is_sure = true;
+    for (at, one) in between_commas(value).enumerate() {
+        let (mut lengths, mut found, mut is_ended) = (0, None, false);
+        for token in tokens(one) {
+            if length(token, PAGE).is_some() {
+                (!is_ended).then_some(())?;
                 lengths += 1;
             } else {
-                of_shadow = Some(colour(word, colour_of_text, 0)?);
+                let (colour, is_known) = colour(token)?;
+                is_sure &= is_known;
+                found.replace(colour).is_none().then_some(())?;
+                is_ended = lengths > 0;
             }
         }
-        if lengths < 2 {
-            return None;
-        }
-        strongest = of_shadow.unwrap_or(colour_of_text).max(strongest);
+        matches!(lengths, 2 | 3).then_some(())?;
+        *all.get_mut(at)? = found.unwrap_or(Colour::TEXT);
     }
-    Some(strongest)
-}
-
-/// Of all colours of a background.
-fn strongest(value: &str, current: f64) -> f64 {
-    let of_word = |word: &str| match word.split_once('(') {
-        Some((name, inside)) if name.ends_with("gradient") => {
-            let inside = inside.strip_suffix(')').unwrap_or(inside);
-            let words = split(inside, |it| it == ',').flat_map(words);
-            words
-                .filter_map(|it| colour(it, current, 0))
-                .fold(0.0, f64::max)
-        }
-        _ => colour(word, current, 0).unwrap_or(0.0),
-    };
-    let words = split(value, |it| it == ',').flat_map(words);
-    words.map(of_word).fold(0.0, f64::max)
-}
-
-/// Those of CSS, and those of the system. In order.
-const COLOURS: [&str; 167] = [
-    "accentcolor",
-    "accentcolortext",
-    "activetext",
-    "aliceblue",
-    "antiquewhite",
-    "aqua",
-    "aquamarine",
-    "azure",
-    "beige",
-    "bisque",
-    "black",
-    "blanchedalmond",
-    "blue",
-    "blueviolet",
-    "brown",
-    "burlywood",
-    "buttonborder",
-    "buttonface",
-    "buttontext",
-    "cadetblue",
-    "canvas",
-    "canvastext",
-    "chartreuse",
-    "chocolate",
-    "coral",
-    "cornflowerblue",
-    "cornsilk",
-    "crimson",
-    "cyan",
-    "darkblue",
-    "darkcyan",
-    "darkgoldenrod",
-    "darkgray",
-    "darkgreen",
-    "darkgrey",
-    "darkkhaki",
-    "darkmagenta",
-    "darkolivegreen",
-    "darkorange",
-    "darkorchid",
-    "darkred",
-    "darksalmon",
-    "darkseagreen",
-    "darkslateblue",
-    "darkslategray",
-    "darkslategrey",
-    "darkturquoise",
-    "darkviolet",
-    "deeppink",
-    "deepskyblue",
-    "dimgray",
-    "dimgrey",
-    "dodgerblue",
-    "field",
-    "fieldtext",
-    "firebrick",
-    "floralwhite",
-    "forestgreen",
-    "fuchsia",
-    "gainsboro",
-    "ghostwhite",
-    "gold",
-    "goldenrod",
-    "gray",
-    "graytext",
-    "green",
-    "greenyellow",
-    "grey",
-    "highlight",
-    "highlighttext",
-    "honeydew",
-    "hotpink",
-    "indianred",
-    "indigo",
-    "ivory",
-    "khaki",
-    "lavender",
-    "lavenderblush",
-    "lawngreen",
-    "lemonchiffon",
-    "lightblue",
-    "lightcoral",
-    "lightcyan",
-    "lightgoldenrodyellow",
-    "lightgray",
-    "lightgreen",
-    "lightgrey",
-    "lightpink",
-    "lightsalmon",
-    "lightseagreen",
-    "lightskyblue",
-    "lightslategray",
-    "lightslategrey",
-    "lightsteelblue",
-    "lightyellow",
-    "lime",
-    "limegreen",
-    "linen",
-    "linktext",
-    "magenta",
-    "mark",
-    "marktext",
-    "maroon",
-    "mediumaquamarine",
-    "mediumblue",
-    "mediumorchid",
-    "mediumpurple",
-    "mediumseagreen",
-    "mediumslateblue",
-    "mediumspringgreen",
-    "mediumturquoise",
-    "mediumvioletred",
-    "midnightblue",
-    "mintcream",
-    "mistyrose",
-    "moccasin",
-    "navajowhite",
-    "navy",
-    "oldlace",
-    "olive",
-    "olivedrab",
-    "orange",
-    "orangered",
-    "orchid",
-    "palegoldenrod",
-    "palegreen",
-    "paleturquoise",
-    "palevioletred",
-    "papayawhip",
-    "peachpuff",
-    "peru",
-    "pink",
-    "plum",
-    "powderblue",
-    "purple",
-    "rebeccapurple",
-    "red",
-    "rosybrown",
-    "royalblue",
-    "saddlebrown",
-    "salmon",
-    "sandybrown",
-    "seagreen",
-    "seashell",
-    "selecteditem",
-    "selecteditemtext",
-    "sienna",
-    "silver",
-    "skyblue",
-    "slateblue",
-    "slategray",
-    "slategrey",
-    "snow",
-    "springgreen",
-    "steelblue",
-    "tan",
-    "teal",
-    "thistle",
-    "tomato",
-    "turquoise",
-    "violet",
-    "visitedtext",
-    "wheat",
-    "white",
-    "whitesmoke",
-    "yellow",
-    "yellowgreen",
-];
-
-fn is_name_of_colour(word: &str) -> bool {
-    COLOURS.binary_search(&word).is_ok()
+    Some((all, is_sure))
 }

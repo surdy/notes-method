@@ -22,12 +22,16 @@ use std::fmt::Write;
 
 use crate::{Alignment, Colour, Document, Fold, Kind, NodeId, Refusal, Resolver};
 
+mod colour;
 mod copy;
+mod css;
 mod embed;
 mod host;
 mod look;
+mod own;
 mod parts;
 mod picture;
+mod room;
 
 pub use copy::{MOST_PICTURE, MOST_PICTURES, write_copy};
 pub use embed::media_type;
