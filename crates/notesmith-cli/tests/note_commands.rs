@@ -146,7 +146,7 @@ async fn note_create_and_get_use_http_daemon() {
     );
     assert_eq!(
         String::from_utf8_lossy(&get_output.stdout),
-        "Hello from CLI\n"
+        "Hello from CLI"
     );
 }
 
@@ -212,7 +212,7 @@ async fn note_put_from_stdin_and_append_use_http_daemon() {
     );
     assert_eq!(
         String::from_utf8_lossy(&get_output.stdout),
-        "Replaced from stdin\nSecond line\n"
+        "Replaced from stdin\nSecond line"
     );
 
     // With the hash of the text that is there now, and of one that is not.
@@ -235,7 +235,7 @@ async fn note_put_from_stdin_and_append_use_http_daemon() {
         let error = String::from_utf8_lossy(&put.stderr);
         assert_eq!(put.status.success(), is_fine, "{error}");
         assert_eq!(error.contains("write conflict"), !is_fine, "{error}");
-        assert_eq!(fs::read_to_string(&note).unwrap(), "known\n");
+        assert_eq!(fs::read_to_string(&note).unwrap(), "known");
     }
 }
 

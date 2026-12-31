@@ -234,7 +234,7 @@ async fn a_note_is_created_once() {
             .await;
         let number = winner(&answers);
         let content = server.read(&format!("Inbox/N{round}.md"));
-        assert!(content.contains(&format!("text {number}\n")), "{content}");
+        assert!(content.ends_with(&format!("\ntext {number}")), "{content}");
 
         let date = format!("2026-01-0{}", round + 1);
         let answers = server

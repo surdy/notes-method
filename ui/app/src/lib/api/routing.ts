@@ -1,4 +1,4 @@
-import { API_BASE, apiFetch } from './core.ts';
+import { API_BASE, apiFetch, refusal } from './core.ts';
 
 export interface RouteLogEntry {
 	note_path: string;
@@ -26,6 +26,6 @@ export async function routeApply(vault: string, paths: string[]): Promise<RouteA
 		headers: { 'Content-Type': 'application/json' },
 		body: JSON.stringify({ paths })
 	});
-	if (!res.ok) throw new Error(`Failed to route: ${res.status}`);
+	if (!res.ok) throw await refusal(res, 'Failed to route');
 	return res.json();
 }

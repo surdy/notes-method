@@ -122,6 +122,16 @@ describe('a request whose answer is lost', () => {
 	});
 });
 
+describe('a note that cannot be filed', () => {
+	it('says why', async () => {
+		const reason = 'the properties of the note cannot be read, so A.md was not filed';
+		const refused = async () => Response.json({ error: reason }, { status: 422 });
+		vi.stubGlobal('fetch', vi.fn(refused));
+		const cause = await routeApply('v', ['A.md']).catch((error: unknown) => error);
+		expect(reasonOr('Failed.', cause)).toBe(reason);
+	});
+});
+
 describe('a vault that is still being loaded', () => {
 	const loading = () =>
 		Response.json(

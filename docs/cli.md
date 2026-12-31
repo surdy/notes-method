@@ -866,7 +866,9 @@ notesmith note move General/Follow\ Up.md Customers/Acme/Follow\ Up.md
 
 Fails if there is something at the new path already; both notes stay as they are.
 
-All create/put/append writes run through the save pipeline, which trims trailing whitespace, normalizes the trailing newline, and auto-maintains `created`/`updated` frontmatter fields when frontmatter is present.
+All create/put/append writes set `updated`, and `created` if it is missing, in notes that have properties. **No other byte changes**: comments, the order of properties, quotes, spaces, blank lines and line endings stay as you wrote them. See [Save pipeline](http-api.md#save-pipeline) for the details.
+
+`note append` puts the text on a line of its own at the end, with the line endings of the note, LF or CR LF.
 
 ---
 
