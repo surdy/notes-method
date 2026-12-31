@@ -4,6 +4,7 @@ use axum::{
     http::StatusCode,
 };
 use notesmith_core::{VaultEngine, VaultPath};
+use notesmith_routing::RoutingError;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -20,6 +21,7 @@ fn map_routing_error(error: notesmith_routing::RoutingError) -> (StatusCode, Jso
             Json(json!({ "error": error.to_string() })),
         ),
         notesmith_routing::RoutingError::NoFrontmatter { .. }
+        | notesmith_routing::RoutingError::PropertiesNotChangeable { .. }
         | notesmith_routing::RoutingError::InvalidFrontmatter { .. } => (
             StatusCode::UNPROCESSABLE_ENTITY,
             Json(json!({ "error": error.to_string() })),
@@ -95,6 +97,14 @@ pub async fn route_apply(
         notesmith_routing::RoutingEngine::load(&vault.root).map_err(map_routing_error)?;
 
     let paths = request.paths.unwrap_or_default();
+    // Before the first one moves.
+    for path in &paths {
+        match routing_engine.check(&vault.root, path, &vault.engine) {
+            // This place will be free.
+            Err(RoutingError::DestinationExists { path }) if paths.contains(&path) => {}
+            checked => checked.map_err(map_routing_error)?,
+        }
+    }
     let mut results = Vec::new();
     for path in &paths {
         let result = routing_engine

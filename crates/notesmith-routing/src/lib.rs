@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use globset::Glob;
 use minijinja::Environment;
 use notesmith_core::{NotesmithError, VaultEngine, VaultPath, WriteResult};
+use notesmith_vault::{Changes, Properties};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_yaml::{Mapping, Value};
 
@@ -162,6 +163,13 @@ pub enum RoutingError {
     NoFrontmatter { path: String },
     #[error("invalid frontmatter for {path}: {reason}")]
     InvalidFrontmatter { path: String, reason: String },
+    #[error(
+        "{reason}, so {path} was not filed. Change its properties in the text of the note first"
+    )]
+    PropertiesNotChangeable {
+        path: String,
+        reason: notesmith_vault::NotChangeable,
+    },
     #[error("note already archived: {path}")]
     AlreadyArchived { path: String },
     #[error("the note was saved again each time it was to be filed, so it was not: {path}")]
@@ -194,11 +202,7 @@ impl From<notesmith_core::NotesmithError> for RoutingError {
 
 #[derive(Debug, Clone)]
 struct ParsedNote {
-    /// As the index has them.
-    properties: Mapping,
-    tags: Vec<String>,
-    raw_frontmatter: String,
-    body: String,
+    is_archived: bool,
     context: NoteContext,
 }
 
@@ -257,6 +261,20 @@ impl RoutingEngine {
         engine: &dyn notesmith_core::VaultEngine,
     ) -> Result<RouteResult, RoutingError> {
         self.apply_inner(vault_root, note_path, engine, false)
+    }
+
+    /// Why [`Self::apply`] would refuse, without a change. Whoever files several notes asks for all of them first, so that not
+    /// only some are filed.
+    pub fn check(
+        &self,
+        vault_root: &Path,
+        note_path: &str,
+        engine: &dyn notesmith_core::VaultEngine,
+    ) -> Result<(), RoutingError> {
+        let content = engine.read(vault_root, &VaultPath::new(note_path))?;
+        let plan = self.plan_route(note_path, &content, false)?;
+        resolve_destination(vault_root, note_path, &plan.destination, &plan.on_exists)?;
+        Ok(())
     }
 
     /// Route a single note and stamp it `archived: true` / `archived-at`.
@@ -324,7 +342,7 @@ impl RoutingEngine {
         stamp_archived: bool,
     ) -> Result<RoutePlan, RoutingError> {
         let parsed = parse_note(note_path, content)?;
-        if is_archived(&parsed.properties) {
+        if parsed.is_archived {
             return Err(RoutingError::AlreadyArchived {
                 path: note_path.to_string(),
             });
@@ -332,27 +350,26 @@ impl RoutingEngine {
 
         for rule in &self.config.rules {
             if evaluate(&rule.when, &parsed.context) {
-                // What is written comes from the text of the properties.
-                let written = notesmith_vault::parse_frontmatter_mapping(&parsed.raw_frontmatter);
-                let mut written = written.ok_or_else(|| RoutingError::InvalidFrontmatter {
-                    path: note_path.to_string(),
-                    reason: "they cannot be written again, so change them in the text of the note"
-                        .to_string(),
-                })?;
-                let mut draft = parsed.properties.clone();
-                for mapping in [&mut written, &mut draft] {
-                    apply_action_mutations(mapping, &rule.then);
-                    if stamp_archived {
-                        stamp_archived_fields(mapping);
+                let archived_at = stamp_archived
+                    .then(|| chrono::Local::now().format("%Y-%m-%d %H:%M").to_string());
+                let updated_content = notesmith_vault::change_properties(content, |properties| {
+                    apply_action_mutations(properties, &rule.then);
+                    if let Some(time) = &archived_at {
+                        stamp_archived_fields(properties, time);
                     }
-                }
-
-                let draft_context = note_context(note_path, &draft, &parsed.tags);
+                })
+                .map_err(|reason| RoutingError::PropertiesNotChangeable {
+                    path: note_path.to_string(),
+                    reason,
+                })?;
+                // The destination says what the note has with the changes.
                 let destination = match &rule.then.move_to {
-                    Some(template) => render_destination(template, &draft_context, note_path)?,
+                    Some(template) => {
+                        let filed = Properties::of_note(&updated_content);
+                        render_destination(template, &note_context(note_path, filed), note_path)?
+                    }
                     None => note_path.to_string(),
                 };
-                let updated_content = rebuild_content(&written, &parsed.body);
                 let route_log = build_route_log(note_path, &destination, &rule.id, &rule.then);
 
                 return Ok(RoutePlan {
@@ -474,99 +491,87 @@ pub fn evaluate(predicate: &Predicate, ctx: &NoteContext) -> bool {
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
 fn parse_note(note_path: &str, content: &str) -> Result<ParsedNote, RoutingError> {
-    let (raw_frontmatter, body) = notesmith_vault::extract_frontmatter(content);
-    let raw_frontmatter = raw_frontmatter.ok_or_else(|| RoutingError::NoFrontmatter {
-        path: note_path.to_string(),
-    })?;
-
-    let properties = notesmith_vault::Properties::of_note(content);
-    let reason = properties.unknown;
+    let (Some(_), _) = notesmith_vault::extract_frontmatter(content) else {
+        return Err(RoutingError::NoFrontmatter {
+            path: note_path.to_string(),
+        });
+    };
+    let mut properties = Properties::of_note(content);
     // None without a reason are empty ones.
-    if let Some(reason) = reason {
+    if let Some(reason) = properties.unknown.take() {
         return Err(RoutingError::InvalidFrontmatter {
             path: note_path.to_string(),
             reason,
         });
     }
-    let fields = properties.frontmatter.unwrap_or_default().fields;
-    let fields = fields.into_iter().map(|(key, value)| (key.into(), value));
-    let fields = fields.collect::<Mapping>();
+    let archived = properties.frontmatter.as_ref();
+    let archived = archived.and_then(|all| all.fields.get("archived"));
     Ok(ParsedNote {
-        context: note_context(note_path, &fields, &properties.tags),
-        properties: fields,
-        tags: properties.tags,
-        raw_frontmatter,
-        body: body.to_string(),
+        is_archived: matches!(archived, Some(Value::Bool(true))),
+        context: note_context(note_path, properties),
     })
 }
 
-/// `tags` are those that the index has from the properties.
-fn note_context(note_path: &str, properties: &Mapping, tags: &[String]) -> NoteContext {
-    let fields = properties.iter().filter_map(|(key, value)| {
-        let key = yaml_key(key).filter(|key| key != "tags")?;
-        Some((key, first_scalar_value(value)))
-    });
+/// What rules and destinations ask. It is what the index says too.
+fn note_context(note_path: &str, properties: Properties) -> NoteContext {
+    let fields = properties.frontmatter.unwrap_or_default().fields;
+    let fields = fields.into_iter().filter(|(key, _)| key != "tags");
     NoteContext {
         path: note_path.to_string(),
-        fields: fields.collect(),
-        tags: tags.to_vec(),
+        fields: fields
+            .map(|(key, value)| (key, first_scalar_value(&value)))
+            .collect(),
+        tags: properties.tags,
     }
 }
 
-fn apply_action_mutations(mapping: &mut Mapping, action: &RoutingAction) {
+fn apply_action_mutations(properties: &mut Changes, action: &RoutingAction) {
     for key in &action.remove_fields {
-        mapping.remove(Value::String(key.clone()));
+        properties.remove(key);
     }
 
     for (key, value) in &action.set_fields {
-        mapping.insert(Value::String(key.clone()), Value::String(value.clone()));
+        properties.set(key, value.as_str());
     }
 
     // The first one counts, whether `tags` or `Tags`.
-    let is_tags = |key: &&Value| {
-        key.as_str()
-            .is_some_and(|it| it.eq_ignore_ascii_case("tags"))
+    let name = properties
+        .names()
+        .find(|it| it.eq_ignore_ascii_case("tags"));
+    let name = name.unwrap_or_else(|| "tags".to_string());
+    // What is no tag for us, such as an empty item, is still the author's and stays.
+    let old = match properties.get(&name) {
+        None | Some(Value::Null) => Vec::new(),
+        Some(Value::Sequence(items)) => items.clone(),
+        Some(one) => vec![one.clone()],
     };
-    let tags_key = mapping.keys().find(is_tags).cloned();
-    let tags_key = tags_key.unwrap_or_else(|| Value::String("tags".to_string()));
-    let existing_tags = mapping.get(&tags_key).map(parse_tags).unwrap_or_default();
-    let updated_tags = mutate_tags(existing_tags, action);
-    if updated_tags.is_empty() {
-        mapping.remove(&tags_key);
-    } else {
-        mapping.insert(
-            tags_key,
-            Value::Sequence(updated_tags.into_iter().map(Value::String).collect()),
-        );
-    }
-}
-
-fn mutate_tags(mut tags: Vec<String>, action: &RoutingAction) -> Vec<String> {
-    tags.retain(|tag| !action.remove_tags.iter().any(|remove| remove == tag));
+    let mut tags = old.clone();
+    // `#one` is the tag `one`, as in the condition of a rule.
+    let is = |item: &Value, tag: &String| {
+        scalar_to_string(item).is_some_and(|text| {
+            let name = text.trim();
+            text == *tag || name.strip_prefix('#').unwrap_or(name) == tag
+        })
+    };
+    tags.retain(|item| !action.remove_tags.iter().any(|tag| is(item, tag)));
     for tag in &action.add_tags {
-        if !tags.iter().any(|existing| existing == tag) {
-            tags.push(tag.clone());
+        if !tags.iter().any(|item| is(item, tag)) {
+            tags.push(tag.as_str().into());
         }
     }
-    tags
-}
-
-fn stamp_archived_fields(mapping: &mut Mapping) {
-    mapping.insert(Value::String("archived".to_string()), Value::Bool(true));
-    mapping.insert(
-        Value::String("archived-at".to_string()),
-        Value::String(chrono::Local::now().format("%Y-%m-%d %H:%M").to_string()),
-    );
-}
-
-fn rebuild_content(mapping: &Mapping, body: &str) -> String {
-    let yaml =
-        notesmith_vault::serialize_frontmatter(&notesmith_vault::sort_mapping(mapping.clone()));
-    if body.is_empty() {
-        format!("---\n{yaml}\n---\n")
-    } else {
-        format!("---\n{yaml}\n---\n{body}")
+    // `tags: one` is not written as a list if no tag changes.
+    if tags == old {
+        return;
     }
+    match tags.is_empty() {
+        true => properties.remove(&name),
+        false => properties.set(&name, tags),
+    }
+}
+
+fn stamp_archived_fields(properties: &mut Changes, time: &str) {
+    properties.set("archived", true);
+    properties.set("archived-at", time);
 }
 
 /// Slice a component out of an ISO `YYYY-MM-DD` date, rejecting anything else.
@@ -789,25 +794,6 @@ fn next_available_destination(
     ))
 }
 
-fn is_archived(mapping: &Mapping) -> bool {
-    matches!(
-        mapping.get(Value::String("archived".to_string())),
-        Some(Value::Bool(true))
-    )
-}
-
-fn parse_tags(value: &Value) -> Vec<String> {
-    match value {
-        Value::String(tag) => vec![tag.clone()],
-        Value::Sequence(items) => items
-            .iter()
-            .filter_map(scalar_to_string)
-            .filter(|tag| !tag.is_empty())
-            .collect(),
-        _ => Vec::new(),
-    }
-}
-
 fn first_scalar_value(value: &Value) -> String {
     match value {
         Value::Sequence(items) => items.iter().find_map(scalar_to_string).unwrap_or_default(),
@@ -840,6 +826,10 @@ fn path_matches(pattern: &str, path: &str) -> bool {
 }
 
 // ── Tests ─────────────────────────────────────────────────────────────────────
+
+#[cfg(test)]
+#[path = "../../notesmith-vault/tests/any_value/mod.rs"]
+mod any_value;
 
 #[cfg(test)]
 mod tests {
@@ -1047,13 +1037,13 @@ rules:
 
     #[test]
     fn applies_field_and_tag_mutations_to_frontmatter() {
-        let mut mapping = mapping_from_yaml(
+        let mut properties = Changes::of(mapping_from_yaml(
             r#"
 customer: "[[Acme Corp]]"
 temp_notes: scratch
 tags: [meeting, inbox]
 "#,
-        );
+        ));
         let action = RoutingAction {
             set_fields: BTreeMap::from([("status".to_string(), "filed".to_string())]),
             remove_fields: vec!["temp_notes".to_string()],
@@ -1062,20 +1052,120 @@ tags: [meeting, inbox]
             ..RoutingAction::default()
         };
 
-        apply_action_mutations(&mut mapping, &action);
+        apply_action_mutations(&mut properties, &action);
 
         assert_eq!(
-            mapping.get(Value::String("status".to_string())),
+            properties.get("status"),
             Some(&Value::String("filed".to_string()))
         );
-        assert!(!mapping.contains_key(Value::String("temp_notes".to_string())));
+        assert!(properties.get("temp_notes").is_none());
         assert_eq!(
-            mapping.get(Value::String("tags".to_string())),
+            properties.get("tags"),
             Some(&Value::Sequence(vec![
                 Value::String("meeting".to_string()),
                 Value::String("archived".to_string()),
             ]))
         );
+    }
+
+    #[test]
+    fn a_rule_changes_only_the_tags_that_it_names() {
+        let rule = |add: &[&str], remove: &[&str]| {
+            let tags = |all: &[&str]| all.iter().map(|tag| tag.to_string()).collect();
+            RoutingEngine::from_config(make_config(vec![RoutingRule {
+                id: "tags".to_string(),
+                auto: false,
+                on_exists: None,
+                when: Predicate::All(Vec::new()),
+                then: RoutingAction {
+                    add_tags: tags(add),
+                    remove_tags: tags(remove),
+                    ..RoutingAction::default()
+                },
+            }]))
+        };
+        for &(old, said) in super::any_value::OLD {
+            let own = super::any_value::properties("tags", old);
+            let note = format!("---\n{own}---\nb");
+            for (add, remove) in [
+                (&["new"][..], &[][..]),
+                (&["topic", "123"], &[]),
+                (&[], &["topic"]),
+                (&["new"], &["123", "fact"]),
+                (&[], &["other"]),
+            ] {
+                let plan = rule(add, remove).plan_route("n.md", &note, false);
+                let Ok(plan) = plan else {
+                    assert_eq!(said, None, "{old:?}");
+                    continue;
+                };
+                let before = match super::any_value::value(&note, "tags") {
+                    Value::Null => Vec::new(),
+                    Value::Sequence(items) => items,
+                    one => vec![one],
+                };
+                let is = |item: &Value, tag: &&str| match item {
+                    Value::String(text) => text.trim() == *tag,
+                    Value::Number(number) => number.to_string() == **tag,
+                    _ => false,
+                };
+                let mut wanted = before.clone();
+                wanted.retain(|item| !remove.iter().any(|tag| is(item, tag)));
+                for tag in add {
+                    if !wanted.iter().any(|item| is(item, tag)) {
+                        wanted.push((*tag).into());
+                    }
+                }
+                let changed = plan.updated_content;
+                if wanted == before {
+                    assert_eq!(changed, note);
+                } else if wanted.is_empty() {
+                    assert_eq!(changed, "---\nw: &w x\nz: 1 # z\n---\nb");
+                } else {
+                    let found = super::any_value::value(&changed, "tags");
+                    assert_eq!(found, Value::Sequence(wanted), "{old:?} {add:?} {remove:?}");
+                }
+            }
+        }
+    }
+
+    /// The destination has to be the same as for a note that had these properties before.
+    #[test]
+    fn a_destination_says_what_the_note_has_when_it_is_filed() {
+        let rule = RoutingRule {
+            id: "changed".to_string(),
+            auto: false,
+            on_exists: None,
+            when: Predicate::TagsInclude(vec!["old".to_string()]),
+            then: RoutingAction {
+                move_to: Some(
+                    "{{ tags | join('-') }}/{{ kind }}{{ gone }}/{{ filename }}".to_string(),
+                ),
+                set_fields: BTreeMap::from([("kind".to_string(), "after".to_string())]),
+                remove_fields: vec!["gone".to_string()],
+                add_tags: vec!["new".to_string()],
+                remove_tags: vec!["old".to_string()],
+            },
+        };
+        let engine = RoutingEngine::from_config(make_config(vec![rule]));
+        for (tags, destination, wanted) in [
+            ("tags: [old]", "new/after/n.md", "tags:\n- new"),
+            ("tags: old", "new/after/n.md", "tags:\n- new"),
+            ("tags: ['#old', a]", "a-new/after/n.md", "tags:\n- a\n- new"),
+            ("Tags: [a, old]", "a-new/after/n.md", "Tags:\n- a\n- new"),
+            // These are no tags, but stay.
+            (
+                "tags: ['2024', x y, old]",
+                "new/after/n.md",
+                "tags:\n- '2024'\n- x y\n- new",
+            ),
+        ] {
+            let note = format!("---\nkind: before\ngone: 1\n{tags}\n---\ntext");
+            let plan = engine.plan_route("n.md", &note, false).unwrap();
+            assert_eq!(plan.destination, destination, "{tags}");
+            let changed = format!("---\nkind: after\n{wanted}\n---\ntext");
+            assert_eq!(plan.updated_content, changed);
+        }
     }
 
     #[test]

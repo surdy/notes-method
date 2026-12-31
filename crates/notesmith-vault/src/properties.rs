@@ -17,6 +17,8 @@ pub struct Properties {
     pub links: Vec<PropertyLink>,
     /// Without their `#`.
     pub tags: Vec<String>,
+    /// Those of the fields, in the order of the note.
+    pub names: Vec<String>,
     /// Why there are none, although something is there.
     pub unknown: Option<String>,
 }
@@ -63,15 +65,17 @@ impl Properties {
             links: Vec::new(),
         };
         let tags = property_tags(&properties);
-        let mut fields = HashMap::new();
+        let (mut fields, mut names) = (HashMap::new(), Vec::new());
         for (key, value) in properties.iter() {
             let key = key.text().unwrap_or_default().to_string();
+            names.push(key.clone());
             fields.insert(key, reader.value(value)?);
         }
         Ok(Self {
             frontmatter: Some(Frontmatter { fields }),
             links: reader.links,
             tags: tags.into_iter().map(str::to_string).collect(),
+            names,
             unknown: None,
         })
     }

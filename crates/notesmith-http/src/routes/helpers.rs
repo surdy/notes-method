@@ -1,6 +1,7 @@
 use axum::{Json, http::StatusCode};
 use notesmith_core::{NotesmithError, VaultEngine, VaultPath, WriteResult};
 use notesmith_query::QueryError;
+use notesmith_vault::NotChangeable;
 use serde::Serialize;
 use serde_json::{Value, json};
 use serde_yaml::{Mapping, Value as YamlValue};
@@ -147,31 +148,13 @@ pub(crate) fn build_note_document(
         Some(frontmatter) => json_frontmatter_to_mapping(frontmatter)?,
         None => Mapping::new(),
     };
-    build_note_document_from_yaml(&frontmatter, body.unwrap_or_default())
+    Ok(notesmith_vault::note_with(
+        &frontmatter,
+        body.unwrap_or_default(),
+    )?)
 }
 
-pub(crate) fn build_note_document_from_yaml(
-    frontmatter: &Mapping,
-    body: &str,
-) -> anyhow::Result<String> {
-    let yaml = serialize_yaml_mapping(frontmatter)?;
-    Ok(if yaml.is_empty() {
-        format!("---\n---\n{body}")
-    } else {
-        format!("---\n{yaml}\n---\n{body}")
-    })
-}
-
-fn serialize_yaml_mapping(frontmatter: &Mapping) -> anyhow::Result<String> {
-    let serialized = serde_yaml::to_string(&YamlValue::Mapping(frontmatter.clone()))?;
-    Ok(serialized
-        .strip_prefix("---\n")
-        .unwrap_or(&serialized)
-        .trim_end_matches('\n')
-        .to_string())
-}
-
-fn json_frontmatter_to_mapping(
+pub(crate) fn json_frontmatter_to_mapping(
     frontmatter: &serde_json::Map<String, Value>,
 ) -> anyhow::Result<Mapping> {
     if frontmatter.is_empty() {
@@ -187,35 +170,17 @@ fn json_frontmatter_to_mapping(
     }
 }
 
-pub(crate) fn raw_frontmatter_to_mapping(raw_frontmatter: Option<&str>) -> anyhow::Result<Mapping> {
-    let Some(raw_frontmatter) = raw_frontmatter else {
-        return Ok(Mapping::new());
-    };
-
-    if raw_frontmatter.trim().is_empty() {
-        return Ok(Mapping::new());
-    }
-
-    match serde_yaml::from_str::<YamlValue>(raw_frontmatter)? {
-        YamlValue::Mapping(mapping) => Ok(mapping),
-        YamlValue::Null => Ok(Mapping::new()),
-        other => Err(anyhow::anyhow!(
-            "frontmatter must be a YAML mapping, got {other:?}"
-        )),
-    }
-}
-
-pub(crate) fn merge_frontmatter(
-    target: &mut Mapping,
-    updates: &serde_json::Map<String, Value>,
-) -> anyhow::Result<()> {
-    for (key, value) in updates {
-        target.insert(
-            YamlValue::String(key.clone()),
-            serde_yaml::to_value(value.clone())?,
-        );
-    }
-    Ok(())
+/// Nothing was saved, because the properties of the note are written in a way that only its author can change.
+pub(crate) fn not_changeable(
+    path: &VaultPath,
+    reason: &NotChangeable,
+) -> (StatusCode, Json<Value>) {
+    let body = json!({
+        "error": "properties_not_changeable",
+        "message": format!("{reason}, so nothing was saved. Change them in the text of {path}"),
+        "path": path.as_str(),
+    });
+    (StatusCode::UNPROCESSABLE_ENTITY, Json(body))
 }
 
 /// Save a new note, under another name if `path` is taken. The response has the name used.
