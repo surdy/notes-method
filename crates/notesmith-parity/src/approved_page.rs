@@ -266,7 +266,8 @@ fn kept_of(
                     .any(is_scrolling)
             };
             let mut tags = tags.iter();
-            !scrolls.is_empty() && tags.any(|tag| has_it(tag) && is_of_tag(node, tag))
+            has_comment_or_escape(value) && !is_right(is_made)
+                || !scrolls.is_empty() && tags.any(|tag| has_it(tag) && is_of_tag(node, tag))
                 || rest
                     .iter()
                     .any(|declaration| declaration.fate_on(name) != Fate::Stays)
@@ -1075,6 +1076,7 @@ fn attributes(
         let of_the_app = "names of the app";
         let is_gone = ours.is_none();
         let why = match attribute.as_str() {
+            "style" if is_free && ours.is_some_and(|ours| is_plain_of(value, ours)) => PLAIN,
             "style"
                 if is_free
                     && is_allowed_style(name, value, ours.map_or("", String::as_str))
@@ -1114,6 +1116,7 @@ fn attributes(
                     let mut gone = classes.filter(|class| is_name_of_the_app(class));
                     gone.all(|class| are_words_of(class, written))
                 }
+                "style" if why == PLAIN => written == value,
                 "style" => {
                     // A browser writes all of it anew if Obsidian lets the element scroll, such as `outline-offset: 0` as
                     // `outline-offset: 0px`, but it leaves the names.
@@ -1508,6 +1511,32 @@ fn is_allowed_style(element: &str, theirs: &str, ours: &str) -> bool {
 
 const ANEW: &str = "style that a browser writes anew";
 
+const PLAIN: &str = "style without its comments and backslashes";
+
+/// Whether ours has the same declarations without the comments and the `\` of theirs. Each part has to be the same for a
+/// browser, so that `a\ b` is not `a b`, and `1/**/px` not `1px`.
+fn is_plain_of(theirs: &str, ours: &str) -> bool {
+    has_comment_or_escape(theirs)
+        && !has_comment_or_escape(ours)
+        && declarations(theirs) == declarations(ours)
+}
+
+/// A `/*` in quotes is a text.
+fn has_comment_or_escape(style: &str) -> bool {
+    let mut quote = None;
+    for (at, char) in style.char_indices() {
+        match quote {
+            _ if char == '\\' => return true,
+            Some(open) if char == open => quote = None,
+            Some(_) => {}
+            None if style[at..].starts_with("/*") => return true,
+            None if matches!(char, '"' | '\'') => quote = Some(char),
+            None => {}
+        }
+    }
+    false
+}
+
 /// Obsidian lets what is right around a table scroll. With that its browser writes the whole style anew, such as `#888` as
 /// `rgb(136, 136, 136)`. Whether both have a table at the same place in this element, and if their styles say the same,
 /// one by one, with the scrolling at the end of both.
@@ -1678,7 +1707,7 @@ fn length_of_colour(css: &[Css], colour: &str) -> Option<usize> {
 /// One of a style, as a browser reads it. Comments are not in it, and spaces only where they mean something.
 #[derive(PartialEq, Debug)]
 struct Declaration {
-    /// In small letters. Empty if no browser can read this one.
+    /// In small letters, but for an own property such as `--a`. Empty if no browser can read this one.
     name: String,
     value: Vec<Css>,
 }
@@ -1718,7 +1747,12 @@ fn has_declaration(style: &str) -> bool {
 
 fn declaration_of(mut parts: Vec<Css>) -> Option<Declaration> {
     if let [Css::Word(name), Css::Sign(':'), ..] = &*parts {
-        let name = name.to_ascii_lowercase();
+        // Of an own property, capitals are another one.
+        let name = if name.starts_with("--") {
+            name.clone()
+        } else {
+            name.to_ascii_lowercase()
+        };
         parts.drain(..2);
         return Some(Declaration { name, value: parts });
     }
@@ -2024,13 +2058,13 @@ enum Css {
     Word(String),
     /// With its `(`.
     Function(String),
-    /// All of a `url(…)` without quotes.
-    Address(String),
+    /// All of a `url(…)` without quotes. None if no browser can read it, such as `url(a b)`.
+    Address(Option<String>),
     Text(String),
     Number {
         is_negative: bool,
         number: f64,
-        /// In small letters.
+        /// In small letters. `%` is only a percentage, and `\%` a unit of this name, which no browser knows.
         unit: String,
         /// Whether it has nothing but digits. `2.0` is the same size as `2`, but no number of columns.
         is_whole: bool,
@@ -2039,7 +2073,8 @@ enum Css {
     Unclosed(String),
     /// What is behind a `#`.
     Hash(String),
-    /// Anything else, also a quote of a text that does not end on its line.
+    /// Anything else, also a quote of a text that does not end on its line. A space stands only behind a `+` or a `-` that
+    /// has spaces on both sides, as `calc()` cannot be read without them.
     Sign(char),
 }
 
@@ -2050,10 +2085,12 @@ fn css_of(style: &str) -> Vec<Css> {
         .replace('\0', "\u{fffd}");
     let mut css = Vec::new();
     let mut rest = &*style;
+    let mut is_behind_space = false;
     while let Some(first) = rest.chars().next() {
         let part;
         (part, rest) = if is_css_space(first) {
             rest = &rest[1..];
+            is_behind_space = true;
             continue;
         } else if let Some(comment) = rest.strip_prefix("/*") {
             rest = comment.split_once("*/").map_or("", |(_, behind)| behind);
@@ -2072,7 +2109,10 @@ fn css_of(style: &str) -> Vec<Css> {
             let written = &rest[..rest.len() - behind.len()];
             let (unit, behind) = match behind.strip_prefix('%') {
                 Some(behind) => ("%".to_string(), behind),
-                None if starts_word(behind) => css_name(behind),
+                None if starts_word(behind) => match css_name(behind) {
+                    (unit, behind) if unit == "%" => ("\\%".to_string(), behind),
+                    unit => unit,
+                },
                 None => (String::new(), behind),
             };
             let number = Css::Number {
@@ -2106,9 +2146,22 @@ fn css_of(style: &str) -> Vec<Css> {
                 _ => (Css::Sign(first), behind),
             }
         };
+        let is_sum = matches!(part, Css::Sign('+' | '-'));
         css.push(part);
+        if is_sum && is_behind_space && starts_with_space(rest) {
+            css.push(Css::Sign(' '));
+        }
+        is_behind_space = false;
     }
     css
+}
+
+/// Also behind comments, which are none themselves.
+fn starts_with_space(mut css: &str) -> bool {
+    while let Some(comment) = css.strip_prefix("/*") {
+        css = comment.split_once("*/").map_or("", |(_, behind)| behind);
+    }
+    css.starts_with(is_css_space)
 }
 
 fn is_css_space(char: char) -> bool {
@@ -2177,22 +2230,29 @@ fn css_name(css: &str) -> (String, &str) {
     (name, rest)
 }
 
-/// An address up to its `)`.
-fn css_address(css: &str) -> (String, &str) {
+/// An address up to its `)`, and what is behind it. Spaces are only right at its end.
+fn css_address(css: &str) -> (Option<String>, &str) {
     let mut address = String::new();
+    let mut is_readable = true;
     let mut rest = css;
     while let Some(char) = rest.chars().next() {
-        rest = &rest[char.len_utf8()..];
-        match (char == '\\').then(|| css_escaped(rest)).flatten() {
-            _ if char == ')' => break,
-            Some((escaped, behind)) => {
-                address.push(escaped);
-                rest = behind;
-            }
-            None => address.push(char),
+        let behind = &rest[char.len_utf8()..];
+        if char == ')' {
+            return (is_readable.then_some(address), behind);
         }
+        let escaped = (char == '\\').then(|| css_escaped(behind)).flatten();
+        if escaped.is_none() && is_css_space(char) {
+            rest = behind.trim_start_matches(is_css_space);
+            is_readable &= rest.is_empty() || rest.starts_with(')');
+            continue;
+        }
+        is_readable &= escaped.is_some()
+            || !matches!(char, '"' | '\'' | '(' | '\\') && !char.is_ascii_control();
+        let (char, behind) = escaped.unwrap_or((char, behind));
+        address.push(char);
+        rest = behind;
     }
-    (address, rest)
+    (is_readable.then_some(address), rest)
 }
 
 /// A text up to this quote or to the end, and what is behind it. If its line ends before that, no browser can read it, and
