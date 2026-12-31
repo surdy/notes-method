@@ -48,7 +48,6 @@ These are the cases of 10 that are known:
 - an unknown tag, or an `<object>`, that ends while formatting inside it is still open, such as `<x><b>a</x>b`: what looks the same can be in one element here and in two there.
 - a comment, a `<style>` or a `<title>` that starts in the title of a callout that can be folded, and is not closed: the callout has nothing below its title in both, but here it still counts as folded.
 - a value in quotes that is never closed, in a block of HTML, such as `<div title="a`, a blank line and more text: Obsidian shows nothing of what is behind it, Notesmith shows it.
-- an embedded note that has HTML, or that is within HTML of the note around it, such as a `<b>` that is never closed: some tags at the border between the two go or change, such as those of list items without a list. Neither the reading view nor **Copy as HTML** has this, as embedded notes are parts of their own there. It is only so where a page is made as one text.
 
 ### Other notes
 
