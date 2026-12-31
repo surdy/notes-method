@@ -5891,6 +5891,17 @@ fn a_quotation_mark_that_is_never_closed_does_not_take_the_note() {
     }
 }
 
+/// Whatever way the author typed it. By captures that are not in the corpus yet.
+#[test]
+fn an_escaped_quotation_mark_ends_an_open_value_too() {
+    for sign in ["\"", "&quot;", "&#34;", "\\\""] {
+        let source = format!("<div title=\"a\n\nb\n\nx {sign} y\n\nc");
+        let expected =
+            "<div title=\"a\n&lt;p&gt;b&lt;/p&gt;\n&lt;p&gt;x\">\n<p dir=\"auto\">c</p></div>";
+        assert_eq!(page(&source, false), expected, "{source:?}");
+    }
+}
+
 /// The author typed it, so it is no direction that Obsidian does not have yet.
 #[test]
 fn a_direction_in_a_text_is_a_text() {

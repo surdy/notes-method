@@ -584,6 +584,18 @@ pub fn all(bytes: usize) -> Vec<(&'static str, String)> {
         after("<main title=\"a\n\n\"", "b dir=\"auto\" "),
     ));
     patterns.push((
+        "typed values behind an open one",
+        after("<div x=\"\n\n\" ", "b=\"c\" "),
+    ));
+    patterns.push((
+        "typed values without a text behind an open one",
+        after("<div x=\"\n\n\" ", "b=\"\" "),
+    ));
+    patterns.push((
+        "typed directions in values behind an open one",
+        after("<div x=\"\n\n\" ", "b=' dir=\"auto\"' "),
+    ));
+    patterns.push((
         "values without an end over links",
         after("", "<i title=\"a\n\n[[b]]\n\n"),
     ));

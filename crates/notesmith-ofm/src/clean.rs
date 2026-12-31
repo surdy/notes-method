@@ -2050,6 +2050,8 @@ impl<'p> Cleaner<'p> {
                 return None;
             }
             let name = at..name_end;
+            // Asked for each, so that the next one does not go through the page from the start of the tag again.
+            let is_of_writer = tags.are_at(name.start);
             let mut value = name_end..name_end;
             at = name_end;
             let equals = skip(name_end, is_space);
@@ -2068,7 +2070,7 @@ impl<'p> Cleaner<'p> {
             }
             // Obsidian gives the writer's elements theirs later, so a tag that goes on into one of these does not take it.
             let is_direction = page.get(name.start..at) == Some(DIRECTION.trim_start());
-            if is_direction && tags.are_at(name.start) {
+            if is_direction && is_of_writer {
                 continue;
             }
             if self.attributes.0.len() < MOST_ATTRIBUTES {
@@ -2110,10 +2112,13 @@ impl<'p> Cleaner<'p> {
     }
 
     /// The value of an attribute, without the directions of the writer that are in it.
-    fn without_directions(&self, value: Range<usize>) -> Result<Cow<'p, str>, Refusal> {
+    fn without_directions(
+        &self,
+        value: Range<usize>,
+        tags: &mut OwnTags<'p>,
+    ) -> Result<Cow<'p, str>, Refusal> {
         let page = self.page;
         let text = page.get(value.clone()).unwrap_or_default();
-        let mut tags = self.own_tags(value.start);
         // The same can be in a text, where the author typed it.
         let is_of_writer = |(at, _): &(usize, &str)| tags.are_at(value.start + at);
         let mut directions = text
@@ -2283,6 +2288,8 @@ impl<'p> Cleaner<'p> {
         self.html.push(element.name);
         let attributes = std::mem::take(&mut self.attributes);
         let mut is_callout = false;
+        // They are in the order of the page.
+        let mut tags = self.own_tags(attributes.0.first().map_or(0, |(name, _)| name.start));
         for (index, (name, value)) in attributes.0.iter().enumerate() {
             let text = |it: &Range<usize>| self.page.get(it.clone()).unwrap_or_default();
             let name = text(name);
@@ -2290,7 +2297,7 @@ impl<'p> Cleaner<'p> {
             if before.any(|(it, _)| text(it).eq_ignore_ascii_case(name)) {
                 continue;
             }
-            let value = self.without_directions(value.clone());
+            let value = self.without_directions(value.clone(), &mut tags);
             let value = value.as_deref().map_err(|refusal| *refusal);
             match value.and_then(|it| decoded(it, Rules::Attribute)) {
                 Ok(value) => is_callout |= self.push_attribute(element, name, &value),
