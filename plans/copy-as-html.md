@@ -51,7 +51,7 @@ the parts, the copy can turn a paragraph with a note in it into a `<div>`, and n
 ## Steps
 
 1. **Copying, app and CLI.** `notesmith_ofm::html::write_copy`; the daemon and the CLI use the same code for the files of the vault. The app still cleans what it gets.
-2. **#326 PR 3 and 4** (another author): properties, where links lead, renaming. Nothing in step 1 waits for them, and they do not wait for it.
+2. **The end of `write`**, once the judge does without it. **#326 PR 3 and 4** (another author): properties, where links lead, renaming. Nothing in step 1 waits for them, and they do not wait for it.
 3. **The end of the setting**, when the user says so: `NoteViewer`, `showNote`, the route without `inline_styles`, `task_hash` in toggling, their tests, the text in the docs.
 4. **The end of `notesmith-html`:** first the judge without `current` (a change of the judge alone), then the crate, comrak, and tests of markup that no longer exists.
    `ofm_golden.rs` and `ofm_structural.rs` go only after each case is known to have one in the corpus.
@@ -61,10 +61,8 @@ the parts, the copy can turn a paragraph with a note in it into a `<div>`, and n
 ## What is needed from `notesmith-parity`
 
 For step 1 nothing, as copying starts from the parts, which are compared with the captures. `write`, the page as one text, has been compared with none since the adapter
-hands over parts, and after step 1 nothing but tests and the adapter calls it. So one of two things, neither of which holds up step 1:
-
-- **`write` goes** (recommended), with the rules in the library that only a joined text needs. `Renderer::render` of `candidates/ofm.rs` then has to do without it: a change of the judge first.
-- or it stays, and then each case has to be compared as one text too, with a list of known failures of its own for embedded notes with HTML.
+hands over parts, and after step 1 nothing but tests and the adapter calls it. So the judge is made independent of `write`, by its own
+author, and then `write` goes in a change of its own, with the rules in the library that only a joined text needs.
 
 Before step 4: a judge without `current`, and `guard.rs` without the path of `notesmith-html`. The copied page itself has no capture, as Obsidian has no such page. Its tests have fixed texts.
 
