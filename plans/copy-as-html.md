@@ -8,7 +8,7 @@ switch of the reading view in [`viewer-switch.md`](viewer-switch.md).
 | Who | What it needs | When it can go |
 |---|---|---|
 | **Copy as HTML, CLI** (`cli/src/commands/copy_html.rs`): `render_to_html_with_inline_styles`, `strip_frontmatter`; reads the vault itself, without the daemon, and ignores `strict_line_breaks` | a page for other programs, with embedded notes | **step 1** |
-| **Copy as HTML, app** (`commands.ts` → `GET …/html/{path}?inline_styles=true` → `noteDocument` in `safe-html.ts`) | the same page | **step 1**; the route and its parameter stay |
+| **Copy as HTML, app** (`commands.ts` → `GET …/copy/{path}`, before `…/html/{path}?inline_styles=true` → `noteDocument` in `safe-html.ts`) | the same page | **step 1**; the route and its parameter stay |
 | **Previous reading view**: `GET …/html/{path}`, `render_to_html_with_tasks`, `unique_task_hashes`, `NoteViewer.svelte`, `showNote`, the old boxes of the editor, toggling by `task_hash` | the setting | **after the user has tried the new view** and says so |
 | `notesmith-html` itself (comrak, 10 regular expressions, `guarded.rs`, five test files) | the previous view, and the candidate `current` of `notesmith-parity` | after the setting, and after the judge no longer needs `current` |
 | `vault/src/index_changes/before.rs`, `task_changes/before.rs`: copies of the old rules, for `notesmith vault index-changes` and `task-changes` | to say what a switch changes in a vault | when the user no longer needs the two commands |
@@ -32,7 +32,7 @@ switch of the reading view in [`viewer-switch.md`](viewer-switch.md).
 | Formulas, Mermaid | `$a$` as text; the source as code | the LaTeX, or the source, as code |
 | Links to notes | `<a href="Name">`, which leads nowhere | the text, without a link |
 | Links to places in the note | lead nowhere | the text; those of footnotes work |
-| Other links | as written | `http`, `https`, `mailto`, `tel`, `sms`; of any other only the text, also those to this computer |
+| Other links | as written | `http`, `https`, `mailto`, `tel`, `sms`; of any other only the text, also those that are not surely to another computer (`html/host.rs`) |
 | Pictures from the vault | broken | in the page as `data:`, or their name *(decision A)* |
 | Pictures from the web | load | load *(decision B)* |
 | Embedded notes | a link or an empty box | the note, up to five in one another, with its name and a line at the side |
@@ -41,8 +41,8 @@ switch of the reading view in [`viewer-switch.md`](viewer-switch.md).
 | HTML in the note | what DOMPurify leaves, also SVG | what the library leaves, without fields, sound and film |
 
 **Rules.** The copied page is made from the finished page in parts (`write_parts`), the same that the reading view gets, by a list of what may be there: elements, and for each its attributes. So nothing gets in only because
-nobody thought of it. Not in it: classes, `data-*`, `id` but for footnotes, paths of files, addresses of the daemon or with a token, scripts, fields, buttons, frames. The
-resolver for it gives out no addresses, only names of files. An embedded note is read by the same rules as for the reading view: not if it is outside of the vault, hidden, or in a reserved folder.
+nobody thought of it. Not in it: classes, `data-*`, `id` but for footnotes, paths of files, addresses of the daemon or with a token, scripts, fields, buttons, frames, and text that nobody sees on the page, also because of styles (`html/look.rs`). The
+resolver for it gives out no addresses, only numbers that stand for files. An embedded note is read by the same rules as for the reading view: not if it is outside of the vault, hidden, or in a reserved folder.
 A note can begin with an `<li>` without a list, so the page stands in an `<article>`, and each embedded note in a `<section>`.
 
 **Why not from `write`:** the plan was that at first. But in one text an embedded note with HTML falls out of its paragraph and out of its box (difference 10). From
@@ -70,11 +70,11 @@ Before step 4: a judge without `current`, and `guard.rs` without the path of `no
 All on **2026-12-31**, as recommended:
 
 - **A. Pictures of the vault are in the copy**, as `data:`, up to 5 MB each and 20 MB in all; larger ones by name. What is a picture goes by the bytes of the file and not by its name. An
-  SVG only if it is made of plain shapes and text, with nothing that runs, moves, leads or loads from outside of it, or can repeat a part so often that a program hangs; else its name (`html/picture.rs`). The same one twice counts twice. Files
+  SVG only if it is made of plain shapes and text, with nothing that runs, moves, leads or loads from outside of it, or can repeat a part so often that a program hangs; else its name (`html/picture.rs`). The same one twice counts twice. Those that a note has in a `data:` address itself go by the same rules. Files
   outside of the vault, hidden ones and those in reserved folders stay out, also over a link. How long a file is comes before reading it.
 - **B. Pictures from the web** stay and load from there, as in Obsidian and as before.
 - **C. Links to notes** are only their text: others do not have the vault, and an `obsidian://` link would tell its name.
-- **D. The plain text beside the HTML** is the Markdown of the note without its properties, in the app and the CLI. The app had the HTML there.
+- **D. The plain text beside the HTML** is the Markdown of the note without its properties, in the app and the CLI. The app had the HTML there. Both come from one reading of the file, and the app saves the note first.
 - **E. Tasks** are ☐, and ☑ for every status that counts as checked in Obsidian.
 - **F. Folded callouts are open**, or their text would be lost without a sign.
 - **G. The previous reading view stays** until the user says so, and then goes in a release of its own.

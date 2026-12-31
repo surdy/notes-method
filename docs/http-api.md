@@ -449,6 +449,22 @@ Without `inline_styles`, which is for the previous reading view, HTML in the not
 - `404` — vault or note not found
 - `422` — with `inline_styles`: the note is too large for a copy (`note_not_copied`)
 
+### `GET /api/v/{vault}/copy/{path...}`
+
+Get a note for other programs, as **Copy as HTML** of the app puts it on the clipboard. [What is in it](view-modes.md#copy-as-html), and why. Both texts are from one reading of the file.
+
+**Response:** `200 OK`
+```json
+{ "html": "<!DOCTYPE html>…", "markdown": "# Plan\n…" }
+```
+
+`html` is the same as that of `html/{path...}?inline_styles=true`, and `markdown` the note without its properties.
+
+**Errors:**
+- `404` — vault or note not found
+- `422` — the note is too large for a copy (`note_not_copied`)
+- `503` — too many notes are being read, or this one takes too long; try again later
+
 ### `GET /api/v/{vault}/page/{path...}`
 
 Get a note as HTML in parts, as Obsidian would show it: the note itself, and each note that is embedded in it. The reading view of the app uses it.

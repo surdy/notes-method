@@ -141,21 +141,21 @@ The previous reading view has other rules:
 
 ### Copy as HTML
 
-**Copy as HTML** in the command palette, and `notesmith copy-html`, make a page of the saved note for other programs, such as a mail or a word processor. It has the text that Reading View shows, also that of embedded notes, with styles of its own. It is for others, so some things are not as in Reading View:
+**Copy as HTML** in the command palette, and `notesmith copy-html`, make a page of the note for other programs, such as a mail or a word processor. The app saves the note first; if it cannot, it copies the last saved text and says so. It has the text that Reading View shows, also that of embedded notes, with styles of its own. It is for others, so some things are not as in Reading View:
 
 | In the note | In the copy |
 |-------------|-------------|
 | Links to notes and to headings | only their text |
-| Links to other sites, and `mailto:`, `tel:` and `sms:` | stay. Those with any other scheme, or to this computer, such as `http://localhost`, are only text |
-| Pictures of the vault | are in the copy, up to 5 MB each and 20 MB together. They are the files as they are, so a photo can still say where it was taken |
+| Links to other sites, and `mailto:`, `tel:` and `sms:` | stay. Those with any other scheme are only text, and so are those that could lead to the computer of the reader or into their own network: `http://localhost` in any spelling, names of one word, and names that end in `.local`, `.lan`, `.home`, `.internal` and the like |
+| Pictures of the vault, and those that the note itself has in a `data:` address | are in the copy, up to 5 MB each and 20 MB together. They are the files as they are, so a photo can still say where it was taken |
 | Larger pictures, those from outside of the vault, files that are no picture inside, and SVG with more than plain shapes, colours and text (such as scripts, animations, pictures in it, or parts that are used again) | their name, or the text that the note has for them |
 | Sound, PDF and other files of the vault | the same |
-| Pictures from the web | stay, and load from there when the copy is shown |
+| Pictures from the web | stay, and load from there when the copy is shown. For their addresses the same goes as for links |
 | Tasks | ☐, or ☑ for every other status |
 | Callouts and `<details>` that are folded | open |
 | Formulas and Mermaid diagrams | their source |
-| Buttons, fields, sound and video | left out; of sound and video from the web the address is there |
-| Properties, comments, and what is hidden | left out |
+| Buttons, fields, sound and video | only their text; of sound and video from the web the address |
+| Properties, comments, and what is hidden, also by styles that make it too pale or too small to read | left out. Text that only blends in with what is behind it, such as white on white, stays: check a note from somebody else before you pass it on |
 
 As plain text, for programs that take no HTML, the copy is the Markdown of the note without its properties.
 
