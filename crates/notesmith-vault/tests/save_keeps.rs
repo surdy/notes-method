@@ -483,6 +483,8 @@ fn only_a_value_that_is_the_same_stays_as_it_is_written() {
     let one = Mapping::from_iter([("a".into(), int(9007199254740992))]);
     let wanted = note.replace("*x", "9007199254740992");
     assert_eq!(set_properties(note, &one), Ok(wanted));
+    let one = Mapping::from_iter([("a".into(), Value::from(9007199254740992.0))]);
+    assert_ne!(set_properties(note, &one).unwrap(), note);
 }
 
 #[test]
