@@ -2037,6 +2037,7 @@ fn comments_and_backslashes_in_a_style() {
         ("font-family: 'a\\'b'", "font-family: \"a'b\""),
         ("font-family: '/*'/* a */", "font-family: '/*'"),
         ("color: r\\65 d; color: blue", "color: red; color: blue"),
+        ("width: 50%/**/", "width: 50%"),
     ] {
         let with = page(note);
         assert_approved(&with, &with, &page(ours), plain);
@@ -2068,10 +2069,54 @@ fn comments_and_backslashes_in_a_style() {
         ("font-family: '/* a */b'", "font-family: b"),
         ("columns: 2.0/**/", "columns: 2"),
         ("color: red !/**/important", "color: red"),
+        // An escaped `%` is the name of a unit that does not exist.
+        ("width: 50\\%", "width: 50%"),
+        ("width: 50\\25", "width: 50%"),
+        ("width: 50\\000025", "width: 50%"),
+        ("color: hsl(120deg 50\\% 50%)", "color: hsl(120deg 50% 50%)"),
+        // Without the spaces no browser can read it.
+        ("width: calc(1px/**/+/**/2px)", "width: calc(1px + 2px)"),
+        ("width: calc(1px /**/-/**/2px)", "width: calc(1px - 2px)"),
+        ("width: calc(1px/**/- 2px)", "width: calc(1px - 2px)"),
+        // And here it can only read theirs.
+        ("background: url(a\\ b)", "background: url(a b)"),
+        ("background: url(a\\ )", "background: url(a )"),
+        ("background: url(a\\(b)", "background: url(a(b)"),
+        ("background: url(a\\'b)", "background: url(a'b)"),
+        ("background: url(a\\1 b)", "background: url(a\u{1}b)"),
+        ("background: url(a b)/**/", "background: url(ab)"),
+        ("--A: r\\65 d", "--a: red"),
     ] {
         let with = page(note);
         assert_counts(&with, &with, &page(ours));
     }
+    // These are the same, too, but have to go for another reason.
+    for (note, ours) in [
+        (
+            "width: calc(1px /**/+/* a *//**/ 2px)",
+            "width: calc(1px + 2px)",
+        ),
+        ("width: calc(1px/**/-2px)", "width: calc(1px -2px)"),
+        ("background: url( \\61  )", "background: url(a)"),
+        ("--A: r\\65 d", "--A: red"),
+    ] {
+        let with = page(note);
+        let still_there = Some("b: attribute style is still there".to_string());
+        assert_eq!(
+            compared(&with, &with, &page(ours)),
+            (vec![plain.to_string()], still_there)
+        );
+    }
+    // Not on an element of the app, whatever the note has.
+    let callout = |style: &str| {
+        let style = page(style).replace("<b", "<div class=\"callout\" data-callout=\"a\"");
+        style.replace("</b>", "</div>")
+    };
+    let with = callout("color: r\\65 d");
+    assert_counts(&with, &with, &callout("color: red"));
+    // What the library itself writes there is right, if the note has no such tag.
+    assert_eq!(compared("<b>x</b>", &with, &with).1, None);
+    assert_left(&with, &with, &with);
     // One of the reasons to go is another one.
     assert_approved(
         &page("color: r\\65 d; float: left"),
