@@ -1,6 +1,6 @@
 //! The page of a note for other programs, by `html::write_copy`. Obsidian has none, so these are our own texts.
 
-use notesmith_ofm::html::{Options, write_copy, write_parts};
+use notesmith_ofm::html::{MOST_PICTURE, MOST_PICTURES, Options, write_copy, write_parts};
 use notesmith_ofm::{Files, NoFiles, Refusal, Resolver, parse};
 use std::borrow::Cow;
 
@@ -54,7 +54,14 @@ const START: &str = concat!(
 
 fn whole(source: &str, resolver: &dyn Resolver) -> String {
     let note = parse(source).unwrap();
-    write_copy(&note, "folder/a.md", &Options::default(), resolver).unwrap()
+    write_copy(
+        &note,
+        "folder/a.md",
+        &Options::default(),
+        resolver,
+        &|_, _| None,
+    )
+    .unwrap()
 }
 
 /// What is in the document. Whatever the note is, this holds.
@@ -408,10 +415,73 @@ fn a_copy_that_is_too_long_is_refused() {
         ..Options::default()
     };
     let page = write_parts(&note, "a.md", &options(usize::MAX), 0, &NoFiles).unwrap();
-    let copy = write_copy(&note, "a.md", &options(usize::MAX), &NoFiles).unwrap();
+    let copy = write_copy(&note, "a.md", &options(usize::MAX), &NoFiles, &|_, _| None).unwrap();
     assert!(page.parts[0].html.len() < copy.len());
-    let length_of = |most| write_copy(&note, "a.md", &options(most), &NoFiles).map(|it| it.len());
+    let length_of =
+        |most| write_copy(&note, "a.md", &options(most), &NoFiles, &|_, _| None).map(|it| it.len());
     assert_eq!(length_of(copy.len()), Ok(copy.len()));
     assert_eq!(length_of(copy.len() - 1), Err(Refusal::TooMuchHtml));
     assert_eq!(length_of(0), Err(Refusal::TooMuchHtml));
+}
+
+/// The copy of a note that has pictures of so many bytes, and which were asked for.
+fn with_pictures(source: &str, start: &'static [u8], length: usize) -> (String, Vec<String>) {
+    let asked = std::cell::RefCell::new(Vec::new());
+    let pictures = |file: &str, most: usize| {
+        asked.borrow_mut().push(file.to_string());
+        let mut bytes = start.to_vec();
+        bytes.resize(length.max(start.len()), b' ');
+        (bytes.len() <= most).then_some(bytes)
+    };
+    let note = parse(source).unwrap();
+    let options = Options {
+        most_html: 10_000,
+        ..Options::default()
+    };
+    let vault = Vault::new(&FILES);
+    let html = write_copy(&note, "folder/a.md", &options, &vault, &pictures).unwrap();
+    (html, asked.take())
+}
+
+#[test]
+fn pictures_of_the_vault_are_in_the_copy() {
+    let source = "![[secret/pictures/a.png|A cat|100x50]] ![[secret/pictures/a.png]] ![x](../secret/pictures/a.png)\n\n\
+                  <img src=\"../secret/pictures/a.png\" class=\"k\">";
+    let (html, asked) = with_pictures(source, b"GIF89a", 0);
+    let start = "<img src=\"data:image/gif;base64,R0lGODlh\"";
+    let end = "style=\"max-width:100%\">";
+    let first = format!("{start} alt=\"A cat\" width=\"100\" height=\"50\" {end}");
+    let others = format!("{start} alt=\"a.png\" {end} {start} alt=\"x\" {end}</p>");
+    assert!(html.contains(&format!("{first} {others}")), "{html}");
+    assert!(html.contains(&format!("{start} {end}")), "{html}");
+    assert_eq!(asked, ["secret/pictures/a.png"; 4]);
+    assert!(!html.contains("secret"), "{html}");
+}
+
+#[test]
+fn what_is_no_picture_is_there_by_its_name_and_read_once() {
+    for start in [
+        b"<html>".as_slice(),
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\"><script/></svg>",
+    ] {
+        let (html, asked) = with_pictures("![[a.png]] ![[a.png|A cat]] ![[m.mp3]]", start, 0);
+        let names = [name("a.png"), name("A cat"), name("m.mp3")].join(" ");
+        assert!(html.contains(&names) && !html.contains("<img"), "{html}");
+        assert_eq!(asked, ["secret/pictures/a.png"]);
+    }
+}
+
+#[test]
+fn pictures_have_bounds() {
+    let count = |note: &str, length| {
+        with_pictures(note, b"GIF89a", length)
+            .0
+            .matches("<img")
+            .count()
+    };
+    assert_eq!(count("![[a.png]]", MOST_PICTURE), 1);
+    assert_eq!(count("![[a.png]]", MOST_PICTURE + 1), 0);
+    // The same one counts each time.
+    let most = MOST_PICTURES / MOST_PICTURE;
+    assert_eq!(count(&"![[a.png]] ".repeat(most + 2), MOST_PICTURE), most);
 }

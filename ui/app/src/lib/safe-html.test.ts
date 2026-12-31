@@ -329,6 +329,8 @@ describe('noteDocument', () => {
 			'<div style="margin:1em 0">x <div style="border-left:3px solid #d0d7de"><mark style="background:#fff3a3">c</mark></div></div>',
 			'<sup id="fnref-1-0a"><a href="#fn-1-0a" style="color:#2563eb">[1]</a></sup>',
 			'<img src="https://site.example/a.png" alt="d" style="max-width:100%">',
+			'<img src="data:image/gif;base64,R0lGODlh" alt="e" width="9" style="max-width:100%">',
+			'<img src="data:image/svg+xml;base64,PHN2Zy8+" alt="f" style="max-width:100%">',
 			'<section style="font-size:0.9em"><ol>\n<li id="fn-1-0a" dir="auto">e</li>\n</ol></section></article>'
 		].join('');
 		expect(noteDocument(wrap(body, ''))).toContain(`<body>${body}</body>`);

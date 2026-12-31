@@ -10,7 +10,7 @@
 //! The other program has no styles for it, and drops those in the head. So each element has its own, without variables or anything else that is
 //! new, and the most simple elements have none.
 
-use super::{Html, MOST_HTML, Options, Page, write_parts};
+use super::{Html, MOST_HTML, Options, Page, picture, write_parts};
 use crate::{Document, Refusal, Resolver};
 use std::borrow::Cow;
 use std::collections::HashSet;
@@ -95,26 +95,35 @@ fn is_kept(element: &str, name: &str) -> bool {
     }
 }
 
+/// How many bytes a picture of the vault may have to be in a copy.
+pub const MOST_PICTURE: usize = 5 << 20;
+/// And all of them together. One that is there twice counts twice, as its bytes are there twice.
+pub const MOST_PICTURES: usize = 20 << 20;
+
 /// The page that [`write_parts`] makes, as a whole document that looks like something in programs that know nothing of Notesmith.
 ///
 /// It has no address from [`Resolver::address`], which is not asked, no names of folders but those that the note shows, and no class, `data-` attribute or script. A
-/// link to another note is only its text, and a file of the vault its name. The page can be shown to anybody who may read
+/// link to another note is only its text, and a file of the vault its name.
+///
+/// Only pictures of the vault are in it themselves. `pictures` gives the bytes of a file, or nothing if it has more than so many. What is
+/// not known to be a picture by these bytes, or would be more than [`MOST_PICTURE`] or [`MOST_PICTURES`], is there by its name. The page can be shown to anybody who may read
 /// the note and all that it embeds.
 ///
-/// [`Options::most_html`] is for the page and for the copy, each by itself.
+/// [`Options::most_html`] is for the page and for the copy, each by itself, and without the bytes of pictures.
 pub fn write_copy(
     note: &Document,
     path: &str,
     options: &Options,
     resolver: &dyn Resolver,
+    pictures: &dyn Fn(&str, usize) -> Option<Vec<u8>>,
 ) -> Result<String, Refusal> {
     // No note can have the attribute that this is in, so nobody has to guess it.
     let page = write_parts(note, path, options, 0, &OnlyNames(resolver))?;
-    copy_of(&page, options.most_html.min(MOST_HTML))
+    copy_of(&page, options.most_html.min(MOST_HTML), pictures)
 }
 
-/// How the address of a file of the vault starts on the page that a copy is made of. After it is the name of the file. A note can write such
-/// a one too, which then is a name in the copy.
+/// How the address of a file of the vault starts on the page that a copy is made of. After it is the path of the file. If a note
+/// writes such a one itself, it gets what an embed of that file gets.
 const FILE: &str = "copied-file:";
 
 struct OnlyNames<'a>(&'a dyn Resolver);
@@ -129,12 +138,15 @@ impl Resolver for OnlyNames<'_> {
     }
 
     fn address(&self, file: &str) -> Option<String> {
-        let name = file.rsplit('/').next().unwrap_or_default();
-        Some(format!("{FILE}{name}"))
+        Some(format!("{FILE}{file}"))
     }
 }
 
-fn copy_of(page: &Page, most: usize) -> Result<String, Refusal> {
+fn copy_of(
+    page: &Page,
+    most: usize,
+    pictures: &dyn Fn(&str, usize) -> Option<Vec<u8>>,
+) -> Result<String, Refusal> {
     let length = page.parts.iter().map(|it| it.html.len()).sum();
     let mut copy = Copy {
         html: Html::new(length, most),
@@ -145,6 +157,10 @@ fn copy_of(page: &Page, most: usize) -> Result<String, Refusal> {
         links: 0,
         pre: 0,
         with_blocks: with_blocks(page)?,
+        pictures,
+        bytes_left: MOST_PICTURES,
+        no_pictures: HashSet::new(),
+        name: None,
     };
     copy.html.push(START);
     if let Some(note) = page.parts.first() {
@@ -223,6 +239,13 @@ struct Copy<'p> {
     links: usize,
     pre: usize,
     with_blocks: HashSet<usize>,
+    pictures: &'p dyn Fn(&str, usize) -> Option<Vec<u8>>,
+    /// Of [`MOST_PICTURES`].
+    bytes_left: usize,
+    /// Files that are none, or are too long. They are not read again.
+    no_pictures: HashSet<String>,
+    /// Of the embed that is open, for the picture in it.
+    name: Option<&'p str>,
 }
 
 /// An element of the page whose end has not come yet.
@@ -302,7 +325,12 @@ impl<'p> Copy<'p> {
             }
         }
         if tag.has_class("internal-embed") {
-            self.name_of(tag);
+            let name = name_of(tag);
+            if tag.has_class("image-embed") {
+                self.name = Some(name);
+                return self.push_open(tag, "", false);
+            }
+            self.push_name(name);
             return self.push_open(tag, "", true);
         }
         match tag.name {
@@ -476,21 +504,40 @@ impl<'p> Copy<'p> {
         }
     }
 
-    /// Those of the vault are in an embed, see [`Copy::name_of`], if they are not in HTML of the note.
     fn picture(&mut self, tag: &Tag) {
         let source = tag.value("src").map(meaning).unwrap_or_default();
-        if !picture(&source) {
-            let file = tag.value("src").and_then(|it| it.strip_prefix(FILE));
-            let text = tag.value("alt").filter(|it| !it.is_empty()).or(file);
-            if let Some(text) = text {
-                self.push_name(text);
+        let file = source.strip_prefix(FILE);
+        // That of an embed has no folders in it.
+        let text = tag.value("alt").filter(|it| !it.is_empty());
+        let text = self.name.take().or(text);
+        let bytes = file.and_then(|file| self.bytes_of(file));
+        if bytes.is_none() && !picture(&source) {
+            match (text, file) {
+                (Some(text), _) => self.push_name(text),
+                (None, Some(file)) => {
+                    self.html.push(NAME.0);
+                    self.html.push_text(last(file));
+                    self.html.push(NAME.1);
+                }
+                (None, None) => {}
             }
             return;
         }
         self.html.push("<img");
-        self.html.push_attribute("src", &source);
+        if let Some((kind, bytes)) = bytes {
+            self.html.push(" src=\"data:");
+            self.html.push(kind);
+            self.html.push(";base64,");
+            picture::push(&mut self.html, &bytes);
+            self.html.push("\"");
+        } else {
+            self.html.push_attribute("src", &source);
+        }
+        if let Some(text) = text {
+            self.push_escaped_attribute("alt", text);
+        }
         for (name, value) in tag.attributes() {
-            if is_kept("img", name) {
+            if name != "alt" && is_kept("img", name) {
                 self.push_escaped_attribute(name, value);
             }
         }
@@ -500,6 +547,28 @@ impl<'p> Copy<'p> {
             self.html.push(style);
         }
         self.html.push("\">");
+    }
+
+    /// Of a picture of the vault, with its type, if it may be in the copy. Then there is room for it.
+    fn bytes_of(&mut self, file: &str) -> Option<(&'static str, Vec<u8>)> {
+        if self.no_pictures.contains(file) {
+            return None;
+        }
+        let most = self.bytes_left.min(MOST_PICTURE);
+        let bytes = (self.pictures)(file, most).filter(|it| it.len() <= most);
+        let found = bytes.and_then(|bytes| Some((picture::kind(&bytes)?, bytes)));
+        match &found {
+            Some((_, bytes)) => {
+                self.bytes_left -= bytes.len();
+                self.html.most = self.html.most.saturating_add(picture::length(bytes.len()));
+            }
+            None => {
+                if self.no_pictures.try_reserve(1).is_ok() {
+                    self.no_pictures.insert(file.to_string());
+                }
+            }
+        }
+        found
     }
 
     fn link(&mut self, tag: &Tag<'p>) -> Result<(), Refusal> {
@@ -562,17 +631,6 @@ impl<'p> Copy<'p> {
         Ok(())
     }
 
-    /// Of a file that is not in the copy: what the note says for it, or the name of the file without its folders.
-    fn name_of(&mut self, tag: &Tag) {
-        let link = tag.value("src").unwrap_or_default();
-        let file = link.split('#').next().unwrap_or_default();
-        // Without a text of its own it is the link, with ` > ` for each `#`.
-        let is_own = |text: &&str| !text.is_empty() && text.split(" &gt; ").next() != Some(file);
-        let text = tag.value("alt").filter(is_own);
-        let name = file.rsplit(['/', '\\']).next().unwrap_or_default();
-        self.push_name(text.unwrap_or(name));
-    }
-
     /// `text` is escaped.
     fn push_name(&mut self, text: &str) {
         for part in [NAME.0, text, NAME.1] {
@@ -583,7 +641,7 @@ impl<'p> Copy<'p> {
     /// Of a film or a sound in HTML of the note.
     fn address(&mut self, tag: &Tag) {
         if let Some(file) = tag.value("src").and_then(|it| it.strip_prefix(FILE)) {
-            return self.push_name(file);
+            return self.push_name(last(file));
         }
         let address = tag.value("src").map(meaning).unwrap_or_default();
         if !link(&address) {
@@ -598,6 +656,20 @@ impl<'p> Copy<'p> {
         self.html.push_value(&address);
         self.html.push("</a>");
     }
+}
+
+/// What the note says for an embed, or the name of the file without its folders.
+fn name_of<'p>(tag: &Tag<'p>) -> &'p str {
+    let link = tag.value("src").unwrap_or_default();
+    let file = link.split('#').next().unwrap_or_default();
+    // Without a text of its own it is the link, with ` > ` for each `#`.
+    let is_own = |text: &&str| !text.is_empty() && text.split(" &gt; ").next() != Some(file);
+    let text = tag.value("alt").filter(is_own);
+    text.unwrap_or_else(|| last(file))
+}
+
+fn last(path: &str) -> &str {
+    path.rsplit(['/', '\\']).next().unwrap_or_default()
 }
 
 /// The boxes of a callout and of an embedded note that only the app needs.

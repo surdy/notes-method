@@ -33,7 +33,7 @@ switch of the reading view in [`viewer-switch.md`](viewer-switch.md).
 | Links to notes | `<a href="Name">`, which leads nowhere | the text, without a link |
 | Links to places in the note | lead nowhere | the text; those of footnotes work |
 | Other links | as written | `http`, `https`, `mailto`, `tel`, `sms`; of any other only the text, also those to this computer |
-| Pictures from the vault | broken | their name or their text *(decision A)* |
+| Pictures from the vault | broken | in the page as `data:`, or their name *(decision A)* |
 | Pictures from the web | load | load *(decision B)* |
 | Embedded notes | a link or an empty box | the note, up to five in one another, with its name and a line at the side |
 | Sound, film, PDF, canvas, other files | – | their name |
@@ -66,14 +66,16 @@ author, and then `write` goes in a change of its own, with the rules in the libr
 
 Before step 4: a judge without `current`, and `guard.rs` without the path of `notesmith-html`. The copied page itself has no capture, as Obsidian has no such page. Its tests have fixed texts.
 
-## For the user to decide
+## What the user decided
 
-| | Question | Recommendation | Until then |
-|---|---|---|---|
-| A | Pictures of the vault: put into the page (as `data:`)? | yes, up to 5 MB each and 20 MB in all, others by name; word processors and most mail programs take them. It is what "matches the viewer" needs | their name |
-| B | Pictures from the web: whoever gets the mail loads them, and their site can see that | leave them in, as today and as in Obsidian | as today |
-| C | Links to notes: only text, or `obsidian://` / `notesmith://`? | only text: others do not have the vault, and the link would tell its name | text |
-| D | Plain text beside the HTML: the app gives the HTML source, the CLI the Markdown | the Markdown in both | as today |
-| E | Tasks as ☐ ☑, all other statuses as ☑ if they count as checked in Obsidian | yes | so |
-| F | Folded callouts open | yes, or text would be lost without a sign | so |
-| G | When the previous reading view goes | after a time that the user names, in a release of its own | it stays |
+All on **2026-12-31**, as recommended:
+
+- **A. Pictures of the vault are in the copy**, as `data:`, up to 5 MB each and 20 MB in all; larger ones by name. What is a picture goes by the bytes of the file and not by its name. An
+  SVG only if it is made of plain shapes and text, with nothing that runs, moves, leads or loads from outside of it, or can repeat a part so often that a program hangs; else its name (`html/picture.rs`). The same one twice counts twice. Files
+  outside of the vault, hidden ones and those in reserved folders stay out, also over a link. How long a file is comes before reading it.
+- **B. Pictures from the web** stay and load from there, as in Obsidian and as before.
+- **C. Links to notes** are only their text: others do not have the vault, and an `obsidian://` link would tell its name.
+- **D. The plain text beside the HTML** is the Markdown of the note without its properties, in the app and the CLI. The app had the HTML there.
+- **E. Tasks** are ☐, and ☑ for every status that counts as checked in Obsidian.
+- **F. Folded callouts are open**, or their text would be lost without a sign.
+- **G. The previous reading view stays** until the user says so, and then goes in a release of its own.

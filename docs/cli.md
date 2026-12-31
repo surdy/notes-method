@@ -879,7 +879,7 @@ notesmith copy-html Customers/Acme/Acme\ Corp.md
 |-----|-------------|
 | `<path>` | Vault-relative note path |
 
-The clipboard entry includes both `text/html` and a plain-text markdown fallback.
+The clipboard entry includes both `text/html` and, as plain text, the Markdown of the note without its properties.
 
 ---
 

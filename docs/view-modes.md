@@ -147,13 +147,17 @@ The previous reading view has other rules:
 |-------------|-------------|
 | Links to notes and to headings | only their text |
 | Links to other sites, and `mailto:`, `tel:` and `sms:` | stay. Those with any other scheme, or to this computer, such as `http://localhost`, are only text |
-| Pictures, sound, PDF and other files of the vault | their name, or the text that the note has for them |
+| Pictures of the vault | are in the copy, up to 5 MB each and 20 MB together. They are the files as they are, so a photo can still say where it was taken |
+| Larger pictures, those from outside of the vault, files that are no picture inside, and SVG with more than plain shapes, colours and text (such as scripts, animations, pictures in it, or parts that are used again) | their name, or the text that the note has for them |
+| Sound, PDF and other files of the vault | the same |
 | Pictures from the web | stay, and load from there when the copy is shown |
 | Tasks | ☐, or ☑ for every other status |
 | Callouts and `<details>` that are folded | open |
 | Formulas and Mermaid diagrams | their source |
 | Buttons, fields, sound and video | left out; of sound and video from the web the address is there |
 | Properties, comments, and what is hidden | left out |
+
+As plain text, for programs that take no HTML, the copy is the Markdown of the note without its properties.
 
 A copy has no address of Notesmith and no folder of the computer in it, but for what the text of the note says.
 

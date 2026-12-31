@@ -2,6 +2,7 @@ import {
 	capture,
 	createNote,
 	ensureDaily,
+	getNote,
 	getNoteHtmlInline,
 	instantiateTemplate,
 	listTemplates,
@@ -264,13 +265,15 @@ execute: async () => {
 	}
 
 	try {
-		const html = noteDocument(
-			await getNoteHtmlInline(currentVault, tabStore.selectedPath)
-		);
+		const path = tabStore.selectedPath;
+		const [copy, note] = await Promise.all([getNoteHtmlInline(currentVault, path), getNote(currentVault, path)]);
+		const html = noteDocument(copy);
+		// Without its properties, as in the HTML and as `notesmith copy-html` does it.
+		const markdown = note.raw_frontmatter == null ? note.body : note.body.replace(/^[\r\n]+/, '');
 		await navigator.clipboard.write([
 			new ClipboardItem({
 				'text/html': new Blob([html], { type: 'text/html' }),
-				'text/plain': new Blob([html], { type: 'text/plain' })
+				'text/plain': new Blob([markdown], { type: 'text/plain' })
 			})
 		]);
 		toastStore.add('Copied note as HTML.', 'success');

@@ -25,8 +25,9 @@ use crate::{Alignment, Colour, Document, Fold, Kind, NodeId, Refusal, Resolver};
 mod copy;
 mod embed;
 mod parts;
+mod picture;
 
-pub use copy::write_copy;
+pub use copy::{MOST_PICTURE, MOST_PICTURES, write_copy};
 pub use embed::media_type;
 
 use embed::Embeds;

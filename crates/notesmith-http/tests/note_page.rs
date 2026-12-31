@@ -558,6 +558,7 @@ async fn a_copy_has_the_embedded_notes_and_no_address_of_the_daemon() {
         ),
         ("sub/in.md", "before\n\n# Part\n\n- [x] done [[n]]"),
         ("sub/a.png", "PNG"),
+        ("sub/real.png", "GIF89a"),
         ("sub/s.mp3", "MP3"),
     ])
     .await;
@@ -593,6 +594,76 @@ async fn a_copy_has_the_embedded_notes_and_no_address_of_the_daemon() {
     let (status, reason) = server.copy("long.md").await;
     assert_eq!(status, 422);
     assert!(reason.contains("because the note is too long"), "{reason}");
+}
+
+/// With the rules for the page, but nothing from outside of the vault.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_copy_takes_along_only_pictures_of_the_vault_itself() {
+    let names = [
+        "real",
+        "near",
+        "far",
+        "folder/far",
+        "hidden",
+        "dot",
+        "settings",
+        "text",
+        "pipe",
+        "huge",
+        "gone",
+    ];
+    let note: String = names.map(|it| format!("![[{it}.png]]\n\n")).concat();
+    let secret = "GIF89a SECRET";
+    let server = Server::start(&[
+        ("n.md", &note),
+        ("deep/real.png", "GIF89a"),
+        (".hidden/n.png", secret),
+        (".dot.png", secret),
+        (".obsidian/n.png", secret),
+        ("text.txt", secret),
+    ])
+    .await;
+    let root = &server.root;
+    put(&server.outside().join("far.png"), secret);
+    for (target, name) in [
+        ("deep/real.png", "near.png"),
+        ("../outside/far.png", "far.png"),
+        ("../outside", "folder"),
+        (".hidden/n.png", "hidden.png"),
+        (".dot.png", "dot.png"),
+        (".obsidian/n.png", "settings.png"),
+        ("text.txt", "text.png"),
+        ("nowhere.png", "gone.png"),
+    ] {
+        symlink(target, root.join(name)).unwrap();
+    }
+    let pipe = std::process::Command::new("mkfifo")
+        .arg(root.join("pipe.png"))
+        .status();
+    assert!(pipe.unwrap().success());
+    // It has no bytes on the disk, and nobody is to read them.
+    fs::write(root.join("huge.png"), "GIF89a").unwrap();
+    let huge = fs::File::options().write(true).open(root.join("huge.png"));
+    huge.unwrap().set_len(1 << 40).unwrap();
+    server.state.read().await.vaults["vault"].files.mark_old();
+
+    let copy = server.copy("n.md").await.1;
+    let picture = |name: &str| {
+        format!(
+            "<img src=\"data:image/gif;base64,R0lGODlh\" alt=\"{name}.png\" style=\"max-width:100%\">"
+        )
+    };
+    for name in ["real", "near"] {
+        assert!(copy.contains(&picture(name)), "{name} in {copy}");
+    }
+    assert_eq!(copy.matches("<img").count(), 2, "{copy}");
+    for name in &names[2..] {
+        let name = name.rsplit('/').next().unwrap();
+        assert!(
+            copy.contains(&format!(">{name}.png</span>")),
+            "{name} in {copy}"
+        );
+    }
 }
 
 /// The slowest ones that are known, more than are made at once.

@@ -12,6 +12,7 @@ vi.mock('./api', () => ({
 	capture: vi.fn(),
 	createNote,
 	ensureDaily: vi.fn(),
+	getNote: vi.fn(),
 	getNoteHtmlInline: vi.fn(),
 	instantiateTemplate: vi.fn(),
 	listTemplates,

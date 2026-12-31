@@ -32,7 +32,7 @@ use uuid::Uuid;
 
 use crate::{
     opened_file::{self, Opened},
-    routes::files::file_address,
+    routes::files::{file_address, may_be_sent},
     vault_files::FileList,
 };
 
@@ -215,7 +215,9 @@ impl NotePage {
             footnotes: random(),
         };
         let note = parse(&text).map_err(refused)?;
-        let html = write_copy(&note, &path, &options, &Embedded::new(self)).map_err(refused)?;
+        let vault = Embedded::new(self);
+        let pictures = |file: &str, most| vault.picture(file, most);
+        let html = write_copy(&note, &path, &options, &vault, &pictures).map_err(refused)?;
         let markdown = match extract_frontmatter(&text) {
             (Some(_), body) => body.trim_start_matches(['\r', '\n']),
             (None, body) => body,
@@ -376,16 +378,20 @@ fn path_in_vault(opened: &Opened, on_disk: &Path) -> Option<String> {
 
 /// None if it is longer than `most` bytes.
 fn read(opened: &Opened, most: u64) -> io::Result<Option<String>> {
-    let mut text = Vec::new();
-    // It can grow meanwhile.
-    (&opened.file).take(most + 1).read_to_end(&mut text)?;
-    // Before it is read as text, because the end can be in the middle of a character.
-    if text.len() as u64 > most {
+    // Whether it is too long comes before it is read as text, because the end can be in the middle of a character.
+    let Some(text) = read_bytes(opened, most)? else {
         return Ok(None);
-    }
+    };
     let text = String::from_utf8(text);
     text.map(Some)
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
+}
+
+fn read_bytes(opened: &Opened, most: u64) -> io::Result<Option<Vec<u8>>> {
+    let mut bytes = Vec::new();
+    // It can grow meanwhile.
+    (&opened.file).take(most + 1).read_to_end(&mut bytes)?;
+    Ok((bytes.len() as u64 <= most).then_some(bytes))
 }
 
 fn note_error(error: io::Error, path: &VaultPath) -> NotesmithError {
@@ -555,6 +561,29 @@ impl<'a> Embedded<'a> {
             }
             _ => Found::Nothing,
         }
+    }
+}
+
+impl Embedded<'_> {
+    /// The bytes of a picture that a copy may take along. The same files as on a page, by [`may_be_sent`], **but none outside of the vault, also if the
+    /// user has made a link to it**: a copy goes to others, and the vault with the link can come from anybody.
+    fn picture(&self, file: &str, most: usize) -> Option<Vec<u8>> {
+        if Instant::now() > self.until {
+            return None;
+        }
+        let path = VaultPath::new(self.links.on_disk(file));
+        let on_disk = path.resolve_file(self.root).ok()?;
+        let opened = open(self.root, &on_disk).ok()?;
+        let may_be_sent = may_be_sent(&opened.root, &opened.folder, &opened.path);
+        if !may_be_sent || !opened.path.starts_with(&opened.root) {
+            return None;
+        }
+        let most = most as u64;
+        // Without reading any of a long one.
+        if opened.file.metadata().ok()?.len() > most {
+            return None;
+        }
+        read_bytes(&opened, most).ok()?
     }
 }
 

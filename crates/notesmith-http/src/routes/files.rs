@@ -211,7 +211,7 @@ async fn open(
 ///   in the vault itself: one in a linked folder is not the user's.
 ///
 /// All three are real paths: of the vault, of the folder in which the file was opened, and of the file.
-fn may_be_sent(root: &FilePath, folder: &FilePath, file: &FilePath) -> bool {
+pub(crate) fn may_be_sent(root: &FilePath, folder: &FilePath, file: &FilePath) -> bool {
     let is_shown = |name: &OsStr| {
         let name = name.to_string_lossy();
         !name.starts_with('.') && !is_reserved_folder(&name)
