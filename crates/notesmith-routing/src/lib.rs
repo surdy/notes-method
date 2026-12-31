@@ -1599,7 +1599,7 @@ tags: [meeting, inbox]
                 assert!(!note.exists());
                 let filed = std::fs::read_to_string(tmp.path().join("Filed/idea.md")).unwrap();
                 assert!(
-                    filed.contains("mine") && filed.contains("- filed"),
+                    filed.contains("mine") && filed.contains("tags: [filed]"),
                     "{filed}"
                 );
                 assert!(!filed.contains("inbox"), "{filed}");
