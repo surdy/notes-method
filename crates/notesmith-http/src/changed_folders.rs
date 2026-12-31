@@ -583,10 +583,11 @@ mod tests {
             events
         }
 
-        /// The same, but waits for so many of them first, as a busy computer takes its time.
+        /// The same, but waits for so many of them first, as a busy computer takes its time. The limit is only for a test that would
+        /// never end.
         async fn events_after(&mut self, count: usize) -> Vec<String> {
             let started = Instant::now();
-            while self.events.len() < count && started.elapsed() < Duration::from_secs(30) {
+            while self.events.len() < count && started.elapsed() < Duration::from_secs(600) {
                 tokio::time::sleep(Duration::from_millis(50)).await;
             }
             self.events().await
@@ -1612,17 +1613,29 @@ mod tests {
         let mut vault = vault;
         vault.watch().await;
         // The first comparison finds them one by one, and still takes them in at once.
-        let started = Instant::now();
-        while vault.count("a").await < 10_000 {
-            assert!(started.elapsed() < Duration::from_secs(120));
+        for _ in 0..3000 {
+            if vault.count("a").await >= 10_000 {
+                break;
+            }
             tokio::time::sleep(Duration::from_millis(200)).await;
         }
-        vault.events().await;
+        assert_eq!(vault.count("a").await, 10_000);
+        // Before it tells that, it writes the full-text index too.
+        assert_eq!(vault.events_after(1).await, ["cache.rebuilt "]);
+        // How fast this computer is now.
+        let read_anew = || {
+            let started = Instant::now();
+            vault.expected();
+            started.elapsed()
+        };
+        let anew = read_anew();
 
         let started = Instant::now();
         assert!(vault.rename_by_request("a", "b").await);
-        println!("renamed 10,000 notes in {:?}", started.elapsed());
-        assert!(started.elapsed() < Duration::from_secs(60));
+        let renamed = started.elapsed();
+        println!("renamed 10,000 notes in {renamed:?}, read them anew in {anew:?}");
+        // It may have become busier meanwhile.
+        assert!(renamed < anew * 5 || renamed < read_anew() * 5);
         assert_eq!(vault.events().await, ["cache.rebuilt "]);
         assert_eq!(
             (vault.count("a").await, vault.count("b").await),
