@@ -24,8 +24,8 @@ pub struct Page {
     /// Of [`Asked::has_headings`], in the order of the note.
     pub headings: Vec<Heading>,
     /// If a [`At::Byte`] is in what the page shows: how much text the element with the place has before it, without embedded notes. In UTF-16
-    /// code units, as in browsers. If no element has the place, it counts from the start of the page. None also if a browser moves text in
-    /// the table that one of the two is in.
+    /// code units, as in browsers. If no element has the place, it counts from the start of the page. None also if a browser moves text
+    /// out of the table that one of the two is in. Text right in a table is on the page where it would move, so that is counted.
     pub before: Option<usize>,
 }
 
@@ -86,7 +86,7 @@ pub struct Part {
 /// note. The same one can be there twice, for a footnote that is in both lists. Embedded notes have none.
 ///
 /// `key` is another one for each page, and in the attributes it has 16 digits, `{key:016x}`. A note can have neither attribute, whatever its HTML says, and
-/// with the key the reader can be sure of that. In a `textarea` that never ends, the key can stand in the text.
+/// with the key the reader can be sure of that. Where a value or a `textarea` of the note goes on into a tag that has one, it is left out.
 ///
 /// `path`, `options` and `resolver` are as for [`write`](super::write). All parts together, with the names of their files, may be as long as
 /// one page there, and what embedded notes may take is the same. There are at most [`MOST_PARTS`]. What does not fit is a card, which is on the page itself. Without
@@ -189,7 +189,7 @@ pub(super) enum Wanted {
 
 /// What is there beside the page that is written now. All embedded notes hand it on.
 pub(super) struct Parts {
-    key: Number,
+    pub(super) key: u64,
     /// Where the reader wants to be, in the first part.
     pub(super) at: Option<Wanted>,
     pub(super) has_headings: bool,
@@ -215,7 +215,7 @@ pub(super) struct State {
 impl Parts {
     pub(super) fn new(path: &str, key: u64) -> Result<Self, Refusal> {
         let mut parts = Self {
-            key: Number::hexadecimal(key),
+            key,
             at: None,
             has_headings: false,
             headings: Vec::new(),
@@ -257,23 +257,12 @@ impl Parts {
         (self.waiting.len() > state.waiting).then(|| self.waiting.pop())?
     }
 
-    /// An attribute that no note can have.
-    pub(super) fn push_mark(&self, html: &mut Html, name: &str, number: usize) {
-        html.push(" data-ns-");
-        html.push(name);
-        html.push("=\"");
-        html.push(self.key.text().trim_start_matches('-'));
-        html.push(" ");
-        html.push(Number::decimal(crate::source::offset(number)).text());
-        html.push("\"");
-    }
-
     /// The attribute that says where the reader wants to be. No note can have it.
     pub(super) fn place(&self) -> Result<String, Refusal> {
         let mut mark = String::new();
         for text in [
             " data-ns-at=\"",
-            self.key.text().trim_start_matches('-'),
+            Number::hexadecimal(self.key).text().trim_start_matches('-'),
             "\"",
         ] {
             wikilink::push(&mut mark, text)?;
@@ -284,17 +273,17 @@ impl Parts {
     /// Ends the open tag on the page, puts that aside, and starts the frame of a new part. Returns its number.
     pub(super) fn start(&mut self, html: &mut Html, file: &str) -> Result<usize, Refusal> {
         let number = self.all.len();
-        self.push_mark(html, "part", number);
+        html.push_mark("part", self.key, crate::source::offset(number));
         html.push(">");
         if let Some(refusal) = html.refusal {
             return Err(refusal);
         }
-        let used = html.text.len() + file.len();
+        let used = html.length() + file.len();
         let most = html.most.checked_sub(used).ok_or(Refusal::TooMuchHtml)?;
         let memory = self.waiting.try_reserve(1);
         memory.map_err(|_| Refusal::OutOfMemory)?;
         self.add(file)?;
-        self.others += html.text.len();
+        self.others += html.length();
         let page = std::mem::replace(html, Html::new(0, most));
         self.waiting.push(page);
         Ok(number)
@@ -357,7 +346,7 @@ impl Parts {
         }
         // There is always one.
         let page = self.waiting.pop().ok_or(Refusal::OutOfMemory)?;
-        self.others -= page.text.len();
+        self.others -= page.length();
         Ok(page)
     }
 }

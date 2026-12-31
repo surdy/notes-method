@@ -163,6 +163,7 @@ fn memory_is_bounded() {
     let (_, _, peak) = measure(&text);
     assert!(peak <= text.len(), "{peak} for {}", text.len());
     pages();
+    drafts();
     embedded_notes();
     properties();
     files();
@@ -476,6 +477,66 @@ fn embedded_notes() {
     assert!(most <= 300 << 20, "{most}");
 }
 
+/// Of some notes the page has little of what was written for it at first, before their HTML was read: a `<select>` has no elements in it, and
+/// embeds in coloured code are only the text of their link. Both have to be there for a moment, so what such a note may take goes by that
+/// draft, and not by what is left. It is the page of the same note with an element that throws nothing away.
+fn drafts() {
+    const EMBED: &str = "![[a]]";
+    let class = |bytes: usize| "b ".repeat(bytes / 4);
+    // The note, the same without that element, and the most bytes of the draft for each byte of the note.
+    type Pattern<'a> = (&'a str, &'a dyn Fn(usize) -> [String; 2], f64);
+    let patterns: [Pattern; 2] = [
+        (
+            "embeds in code with a long class",
+            &|bytes| {
+                let embeds = EMBED.repeat(bytes / 2 / EMBED.len());
+                ["language-a", "a"]
+                    .map(|name| format!("<code class=\"{}{name}\">{embeds}", class(bytes)))
+            },
+            11.5,
+        ),
+        (
+            "embeds in a select",
+            &|bytes| {
+                let embeds = EMBED.repeat(bytes / EMBED.len());
+                ["select", "b"].map(|name| format!("<{name}>{embeds}"))
+            },
+            21.5,
+        ),
+    ];
+    let take = |text: &str| {
+        let note = parse(text).unwrap();
+        let before = USED.get();
+        PEAK_USED.set(before);
+        let page = html::write(&note, "a.md", &Options::default(), &NoFiles).unwrap();
+        (page.len(), PEAK_USED.get() - before)
+    };
+    for (name, texts, most) in patterns {
+        let mut last = None;
+        for bytes in [1 << 14, 1 << 15, 1 << 16] {
+            let [text, plain] = texts(bytes);
+            let ((page, peak), (draft, _)) = (take(&text), take(&plain));
+            println!("{name}, {bytes}: takes {peak}, page {page}, draft {draft}");
+            assert!(
+                page < draft / 2,
+                "{name} throws nothing away: {page} of {draft}"
+            );
+            assert!(draft as f64 <= most * text.len() as f64, "{name}: {draft}");
+            assert!(
+                peak <= 6 * draft + 2 * text.len() + 1024,
+                "{name} takes {peak}"
+            );
+            // Twice as much for twice the note.
+            if let Some(last) = last.replace(peak) {
+                assert!(
+                    peak as f64 <= 2.1 * last as f64,
+                    "{name}: {peak} after {last}"
+                );
+            }
+        }
+    }
+}
+
 fn pages() {
     const SIZE: usize = if IS_SLOW { 1 << 14 } else { 1 << 18 };
     let take = |text: &str| {
@@ -498,6 +559,8 @@ fn pages() {
     patterns.push(("wikilinks to many files", different));
     // What is dropped is only text.
     patterns.retain(|(name, _)| !name.starts_with("dropped"));
+    // This one is in `drafts`.
+    patterns.retain(|(name, _)| *name != "embeds in code with a long class");
     for (name, text) in patterns {
         let (page, peak, metadata) = take(&text);
         let page = page.unwrap();
