@@ -112,9 +112,16 @@ The rules are in `src/approved_page.rs` of the crate for pages and in `src/appro
   written them for Markdown: a link that it writes has the same in `href` and `data-href`. If it could have, or if the note has no tag of this element with this very attribute, the difference counts. The names and properties are the list
   of the library for [#322](https://github.com/surdy/notes-method/issues/322), and have to follow it.
   The lists follow difference 2 and "Styles that go" in [the list](../../docs/obsidian-differences.md). A style only goes if that names it.
-  All else is told if the library drops it, such as `position`, `columns`, `flex` or `text-emphasis`,
-  units such as `cap` and `cqw`, a `\` or a comment in a style, names of fonts that begin with `-`, shadows of text that are more than 20 pixels away, and what no
-  browser can read. The limits for all gradients of a page are not known here.
+  All else is told, whether the library drops it or not: names that are not in it, a text in quotes whose line ends too early, and a missing quote that takes a readable declaration with it.
+  Told is also what should count and the library drops, such as a `;` in quotes. The limits for all gradients of a page are not known here.
+- **A style around a table** may be as the author wrote it where Obsidian's browser writes it anew. Only on an element that has a table right inside of it, at the same place on both pages, if its two styles have the
+  same declarations in the same order and both end with the `overflow-x: auto` that Obsidian and the library add, and if no style of the note has an `overflow` of its own. A colour with a `#` may be the same one with `rgb` or `rgba`, a 0 may be
+  `0px` where a length can be, a number may have another spelling, and words may have other capitals, but not names of fonts and bullets. All else that a browser makes shorter or longer counts, such as `rgb(1 2 3)`, and so does such a style
+  together with one that goes.
+- **A table has to scroll.** What an author lets scroll goes, but if an element with a table right inside of it has any `overflow` or `overflow-x` on Obsidian's page, the candidate's has to have `overflow-x: auto`, whatever the note says.
+- **Comments and `\` in a style** may be left out if the note has the style just as Obsidian does, and if a browser reads the same declarations in the same order, with the same parts: `a\ b` is not `a b`, and `1/**/px` is not
+  `1px`. If the candidate still has a comment or a `\`, that counts. Columns inside of columns (27) are the app's part, so here all of them have to be there.
+- **A `dir` that does not exist** may be missing, and so may a `src` or an `href` on an element that does nothing with it, mostly in a tag that was not closed before the next one.
 - **A frame without an address**, or with one that begins with `about:`, is taken out. If the candidate has anything in its place, that counts.
 - **`id` and `name` that the browser has itself**, such as `title` or `links`: Obsidian takes them away, because a page could hide something of the
   browser with them. The candidate may keep them on the element that has them in the note. This is only told for elements that Markdown does not make, and if
@@ -125,6 +132,7 @@ The rules are in `src/approved_page.rs` of the crate for pages and in `src/appro
 - **A table right inside a `<p>`** is taken out of it, as a browser does with a standard page, with all behind it. The style with which Obsidian lets
   such a paragraph scroll goes too, and it and the empty paragraph behind the table may have `dir="auto"` or not. If there is nothing but
   tables in it, any direction may be missing, as Obsidian takes that one from the table, unless a `<p>` in the note, or in the embedded one that it is in, may have a `dir`. A table that is in a `<b>` in the `<p>` counts.
+  The page does not show whether the note has a `</p>`, so the empty paragraph behind the table is always expected.
 - **An embedded base** is compared as the card of a file, and **a block with a base** as the code of any other
   language, with exactly the text that it has in the note. That only if its fence begins a line outside of any
   quote, item or callout, and if the note has no other fence and nothing that could hide this one, such as HTML or a comment.
@@ -147,12 +155,27 @@ tag that it could be of. If the note has such a tag in code, and one of the libr
 Some approved cases are reported all the same, because Obsidian's page does not say enough to tell them from a mistake, and
 that the note has such a thing somewhere is not enough either: a heading in
 a heading, a link in a link, a link that is not closed around many blocks, a form or a dialog in a paragraph, which it splits, an embedded
-note with HTML in or around it, a quoted value over a blank line, a block with a query in an embedded
+note with HTML in or around it, a block with a query in an embedded
 note, a paragraph that Obsidian hides for a comment and a `<` in it, `data-heading` below the title of a nested callout, and an address in capitals that begins a further line, with strict
 line breaks on (difference 17). So is all other broken HTML. In doubt a
 difference counts, because one that was reported without need only costs a look, and one that was forgiven
 is never seen. The tests in `tests/approved_page.rs` have to follow if more is approved: one makes pages that are nearly right of an
 approved one for each rule, so a new rule needs a line there.
+
+These also have no rule. A rule would have to find the place in the note, and reading its Markdown as a browser would is no proof: what is in code or in
+a comment counts as if it were there. A person looks at them, and in a round with much HTML some come each time (10 of 9,876 notes with seed 5203):
+
+| Smallest example | Obsidian | Notesmith, rightly |
+| --- | --- | --- |
+| `<p><table><b>a</b><tr><td>a</td></tr></table></p>` | what is in the table but in no cell stays in the paragraph, before the table | it is behind the paragraph, before the table |
+| `<p dir="rtl"><table><tr><td>a</td></tr></table></p>` | the paragraph has the direction of the table | the empty paragraph before the table has its own |
+| `<p style="color:#888"><table><tr><td>a</td></tr></table></p>` | the browser has written the style anew | the empty paragraph before the table has it as in the note |
+| `- <p>` and in the next line `<table><tr><td>a</td></tr></table>`, without a `</p>` | the table is in the paragraph | no empty paragraph behind the table |
+| `- <b>c</b> <table><br></b>` | what is in the open table stays there | it comes before the table |
+| `<details><iframe src="https://example.com/a"></iframe></details>` | an empty frame, as nobody has seen it yet | the link |
+| `<iframe src="https://example.com/a"><iframe src="https://example.com/a"></iframe>` | nothing for the frame inside | a link |
+| `<pre><code class="language-js">a</pre>`, an empty line, `<iframe src="https://example.com/a"></iframe>`, an empty line, `b` | the frame, in the code that opens again | only the text of the link |
+| `<div`, an empty line, `#### a`, an empty line, `<b>b</b>`, an empty line, `</div>` | `data-heading` is in the open tag | it is not |
 
 ## What is left out
 

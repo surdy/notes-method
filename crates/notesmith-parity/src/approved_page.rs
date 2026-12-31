@@ -179,12 +179,24 @@ pub fn reconcile(
 ) -> Reconciled {
     let mut approved = written.approved.clone();
     let tags = notes.tags(&obsidian);
+    // Then nobody can tell what of it is Obsidian's.
+    let scrolls_by_itself = tags.iter().any(|tag| {
+        let style = declarations(tag.attr("style").unwrap_or_default());
+        style.iter().any(|it| it.name.starts_with("overflow"))
+    });
     // Every rule takes something away, so this ends. It only must not take long.
     for _ in 0..MOST_CHANGES {
         let Some(at) = first_difference(&obsidian, &candidate) else {
             break;
         };
-        let Some(why) = at_place(notes, &tags, &mut obsidian, &mut candidate, at) else {
+        let Some(why) = at_place(
+            notes,
+            &tags,
+            scrolls_by_itself,
+            &mut obsidian,
+            &mut candidate,
+            at,
+        ) else {
             break;
         };
         approved.insert(why);
@@ -241,6 +253,8 @@ fn kept_of(
             .split_ascii_whitespace()
             .any(|role| is_acting("role", role)),
         acting if is_acting(acting, value) => true,
+        "dir" => !is_direction(value),
+        idle if is_idle(name, idle) => !is_right(is_made),
         "class" => value.split_ascii_whitespace().any(is_name_of_the_app) && !is_right(is_made),
         "style" => {
             // The library, too, lets what is around a table scroll. That says nothing about the rest.
@@ -252,7 +266,8 @@ fn kept_of(
                     .any(is_scrolling)
             };
             let mut tags = tags.iter();
-            !scrolls.is_empty() && tags.any(|tag| has_it(tag) && is_of_tag(node, tag))
+            has_comment_or_escape(value) && !is_right(is_made)
+                || !scrolls.is_empty() && tags.any(|tag| has_it(tag) && is_of_tag(node, tag))
                 || rest
                     .iter()
                     .any(|declaration| declaration.fate_on(name) != Fate::Stays)
@@ -662,6 +677,7 @@ fn first_difference(obsidian: &Tree, candidate: &Tree) -> Option<usize> {
 fn at_place(
     notes: &Notes,
     tags: &[Node],
+    scrolls_by_itself: bool,
     obsidian: &mut Tree,
     candidate: &mut Tree,
     at: usize,
@@ -679,7 +695,18 @@ fn at_place(
             obsidian[at] = ours.clone();
             return why("table in a paragraph");
         }
-        if let Some(found) = attributes(tags, theirs, ours) {
+        if theirs.attr("style") != ours.attr("style")
+            && !scrolls_by_itself
+            && is_written_anew(&obsidian[at..], &candidate[at..])
+        {
+            let style = ours.attr("style").unwrap_or_default().to_string();
+            if let Data::Element { attrs, .. } = &mut obsidian[at].data {
+                attrs.insert("style".to_string(), style);
+            }
+            return why(ANEW);
+        }
+        let has_table = place_of_table(&obsidian[at..]).is_some();
+        if let Some(found) = attributes(tags, has_table, theirs, ours) {
             let (name, new) = found;
             obsidian[at] = new;
             return why(name);
@@ -927,7 +954,7 @@ fn is_link_to(link: &[Node], frame: &Node) -> bool {
     let is_right = |(name, value): (&String, &String)| match name.as_str() {
         "href" => {
             let address = read(value);
-            text.trim_ascii() == value.trim_ascii()
+            (text == value || text == value.trim_ascii())
                 && (address == src || Some(address.as_str()) == host || in_ascii(&address) == src)
         }
         "class" => value == "external-link",
@@ -1021,7 +1048,12 @@ const COPY_ICON: &str = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" 
 // --- Attributes ---------------------------------------------------------------------------------
 
 /// Obsidian's element with one of the approved changes, if the candidate has this change.
-fn attributes(tags: &[Node], theirs: &Node, ours: &Node) -> Option<(&'static str, Node)> {
+fn attributes(
+    tags: &[Node],
+    has_table: bool,
+    theirs: &Node,
+    ours: &Node,
+) -> Option<(&'static str, Node)> {
     let (
         Data::Element { name, attrs },
         Data::Element {
@@ -1044,8 +1076,11 @@ fn attributes(tags: &[Node], theirs: &Node, ours: &Node) -> Option<(&'static str
         let of_the_app = "names of the app";
         let is_gone = ours.is_none();
         let why = match attribute.as_str() {
+            "style" if is_free && ours.is_some_and(|ours| is_plain_of(value, ours)) => PLAIN,
             "style"
-                if is_free && is_allowed_style(name, value, ours.map_or("", String::as_str)) =>
+                if is_free
+                    && is_allowed_style(name, value, ours.map_or("", String::as_str))
+                    && !(has_table && stops_scrolling(value, ours.map_or("", String::as_str))) =>
             {
                 "style with other properties"
             }
@@ -1068,6 +1103,8 @@ fn attributes(tags: &[Node], theirs: &Node, ours: &Node) -> Option<(&'static str
                 "attribute that acts by itself"
             }
             data if is_free && is_gone && is_data_of_the_app(data) => of_the_app,
+            "dir" if is_free && is_gone && !is_direction(value) => "direction that does not exist",
+            idle if is_free && is_gone && is_idle(name, idle) => "attribute without an effect",
             _ => continue,
         };
         // One of these tags is the cause. What Obsidian adds to a class is no name of the app.
@@ -1079,6 +1116,7 @@ fn attributes(tags: &[Node], theirs: &Node, ours: &Node) -> Option<(&'static str
                     let mut gone = classes.filter(|class| is_name_of_the_app(class));
                     gone.all(|class| are_words_of(class, written))
                 }
+                "style" if why == PLAIN => written == value,
                 "style" => {
                     // A browser writes all of it anew if Obsidian lets the element scroll, such as `outline-offset: 0` as
                     // `outline-offset: 0px`, but it leaves the names.
@@ -1107,6 +1145,27 @@ fn attributes(tags: &[Node], theirs: &Node, ours: &Node) -> Option<(&'static str
         return Some((why, Node { depth, data }));
     }
     None
+}
+
+/// In any capitals, but a browser takes no spaces around it.
+fn is_direction(value: &str) -> bool {
+    ["ltr", "rtl", "auto"]
+        .iter()
+        .any(|direction| direction.eq_ignore_ascii_case(value))
+}
+
+/// Whether the attribute has no effect on this element of HTML. Only those that broken tags have, such as
+/// `<p <img src="a.png">`.
+fn is_idle(element: &str, name: &str) -> bool {
+    let with_it: &[&str] = match name {
+        "src" => &[
+            "img", "audio", "video", "source", "track", "embed", "iframe", "frame", "input",
+            "script", "webview",
+        ],
+        "href" => &["a", "area", "link", "base"],
+        _ => return false,
+    };
+    !element.contains(':') && !with_it.contains(&element)
 }
 
 /// Whether the attribute does something by itself or to something else in the app. Of `tabindex`, 0 and -1 stay, however
@@ -1450,10 +1509,205 @@ fn is_allowed_style(element: &str, theirs: &str, ours: &str) -> bool {
     is_right && rest.next().is_none() && ours.len() < theirs.len()
 }
 
+const ANEW: &str = "style that a browser writes anew";
+
+const PLAIN: &str = "style without its comments and backslashes";
+
+/// Whether ours has the same declarations without the comments and the `\` of theirs. Each part has to be the same for a
+/// browser, so that `a\ b` is not `a b`, and `1/**/px` not `1px`.
+fn is_plain_of(theirs: &str, ours: &str) -> bool {
+    has_comment_or_escape(theirs)
+        && !has_comment_or_escape(ours)
+        && declarations(theirs) == declarations(ours)
+}
+
+/// A `/*` in quotes is a text.
+fn has_comment_or_escape(style: &str) -> bool {
+    let mut quote = None;
+    for (at, char) in style.char_indices() {
+        match quote {
+            _ if char == '\\' => return true,
+            Some(open) if char == open => quote = None,
+            Some(_) => {}
+            None if style[at..].starts_with("/*") => return true,
+            None if matches!(char, '"' | '\'') => quote = Some(char),
+            None => {}
+        }
+    }
+    false
+}
+
+/// Obsidian lets what is right around a table scroll. With that its browser writes the whole style anew, such as `#888` as
+/// `rgb(136, 136, 136)`. Whether both have a table at the same place in this element, and if their styles say the same,
+/// one by one, with the scrolling at the end of both.
+fn is_written_anew(obsidian: &[Node], candidate: &[Node]) -> bool {
+    let place = place_of_table(obsidian);
+    let styles =
+        [obsidian, candidate].map(|tree| declarations(tree[0].attr("style").unwrap_or("")));
+    let [[theirs @ .., last], [ours @ .., our_last]] = [&*styles[0], &*styles[1]] else {
+        return false;
+    };
+    place.is_some()
+        && place == place_of_table(candidate)
+        && obsidian[0].name() == candidate[0].name()
+        && !is_made_by_the_app(&obsidian[0])
+        && is_scrolling(last)
+        && is_scrolling(our_last)
+        && theirs.len() == ours.len()
+        && theirs
+            .iter()
+            .zip(ours)
+            .all(|(theirs, ours)| is_anew_of(theirs, ours))
+}
+
+/// Where the first table right inside of the first element is.
+fn place_of_table(tree: &[Node]) -> Option<usize> {
+    let mut inside = tree[1..].iter().take_while(|it| it.depth > tree[0].depth);
+    inside.position(|it| it.depth == tree[0].depth + 1 && it.name() == "table")
+}
+
+/// Around a table Obsidian lets an element scroll, and the candidate has to do so, too, whatever the note says. With an
+/// `overflow` of the author, a browser may write it as `overflow: auto`, and not as the last one.
+fn stops_scrolling(theirs: &str, ours: &str) -> bool {
+    let is_overflow = |it: &Declaration| matches!(&*it.name, "overflow" | "overflow-x");
+    declarations(theirs).iter().any(is_overflow) && !declarations(ours).iter().any(is_scrolling)
+}
+
+/// Where a length may be, so that a 0 is one, too.
+fn takes_length(style: &str) -> bool {
+    let is_side =
+        style.starts_with("border") && (style.ends_with("-width") || style.ends_with("-radius"));
+    is_side
+        || style.starts_with("margin")
+        || style.starts_with("padding")
+        || HEIGHTS.contains(&style)
+        || LENGTHS.contains(&style)
+}
+
+const LENGTHS: &[&str] = &[
+    "border",
+    "border-block",
+    "border-block-end",
+    "border-block-start",
+    "border-bottom",
+    "border-inline",
+    "border-inline-end",
+    "border-inline-start",
+    "border-left",
+    "border-right",
+    "border-spacing",
+    "border-top",
+    "column-gap",
+    "font-size",
+    "gap",
+    "inline-size",
+    "letter-spacing",
+    "max-inline-size",
+    "max-width",
+    "min-block-size",
+    "min-height",
+    "min-inline-size",
+    "min-width",
+    "row-gap",
+    "text-indent",
+    "text-shadow",
+    "width",
+    "word-spacing",
+];
+
+/// Only for colours with a `#`, for a 0 without a unit that is a length, for numbers of another spelling, and for capitals of
+/// words that are no names of the author. A browser also makes other values shorter or longer, which counts.
+fn is_anew_of(theirs: &Declaration, ours: &Declaration) -> bool {
+    if theirs == ours {
+        return !ours.name.is_empty();
+    }
+    let style = &*ours.name;
+    let has_names = style.starts_with("font") || style.starts_with("list-style");
+    // What is in brackets has its own rules.
+    let mut depth = 0;
+    let mut rest = &*theirs.value;
+    let mut all = ours.value.iter();
+    let is_same = all.all(|part| {
+        match part {
+            Css::Function(_) => depth += 1,
+            Css::Sign(')') => depth -= 1,
+            _ => {}
+        }
+        let length = match part {
+            Css::Hash(colour) => length_of_colour(rest, colour),
+            Css::Word(word) if depth == 0 && !has_names => match rest.first() {
+                Some(Css::Word(anew)) => (*anew == word.to_ascii_lowercase()).then_some(1),
+                _ => None,
+            },
+            Css::Number {
+                is_negative,
+                number,
+                unit,
+                ..
+            } => {
+                let is_length = *number == 0.0 && unit.is_empty() && depth == 0 && takes_length(style);
+                let is_same = |anew: &Css| {
+                    // `1.0em` is `1em`, but `2.0` is no number of columns.
+                    matches!(anew, Css::Number { is_negative: sign, number: size, unit: of, .. }
+                        if sign == is_negative && size == number && (of == unit || is_length && of == "px"))
+                };
+                let is_right = !matches!(style, "columns" | "column-count") || rest.first() == Some(part);
+                (is_right && rest.first().is_some_and(is_same)).then_some(1)
+            }
+            part => (rest.first() == Some(part)).then_some(1),
+        };
+        rest = &rest[length.unwrap_or(0)..];
+        length.is_some()
+    });
+    is_same && rest.is_empty() && theirs.name == ours.name && !style.starts_with("--")
+}
+
+/// How many parts are this colour, written with `rgb` or `rgba`.
+fn length_of_colour(css: &[Css], colour: &str) -> Option<usize> {
+    let digits: Option<Vec<u32>> = colour.chars().map(|char| char.to_digit(16)).collect();
+    let digits = digits?;
+    let parts: Vec<u32> = match digits.len() {
+        3 | 4 => digits.iter().map(|digit| digit * 17).collect(),
+        6 | 8 => digits
+            .chunks(2)
+            .map(|pair| pair[0] * 16 + pair[1])
+            .collect(),
+        _ => return None,
+    };
+    let is_clear = parts.get(3).is_some_and(|alpha| *alpha < 255);
+    let (name, count) = if is_clear { ("rgba", 4) } else { ("rgb", 3) };
+    let mut css = css.iter();
+    if css.next() != Some(&Css::Function(name.to_string())) {
+        return None;
+    }
+    for (at, part) in parts[..count].iter().enumerate() {
+        let Some(Css::Number {
+            is_negative: false,
+            number,
+            unit,
+            ..
+        }) = css.next()
+        else {
+            return None;
+        };
+        // The last one is a share of 1, with three digits at most.
+        let number = if at == 3 {
+            (number * 255.0).round()
+        } else {
+            *number
+        };
+        let sign = if at + 1 == count { ')' } else { ',' };
+        if !unit.is_empty() || number != f64::from(*part) || css.next() != Some(&Css::Sign(sign)) {
+            return None;
+        }
+    }
+    Some(1 + 2 * count)
+}
+
 /// One of a style, as a browser reads it. Comments are not in it, and spaces only where they mean something.
 #[derive(PartialEq, Debug)]
 struct Declaration {
-    /// In small letters. Empty if no browser can read this one.
+    /// In small letters, but for an own property such as `--a`. Empty if no browser can read this one.
     name: String,
     value: Vec<Css>,
 }
@@ -1486,9 +1740,19 @@ fn declarations(style: &str) -> Vec<Declaration> {
     all
 }
 
+fn has_declaration(style: &str) -> bool {
+    let is_readable = |it: &Declaration| !it.name.is_empty() && !it.value.is_empty();
+    declarations(style).iter().any(is_readable)
+}
+
 fn declaration_of(mut parts: Vec<Css>) -> Option<Declaration> {
     if let [Css::Word(name), Css::Sign(':'), ..] = &*parts {
-        let name = name.to_ascii_lowercase();
+        // Of an own property, capitals are another one.
+        let name = if name.starts_with("--") {
+            name.clone()
+        } else {
+            name.to_ascii_lowercase()
+        };
         parts.drain(..2);
         return Some(Declaration { name, value: parts });
     }
@@ -1498,8 +1762,7 @@ fn declaration_of(mut parts: Vec<Css>) -> Option<Declaration> {
     })
 }
 
-/// The properties of text, colour, size, space and the bullets of lists. Those in the second part are of these too, but
-/// the library drops them, and nobody has decided that. So they count.
+/// The properties of text, colour, size, space, columns and the bullets of lists, and how an image fits.
 const STYLES: &str = "\
     accent-color background background-color background-image border border-block border-block-color \
     border-block-end border-block-end-color border-block-end-style border-block-end-width \
@@ -1513,36 +1776,50 @@ const STYLES: &str = "\
     border-right border-right-color border-right-style border-right-width border-spacing \
     border-start-end-radius border-start-start-radius border-style border-top border-top-color \
     border-top-left-radius border-top-right-radius border-top-style border-top-width border-width \
-    box-sizing color column-gap direction font font-family font-kerning font-size font-stretch font-style \
-    font-variant font-variant-alternates font-variant-caps font-variant-east-asian \
-    font-variant-ligatures font-variant-numeric font-variant-position font-weight gap hyphens \
-    inline-size letter-spacing line-break line-height list-style list-style-image list-style-position \
-    list-style-type margin margin-block margin-block-end margin-block-start margin-bottom margin-inline \
-    margin-inline-end margin-inline-start margin-left margin-right margin-top max-inline-size max-width \
-    min-block-size min-height min-inline-size min-width opacity overflow-wrap padding padding-block \
-    padding-block-end padding-block-start padding-bottom padding-inline padding-inline-end \
-    padding-inline-start padding-left padding-right padding-top row-gap tab-size text-align \
-    text-align-last text-decoration text-decoration-color text-decoration-line text-decoration-skip-ink \
-    text-decoration-style text-indent text-justify text-shadow text-transform text-underline-position \
-    text-wrap text-wrap-mode text-wrap-style unicode-bidi vertical-align white-space \
-    white-space-collapse width word-break word-spacing word-wrap \
-    \
-    -moz-tab-size -webkit-font-smoothing -webkit-hyphens -webkit-text-fill-color -webkit-text-stroke -webkit-text-stroke-color \
-    -webkit-text-stroke-width background-attachment background-blend-mode background-clip \
-    background-origin background-position background-position-x background-position-y background-repeat \
-    background-size caret-color color-scheme font-feature-settings font-language-override \
-    font-optical-sizing font-palette font-synthesis font-synthesis-small-caps font-synthesis-style \
-    font-synthesis-weight font-variant-emoji font-variation-settings font-width grid-column-gap grid-gap \
-    grid-row-gap hanging-punctuation hyphenate-character hyphenate-limit-chars quotes ruby-align \
-    ruby-position text-autospace text-box text-box-edge text-box-trim text-combine-upright \
-    text-decoration-skip text-decoration-thickness text-emphasis text-emphasis-color \
-    text-emphasis-position text-emphasis-style text-orientation text-overflow text-rendering \
-    text-size-adjust text-spacing-trim text-underline-offset";
+    box-sizing color column-count column-gap columns direction font font-family font-kerning font-size \
+    font-stretch font-style font-variant font-variant-alternates font-variant-caps \
+    font-variant-east-asian font-variant-ligatures font-variant-numeric font-variant-position \
+    font-weight gap hyphens inline-size letter-spacing line-break line-height list-style \
+    list-style-image list-style-position list-style-type margin margin-block margin-block-end \
+    margin-block-start margin-bottom margin-inline margin-inline-end margin-inline-start margin-left \
+    margin-right margin-top max-inline-size max-width min-block-size min-height min-inline-size \
+    min-width object-fit opacity overflow-wrap padding padding-block padding-block-end \
+    padding-block-start padding-bottom padding-inline padding-inline-end padding-inline-start \
+    padding-left padding-right padding-top row-gap tab-size text-align text-align-last text-decoration \
+    text-decoration-color text-decoration-line text-decoration-skip-ink text-decoration-style \
+    text-indent text-justify text-shadow text-transform text-underline-position text-wrap text-wrap-mode \
+    text-wrap-style unicode-bidi vertical-align white-space white-space-collapse width word-break \
+    word-spacing word-wrap";
 
-/// These go, because docs/obsidian-differences.md names them. All others that are not in `STYLES` are open.
+/// These go, because docs/obsidian-differences.md names them, with a `*` for all that begin so. All others that are not in
+/// `STYLES` are open.
 const GOES: &str = "\
     aspect-ratio box-shadow display float font-size-adjust outline outline-color outline-offset \
-    outline-style outline-width writing-mode zoom";
+    outline-style outline-width writing-mode zoom \
+    \
+    flex* order grid* justify-* align-* place-* -webkit-box-* column-width column-height column-wrap \
+    column-rule* column-fill column-span text-decoration-thickness text-decoration-skip \
+    text-decoration-inset text-underline-offset text-emphasis* -webkit-text-stroke* \
+    -webkit-text-fill-color font-feature-settings font-variation-settings font-synthesis* font-palette \
+    font-optical-sizing font-language-override font-variant-emoji font-width font-smooth \
+    -webkit-font-smoothing -moz-osx-font-smoothing text-rendering text-size-adjust text-overflow \
+    line-clamp text-orientation text-combine-upright text-box* text-autospace text-spacing-trim \
+    text-align-all hyphenate-* hanging-punctuation ruby-* quotes caret-color color-scheme \
+    scrollbar-color print-color-adjust forced-color-adjust -webkit-tap-highlight-color fill* stroke* \
+    stop-* flood-* lighting-color paint-order color-interpolation* marker* vector-effect shape-rendering \
+    text-anchor dominant-baseline alignment-baseline baseline-shift background-size background-position* \
+    background-repeat* background-clip background-origin background-attachment background-blend-mode \
+    border-image* box-decoration-break caption-side table-layout empty-cells counter-* content \
+    initial-letter* orphans widows object-position image-rendering image-orientation appearance resize \
+    field-sizing cursor scrollbar-width scrollbar-gutter position* top right bottom left inset* z-index \
+    clear isolation transform* translate scale rotate perspective* backface-visibility offset* \
+    shape-outside shape-margin shape-image-threshold margin-trim anchor-* overflow overflow-x overflow-y \
+    overflow-block overflow-inline overflow-clip-margin overflow-anchor overscroll-behavior* clip \
+    clip-path clip-rule visibility content-visibility mask* contain contain-* container* \
+    -webkit-text-security filter backdrop-filter mix-blend-mode transition* animation* scroll-* \
+    timeline-scope view-timeline* view-transition-* will-change all pointer-events user-select \
+    touch-action -webkit-user-drag -webkit-user-modify -webkit-touch-callout break-* page-break-* page \
+    size speak* --* mso-* tab-stops panose-1 ime-mode layout-grid* -webkit-margin-* -webkit-padding-*";
 
 /// These only stay for images, sound, video, lines and some fields.
 const HEIGHTS: &[&str] = &["height", "max-height", "block-size", "max-block-size"];
@@ -1559,28 +1836,44 @@ enum Fate {
 impl Declaration {
     /// By difference 2 and "Styles that go" in docs/obsidian-differences.md. One reason to go is enough.
     fn fate_on(&self, element: &str) -> Fate {
-        let is_in = |names: &str, name: &str| names.split(' ').any(|it| it == name);
+        let is_in = |names: &str, name: &str| {
+            names.split(' ').any(|it| match it.strip_suffix('*') {
+                Some(start) => name.starts_with(start),
+                None => it == name,
+            })
+        };
         let name = &*self.name;
+        let has = |signs: &[char]| {
+            let mut parts = self.value.iter();
+            parts.any(|part| matches!(part, Css::Sign(sign) if signs.contains(sign)))
+        };
         // A browser can go on right behind a `}` there, so that more than this one would go.
-        if name.is_empty() || self.value.contains(&Css::Sign('{')) {
+        // Nor does the document say what is right if a missing quote takes the next declaration with it.
+        let takes_more = |part: &Css| matches!(part, Css::Unclosed(text) if has_declaration(text));
+        if has(&['{']) || self.value.iter().any(takes_more) {
             return Fate::Open;
         }
-        let plain = ["-webkit-", "-moz-", "-ms-", "-o-"]
+        // Such as `-moz-columns`. All of these go.
+        let is_known = |name: &str| is_in(GOES, name) || is_in(STYLES, name);
+        let has_prefix = ["-webkit-", "-moz-", "-ms-", "-o-"]
             .iter()
-            .find_map(|start| name.strip_prefix(start))
-            .unwrap_or(name);
+            .any(|start| name.strip_prefix(start).is_some_and(is_known));
         let is_height = HEIGHTS.contains(&name);
-        let of_name = if is_in(GOES, plain) || is_height && !WITH_HEIGHT.contains(&element) {
+        if is_in(GOES, name)
+            || has_prefix
+            || is_height && !WITH_HEIGHT.contains(&element)
+            || is_bad_value(name, &self.value)
+        {
+            Fate::Goes
+        } else if has(&['\'', '"']) {
+            // The document says nothing about a text that does not end on its line.
+            Fate::Open
+        } else if name.is_empty() {
             Fate::Goes
         } else if is_height || is_in(STYLES, name) {
             Fate::Stays
         } else {
             Fate::Open
-        };
-        match (of_name, fate_of_value(name, &self.value)) {
-            (Fate::Goes, _) | (_, Fate::Goes) => Fate::Goes,
-            (Fate::Open, _) | (_, Fate::Open) => Fate::Open,
-            _ => Fate::Stays,
         }
     }
 }
@@ -1624,27 +1917,38 @@ const SIZES: &[(&str, f64)] = &[
     ("cm", 26.0),
     ("in", 10.0),
     ("lh", 6.0),
-    // The library drops these, but nobody has decided that.
-    ("rlh", 6.0),
-    ("cap", 60.0),
-    ("rcap", 60.0),
-    ("ic", 60.0),
-    ("ric", 60.0),
-    ("rch", 120.0),
-    ("rex", 120.0),
-    ("cqw", 100.0),
-    ("cqh", 100.0),
-    ("cqi", 100.0),
-    ("cqb", 100.0),
-    ("cqmin", 100.0),
-    ("cqmax", 100.0),
 ];
 
 /// Units of the window, each also with `s`, `l` or `d` before it.
 const WINDOW: &[&str] = &["vw", "vh", "vi", "vb", "vmin", "vmax"];
 
 /// Units that go by the size of the text of the element.
-const OF_THE_TEXT: &[&str] = &["em", "ex", "ch", "cap", "ic", "lh"];
+const OF_THE_TEXT: &[&str] = &["em", "ex", "ch", "lh"];
+
+/// `columns` with a plain number from 1 to 4, and a width if there is one, and `column-count` with only the number.
+fn are_few_columns(style: &str, value: &[Css]) -> bool {
+    let is_count = |part: &&Css| {
+        matches!(part, Css::Number { number, unit, is_whole: true, .. }
+            if unit.is_empty() && (1.0..=4.0).contains(number))
+    };
+    let is_width = |part: &&Css| match part {
+        Css::Number { unit, .. } => {
+            !matches!(&**unit, "" | "%") && SIZES.iter().any(|(name, _)| name == unit)
+        }
+        Css::Word(word) => word.eq_ignore_ascii_case("auto"),
+        _ => false,
+    };
+    let value = match value {
+        [value @ .., Css::Sign('!'), Css::Word(word)] if word.eq_ignore_ascii_case("important") => {
+            value
+        }
+        _ => value,
+    };
+    let widths = value.iter().filter(is_width).count();
+    value.iter().any(|part| is_count(&part))
+        && value.len() == 1 + widths
+        && widths <= usize::from(style == "columns")
+}
 
 fn most(style: &str, unit: &str) -> Option<f64> {
     let is_of = |starts: &[&str]| starts.iter().any(|start| style.starts_with(start));
@@ -1660,6 +1964,11 @@ fn most(style: &str, unit: &str) -> Option<f64> {
             Some(100.0)
         }
         unit if ANGLES.contains(&unit) => Some(f64::MAX),
+        // About 20 pixels, a fiftieth of the others.
+        _ if style == "text-shadow" && unit != "%" => SIZES
+            .iter()
+            .find(|(name, _)| *name == unit)
+            .map(|(_, most)| *most / 50.0),
         _ => SIZES
             .iter()
             .find(|(name, _)| *name == unit)
@@ -1667,7 +1976,8 @@ fn most(style: &str, unit: &str) -> Option<f64> {
     }
 }
 
-fn fate_of_value(style: &str, value: &[Css]) -> Fate {
+/// Whether a value lets any style go. One part is enough.
+fn is_bad_value(style: &str, value: &[Css]) -> bool {
     #[derive(PartialEq)]
     enum In {
         Colour,
@@ -1679,79 +1989,67 @@ fn fate_of_value(style: &str, value: &[Css]) -> Fate {
                 .strip_prefix(['s', 'l', 'd'])
                 .is_some_and(|unit| WINDOW.contains(&unit))
     };
-    let goes_if = |goes| if goes { Fate::Goes } else { Fate::Stays };
-    let open_if = |open| if open { Fate::Open } else { Fate::Stays };
     let mut open = Vec::new();
     let (mut gradients, mut shadows) = (0, 1);
     // What is right behind a `/` in `font`.
     let mut is_height = style == "line-height";
-    let mut fate = open_if(value.is_empty());
+    if value.is_empty()
+        || matches!(style, "columns" | "column-count") && !are_few_columns(style, value)
+    {
+        return true;
+    }
     for part in value {
-        let of_part = match part {
+        let is_bad = match part {
             Css::Word(word) => {
                 let word = word.to_ascii_lowercase();
                 let is_slow = matches!(&*word, "balance" | "pretty");
-                goes_if(is_slow && matches!(style, "text-wrap" | "text-wrap-style"))
+                word == "-webkit-fill-available"
+                    || is_slow && matches!(style, "text-wrap" | "text-wrap-style")
             }
-            Css::Text(text) => goes_if(
-                matches!(style, "list-style" | "list-style-type") && text.chars().count() > 20,
-            ),
+            Css::Text(text) | Css::Unclosed(text) => {
+                matches!(style, "list-style" | "list-style-type") && text.chars().count() > 20
+            }
             Css::Function(name) if COLOURS.contains(&&*name.to_ascii_lowercase()) => {
                 open.push(In::Colour);
-                Fate::Stays
+                false
             }
             Css::Function(name) => {
                 let name = name.to_ascii_lowercase();
-                let name = ["-webkit-", "-moz-", "-o-"]
-                    .iter()
-                    .find_map(|start| name.strip_prefix(start))
-                    .unwrap_or(&name);
-                let name = name.strip_prefix("repeating-").unwrap_or(name);
+                let name = name.strip_prefix("repeating-").unwrap_or(&name);
                 open.push(In::Other);
                 gradients += 1;
                 let is_gradient = GRADIENTS.contains(&name)
                     && open.len() == 1
                     && gradients <= 4
                     && matches!(style, "background" | "background-image");
-                goes_if(!is_gradient)
+                !is_gradient
             }
-            Css::Address(_) => Fate::Goes,
+            Css::Address(_) => true,
             Css::Number {
                 is_negative: true, ..
-            } => Fate::Goes,
-            Css::Number { unit, .. } if is_window(unit) => Fate::Goes,
+            } => true,
+            Css::Number { unit, .. } if is_window(unit) => true,
             Css::Number { number, unit, .. } => match open.last() {
-                Some(In::Colour) => {
-                    open_if(!matches!(&**unit, "" | "%") && !ANGLES.contains(&&**unit))
-                }
-                None if is_height => goes_if(!unit.is_empty() || !(1.0..=10.0).contains(number)),
-                None if style == "text-shadow" && OF_THE_TEXT.contains(&&**unit) => Fate::Goes,
-                _ => match most(style, unit) {
-                    Some(most) => goes_if(*number > most),
-                    None => Fate::Open,
-                },
+                Some(In::Colour) => !matches!(&**unit, "" | "%") && !ANGLES.contains(&&**unit),
+                None if is_height => !unit.is_empty() || !(1.0..=10.0).contains(number),
+                None if style == "text-shadow" && OF_THE_TEXT.contains(&&**unit) => true,
+                None if matches!(style, "vertical-align" | "text-decoration") => true,
+                _ => most(style, unit).is_none_or(|most| *number > most),
             },
-            Css::Sign('(') => {
-                open.push(In::Other);
-                Fate::Open
-            }
-            Css::Sign(')') => open_if(open.pop().is_none()),
+            Css::Sign(')') => open.pop().is_none(),
             Css::Sign(',') if open.is_empty() => {
                 shadows += 1;
-                goes_if(style == "text-shadow" && shadows > 4)
+                style == "text-shadow" && shadows > 4
             }
-            Css::Hash(colour) => open_if(!colour.chars().all(|char| char.is_ascii_hexdigit())),
-            Css::Sign(sign) => open_if(!matches!(sign, ',' | '/' | '!')),
+            Css::Hash(colour) => !colour.chars().all(|char| char.is_ascii_hexdigit()),
+            Css::Sign(sign) => !matches!(sign, ',' | '/' | '!' | '\'' | '"'),
         };
-        if of_part == Fate::Goes {
-            return Fate::Goes;
-        }
-        if of_part == Fate::Open {
-            fate = Fate::Open;
+        if is_bad {
+            return true;
         }
         is_height = style == "line-height" || style == "font" && *part == Css::Sign('/');
     }
-    fate
+    false
 }
 
 /// A part of a style, as a browser reads it.
@@ -1760,18 +2058,23 @@ enum Css {
     Word(String),
     /// With its `(`.
     Function(String),
-    /// All of a `url(…)` without quotes.
-    Address(String),
+    /// All of a `url(…)` without quotes. None if no browser can read it, such as `url(a b)`.
+    Address(Option<String>),
     Text(String),
     Number {
         is_negative: bool,
         number: f64,
-        /// In small letters.
+        /// In small letters. `%` is only a percentage, and `\%` a unit of this name, which no browser knows.
         unit: String,
+        /// Whether it has nothing but digits. `2.0` is the same size as `2`, but no number of columns.
+        is_whole: bool,
     },
+    /// A text that goes on to the end of the style, because its quote is missing.
+    Unclosed(String),
     /// What is behind a `#`.
     Hash(String),
-    /// Anything else, also a quote of a text that does not end on its line.
+    /// Anything else, also a quote of a text that does not end on its line. A space stands only behind a `+` or a `-` that
+    /// has spaces on both sides, as `calc()` cannot be read without them.
     Sign(char),
 }
 
@@ -1782,10 +2085,12 @@ fn css_of(style: &str) -> Vec<Css> {
         .replace('\0', "\u{fffd}");
     let mut css = Vec::new();
     let mut rest = &*style;
+    let mut is_behind_space = false;
     while let Some(first) = rest.chars().next() {
         let part;
         (part, rest) = if is_css_space(first) {
             rest = &rest[1..];
+            is_behind_space = true;
             continue;
         } else if let Some(comment) = rest.strip_prefix("/*") {
             rest = comment.split_once("*/").map_or("", |(_, behind)| behind);
@@ -1801,15 +2106,20 @@ fn css_of(style: &str) -> Vec<Css> {
             css.push(Css::Sign('@'));
             (Css::Word(word), behind)
         } else if let Some((number, behind)) = css_number(rest) {
+            let written = &rest[..rest.len() - behind.len()];
             let (unit, behind) = match behind.strip_prefix('%') {
                 Some(behind) => ("%".to_string(), behind),
-                None if starts_word(behind) => css_name(behind),
+                None if starts_word(behind) => match css_name(behind) {
+                    (unit, behind) if unit == "%" => ("\\%".to_string(), behind),
+                    unit => unit,
+                },
                 None => (String::new(), behind),
             };
             let number = Css::Number {
                 is_negative: first == '-',
                 number,
                 unit: unit.to_ascii_lowercase(),
+                is_whole: written.bytes().all(|byte| byte.is_ascii_digit()),
             };
             (number, behind)
         } else if starts_word(rest) {
@@ -1836,9 +2146,22 @@ fn css_of(style: &str) -> Vec<Css> {
                 _ => (Css::Sign(first), behind),
             }
         };
+        let is_sum = matches!(part, Css::Sign('+' | '-'));
         css.push(part);
+        if is_sum && is_behind_space && starts_with_space(rest) {
+            css.push(Css::Sign(' '));
+        }
+        is_behind_space = false;
     }
     css
+}
+
+/// Also behind comments, which are none themselves.
+fn starts_with_space(mut css: &str) -> bool {
+    while let Some(comment) = css.strip_prefix("/*") {
+        css = comment.split_once("*/").map_or("", |(_, behind)| behind);
+    }
+    css.starts_with(is_css_space)
 }
 
 fn is_css_space(char: char) -> bool {
@@ -1907,22 +2230,29 @@ fn css_name(css: &str) -> (String, &str) {
     (name, rest)
 }
 
-/// An address up to its `)`.
-fn css_address(css: &str) -> (String, &str) {
+/// An address up to its `)`, and what is behind it. Spaces are only right at its end.
+fn css_address(css: &str) -> (Option<String>, &str) {
     let mut address = String::new();
+    let mut is_readable = true;
     let mut rest = css;
     while let Some(char) = rest.chars().next() {
-        rest = &rest[char.len_utf8()..];
-        match (char == '\\').then(|| css_escaped(rest)).flatten() {
-            _ if char == ')' => break,
-            Some((escaped, behind)) => {
-                address.push(escaped);
-                rest = behind;
-            }
-            None => address.push(char),
+        let behind = &rest[char.len_utf8()..];
+        if char == ')' {
+            return (is_readable.then_some(address), behind);
         }
+        let escaped = (char == '\\').then(|| css_escaped(behind)).flatten();
+        if escaped.is_none() && is_css_space(char) {
+            rest = behind.trim_start_matches(is_css_space);
+            is_readable &= rest.is_empty() || rest.starts_with(')');
+            continue;
+        }
+        is_readable &= escaped.is_some()
+            || !matches!(char, '"' | '\'' | '(' | '\\') && !char.is_ascii_control();
+        let (char, behind) = escaped.unwrap_or((char, behind));
+        address.push(char);
+        rest = behind;
     }
-    (address, rest)
+    (is_readable.then_some(address), rest)
 }
 
 /// A text up to this quote or to the end, and what is behind it. If its line ends before that, no browser can read it, and
@@ -1936,7 +2266,7 @@ fn css_text(css: &str, quote: char) -> (Css, &str) {
         }
         rest = &rest[char.len_utf8()..];
         if char == quote {
-            break;
+            return (Css::Text(text), rest);
         }
         if char != '\\' {
             text.push(char);
@@ -1948,7 +2278,7 @@ fn css_text(css: &str, quote: char) -> (Css, &str) {
             rest = rest.strip_prefix('\n').unwrap_or(rest);
         }
     }
-    (Css::Text(text), rest)
+    (Css::Unclosed(text), rest)
 }
 
 /// The character that is written behind a `\`, itself or as its number, and what is behind that. None at the end of a line.
@@ -1971,4 +2301,40 @@ fn css_escaped(css: &str) -> Option<(char, &str)> {
     let behind = &css[digits..];
     let behind = behind.strip_prefix(is_css_space).unwrap_or(behind);
     Some((char.unwrap_or(char::REPLACEMENT_CHARACTER), behind))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// All names in the table of the document, and no others, go. So each has been decided.
+    #[test]
+    fn the_document_names_each_style_that_goes() {
+        let document = include_str!("../../../docs/obsidian-differences.md");
+        let (_, styles) = document.split_once("### Styles that go\n").unwrap();
+        let (styles, _) = styles.split_once("\n## ").unwrap();
+        let (_, table) = styles.split_once("| Group | Styles |").unwrap();
+        let named: Vec<&str> = styles.split('`').skip(1).step_by(2).collect();
+        for name in GOES.split(' ') {
+            let of = name.split_once("outline-").map_or(name, |_| "outline");
+            assert!(named.contains(&of), "{name} is not in the document");
+            assert!(
+                !STYLES
+                    .split(' ')
+                    .any(|it| Some(it) == name.strip_suffix('*')
+                        || it == name
+                        || name
+                            .strip_suffix('*')
+                            .is_some_and(|start| it.starts_with(start))),
+                "{name} stays, too"
+            );
+        }
+        for row in table.lines().filter(|line| line.starts_with("| ")) {
+            let names = row.split(" | ").nth(1).unwrap();
+            for name in names.split('`').skip(1).step_by(2) {
+                let mut known = GOES.split(' ').chain(STYLES.split(' '));
+                assert!(known.any(|it| it == name), "{name}");
+            }
+        }
+    }
 }

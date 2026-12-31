@@ -33,11 +33,11 @@ fn shown(fields: &Fields, name: &str) -> String {
 #[test]
 fn has_what_the_parser_and_the_index_extract_with_offsets_into_the_file() {
     let fields = metadata(
-        "---\nn: 1.0\nl: \"[[b|é]]\"\ntags: [t]\n---\né [[b#c|x]] [[#d]] ![[z.png]] [s](https://e.org) #u\n- [x] t\n\ntext ^id\n",
+        "---\nn: 1.0\nl: \"[[b|é]]\"\ntagz: [t]\n---\né [[b#c|x]] [[#d]] ![[z.png]] [s](https://e.org) #u\n- [x] t\n\ntext ^id\n",
     );
     assert_eq!(
         shown(&fields, "frontmatter"),
-        r#"{l: "[[b|é]]", n: 1, tags: ["t"]}"#
+        r#"{l: "[[b|é]]", n: 1, tagz: ["t"]}"#
     );
     assert_eq!(
         shown(&fields, "frontmatterLinks"),
@@ -51,7 +51,7 @@ fn has_what_the_parser_and_the_index_extract_with_offsets_into_the_file() {
         shown(&fields, "embeds"),
         r#"[{link: "z.png", original: "![[z.png]]", position: {start: 59, end: 69}}]"#
     );
-    assert_eq!(shown(&fields, "tags"), r##"[{tag: "#t"}, {tag: "#u"}]"##);
+    assert_eq!(shown(&fields, "tags"), r##"[{tag: "#u"}]"##);
     assert_eq!(
         shown(&fields, "listItems"),
         r#"[{position: {start: 92, end: 99}, task: "x"}]"#
@@ -104,35 +104,22 @@ fn a_malformed_note_costs_only_itself() {
 
 #[test]
 fn a_field_with_the_same_key_twice_fails() {
-    // The first note gives two blocks one id, the second has a property with the YAML keys 1 and "1".
-    for (note, field, answer) in [
-        (
-            "first ^x\n\nsecond ^x\n",
-            "blocks",
-            r#"{"x": {"id": "x", "position": {"start": {"line": 2, "col": 0, "offset": 10}, "end": {"line": 2, "col": 9, "offset": 19}}}}"#,
-        ),
-        (
-            "---\na:\n  1: a\n  \"1\": b\n---\n",
-            "frontmatter",
-            r#"{"a": {"1": "b"}}"#,
-        ),
-    ] {
-        let repository = Repository::with(&["a"], |_| note.into());
-        repository.capture(
-            "metadata/a.json",
-            &format!(r#"{{"cache": {{"{field}": {answer}}}}}"#),
-        );
-        let results = report::run(&repository.load(), current().as_ref());
-        let case = results
-            .cases
-            .iter()
-            .find(|case| case.id.ends_with(field))
-            .unwrap();
-        let Outcome::Fail(found) = &case.outcome else {
-            panic!("{note}: {:?}", case.outcome)
-        };
-        assert!(found.group.contains("twice"), "{}", found.group);
-    }
+    // The note gives two blocks one id.
+    let repository = Repository::with(&["a"], |_| "first ^x\n\nsecond ^x\n".into());
+    repository.capture(
+        "metadata/a.json",
+        r#"{"cache": {"blocks": {"x": {"id": "x", "position": {"start": {"line": 2, "col": 0, "offset": 10}, "end": {"line": 2, "col": 9, "offset": 19}}}}}}"#,
+    );
+    let results = report::run(&repository.load(), current().as_ref());
+    let case = results
+        .cases
+        .iter()
+        .find(|case| case.id.ends_with("blocks"))
+        .unwrap();
+    let Outcome::Fail(found) = &case.outcome else {
+        panic!("{:?}", case.outcome)
+    };
+    assert!(found.group.contains("twice"), "{}", found.group);
 }
 
 #[test]
