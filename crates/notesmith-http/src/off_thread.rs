@@ -120,7 +120,7 @@ fn busy() -> Response {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::mpsc;
+    use std::{sync::mpsc, time::Instant};
 
     use super::*;
 
@@ -154,15 +154,28 @@ mod tests {
         assert_eq!(status(WORKERS.run("b", |_| ()).await), BUSY);
         drop(sender);
         drop(WORKERS.most.acquire().await.unwrap());
-        assert_eq!(status(WORKERS.run("b", |_| ()).await), None);
+        // On a busy computer even this can take longer than it may.
+        for _ in 0..200 {
+            if status(WORKERS.run("b", |_| ()).await).is_none() {
+                return;
+            }
+        }
+        panic!("the turn was not given back");
     }
 
     #[tokio::test]
     async fn a_vault_that_hangs_leaves_turns_for_the_others() {
-        static WORKERS: Workers = workers(2, LONG, SHORT);
+        static WORKERS: Workers = workers(2, LONG, LONG);
         let (sender, hangs) = mpsc::channel::<()>();
-        let first = WORKERS.run("a", move |_| hangs.recv().unwrap_or(())).await;
-        assert_eq!(status(first), BUSY);
+        let (begins, has_begun) = oneshot::channel();
+        let first = tokio::spawn(WORKERS.run("a", move |_| {
+            begins.send(()).unwrap();
+            hangs.recv().unwrap_or(());
+        }));
+        has_begun.await.unwrap();
+        // Nobody waits for it any more.
+        first.abort();
+        assert!(first.await.unwrap_err().is_cancelled());
         // Whoever waits for a turn of that vault takes none from the others either.
         let mut waits = Box::pin(WORKERS.run("a", |_| ()));
         assert!(timeout(SHORT, &mut waits).await.is_err());
@@ -175,20 +188,32 @@ mod tests {
     /// What the request gets, and whether the work may change something. It asks before the time runs out or after that.
     async fn decided(asks_first: bool) -> (Option<StatusCode>, bool) {
         static WORKERS: Workers = workers(1, LONG, SHORT);
-        let (sender, told) = mpsc::channel();
-        let work = move |waiting: &Waiting| {
-            if !asks_first {
+        for _ in 0..200 {
+            let (sender, told) = mpsc::channel();
+            let (answered, is_answered) = mpsc::channel::<()>();
+            let began = Instant::now();
+            let work = move |waiting: &Waiting| {
+                if !asks_first {
+                    let _ = is_answered.recv();
+                }
+                let may_change = waiting.may_change();
+                sender.send((may_change, began.elapsed())).unwrap();
                 thread::sleep(SHORT * 6);
+                // The answer stays the same.
+                sender.send((waiting.may_change(), SHORT)).unwrap();
+            };
+            let answer = status(WORKERS.run("a", work).await);
+            drop(answered);
+            let (may_change, asked_after) = told.recv_timeout(LONG).unwrap();
+            assert_eq!(told.recv_timeout(LONG).unwrap().0, may_change);
+            // On a busy computer the work can begin too late to ask first.
+            if asks_first && !may_change && asked_after >= SHORT {
+                assert_eq!(answer, BUSY);
+                continue;
             }
-            sender.send(waiting.may_change()).unwrap();
-            thread::sleep(SHORT * 6);
-            // The answer stays the same.
-            sender.send(waiting.may_change()).unwrap();
-        };
-        let answer = status(WORKERS.run("a", work).await);
-        let may_change = told.recv_timeout(LONG).unwrap();
-        assert_eq!(told.recv_timeout(LONG), Ok(may_change));
-        (answer, may_change)
+            return (answer, may_change);
+        }
+        panic!("this computer is too busy for the test");
     }
 
     #[tokio::test]

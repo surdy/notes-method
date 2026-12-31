@@ -352,14 +352,18 @@ mod tests {
         }
     }
 
-    async fn wait_for(path: &std::path::Path, appear: bool) -> bool {
-        for _ in 0..40 {
-            if path.exists() == appear {
-                return true;
+    /// Waits until the listener is done with all that was sent before, also with the scripts, and has read the fields at its start.
+    async fn all_handled(events: &broadcast::Sender<VaultEvent>) {
+        // It takes one after the other, and this one only when it is done with those before.
+        let last = VaultEvent::new("no vault", EventType::NoteUpdated, "");
+        events.send(last).unwrap();
+        for _ in 0..6000 {
+            if events.is_empty() {
+                return;
             }
-            tokio::time::sleep(Duration::from_millis(50)).await;
+            tokio::time::sleep(Duration::from_millis(10)).await;
         }
-        false
+        panic!("the listener does not go on");
     }
 
     #[tokio::test]
@@ -394,7 +398,7 @@ mod tests {
         };
         let (tx, rx) = broadcast::channel(16);
         let _listener = start_hook_listener(rx, vec![ctx], HookRunner::default());
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        all_handled(&tx).await;
 
         // Body-only change: watched fields untouched, hook must not fire.
         std::fs::write(
@@ -404,7 +408,7 @@ mod tests {
         .unwrap();
         reindex(&cache, root);
         tx.send(note_updated("Streams/renewal.md")).unwrap();
-        tokio::time::sleep(Duration::from_millis(400)).await;
+        all_handled(&tx).await;
         assert!(
             !root.join("hook-out.json").exists(),
             "hook must not fire for unwatched changes"
@@ -420,8 +424,9 @@ mod tests {
         .unwrap();
         reindex(&cache, root);
         tx.send(note_updated("Streams/renewal.md")).unwrap();
+        all_handled(&tx).await;
         assert!(
-            wait_for(&root.join("hook-out.json"), true).await,
+            root.join("hook-out.json").exists(),
             "hook should have fired for status change"
         );
 
@@ -490,10 +495,11 @@ mod tests {
             // More than once: the system refuses to run a script that another test, which
             // starts a program at the same moment, still has open.
             send(EventType::NoteCreated, "a.md");
-            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+            all_handled(&events).await;
             if root.join("ran").exists() {
                 break;
             }
+            tokio::time::sleep(Duration::from_millis(250)).await;
         }
         assert!(root.join("ran").exists());
         listener.abort();
@@ -525,27 +531,25 @@ mod tests {
         };
         let (tx, rx) = broadcast::channel(16);
         let _listener = start_hook_listener(rx, vec![ctx], HookRunner::default());
-        // It reads the fields when it starts, not before.
-        tokio::time::sleep(Duration::from_millis(150)).await;
+        all_handled(&tx).await;
 
         std::fs::rename(root.join("a"), root.join("b")).unwrap();
         reindex(&cache, root);
         let event = |event_type, path| VaultEvent::new("test-vault", event_type, path);
         tx.send(event(EventType::NoteMoved, "b/n.md").with_from("a/n.md"))
             .unwrap();
-        tokio::time::sleep(Duration::from_millis(150)).await;
+        all_handled(&tx).await;
         // So many notes at once that they are not named.
         std::fs::rename(root.join("b"), root.join("c")).unwrap();
         reindex(&cache, root);
         tx.send(event(EventType::CacheRebuilt, "")).unwrap();
-        tokio::time::sleep(Duration::from_millis(400)).await;
+        all_handled(&tx).await;
         assert!(!root.join("out.json").exists());
 
         write("c/n.md", "blocked");
         reindex(&cache, root);
         tx.send(event(EventType::NoteUpdated, "c/n.md")).unwrap();
-        assert!(wait_for(&root.join("out.json"), true).await);
-        tokio::time::sleep(Duration::from_millis(300)).await;
+        all_handled(&tx).await;
         let out = std::fs::read_to_string(root.join("out.json")).unwrap();
         assert!(out.contains("\"old\":\"active\""), "{out}");
         assert_eq!(
