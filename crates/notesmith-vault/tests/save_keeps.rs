@@ -873,8 +873,10 @@ fn minus_zeros_are_told_where_they_are() {
             "{'2': 0, z: {'3': {'1': N, y: 0}, b: 1}}",
         ),
         ("{z: 7, 2: &a -0, 1: *a}", "{'1': N, '2': N, z: 7}"),
+        ("{*root : -0, z: 7}", "{'2': N, z: 7}"),
+        ("{z: {*root : -0}, *root : 0}", "{'2': 0, z: {'2': N}}"),
     ] {
-        let note = format!("---\nk: {written}\n---\n");
+        let note = format!("---\nroot: &root 2\nk: {written}\n---\n");
         let mut found = Properties::of_note(&note).frontmatter.unwrap();
         keep_negative_zeros(&note, &mut found);
         let wanted = yaml(&format!("k: {}", told.replace('N', "-0.0")));

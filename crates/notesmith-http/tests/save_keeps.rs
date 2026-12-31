@@ -786,6 +786,32 @@ async fn a_negative_zero_is_told_and_can_become_zero() {
     }
 }
 
+/// The name of an entry can stand elsewhere in the note.
+#[tokio::test]
+async fn a_negative_zero_behind_an_alias_is_told_and_can_become_zero() {
+    let server = Server::start().await;
+    let note =
+        |zero: &str| format!("---\nroot: &root 2\nk: {{*root : {zero}, z: 7}}\ncreated: x\n---\nb");
+    server.put(&note("-0"));
+    let read = async || {
+        let (_, read) = server.send(Method::GET, "notes/n.md", &Value::Null).await;
+        read["frontmatter"]["k"].to_string()
+    };
+    assert_eq!(read().await, r#"{"2":-0.0,"z":7}"#);
+
+    let told = json!({ "frontmatter": { "k": { "2": -0.0, "z": 7 } } });
+    hash_in(server.send(Method::PATCH, "notes/n.md", &told).await);
+    let wanted = note("-0").replace("---\nb", "updated: ");
+    assert!(server.text("n.md").starts_with(&wanted));
+
+    let zero = json!({ "frontmatter": { "k": { "2": 0, "z": 7 } } });
+    hash_in(server.send(Method::PATCH, "notes/n.md", &zero).await);
+    assert_eq!(read().await, r#"{"2":0,"z":7}"#);
+    let found = server.text("n.md");
+    assert!(!found.contains("-0,"), "{found}");
+    assert!(found.contains("root: &root 2\n"), "{found}");
+}
+
 /// One odd value does not hide the others, and what is told of it can come back.
 #[tokio::test]
 async fn a_value_with_a_tag_of_yaml_is_told() {
