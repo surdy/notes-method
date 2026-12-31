@@ -70,6 +70,21 @@ fn links_lead_where_the_app_says() {
     }
 }
 
+/// macOS can have the letters of a file name in parts, and links have them in codes.
+#[test]
+fn a_link_finds_a_file_whose_name_is_written_in_another_way() {
+    let file = "x/Bu\u{308}cher.md";
+    let text = "[b](B%C3%BCcher.md) [b](Bu%CC%88cher.md) [[B\u{fc}cher]] [[bu\u{308}cher]]";
+    let cache = cache(&[note(file, ""), note("n.md", text)]);
+    let found = resolved(&cache);
+    assert!(!found.is_empty());
+    assert!(
+        found.iter().all(|it| it.2.as_deref() == Some(file)),
+        "{found:?}"
+    );
+    assert!(dangling(&cache).is_empty());
+}
+
 #[test]
 fn links_in_markdown_and_in_properties_lead_somewhere_too() {
     let cache = cache(&[
