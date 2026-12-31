@@ -35,12 +35,13 @@ function parts(file: string): [string[], string] {
 	return [above.match(/[^\n]*\n|[^\n]+$/g) ?? [], file.slice(above.length)];
 }
 
-const isDate = (line: string, name: string) => new RegExp(`^\\s*(["']?)${name}\\1\\s*:`).test(line);
+/** The name and the indent of a line that has a date. */
+const dateOf = (line: string) => /^(\s*)(["']?)(created|updated)\2\s*:/.exec(line)?.filter((_, at) => at === 1 || at === 3).join('');
 
 /** Whether the daemon has only set the time in this line. */
 function isStamped(line: string, saved: string): boolean {
 	const time = TIME.exec(saved);
-	if (!time || !isDate(line, 'updated') || !isDate(saved, 'updated')) return false;
+	if (!time || !dateOf(line)?.endsWith('updated') || dateOf(line) !== dateOf(saved)) return false;
 	const [before, behind] = [saved.slice(0, time.index).trimEnd(), saved.slice(time.index + time[0].length)];
 	return line.length >= before.length + behind.length && line.startsWith(before) && line.endsWith(behind);
 }
@@ -53,12 +54,13 @@ function isDated(text: string, file: string): boolean {
 	// Without properties there are no dates.
 	if (added < 0 || own.length === 0) return text === file;
 	const end = own.length - 1;
-	const names = ['created', 'updated'].filter((name) => !own.some((line) => isDate(line, name)));
+	const names = [...own, ...saved.slice(end, end + added)].map(dateOf);
+	const isNew = (line: string) => names.filter((name) => name !== undefined && name === dateOf(line)).length === 1;
 	return (
 		own.every((line, at) => {
 			const now = saved[at < end ? at : at + added];
 			return line === now || isStamped(line, now);
-		}) && saved.slice(end, end + added).every((line) => names.some((name) => isDate(line, name)) && TIME.test(line))
+		}) && saved.slice(end, end + added).every((line) => isNew(line) && TIME.test(line))
 	);
 }
 

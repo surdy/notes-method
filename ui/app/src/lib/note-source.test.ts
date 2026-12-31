@@ -53,6 +53,34 @@ describe('the text of the file', () => {
 		expect(isSavedAs(text, as(file))).toBe(true);
 	});
 
+	// These are in the tests of the daemon too, in `save_keeps.rs`. `N` is the time.
+	it.each([
+		['---\nupdated: 2024-01-02 10:00\ncreated: 2024-01-01\n---\nb', '---\nupdated: N\ncreated: 2024-01-01\n---\nb'],
+		['---\nupdated: 2024-01-02\ncreated:\n---\n', '---\nupdated: N\ncreated:\n---\n'],
+		['---\nz: 1\na: 2\n---\nb', '---\nz: 1\na: 2\ncreated: N\nupdated: N\n---\nb'],
+		['---\n# why\nupdated:   \'2024-01-02\'   # by hand\ncreated: x\n\n# end\n---\n', '---\n# why\nupdated:   \'N\'   # by hand\ncreated: x\n\n# end\n---\n'],
+		['---\r\n"updated" : "x"\t\r\nk: \'a\'\r\n---\r\nb\r\n', '---\r\n"updated" : "N"\t\r\nk: \'a\'\r\ncreated: N\r\n---\r\nb\r\n'],
+		['---\r\na: 1\n---\r\nb\r\nc\nd', '---\r\na: 1\ncreated: N\nupdated: N\n---\r\nb\r\nc\nd'],
+		['---\na: 1\r\n---\nb', '---\na: 1\r\ncreated: N\r\nupdated: N\r\n---\nb'],
+		['---\nupdated:\ncreated: x\n---\n', '---\nupdated: N\ncreated: x\n---\n'],
+		['---\nupdated:  # soon\ncreated: x\n---\n', '---\nupdated: N  # soon\ncreated: x\n---\n'],
+		['---\nupdated: ~\ncreated: [a]\n---\n', '---\nupdated: N\ncreated: [a]\n---\n'],
+		['---\n---\n', '---\ncreated: N\nupdated: N\n---\n'],
+		['---\n---', '---\ncreated: N\nupdated: N\n---'],
+		['---\n\n# only this\n---\nb', '---\n\n# only this\ncreated: N\nupdated: N\n---\nb'],
+		['---\n  a: 1\n  b: 2\n---\n', '---\n  a: 1\n  b: 2\n  created: N\n  updated: N\n---\n'],
+		['\uFEFF---\na: 1\n---\nb', '\uFEFF---\na: 1\ncreated: N\nupdated: N\n---\nb'],
+		['---\na: |\n  updated: x\n\n---\n', '---\na: |\n  updated: x\n\ncreated: N\nupdated: N\n---\n'],
+		['---\nb: {updated: x}\ncreated: y\n---\nupdated: z\n---\n', '---\nb: {updated: x}\ncreated: y\nupdated: N\n---\nupdated: z\n---\n'],
+		['---\nl:\n- a\n-  b\ncreated: "c"\n---\n', '---\nl:\n- a\n-  b\ncreated: "c"\nupdated: N\n---\n'],
+		['---\na: &x 1\nb: *x\n---\n', '---\na: &x 1\nb: *x\ncreated: N\nupdated: N\n---\n']
+	])('knows %j again as the daemon saves it', (text, saved) => {
+		const file = saved.replaceAll('N', NOW);
+		expect(isSavedAs(text, as(file))).toBe(true);
+		expect(isSavedAs(file, as(file))).toBe(true);
+		expect(isSavedAs(text, as(`${file} `))).toBe(false);
+	});
+
 	it.each([
 		['plain', 'plain\n'],
 		['a\nb', 'a\r\nb'],
