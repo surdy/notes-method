@@ -135,6 +135,11 @@ pub fn assert_is(note: &str, key: &str, (old, said): (&str, Option<&str>), new: 
         return;
     }
     assert_ne!(found, format!("{key}:{old}"), "it did not become {new}");
+    // It stays as it is written, now as an item.
+    let is_item = said.is_some_and(|said| new == format!("[{said}]"));
+    if is_item && found == format!("{key}:\n-{old}") {
+        return;
+    }
     let wanted: Value = serde_yaml::from_str(new).unwrap();
     let found = value(note, key);
     assert_eq!(
