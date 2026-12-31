@@ -3,11 +3,10 @@
  * blocks, each of which is laid out for itself. All of the text stays, and only its lines end at other places. The same for
  * `details` with very much in it.
  */
-import { BLOCKS, hasColumns, IN_COLUMNS, LayoutCost, LETTERS, LineCost, LINES, WHOLE, type Lines } from './layout-cost';
+import { BLOCKS, hasColumns, IN_COLUMNS, LayoutCost, LETTERS, LineCost, LINES, lookOf, NARROW, narrowness, WHOLE, type Lines, type Look } from './layout-cost';
 
 /** The work of each block. In columns it is less, as the browser lays them out again and again. */
 const STRETCH = 20_000;
-type Stretch = { most: number; lines: Lines };
 /** And the most nodes that are in it. */
 const MOST_NODES = 2000;
 /** A block ends at a space if there is one among so many letters before. */
@@ -56,14 +55,14 @@ export async function partLongLines(root: ParentNode & Node, pause: () => Promis
 	if (last) line.isOpen = !endsLine(last) && !endsWithBreak(last);
 }
 
-function stretchIn(parent: Node): Stretch {
+function stretchIn(parent: Node): number {
 	let levels = 0;
 	for (let node: Node | null = parent; node; node = node.parentNode) if (node instanceof Element && hasColumns(node)) levels += 1;
-	return { most: STRETCH / IN_COLUMNS.line[Math.min(levels, 2)], lines: levels > 0 ? 'narrow' : 'wide' };
+	return STRETCH / IN_COLUMNS.line[Math.min(levels, 2)];
 }
 
 /** Each stretch of what is in `parent` and does not end a line comes into a block. */
-async function partLine(parent: Node, works: Map<Node, number>, pause: () => Promise<void>, stretch: Stretch, line: Line) {
+async function partLine(parent: Node, works: Map<Node, number>, pause: () => Promise<void>, most: number, line: Line) {
 	let group: Node[] = [];
 	let sum = 0;
 	const flush = () => {
@@ -94,17 +93,17 @@ async function partLine(parent: Node, works: Map<Node, number>, pause: () => Pro
 			}
 			group.push(node);
 			sum += 1;
-			if (sum > stretch.most / 2 || group.length > MOST_NODES / 2) flush();
+			if (sum > most / 2 || group.length > MOST_NODES / 2) flush();
 			continue;
 		}
 		const work = workOf(node, works);
-		if (work > stretch.most && !WHOLE.has(nameOf(node))) {
+		if (work > most && !WHOLE.has(nameOf(node))) {
 			flush();
-			if (node instanceof Text) await partText(node, pause, stretch, line);
-			else await partLine(node, works, pause, stretch, line);
+			if (node instanceof Text) await partText(node, pause, most, line);
+			else await partLine(node, works, pause, most, line);
 			continue;
 		}
-		if (sum + work > stretch.most || group.length === MOST_NODES) flush();
+		if (sum + work > most || group.length === MOST_NODES) flush();
 		group.push(node);
 		sum += work;
 	}
@@ -133,9 +132,24 @@ function wrap(nodes: Node[]): Element {
 	return block;
 }
 
-async function partText(text: Text, pause: () => Promise<void>, { most, lines }: Stretch, line: Line) {
+/** What the styles around a text do to its letters, and whether there is little room for them. */
+function around(text: Node): { look: Look; isNarrow: boolean } {
+	let look: Look = 'usual';
+	let narrow = 0;
+	for (let node = text.parentNode; node instanceof Element; node = node.parentNode) {
+		const own = lookOf(node);
+		if (own === 'slow' || look === 'usual') look = own;
+		narrow += narrowness(node);
+	}
+	return { look, isNarrow: narrow >= NARROW };
+}
+
+async function partText(text: Text, pause: () => Promise<void>, most: number, line: Line) {
 	const parts: Element[] = [];
-	for (const [from, to] of stretches(text.data, 0, text.data.length, most, lines)) {
+	const { look, isNarrow } = around(text);
+	// The work of these goes up by the third power of the length, so with half of it only a quarter is left for the whole text.
+	if (look === 'slow') most /= 8;
+	for (const [from, to] of stretches(text.data, 0, text.data.length, most, isNarrow ? 'narrow' : 'wide', look)) {
 		await pause();
 		const block = document.createElement('div');
 		block.textContent = text.data.slice(from, to);
@@ -156,9 +170,9 @@ function workOf(node: Node, works: Map<Node, number>): number {
 }
 
 /** Parts a text by the work that it is to lay out each stretch for itself. If it can, it does so after a line break, which nobody sees in code. */
-export function* stretches(text: string, from: number, to: number, most: number, lines: Lines = 'wide'): Generator<[number, number, number]> {
+export function* stretches(text: string, from: number, to: number, most: number, lines: Lines = 'wide', look: Look = 'usual'): Generator<[number, number, number]> {
 	while (from < to) {
-		const { work, end } = new LineCost().add(text, from, to, most, lines);
+		const { work, end } = new LineCost().add(text, from, to, most, lines, look);
 		let next = end;
 		const line = text.lastIndexOf('\n', end - 1) + 1;
 		if (end < to && line > from) next = line;

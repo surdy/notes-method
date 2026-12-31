@@ -490,6 +490,8 @@ class PageBuilder {
 	/** How much more is laid out at once. */
 	private room = POUR;
 	private readonly cost: LayoutCost;
+	/** Whether the letters of what came before are not moved nearer to one another. */
+	private isApart = false;
 	/** The one that is in no element, at the end of what is shown. */
 	private readonly line: Line = { isOpen: false, last: null };
 	/** What its count says about some of the nodes. */
@@ -565,6 +567,12 @@ class PageBuilder {
 		await partLongLines(nodes, this.pause, this.line);
 		for (const [node, work] of await this.cost.count(nodes, this.pause)) this.works.set(node, work);
 		for (const element of this.cost.tooSlow.splice(0)) removeColumns(element);
+		if (this.cost.hasSlowLetters) {
+			// What came before was not known to be a part of so much.
+			if (!this.isApart) for (const before of this.isShown ? [this.element, this.complete] : [this.complete]) keepApart(before);
+			this.isApart = true;
+			keepApart(nodes);
+		}
 		// Backwards, as those that are in others are skipped there.
 		for (const element of this.autos.reverse()) {
 			if (!nodes.contains(element)) continue;
@@ -776,6 +784,14 @@ function limitColumns(nodes: DocumentFragment, most: number) {
 		while (around.length > 0 && !around[around.length - 1].contains(element)) around.pop();
 		if (around.length < most) around.push(element);
 		else removeColumns(element);
+	}
+}
+
+/** For the rule on `data-slow-letters` in `note.css`. An `!important` of the note would win against it, and the last one in an element does. */
+function keepApart(nodes: ParentNode) {
+	for (const element of nodes.querySelectorAll('[style*="font" i]')) {
+		const style = element.getAttribute('style')!;
+		if (/!\s*important/i.test(style)) element.setAttribute('style', `${style}; font-kerning: none !important`);
 	}
 }
 

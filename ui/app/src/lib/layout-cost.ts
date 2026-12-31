@@ -64,9 +64,50 @@ function kindOf(code: number): number {
 
 /** Letters that usual fonts move no nearer to a space, or to one another. The scripts that are not here have hardly any kerning. */
 const APART = new Set(
-	Array.from(' \t\n\r\f\u00a0abcdeghilmnopqsuBCDEGHIMNOQRSUZ0123456789абвеийлмнопрсшыьяαεηικμνοπσςω', (it) => it.charCodeAt(0))
+	Array.from(' \t\n\r\f\u00a0abcdeghilmnopqsuBCDEGHIMNOQRSUZ023456789абвеийлмнопрсшыьяαεηικμνοπσςω', (it) => it.charCodeAt(0))
 );
 const isApart = (code: number) => APART.has(code) || (code >= 0x590 && !(code >= 0x1e00 && code < 0x2070));
+
+/**
+ * What a style does to the letters. With `usual` they are as in any text, so it is known which ones are moved nearer. With `other`,
+ * any could be, and without kerning none is. With `slow`, the browser also places them again for each line without kerning.
+ */
+export type Look = 'usual' | 'other' | 'slow';
+
+/**
+ * All that a note can say was measured with letters, digits, signs, Arabic and long words in narrow columns, in both browsers
+ * (2026-12-31). What is in neither list counts as slow, also if it is new.
+ */
+const USUAL_STYLES =
+	/^(?:accent-color|background(?:-color|-image)?|border(?:-[a-z-]+)?|box-sizing|color|column(?:s|-count|-gap)|display|font-size|(?:row-)?gap|(?:min-|max-)?(?:width|height|inline-size|block-size)|line-(?:break|height)|list-style(?:-[a-z]+)?|(?:margin|padding)(?:-[a-z-]+)?|object-fit|opacity|overflow-(?:wrap|x)|tab-size|text-(?:align|decoration|indent|justify|underline|wrap)(?:-[a-z-]+)?|vertical-align|word-(?:break|wrap))$/;
+/** These choose other letters, other fonts, or other places for them. */
+const OTHER_STYLES = /^(?:font(?:-(?:family|kerning|stretch|style|weight))?|(?:letter|word)-spacing|text-transform)$/;
+
+const looks = new Map<string, Look>();
+
+/** By all that its style says. The value counts only where one can be much slower than the others. */
+export function lookOf(element: Element): Look {
+	const style = element.getAttribute('style');
+	// It sets the direction of each letter.
+	if (element.localName === 'bdo') return 'slow';
+	if (!style) return 'usual';
+	const known = looks.get(style);
+	if (known) return known;
+	let look: Look = 'usual';
+	for (const declaration of style.split(';')) {
+		const [, name, value] = /^\s*([\w-]+)\s*:([^]*)$/.exec(declaration.toLowerCase()) ?? [];
+		if (!name || USUAL_STYLES.test(name)) continue;
+		if (name === 'white-space' && /^\s*(?:normal|nowrap)\b/.test(value)) continue;
+		// By itself, Chromium looks for places in a long word again and again.
+		if (name === 'hyphens' && !/auto/.test(value)) continue;
+		if (!OTHER_STYLES.test(name) || (name === 'font' && /caps/.test(value))) look = 'slow';
+		else if (look === 'usual') look = 'other';
+	}
+	// Most elements with a style share it with others.
+	if (looks.size > 1000) looks.clear();
+	looks.set(style, look);
+	return look;
+}
 
 /** Where lines end: only where the text says so, or at the width of the page, or at one that can be much smaller. */
 export type Lines = 'as written' | 'wide' | 'narrow';
@@ -80,6 +121,8 @@ export function directionOfText(text: string): 'ltr' | 'rtl' | null {
 /** So many letters are in a line of a page, and in one of a narrow column. */
 const WIDE_LINE = 80;
 const NARROW_LINE = 5;
+/** Of a letter of a style that is slow: by itself, and by the square of how many are before it in the paragraph. Small capitals take that long. */
+const [ANEW, AGAIN] = [0.03, 1e-6];
 /** No word of any language is so long. In a longer one, each letter costs more than the one before. */
 const USUAL_WORD = 40;
 /** Some scripts have no spaces between the words. */
@@ -119,6 +162,8 @@ export class LineCost {
 	 * and `W W W …` takes half a minute. Without kerning there is none of it, so this is no part of the work.
 	 */
 	kerning = 0;
+	/** Letters that are placed again for each line, whatever they are. */
+	private slow = 0;
 	/** Letters of other scripts. For each, the browser looks for a font. */
 	private readonly seen = new Set<number>();
 
@@ -141,6 +186,7 @@ export class LineCost {
 	end() {
 		this.endWord();
 		this.endChain();
+		this.slow = 0;
 		this.allLetters = 0;
 		this.allTurns = 0;
 		this.fonts = 0;
@@ -168,7 +214,7 @@ export class LineCost {
 	}
 
 	/** Adds a stretch of `text`, up to where it is more than `most`. */
-	add(text: string, from: number, to: number, most: number, lines: Lines): { work: number; end: number } {
+	add(text: string, from: number, to: number, most: number, lines: Lines, look: Look = 'usual'): { work: number; end: number } {
 		const isWrapped = lines !== 'as written';
 		const width = lines === 'narrow' ? NARROW_LINE : WIDE_LINE;
 		const plain = 1 / (isWrapped ? WRAPPED : LETTERS);
@@ -181,7 +227,8 @@ export class LineCost {
 			const kind = kindOf(code);
 			end += code > 0xffff ? 2 : 1;
 			this.allLetters += 1;
-			if (isWrapped) this.link(isApart(code), width);
+			if (isWrapped) this.link(look === 'usual' && isApart(code), width);
+			if (isWrapped && look === 'slow') work += ANEW + (AGAIN / width) * (this.slow += 1) ** 2;
 			work += again * this.fonts;
 			if (kind === MARK || kind === ACCENT) {
 				this.marks += 1;
@@ -380,6 +427,9 @@ export class LayoutCost {
 	private styled = 0;
 	/** Elements that say something about each letter. */
 	private slow = 0;
+	/** Elements whose letters are other ones, and those where each line is slow. */
+	private others = 0;
+	private anew = 0;
 	/** In how many elements the text is that can make it narrow. */
 	private narrow = 0;
 	private readonly line = new LineCost();
@@ -470,7 +520,8 @@ export class LayoutCost {
 		const start = this.line.startText(lines) + (isMore ? 1 : 0);
 		const slow = this.slow > 0 ? SLOW * data.length : 0;
 		const before = this.line.kerning;
-		const work = start + slow + this.line.add(data, 0, data.length, this.most, lines).work;
+		const look = this.anew > 0 ? 'slow' : this.others > 0 ? 'other' : 'usual';
+		const work = start + slow + this.line.add(data, 0, data.length, this.most, lines, look).work;
 		const levels = this.columns.level;
 		this.kerning += (this.line.kerning - before) * IN_COLUMNS.kerning[levels];
 		this.lineStart ??= text;
@@ -488,6 +539,7 @@ export class LayoutCost {
 		if (name === 'pre') this.pres += 1;
 		if (hasBreaks(element)) this.styled += 1;
 		if (isSlow(element)) this.slow += 1;
+		this.look(element, 1);
 		this.narrow += narrowness(element);
 		const isCell = name === 'td' || name === 'th';
 		const isCheckbox = name === 'input' && element.getAttribute('type') === 'checkbox';
@@ -507,9 +559,16 @@ export class LayoutCost {
 		if (name === 'pre') this.pres -= 1;
 		if (hasBreaks(element)) this.styled -= 1;
 		if (isSlow(element)) this.slow -= 1;
+		this.look(element, -1);
 		this.narrow -= narrowness(element);
 		this.newLine(name);
 		this.add(this.turnsOf(element));
+	}
+
+	private look(element: Element, by: 1 | -1) {
+		const look = lookOf(element);
+		if (look === 'slow') this.anew += by;
+		else if (look === 'other') this.others += by;
 	}
 
 	private newLine(name: string) {
@@ -548,9 +607,9 @@ const SLOW = 0.3;
 const isSlow = (element: Element) => /spacing|capitalize/i.test(element.getAttribute('style') ?? '');
 
 /** So many levels of a list leave little of the width. */
-const NARROW = 10;
+export const NARROW = 10;
 
-function narrowness(element: Element): number {
+export function narrowness(element: Element): number {
 	const { localName: name } = element;
 	if (name === 'td' || name === 'th') return NARROW;
 	const style = element.getAttribute('style');

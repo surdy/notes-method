@@ -664,7 +664,7 @@ describe('limits', () => {
 	it('do without kerning where it would make lines slow', async () => {
 		const isSlow = async (html: string) => (await shown(answer(html))).element.hasAttribute('data-slow-letters');
 		const inColumns = (inner: string) => `<div style="columns: 4"><p style="columns: 4">${inner}</p></div>`;
-		for (const word of ['W ', 'T ', 'AVA ', 'AV', '<b>W</b> ']) {
+		for (const word of ['W ', 'T ', 'AVA ', 'AV', '11', '<b>W</b> ']) {
 			// With elements it is parted, and little is in each block.
 			if (!word.startsWith('<')) expect(await isSlow(inColumns(word.repeat(1500))), word).toBe(true);
 			expect(await isSlow(`<p style="max-width: 65px">${word.repeat(10_000)}</p>`), word).toBe(true);
@@ -681,6 +681,57 @@ describe('limits', () => {
 		const element = document.createElement('div');
 		for (const html of [inColumns('W '.repeat(3000)), 'a']) await showPage(element, answer(html), { vault: 'v', source: '' });
 		expect(element.hasAttribute('data-slow-letters')).toBe(false);
+	});
+
+	it('take letters of a style that is not known to be harmless for slow ones', async () => {
+		const page = async (style: string, text: string) => (await shown(answer(`<div style="columns: 4"><p style="columns: 4; ${style}">${text}</p></div>`))).element;
+		const text = 'a '.repeat(3000);
+		for (const style of ['color: red', 'font-size: 8px', 'text-align: right', 'hyphens: manual', 'white-space: nowrap', 'line-height: 2', 'margin-left: 1px', 'text-decoration: underline']) {
+			const element = await page(style, text);
+			expect(element.hasAttribute('data-slow-letters'), style).toBe(false);
+			expect(element.querySelector('p div'), style).toBe(null);
+		}
+		for (const style of ['text-transform: uppercase', 'font: 16px serif', 'font-family: serif', 'letter-spacing: 1px', 'Font-Kerning: normal']) {
+			const element = await page(style, text);
+			expect(element.hasAttribute('data-slow-letters'), style).toBe(true);
+			// Without kerning, they are as fast as others, but for spacing in WebKit.
+			if (!style.includes('spacing')) expect(element.querySelector('p div'), style).toBe(null);
+		}
+		for (const style of ['font-variant: small-caps', 'font-variant: small-caps; font-family: serif', 'font: small-caps 16px serif', 'font-variant-caps: unicase', 'hyphens: auto', 'text-shadow: 1px 1px red', 'unicode-bidi: bidi-override', 'white-space: pre-wrap']) {
+			const element = await page(style, text);
+			// Parted, and still in both levels of columns.
+			expect(element.querySelectorAll('p div').length, style).toBeGreaterThan(2);
+			expect(element.querySelectorAll('[style*="columns"]').length, style).toBe(2);
+			expect(element.textContent, style).toBe(text);
+		}
+		// Also what is around it, and what is in it.
+		for (const html of [`<div style="font-variant: small-caps"><p>${text}</p></div>`, `<p><bdo dir="rtl">${text}</bdo></p>`]) {
+			const { element } = await shown(answer(`<div style="columns: 4"><div style="columns: 4">${html}</div></div>`));
+			expect(element.querySelectorAll('p div, bdo div').length, html.slice(0, 40)).toBeGreaterThan(2);
+		}
+		// In little room, but in no columns, it is parted more often, and nothing is refused.
+		for (const box of ['max-width: 65px', 'color: red']) {
+			const { element } = await shown(answer(`<div style="${box}"><p style="font-variant: small-caps">${text.repeat(17)}</p></div>`));
+			expect(element.textContent, box).toBe(text.repeat(17));
+			expect(element.querySelectorAll('p div').length, box).toBeGreaterThan(box.startsWith('max') ? 9 : 3);
+		}
+		const { element } = await shown(answer(`<table><tbody><tr><td style="font-variant: small-caps">${text.repeat(17)}</td></tr></tbody></table>`));
+		expect(element.textContent).toBe(text.repeat(17));
+		expect((await page('font-variant: small-caps', 'Some words. '.repeat(20))).querySelector('p div')).toBe(null);
+	});
+
+	it('do without kerning also where a style of the note insists on it', async () => {
+		const styles = async (html: string) => [...(await shown(answer(html))).element.querySelectorAll('[style*="font"]')].map((it) => it.getAttribute('style'));
+		const slow = `<div style="columns: 4"><p style="columns: 4">${'W '.repeat(3000)}</p></div>`;
+		const own = ['font-kerning: normal !important', 'FONT: 16px serif ! Important', 'font-size: 9px'].map((it) => `<p style="${it}">a</p>`);
+		const none = '; font-kerning: none !important';
+		const expected = ['font-kerning: normal !important' + none, 'FONT: 16px serif ! Important' + none, 'font-size: 9px'];
+		expect(await styles(own.join('') + slow)).toEqual(expected);
+		expect(await styles(slow + own.join(''))).toEqual(expected);
+		expect(await styles(own[0])).toEqual(['font-kerning: normal !important']);
+		// The first one is in the page before it is known.
+		const more = `<p>${'some words '.repeat(200)}</p>`.repeat(2000);
+		expect(await styles(own[0] + more + slow)).toEqual([expected[0]]);
 	});
 
 	it('count some elements as more', () => {
