@@ -337,8 +337,10 @@ impl RoutingEngine {
             if evaluate(&rule.when, &parsed.context) {
                 let mut draft_mapping = parsed.mapping.clone();
                 apply_action_mutations(&mut draft_mapping, &rule.then);
-                if stamp_archived {
-                    stamp_archived_fields(&mut draft_mapping);
+                let archived_at = stamp_archived
+                    .then(|| chrono::Local::now().format("%Y-%m-%d %H:%M").to_string());
+                if let Some(time) = &archived_at {
+                    stamp_archived_fields(&mut draft_mapping, time);
                 }
 
                 let draft_context = note_context_from_mapping(note_path, &draft_mapping);
@@ -347,7 +349,11 @@ impl RoutingEngine {
                     None => note_path.to_string(),
                 };
                 let updated_content = notesmith_vault::change_properties(content, |mapping| {
-                    *mapping = draft_mapping;
+                    // Not all of the draft: what no rule changes may have been read in another way there.
+                    apply_action_mutations(mapping, &rule.then);
+                    if let Some(time) = &archived_at {
+                        stamp_archived_fields(mapping, time);
+                    }
                 })
                 .map_err(|reason| RoutingError::PropertiesNotChangeable {
                     path: note_path.to_string(),
@@ -551,11 +557,11 @@ fn mutate_tags(mut tags: Vec<String>, action: &RoutingAction) -> Vec<String> {
     tags
 }
 
-fn stamp_archived_fields(mapping: &mut Mapping) {
+fn stamp_archived_fields(mapping: &mut Mapping, time: &str) {
     mapping.insert(Value::String("archived".to_string()), Value::Bool(true));
     mapping.insert(
         Value::String("archived-at".to_string()),
-        Value::String(chrono::Local::now().format("%Y-%m-%d %H:%M").to_string()),
+        Value::String(time.to_string()),
     );
 }
 

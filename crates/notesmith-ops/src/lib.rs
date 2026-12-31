@@ -3316,6 +3316,7 @@ fn update_fact_frontmatter(
     tags: Option<Vec<String>>,
     body: &str,
 ) -> Result<String> {
+    let frontmatter = fact.note.frontmatter.as_ref();
     let mut wanted = Mapping::new();
     set_yaml_string(&mut wanted, "type", Some("fact"));
     if let Some(title) = title {
@@ -3345,7 +3346,17 @@ fn update_fact_frontmatter(
     if let Some(supersedes) = supersedes {
         set_yaml_string(&mut wanted, "supersedes", Some(supersedes));
     }
-    if let Some(tags) = tags {
+    // Written in another way, such as below `|`, over several lines or without quotes, it is still the same.
+    wanted.retain(|key, value| {
+        let old = key.as_str().zip(frontmatter);
+        let old = old.and_then(|(key, all)| all.get_string(key));
+        !old.is_some_and(|old| Some(old.trim()) == value.as_str())
+    });
+    let has_tags = |tags: &Vec<String>| {
+        let old = frontmatter.filter(|all| all.fields.contains_key("tags"));
+        old.is_some_and(|all| canonical_fact_tags(Some(all.tags())) == *tags)
+    };
+    if let Some(tags) = tags.filter(|tags| !has_tags(tags)) {
         wanted.insert(
             YamlValue::String("tags".to_string()),
             YamlValue::Sequence(tags.into_iter().map(YamlValue::String).collect()),
@@ -3640,7 +3651,12 @@ fn parse_flexible_date(raw: &str) -> Option<NaiveDate> {
 }
 
 #[cfg(test)]
+#[path = "../../notesmith-vault/tests/any_note/mod.rs"]
+mod any_note;
+
+#[cfg(test)]
 mod tests {
+    use super::any_note::{AnyNote, Dice};
     use super::*;
     use std::path::Path;
     use std::sync::{Arc, Mutex};
@@ -6151,6 +6167,75 @@ mod tests {
             .replace("status: active", "status: superseded")
             .replace("updated: 2026-01-01 #", "updated: 2026-05-09 14:30 #");
         assert_eq!(found, wanted + "Superseded by [[Coffee]].\r\n");
+    }
+
+    #[test]
+    fn whatever_a_fact_has_the_memory_tools_change_only_their_lines() {
+        let dir = TempDir::new().unwrap();
+        let (ops, _) = own_fact(dir.path());
+        let own = [
+            "type: fact # t\n",
+            "tags: fact, drinks\n",
+            "scope: 'user'\n",
+            "title: \"Tea\"\n",
+            "description: |\n  About\n  tea.\n\n",
+            "certainty: explicit\n",
+            "source: User statement\n",
+            "status: 'active'  # s\n",
+            "confirmed: 2026-01-01\n",
+            "supersedes: ''\n",
+        ];
+        let read = || std::fs::read_to_string(dir.path().join("facts/Tea.md")).unwrap();
+        let mut dice = Dice(0xfac7);
+        let mut done = 0;
+        for round in 0..300 {
+            let note = AnyNote::new(&mut dice, &own, "\n# Tea  \n\nI prefer\ntea.\n\n");
+            let text = note.text();
+            std::fs::write(dir.path().join("facts/Tea.md"), &text).unwrap();
+            let hash = blake3::hash(text.as_bytes()).to_hex().to_string();
+            let (claim, status) = match round % 2 {
+                0 => (None, Some("retracted")),
+                _ => (Some("I prefer coffee."), None),
+            };
+            let update = |token: Option<&str>| {
+                ops.memory_update(
+                    "facts/Tea.md",
+                    &hash,
+                    None,
+                    claim,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    status,
+                    None,
+                    None,
+                    token.is_some(),
+                    token,
+                    false,
+                )
+            };
+            let applied = update(None).and_then(|told| update(told["preview_token"].as_str()));
+            if let Err(error) = applied {
+                assert!(!note.is_read_by_all(), "{error}: {text:?}");
+                assert_eq!(read(), text);
+                continue;
+            }
+            let saved = note.saved("2026-05-09 14:30");
+            let wanted = match claim {
+                None => saved.replacen("'active'", "'retracted'", 1),
+                Some(claim) => {
+                    let start = saved.find("I prefer").unwrap();
+                    let end = start + saved[start..].find("tea.").unwrap() + "tea.".len();
+                    format!("{}{claim}{}", &saved[..start], &saved[end..])
+                }
+            };
+            assert_eq!(read(), wanted, "{text:?}");
+            done += 1;
+        }
+        assert!(done > 150, "{done}");
     }
 
     #[test]

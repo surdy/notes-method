@@ -1,5 +1,9 @@
 //! Whoever saves a note, HTTP or an agent, changes what was asked for and the dates, and no other byte.
 
+#[path = "../../notesmith-vault/tests/any_note/mod.rs"]
+mod any_note;
+
+use any_note::{AnyNote, Dice};
 use std::{fs, path::PathBuf, sync::Arc};
 
 use notesmith_config::GlobalConfig;
@@ -372,7 +376,7 @@ async fn properties_from_outside_change_only_their_own_lines() {
 #[tokio::test]
 async fn filing_a_note_changes_only_the_lines_of_its_rule() {
     let server = Server::start().await;
-    let note = "---\r\nz: 1 # c\r\ntags: one, two\r\nstate:  'new'  # s\r\na: [b,  c]\r\n---\r\nb  \r\n\r\n";
+    let note = "---\r\nz: 1 # c\r\ntags: one, two\r\nstate:  'new'  # s\r\na: [b,  c]\r\nlast: |\r\n  x\r\n---\r\nb  \r\n\r\n";
     server.put(note);
     let body = json!({ "paths": ["n.md"] });
     let (status, body) = server.send(Method::POST, "route/apply", &body).await;
@@ -394,7 +398,7 @@ async fn filing_a_note_changes_only_the_lines_of_its_rule() {
 #[tokio::test]
 async fn a_new_note_has_its_text_byte_for_byte() {
     let server = Server::start().await;
-    for (at, text) in ["", "a", "a  \n\n\n", "a  \r\n\tb\t", "---\n"]
+    for (at, text) in ["", "a", "a  \n\n\n", "a  \r\n\tb\t", "---\n", "a\rb", "a\r"]
         .iter()
         .enumerate()
     {
@@ -431,4 +435,81 @@ async fn a_note_can_be_read_byte_for_byte() {
         let part = |name: &str| body[name].as_str().unwrap().to_string();
         assert_eq!(part("before_body") + &part("body"), before(note));
     }
+}
+
+#[tokio::test]
+async fn whatever_a_note_has_filing_and_archiving_change_only_their_lines() {
+    let server = Server::start().await;
+    let ops = server.ops().await;
+    let mut dice = Dice(0xf11e);
+    let mut done = 0;
+    for round in 0..600 {
+        let note = AnyNote::new(&mut dice, &["state:  'new'  # s\n"], "");
+        let filed = |text: String| text.replacen("'new'", "'filed'", 1);
+        server.put(&note.text());
+        let is_archived = round % 2 == 0;
+        let is_done = if is_archived {
+            ops.archive_note("n.md").is_ok()
+        } else {
+            let body = json!({ "paths": ["n.md"] });
+            let (status, _) = server.send(Method::POST, "route/apply", &body).await;
+            status.is_success()
+        };
+        if !is_done {
+            assert!(note.has_mark(), "{:?}", note.text());
+            assert_eq!(server.text("n.md"), note.text());
+            continue;
+        }
+        let found = server.text("Out/n.md");
+        let wanted = if is_archived {
+            let day = found.split("archived-at: ").nth(1).unwrap();
+            let day = day.split(['\r', '\n']).next().unwrap();
+            filed(note.with(&["archived: true", &format!("archived-at: {day}")]))
+        } else {
+            filed(note.text())
+        };
+        assert_eq!(found, wanted);
+        done += 1;
+    }
+    assert!(done > 400, "{done}");
+}
+
+#[tokio::test]
+async fn whatever_a_template_has_the_new_note_has_it_too() {
+    let server = Server::start().await;
+    fs::create_dir_all(server.root.join(".notesmith/templates")).unwrap();
+    let mut dice = Dice(0x7e47);
+    for _ in 0..300 {
+        let note = AnyNote::new(&mut dice, &[], "");
+        let head = "---\nname: t\noutput_path: made.md\n---\n";
+        let file = server.root.join(".notesmith/templates/t.md");
+        fs::write(file, head.to_string() + &note.text()).unwrap();
+        let before = now();
+        let body = json!({ "prompts": {} });
+        let answer = server.send(Method::POST, "templates/t/instantiate", &body);
+        let (status, body) = answer.await;
+        assert!(status.is_success(), "{body}");
+        let found = server.text("made.md");
+        let is_right = [before, now()].iter().any(|time| found == note.saved(time));
+        assert!(is_right, "{:?}\n{found:?}", note.text());
+        fs::remove_file(server.root.join("made.md")).unwrap();
+    }
+}
+
+#[tokio::test]
+async fn a_large_number_is_changed_and_a_new_note_can_be_read() {
+    let server = Server::start().await;
+    server.put("---\na: 9007199254740992\n---\nbody");
+    let body = json!({ "frontmatter": { "a": 9007199254740993u64 } });
+    hash_in(server.send(Method::PATCH, "notes/n.md", &body).await);
+    let found = server.text("n.md");
+    assert!(found.starts_with("---\na: 9007199254740993\n"), "{found}");
+
+    let body = json!({ "title": "cr", "folder": "", "content": "a\rb", "frontmatter": { "k": 1 } });
+    hash_in(server.send(Method::POST, "notes", &body).await);
+    let read = server.send(Method::GET, "notes/cr.md", &Value::Null).await;
+    assert_eq!(read.1["body"], "a\rb");
+    assert_eq!(read.1["frontmatter"]["k"], 1);
+    let body = json!({ "frontmatter": { "k": 2 } });
+    hash_in(server.send(Method::PATCH, "notes/cr.md", &body).await);
 }
