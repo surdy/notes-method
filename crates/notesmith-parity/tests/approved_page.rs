@@ -3094,6 +3094,11 @@ fn what_another_tag_is_no_proof_for() {
         ),
         ("<svg id=\"a\">", "<p>a<svg id=\"b\"></svg></p>", "<p>a</p>"),
         (
+            "<svg id=\"a\">",
+            "<p>a<svg id=\"a\" style=\"color:red\"></svg></p>",
+            "<p>a</p>",
+        ),
+        (
             "<p style=\"float:left\">a</p><p id=\"b\">b</p>",
             "<p style=\"float:left\">a</p><p id=\"b\" style=\"float:left\">b</p>",
             "<p>a</p><p id=\"b\">b</p>",
@@ -3297,6 +3302,17 @@ fn a_rel_that_runs_on() {
     assert_approved(note, &theirs, &ours, "rel");
     assert_counts(note, &theirs, &page(""));
     assert_counts(note, &theirs, &page(" rel=\"b\""));
+    // Not only how one of the two lines starts.
+    assert_counts(
+        "<a href=\"https://example.com/\" rel=\"b>c</a\">e</a>",
+        &theirs,
+        &ours,
+    );
+    assert_counts(
+        "<a href=\"https://example.com/\" rel=\"b>c</a>d\">e</a>",
+        &theirs,
+        &ours,
+    );
     assert_counts(
         "<a href=\"https://example.com/\" rel=\"c\">e</a>",
         &theirs,
