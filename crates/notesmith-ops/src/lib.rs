@@ -807,8 +807,8 @@ impl LocalOps {
                 continue;
             }
             let directly_linked = active_out.contains(p) || direct_in.contains(p);
-            let shared_neighbors = coupling.get(p).copied().unwrap_or(0)
-                + cocitation.get(p).copied().unwrap_or(0);
+            let shared_neighbors =
+                coupling.get(p).copied().unwrap_or(0) + cocitation.get(p).copied().unwrap_or(0);
             let embedding_similarity = match (&active_vec, &centroids) {
                 (Some(av), Some(map)) => map.get(p).map(|cv| related::cosine_similarity(av, cv)),
                 _ => None,
@@ -821,10 +821,7 @@ impl LocalOps {
             }
             candidates.push(related::CandidateSignals {
                 path: p.clone(),
-                title: title_by_path
-                    .get(p)
-                    .cloned()
-                    .unwrap_or_else(|| stem_of(p)),
+                title: title_by_path.get(p).cloned().unwrap_or_else(|| stem_of(p)),
                 embedding_similarity,
                 directly_linked,
                 shared_neighbors,

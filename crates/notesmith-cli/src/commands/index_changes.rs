@@ -361,7 +361,8 @@ impl Report {
         let leads = leads.iter().map(|(how, Count { all, notes })| {
             json!({ "reason": how.text(), "count": all, "notes": notes })
         });
-        json["where_links_lead"] = json!({ "links": self.links, "other": leads.collect::<Value>() });
+        json["where_links_lead"] =
+            json!({ "links": self.links, "other": leads.collect::<Value>() });
         if with_notes {
             let leads = self.leads.iter().map(|it| {
                 json!({ "path": it.path, "line": it.line.unwrap_or(1), "reason": it.how.text() })

@@ -81,7 +81,10 @@ fn links_in_markdown_and_in_properties_lead_somewhere_too() {
         note("Foo.md", ""),
         note("My note.md", ""),
         note("t.md", "---\ntitle: Title\n---\n"),
-        note("p.md", "---\nup: \"[x](a/Foo.md)\"\nto: \"[[Title]]\"\n---\n"),
+        note(
+            "p.md",
+            "---\nup: \"[x](a/Foo.md)\"\nto: \"[[Title]]\"\n---\n",
+        ),
     ]);
     let found = resolved(&cache);
     let lead = |from: &str, link: &str| {
@@ -125,8 +128,20 @@ fn after_each_change_the_links_are_those_of_a_new_index() {
     ];
     const TITLES: [&str; 6] = ["m", "M", "x/y", "n", "Title", "\u{fc}"];
     const LINKS: [&str; 14] = [
-        "[[n]]", "[[N.md]]", "[[a/n]]", "[[../m]]", "[[m]]", "[[x/y]]", "[[title]]", "[[u\u{308}]]",
-        "[[k#h]]", "![[k]]", "[l](m.md)", "[l](../n)", "[[b/k]]", "[[/m]]",
+        "[[n]]",
+        "[[N.md]]",
+        "[[a/n]]",
+        "[[../m]]",
+        "[[m]]",
+        "[[x/y]]",
+        "[[title]]",
+        "[[u\u{308}]]",
+        "[[k#h]]",
+        "![[k]]",
+        "[l](m.md)",
+        "[l](../n)",
+        "[[b/k]]",
+        "[[/m]]",
     ];
     let cache = cache(&[]);
     let mut texts: BTreeMap<&str, String> = BTreeMap::new();

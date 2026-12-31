@@ -6,18 +6,16 @@ export function escapeSqlLiteral(value: string): string {
 	return value.replace(/'/g, "''");
 }
 
-export function pathStem(path: string): string {
-	const filename = path.split('/').pop() ?? path;
-	return filename.replace(/\.md$/i, '');
-}
-
+/** The notes that link to this one, whatever their links say. */
 export function buildBacklinksQuery(path: string): string {
-	const stem = escapeSqlLiteral(pathStem(path));
-	return `SELECT DISTINCT b.source_path, COALESCE(b.source_title, b.source_path) AS source_title FROM v_backlinks b WHERE b.target_path = '${stem}' ORDER BY source_title`;
+	const note = escapeSqlLiteral(path);
+	return `SELECT DISTINCT b.source_path, COALESCE(b.source_title, b.source_path) AS source_title FROM v_backlinks b WHERE b.resolved_path = '${note}' AND b.source_path <> '${note}' ORDER BY source_title`;
 }
 
+/** Where this note links to. A link without a note has what it says, but one in Markdown may lead to another file. */
 export function buildOutgoingLinksQuery(path: string): string {
-	return `SELECT DISTINCT b.target_path, COALESCE(n.title, b.target_path) AS target FROM v_backlinks b LEFT JOIN v_notes n ON n.path = b.target_path WHERE b.source_path = '${escapeSqlLiteral(path)}' ORDER BY target`;
+	const note = escapeSqlLiteral(path);
+	return `SELECT DISTINCT COALESCE(b.resolved_path, b.target_path) AS target_path, COALESCE(n.title, b.target_path) AS target FROM v_backlinks b LEFT JOIN v_notes n ON n.path = b.resolved_path WHERE b.source_path = '${note}' AND b.resolved_path IS NOT '${note}' AND (b.resolved_path IS NOT NULL OR b.kind <> 'markdown_link') ORDER BY target`;
 }
 
 /** What to say above the links of a note, if some of them are unknown. */

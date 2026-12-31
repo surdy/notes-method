@@ -168,6 +168,7 @@ entity notes get backlinks from every note referencing them in metadata.
 | `source_title` | TEXT | Title of the source note |
 | `source` | TEXT | `body` or `frontmatter` |
 | `resolved_path` | TEXT | Path of the note that the link leads to, or NULL if there is none |
+| `kind` | TEXT | `wikilink`, `embed`, `heading_ref`, `block_ref`, or `markdown_link` |
 
 Example, all notes that link to one note, however they write it:
 

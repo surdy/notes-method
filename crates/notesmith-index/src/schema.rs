@@ -233,7 +233,7 @@ fn create_schema_in(conn: &Connection) -> rusqlite::Result<()> {
         DROP VIEW IF EXISTS v_backlinks;
         CREATE VIEW v_backlinks AS
         SELECT l.vault_name, l.source_path, l.target_path, l.link_text,
-               n.title as source_title, l.source, l.resolved_path
+               n.title as source_title, l.source, l.resolved_path, l.kind
         FROM links l
         JOIN notes n ON l.vault_name = n.vault_name AND l.source_path = n.path
         WHERE l.target_path IS NOT NULL;
