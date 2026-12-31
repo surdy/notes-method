@@ -41,7 +41,7 @@ const dateOf = (line: string) => /^(\s*)(["']?)(created|updated)\2\s*:/.exec(lin
 /** Whether the daemon has only set the time in this line. */
 function isStamped(line: string, saved: string): boolean {
 	const time = TIME.exec(saved);
-	if (!time || !dateOf(line)?.endsWith('updated') || dateOf(line) !== dateOf(saved)) return false;
+	if (!time || !dateOf(line)?.endsWith('updated')) return false;
 	const [before, behind] = [saved.slice(0, time.index).trimEnd(), saved.slice(time.index + time[0].length)];
 	return line.length >= before.length + behind.length && line.startsWith(before) && line.endsWith(behind);
 }
