@@ -4,9 +4,9 @@ use axum::{
     http::StatusCode,
 };
 use notesmith_core::{VaultEngine, VaultPath};
-use notesmith_routing::RoutingError;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::collections::HashSet;
 
 use crate::events::{self, EventType, VaultEvent};
 use crate::server::SharedAppState;
@@ -96,15 +96,13 @@ pub async fn route_apply(
     let routing_engine =
         notesmith_routing::RoutingEngine::load(&vault.root).map_err(map_routing_error)?;
 
-    let paths = request.paths.unwrap_or_default();
+    let mut paths = request.paths.unwrap_or_default();
+    // One that is named twice is filed once.
+    let mut named = HashSet::new();
+    paths.retain(|path| named.insert(path.clone()));
     // Before the first one moves.
-    for path in &paths {
-        match routing_engine.check(&vault.root, path, &vault.engine) {
-            // This place will be free.
-            Err(RoutingError::DestinationExists { path }) if paths.contains(&path) => {}
-            checked => checked.map_err(map_routing_error)?,
-        }
-    }
+    let checked = routing_engine.check_all(&vault.root, &paths, &vault.engine);
+    checked.map_err(map_routing_error)?;
     let mut results = Vec::new();
     for path in &paths {
         let result = routing_engine

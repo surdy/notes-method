@@ -27,26 +27,14 @@ pub enum NotChangeable {
 
 /// The note with these properties. Those that have the value already stay as they are written, and so do all others.
 ///
-/// New ones go to the end of the properties. A note without properties gets some if there is a new one. `tags` is also the property
-/// `Tags` of a note, as for everybody who reads them.
+/// New ones go to the end of the properties. A note without properties gets some if there is a new one. A name is taken as it is, so
+/// whoever changes the tags asks for their [`Properties::tags_name`](crate::Properties::tags_name).
 pub fn set_properties(note: &str, properties: &Mapping) -> Result<String, NotChangeable> {
     let changes = properties.iter().map(|(key, value)| {
         let name = name_of(key).ok_or_else(|| NotChangeable::NoPlace(String::new()))?;
-        Ok((own_name(note, name), Wanted::Is(value.clone())))
+        Ok((name, Wanted::Is(value.clone())))
     });
     apply(note, &changes.collect::<Result<Vec<_>, _>>()?)
-}
-
-/// As the note writes it.
-fn own_name(note: &str, name: String) -> String {
-    if name != "tags" {
-        return name;
-    }
-    let known = crate::Properties::of_note(note).names;
-    let mut known = known
-        .into_iter()
-        .filter(|it| it.eq_ignore_ascii_case(&name));
-    known.next().unwrap_or(name)
 }
 
 /// [`set_properties`] for changes that depend on what is there, or take something away. Only what `change` sets or removes is written.

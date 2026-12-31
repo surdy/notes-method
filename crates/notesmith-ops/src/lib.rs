@@ -27,9 +27,9 @@ use notesmith_tasks::toggle_task;
 use notesmith_templates::TemplateEngine;
 use notesmith_vault::managed_section::update_managed_section as splice_managed_section;
 use notesmith_vault::{
-    NativeVaultEngine, append_text, apply_save_pipeline, apply_save_pipeline_with_timestamp,
-    change_note, create_note_at, delete_unchanged, ends_with_line, line_ending, note_with,
-    parse_note, set_properties,
+    NativeVaultEngine, Properties, append_text, apply_save_pipeline,
+    apply_save_pipeline_with_timestamp, change_note, create_note_at, delete_unchanged,
+    ends_with_line, line_ending, note_with, parse_note, set_properties,
 };
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
@@ -2691,7 +2691,8 @@ impl Ops for LocalOps {
             }
         }
         if asked_for.contains(&"tags") {
-            asked.insert("tags".into(), yaml_list(&draft.tags));
+            let known = Properties::of_note(&current.content);
+            asked.insert(known.tags_name().into(), yaml_list(&draft.tags));
         }
         let next_content = update_fact(&current, &asked, &next_body)?;
         let proposed_content =
