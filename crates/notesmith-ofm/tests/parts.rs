@@ -1359,6 +1359,17 @@ fn the_text_before_a_place_counts_as_it_is_shown() {
             Some(4),
         ),
         (
+            // White space in an element that goes before the table goes with it, so there is no number. That goes for the element with the place too.
+            "<table>a<caption>rocket</caption><b> </b></table>".into(),
+            "span",
+            None,
+        ),
+        (
+            "<table><i>\n\nb</i> <tr><td>rocket</table>".into(),
+            "p",
+            None,
+        ),
+        (
             "<table><caption>a rocket</caption>b</table>".into(),
             "span",
             Some(3),
@@ -1496,7 +1507,7 @@ fn a_place_right_behind_a_tag_is_marked_once() {
 /// Whatever can be asked for changes nothing but the marks, also where a tag of the note goes on into what the writer has marked.
 #[test]
 fn a_page_is_the_same_with_all_that_is_asked_for() {
-    const MARKS: [&str; 3] = ["heading", "mark", "at"];
+    const MARKS: [&str; 4] = ["heading", "mark", "at", "part"];
     let sources = [
         "<td title=\"a\n\n# b\n\nc rocket\">d</td>",
         "<div title=\"a\n\n# b\n\n- [ ] c\n\n# d\n\ne rocket",
@@ -1511,6 +1522,14 @@ fn a_page_is_the_same_with_all_that_is_asked_for() {
         "<table><tr>\n\n# a\n\n- [ ] b rocket\n\n<td>c</td></tr></table>",
         "<pre><code class=\"language-js\">a ![[b]] rocket\n\n# c\n\n</code></pre>",
         "<table>a<td<b>![[b]] rocket</table>\n\n# c",
+        // The author typed what looks like a mark.
+        "<div title='a\n\n# b data-ns-heading=foo\n\nc'>rocket",
+        "<div title='a\n\n# b data-ns-mark=\"foo\" data-ns-heading=\"\n\n- [ ] c'>rocket",
+        "<textarea>a\n\n# b data-ns-heading=\"foo\"\n\n- [ ] c rocket",
+        "<select><option>a\n\n# b\n\n- [ ] c rocket",
+        "<title>a\n\n# b\n\n- [ ] c rocket</title>",
+        "<textarea>a\n\n![[b]]\n\n# b rocket",
+        "<div title='a\n\n![[b]]\n\n# b'>rocket",
     ];
     for source in sources {
         let without = |html: &str| {
@@ -1551,6 +1570,34 @@ fn a_page_is_the_same_with_all_that_is_asked_for() {
     }
 }
 
+/// The value of an attribute has all that the author typed, and nothing of the marks.
+#[test]
+fn a_typed_mark_is_text() {
+    for typed in [
+        "data-ns-heading=foo",
+        "data-ns-mark=foo",
+        "data-ns-heading",
+        "data-ns-part=\"0 1\"",
+        "dir=auto",
+        "dir=\"auto\"",
+    ] {
+        let source = format!("<div title='a\n\n# b {typed}\n\nc'>d");
+        let value = format!("&quot;b {}&quot;", typed.replace('"', "&quot;"));
+        let html = asked(
+            &source,
+            Asked {
+                at: None,
+                has_headings: true,
+            },
+        )
+        .parts[0]
+            .html
+            .clone();
+        assert!(html.contains(&value), "{value}\n{html}");
+        assert!(!html.contains("00ab"), "{html}");
+    }
+}
+
 /// A `<` that is only a sign is written as an entity.
 #[test]
 fn a_sign_is_found() {
@@ -1570,4 +1617,21 @@ fn a_sign_is_found() {
         assert_eq!(page.before, before, "{source:?}");
         assert!(!page.parts[0].html.contains('\0'), "{source:?}");
     }
+}
+
+/// Four times as many typed marks take four times as long, and not sixteen times.
+#[test]
+fn typed_marks_are_read_once() {
+    let time = |count: usize| {
+        let typed = "\" data-ns-heading=x".repeat(count);
+        let source = format!("<div title='a\n\n# b{typed}\n\nc'>d");
+        let run = || {
+            let started = std::time::Instant::now();
+            asked(&source, Asked::default());
+            started.elapsed()
+        };
+        (0..3).map(|_| run()).min().unwrap()
+    };
+    let is_quadratic = (0..3).all(|_| time(16_000) > time(4_000) * 9);
+    assert!(!is_quadratic);
 }

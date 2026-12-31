@@ -580,6 +580,14 @@ pub fn all(bytes: usize) -> Vec<(&'static str, String)> {
         after("<main title='a\n\n", "b dir=\"auto\" ") + "'>",
     ));
     patterns.push((
+        "a value over marks that are typed",
+        after("<main title='a\n\n# b", "\" data-ns-heading=x") + "\n\nc'>",
+    ));
+    patterns.push((
+        "values over directions in tags of their own",
+        after("", "<i title='a\n\nb\n\n'>"),
+    ));
+    patterns.push((
         "typed directions in a tag",
         after("<main title=\"a\n\n\"", "b dir=\"auto\" "),
     ));
