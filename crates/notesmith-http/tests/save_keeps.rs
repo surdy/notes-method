@@ -537,11 +537,21 @@ async fn who_is_told_that_a_value_was_set_finds_it() {
             server.put(&note);
             let body = format!("{{\"frontmatter\":{{\"k\":{new}}}}}");
             let body = serde_json::from_str(&body).unwrap();
+            let (_, told) = server.send(Method::GET, "notes/n.md", &Value::Null).await;
+            let is_told = told["frontmatter"]
+                .get("k")
+                .map(Value::to_string)
+                .as_deref()
+                == Some(new);
             let (status, _) = server.send(Method::PATCH, "notes/n.md", &body).await;
-            if status.is_success() {
-                any_value::assert_is(&server.text("n.md"), "k", (old, said), new);
+            let found = server.text("n.md");
+            if !status.is_success() {
+                assert!(any_value::may_be_refused((old, said)), "{old:?} to {new}");
+                assert_eq!(found, note);
+            } else if is_told {
+                assert_eq!(any_value::lines(&found, "k"), format!("k:{old}"));
             } else {
-                assert_eq!((said, server.text("n.md")), (None, note));
+                any_value::assert_is(&found, "k", (old, said), new);
             }
         }
         // Filing, by HTTP and by an agent.
@@ -559,10 +569,48 @@ async fn who_is_told_that_a_value_was_set_finds_it() {
                 let found = server.text("Out/n.md");
                 any_value::assert_is(&found, "state", (old, said), r#""filed""#);
             } else {
-                assert_eq!((said, server.text("n.md")), (None, note));
+                assert!(any_value::may_be_refused((old, said)), "{old:?}");
+                assert_eq!(server.text("n.md"), note);
             }
         }
     }
+}
+
+/// JSON cannot say all that a note says, and that must not cost its author anything.
+#[tokio::test]
+async fn who_sends_back_the_properties_that_they_read_changes_only_the_dates() {
+    let server = Server::start().await;
+    let old_time = "2020-01-01 10:00";
+    let table = any_value::OLD.iter().map(|(old, _)| {
+        let own = any_value::properties("k", old);
+        let note = |time| format!("---\ncreated: x\nupdated: {time}\n{own}---\nb");
+        (note(old_time), note("¤"))
+    });
+    let dated = DATED.iter().map(|note| (before(note), after(note, "¤")));
+    let undated = UNDATED.iter().map(|note| (before(note), before(note)));
+    let mut dice = Dice(0x6e7);
+    let any = (0..300).map(|_| AnyNote::new(&mut dice, &[], ""));
+    let any = any.map(|note| (note.text(), note.saved("¤")));
+    let mut read = 0;
+    for (note, saved) in table.chain(dated).chain(undated).chain(any) {
+        server.put(&note);
+        let (_, told) = server.send(Method::GET, "notes/n.md", &Value::Null).await;
+        let told = match &told["frontmatter"] {
+            Value::Null => json!({}),
+            properties => properties.clone(),
+        };
+        read += usize::from(told != json!({}));
+        let start = now();
+        let body = json!({ "frontmatter": told });
+        let (status, answer) = server.send(Method::PATCH, "notes/n.md", &body).await;
+        assert!(status.is_success(), "{note:?}: {answer}");
+        let found = server.text("n.md");
+        let is_right = [start, now()]
+            .iter()
+            .any(|time| found == saved.replace('¤', time));
+        assert!(is_right, "{note:?}\n{found:?}\n{body}");
+    }
+    assert!(read > 200, "{read}");
 }
 
 #[tokio::test]

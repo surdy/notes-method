@@ -4,6 +4,7 @@
 //! properties come from the parser, only those that change are replaced, and the result is read again. If anything else would
 //! change with it, as with an anchor that another property uses, nothing is changed at all.
 
+use notesmith_core::Frontmatter;
 use notesmith_ofm::NoFiles;
 use notesmith_ofm::metadata;
 use notesmith_ofm::properties::{Data, Properties, Value};
@@ -128,6 +129,43 @@ pub(crate) fn with_dates(note: &str, time: &str) -> Option<String> {
         ("updated".to_string(), Wanted::OnItsLine(time.into())),
     ];
     apply(note, &changes).ok()
+}
+
+/// Our reader of YAML takes `-0` for 0. Here it becomes -0 again, so that who sends back what we told changes nothing.
+pub fn keep_negative_zeros(note: &str, properties: &mut Frontmatter) {
+    let Some(yaml) = yaml_of(note).filter(|yaml| note[yaml.clone()].contains("-0")) else {
+        return;
+    };
+    let top = &note[..note.len() - body_of(note).len()];
+    let Ok(known) = Known::read(top, &yaml) else {
+        return;
+    };
+    for (key, value) in known.values() {
+        if let Some(told) = properties.fields.get_mut(key) {
+            keep_negative_zero(value, told);
+        }
+    }
+}
+
+fn keep_negative_zero(found: Value, told: &mut Yaml) {
+    match (found.data(), told) {
+        (Data::Number(number), Yaml::Number(told)) => {
+            if number == 0.0 && number.is_sign_negative() {
+                *told = Number::from(-0.0);
+            }
+        }
+        (Data::List(found), Yaml::Sequence(told)) => {
+            for (found, told) in found.zip(told) {
+                keep_negative_zero(found, told);
+            }
+        }
+        (Data::Mapping(found), Yaml::Mapping(told)) => {
+            for ((_, found), (_, told)) in found.zip(told.iter_mut()) {
+                keep_negative_zero(found, told);
+            }
+        }
+        _ => {}
+    }
 }
 
 /// A new note with these properties. The lines of the properties end like those of the text.
@@ -650,17 +688,27 @@ fn is(found: Value, wanted: &Yaml, note: &str) -> bool {
     }
 }
 
-/// Whether they are the same number, by all digits that are written: `1e3` is 1000 and `1.0` is 1, but -0 is not 0. What was read from
-/// the note is not looked at, because it can have fewer digits. A number that is written in another way than a plain decimal one, such as
-/// `0x1F`, is never the same, so it is written anew.
+/// Whether they are the same number, however it is written: `1e3` is 1000 and `1.0` is 1, but -0 is not 0. A number that is written in
+/// another way than a plain decimal one, such as `0x1F`, is never the same, so it is written anew.
+///
+/// A whole number is compared by all digits. An `f64` cannot say more than its few digits, and may come from somebody who has read the
+/// note and sends back what was there. So a number that is read as this `f64` is the same, and keeps its other digits.
 fn is_number(written: &str, wanted: &Number) -> bool {
-    let wanted = wanted.to_string();
+    let text = wanted.to_string();
     // These have no digits.
-    if matches!(wanted.as_str(), ".nan" | ".inf" | "-.inf") {
-        return written == wanted;
+    if matches!(text.as_str(), ".nan" | ".inf" | "-.inf") {
+        return written == text;
     }
-    let written = Decimal::read(written);
-    written.is_some() && written == Decimal::read(&wanted)
+    let Some(decimal) = Decimal::read(written) else {
+        return false;
+    };
+    match wanted.as_f64().filter(|_| wanted.is_f64()) {
+        Some(wanted) => {
+            let read = written.parse::<f64>();
+            read.is_ok_and(|read| read.to_bits() == wanted.to_bits())
+        }
+        None => Some(decimal) == Decimal::read(&text),
+    }
 }
 
 /// `digits` times ten to the power of `exponent`. There are no zeros around the digits, so that each number is written in one way only.

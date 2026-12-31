@@ -37,8 +37,11 @@ pub const OLD: &[(&str, Option<&str>)] = &[
     (" 9007199254740993.0", Some("9007199254740993")),
     (" 9.007199254740993e15", Some("9007199254740993")),
     (" -9007199254740993.0", Some("-9007199254740993")),
-    // Our own reader does not take it, so some writers refuse the note.
-    (" 18446744073709551616", None),
+    (" 0.10000000000000000001", Some("0.1")),
+    (HUGE, Some("1.8446744073709552e19")),
+    (" 1e300", None),
+    (" [18446744073709551615, -0.0, .inf]", None),
+    ("\n  a: -0\n  b: [-0, 0]", None),
     (" .nan", None),
     (" .inf", None),
     (" []", Some("[]")),
@@ -63,6 +66,14 @@ pub const OLD: &[(&str, Option<&str>)] = &[
     (" &v topic", Some(r#""topic""#)),
 ];
 
+/// Our own reader does not take it, so some writers refuse the note.
+const HUGE: &str = " 18446744073709551616";
+
+/// Whether a writer may answer that it cannot change the value.
+pub fn may_be_refused((old, said): (&str, Option<&str>)) -> bool {
+    said.is_none() || old == HUGE
+}
+
 /// What a property is to be, as [`OLD`] says it.
 pub const NEW: &[&str] = &[
     "null",
@@ -81,6 +92,8 @@ pub const NEW: &[&str] = &[
     "1",
     "123",
     "0.1",
+    "0.10000000000000002",
+    "1.8446744073709552e19",
     "9007199254740992",
     "9007199254740993",
     "-9007199254740992",

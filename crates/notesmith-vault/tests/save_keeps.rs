@@ -394,7 +394,7 @@ fn who_is_told_that_a_value_was_set_finds_it() {
                 change_properties(&note, |all| set_all(all, &one)),
             ] {
                 let Ok(changed) = changed else {
-                    assert_eq!(said, None, "{old:?} to {new}");
+                    assert!(any_value::may_be_refused((old, said)), "{old:?} to {new}");
                     continue;
                 };
                 any_value::assert_is(&changed, "k", (old, said), new);
@@ -481,12 +481,6 @@ fn only_a_value_that_is_the_same_stays_as_it_is_written() {
             int(-9007199254740992),
             "-9007199254740992",
         ),
-        (
-            "9007199254740993.0",
-            Value::from(9007199254740992.0),
-            "9007199254740992.0",
-        ),
-        ("0.10000000000000000001", Value::from(0.1), "0.1"),
         ("1000", int(100), "100"),
         // They are the same for some programs only.
         ("0x1F", int(31), "31"),
@@ -531,6 +525,10 @@ fn only_a_value_that_is_the_same_stays_as_it_is_written() {
         ("1", Value::from(1.0)),
         ("1e3", int(1000)),
         ("+5", int(5)),
+        // A float cannot say more digits.
+        ("9007199254740993.0", Value::from(9007199254740992.0)),
+        ("9007199254740993", Value::from(9007199254740992.0)),
+        ("0.10000000000000000001", Value::from(0.1)),
         ("5.", int(5)),
         ("1.50e1", int(15)),
         ("9007199254740993.0", int(9007199254740993)),
@@ -555,7 +553,8 @@ fn only_a_value_that_is_the_same_stays_as_it_is_written() {
     // Of a number that has no place in 64 bits, a request has only the first digits.
     let note = "---\na: 18446744073709551616\n---\n";
     for (new, digits) in [
-        (Value::from(18446744073709551616.0), "1.8446744073709552e19"),
+        (Value::from(18446744073709551616.0), "18446744073709551616"),
+        (Value::from(18446744073709555712.0), "1.8446744073709556e19"),
         (Value::from(u64::MAX), "18446744073709551615"),
     ] {
         let one = Mapping::from_iter([("a".into(), new)]);
