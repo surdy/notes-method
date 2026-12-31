@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { Text } from '@codemirror/state';
 import { describe, expect, it } from 'vitest';
-import { followLine } from './follow-line';
+import { followLine, followText } from './follow-line';
 
 const SAVED = ['top', '', '## Far', 'b', '', 'end'];
 const follow = (now: string[], name = 'Far', saved = SAVED, line = saved.indexOf('## Far') + 1) => followLine(Text.of(saved), Text.of(now), line, name);
@@ -52,5 +52,50 @@ describe('followLine', () => {
 		if (process.env.FOLLOWED_LINES) console.log(cases.length, 'kept', kept, 'followed', followed, 'wrong', wrong.length, wrong.sort((a, b) => JSON.stringify(a).length - JSON.stringify(b).length).slice(0, 15).map((it) => JSON.stringify(it)).join('\n'));
 		expect(wrong.slice(0, 5)).toEqual([]);
 		expect(followed).toBeGreaterThan(cases.length / 10);
+	});
+});
+
+describe('followText', () => {
+	const saved = ['top', 'a rocket, a rocket', 'end'];
+	/** The line, and the column there if it is known. */
+	const at = (now: string[], before = saved, line = 2, column: number | null = 12, part = 'rocket') => {
+		const text = Text.of(now);
+		const place = followText(Text.of(before), text, line, column, part);
+		if (place && place.from !== null) expect(text.sliceString(place.from, place.from + part.length)).toBe(part);
+		return place && [place.line, place.from === null ? null : place.from - text.line(place.line).from];
+	};
+
+	it('goes with what is new above or below it', () => {
+		expect(at(saved)).toEqual([2, 12]);
+		expect(at(['new', ...saved])).toEqual([3, 12]);
+		expect(at([...saved, 'new'])).toEqual([2, 12]);
+		expect(at(['top', 'more: a rocket, a rocket', 'end'])).toEqual([2, 18]);
+		expect(at(['top', 'a rocket, a rocket or so', 'end'])).toEqual([2, 12]);
+	});
+
+	it('knows only the line if another one could be meant', () => {
+		// More text below is no more text above.
+		expect(at(['xxxx', 'rocket', 'rocket', 'abcdef'], ['head', 'rocket', 'rocket'], 2, 0)).toEqual([2, null]);
+		// One of them is gone, and it can be either.
+		expect(at(['rocket', 'end'], ['rocket', 'rocket', 'end'], 1, 0)).toEqual([1, null]);
+		expect(at(['rocket', 'end'], ['rocket', 'rocket', 'end'], 2, 0)).toEqual([1, null]);
+		expect(at(['rocket', 'new'], ['rocket', 'rocket', 'end'], 1, 0)).toEqual([1, null]);
+		expect(at(['top', 'a rocket', 'end'])).toEqual([2, null]);
+		// A new one can be before it or behind it.
+		expect(at(['rocket rocket a c'], ['rocket a b'], 1, 0)).toEqual([1, null]);
+		expect(at(['top', 'a rocket, a racket', 'end'])).toEqual([2, null]);
+		expect(at(['new', ...saved, 'new'])).toEqual([3, null]);
+		expect(at(['top'])).toEqual([1, null]);
+		expect(at(['a rocket, a rocket', 'x', 'x', 'x'], ['x', 'a rocket, a rocket', 'y', 'y'])).toEqual([1, null]);
+		// They can overlap, and it can be the first pair or the second one.
+		expect(at(['head', 'red red red', 'end'], ['head', 'red red', 'end'], 2, 0, 'red red')).toEqual([2, null]);
+		expect(at(['new', 'red red red'], ['red red red'], 1, 4, 'red red')).toEqual([2, 4]);
+		// The daemon does not know which one it is.
+		expect(at(['new', ...saved], saved, 2, null)).toEqual([3, null]);
+	});
+
+	it('finds none where it was not', () => {
+		expect(at(saved, saved, 9)).toBeNull();
+		expect(at(saved, saved, 2, 3)).toBeNull();
 	});
 });

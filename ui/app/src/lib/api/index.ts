@@ -30,11 +30,14 @@ export {
 } from './notes.ts';
 export type {
 	NoteDetail,
+	NotePlace,
 	NoteSummary,
 	NoteTask,
 	PlacedTask,
 	RenameFolderResponse,
 	RenameNoteResponse,
+	SearchHit,
+	SearchResult,
 	SourcePosition,
 	TaskMutationStatus,
 	WriteNoteResponse

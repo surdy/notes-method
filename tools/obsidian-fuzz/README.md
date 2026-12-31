@@ -103,13 +103,15 @@ the corpus nothing of this applies: there it is a failure, or has a waiver.
 
 The rules are in `src/approved_page.rs` of the crate for pages and in `src/approved.rs` for positions:
 
-- **One element or attribute.** `svg`, `math` and `template` are taken out, never an icon of the app. `form` and
+- **One element or attribute.** `svg`, `math` and `template` are taken out, never an icon, a diagram or a formula of the app. `form` and
   `dialog` are replaced by what is in them, a `file:` image is without its `src` and otherwise the same, and so is an image with a `data:` address that does not begin with
   `data:image/`. The page does not tell whether that is from Markdown, so it counts if there is `<im` anywhere in the note, or an embed. A frame is replaced by a
   link to the same address, only of the web, also if Obsidian's page has spaces and letters outside of ASCII as codes. A dropdown keeps its choices.
   A `file:` image has to have the whole address that the note has.
   Of a style only that may be missing which does not stay by the lists in the code, and the rest has to be in the same order and to have the same texts. Names of the app may be missing where Obsidian cannot have
-  written them for Markdown: a link that it writes has the same in `href` and `data-href`. If it could have, or if the note has no tag of this element with this very attribute, the difference counts. The names and properties are the list
+  written them for Markdown: a link that it writes has the same in `href` and `data-href`. If it could have, or if the note has no tag of this element with this very attribute, the difference counts. A tag is only a proof if the element can be of it:
+  it needs all classes and attributes that Obsidian's element has, but for `rel`, `target` and `dir`, and may have another address. A tag in code that looks the same is still one, as nothing here tells what is code.
+  Of a `rel` whose quote is missing, only its first line has to be the same. The names and properties are the list
   of the library for [#322](https://github.com/surdy/notes-method/issues/322), and have to follow it.
   The lists follow difference 2 and "Styles that go" in [the list](../../docs/obsidian-differences.md). A style only goes if that names it.
   All else is told, whether the library drops it or not: names that are not in it, a text in quotes whose line ends too early, and a missing quote that takes a readable declaration with it.
@@ -119,6 +121,8 @@ The rules are in `src/approved_page.rs` of the crate for pages and in `src/appro
   `0px` where a length can be, a number may have another spelling, and words may have other capitals, but not names of fonts and bullets. All else that a browser makes shorter or longer counts, such as `rgb(1 2 3)`, and so does such a style
   together with one that goes.
 - **A table has to scroll.** What an author lets scroll goes, but if an element with a table right inside of it has any `overflow` or `overflow-x` on Obsidian's page, the candidate's has to have `overflow-x: auto`, whatever the note says.
+- **Comments and `\` in a style** may be left out if the note has the style just as Obsidian does, and if a browser reads the same declarations in the same order, with the same parts: `a\ b` is not `a b`, and `1/**/px` is not
+  `1px`. If the candidate still has a comment or a `\`, that counts. Columns inside of columns (27) are the app's part, so here all of them have to be there.
 - **A `dir` that does not exist** may be missing, and so may a `src` or an `href` on an element that does nothing with it, mostly in a tag that was not closed before the next one.
 - **A frame without an address**, or with one that begins with `about:`, is taken out. If the candidate has anything in its place, that counts.
 - **`id` and `name` that the browser has itself**, such as `title` or `links`: Obsidian takes them away, because a page could hide something of the
@@ -153,7 +157,7 @@ tag that it could be of. If the note has such a tag in code, and one of the libr
 Some approved cases are reported all the same, because Obsidian's page does not say enough to tell them from a mistake, and
 that the note has such a thing somewhere is not enough either: a heading in
 a heading, a link in a link, a link that is not closed around many blocks, a form or a dialog in a paragraph, which it splits, an embedded
-note with HTML in or around it, a quoted value over a blank line, a block with a query in an embedded
+note with HTML in or around it, a block with a query in an embedded
 note, a paragraph that Obsidian hides for a comment and a `<` in it, `data-heading` below the title of a nested callout, and an address in capitals that begins a further line, with strict
 line breaks on (difference 17). So is all other broken HTML. In doubt a
 difference counts, because one that was reported without need only costs a look, and one that was forgiven
@@ -174,6 +178,8 @@ a comment counts as if it were there. A person looks at them, and in a round wit
 | `<iframe src="https://example.com/a"><iframe src="https://example.com/a"></iframe>` | nothing for the frame inside | a link |
 | `<pre><code class="language-js">a</pre>`, an empty line, `<iframe src="https://example.com/a"></iframe>`, an empty line, `b` | the frame, in the code that opens again | only the text of the link |
 | `<div`, an empty line, `#### a`, an empty line, `<b>b</b>`, an empty line, `</div>` | `data-heading` is in the open tag | it is not |
+| `<div class="tag" title="a`, an empty line, `b">c</div>`: anything of the app that goes from an element with a value that Obsidian has changed | `title` has `<p>` in it, so no tag of the note is like it | without the class `tag` |
+| `<template class="math">a</template>`, also `mermaid`, also inside of such an element of the author | the element, which looks like a formula or a diagram of the app | nothing |
 
 ## What is left out
 

@@ -631,7 +631,7 @@ a browser does and writes a new one:
   it is open behind it, also if the page is put into a longer text, with the limit in the next point. That holds whether or not `open.rs` is right about a browser. If it is wrong, a page looks different.
 - **White space beside text in a table (#323).** A browser moves text out of a table, but not white space, and decides that for all of a text up to the next tag or comment. In
   `<table><tr><td>a</td></tr>`, line ending, `<!-- c -->b</table>` the line ending stays and `b` moves. The comment is not on our page, so there the two would be one text that moves. Therefore text that moves is written
-  where it ends up, right before the table, and white space that stays in the table. White space in an element that is not on our page, such as `<x>`, moves with that.
+  where it ends up, right before the table, and white space that stays in the table. A text that is looked for (#325) is found there, and what is before it is counted as the page has it. White space in an element that is not on our page, such as `<x>`, moves with that.
   **Known, and not as in Obsidian:** behind an element that moves out of the same table, such as a `<b>`, text is still left to the browser, because before the table it would come before that element. So white space beside
   it can move with it, or the other way round. All text is there and in the right order.
   An end tag without a start between the two texts, such as `</col>`, was tried and given up: that all tags have their partner is what makes a page safe inside another one.
