@@ -1,7 +1,7 @@
 //! How deep things can be in one another. The maintainer decided on these sizes, number 13 in
 //! docs/obsidian-differences.md, and that page, the design and the pages in `waived/` have the same numbers.
 
-use notesmith_ofm::html::{Options, write};
+use notesmith_ofm::html::{Options, write_parts};
 use notesmith_ofm::{NoFiles, parse};
 
 /// With so many in one another.
@@ -9,7 +9,10 @@ type Note = fn(usize) -> String;
 
 fn page(note: &str) -> String {
     let note = parse(note).unwrap();
-    write(&note, "a.md", &Options::default(), &NoFiles).unwrap()
+    let page = write_parts(&note, "a.md", &Options::default(), 1, &NoFiles).unwrap();
+    // Nothing is embedded, so the first one is the whole page.
+    assert_eq!(page.parts.len(), 1);
+    page.parts.into_iter().next().unwrap().html
 }
 
 /// How many the page has if the note has as many of them in one another as `count` says.
