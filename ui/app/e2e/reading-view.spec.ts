@@ -1519,7 +1519,13 @@ test.describe('on a touch screen', () => {
 		});
 		for (const [name, wish] of Object.entries({
 			'and then in the text': () => page.locator('.cm-line').nth(8).tap(),
-			'and then a key': () => page.keyboard.press('ArrowRight')
+			'and then a key': () => page.keyboard.press('ArrowRight'),
+			// As with the handles of the selection, for which there is no press and no key. In the link it is still of the tap.
+			'and then a selection beyond the link': () =>
+				page.evaluate(() => {
+					const [link, line] = [document.querySelectorAll('[data-wikilink-target]')[1], document.querySelectorAll('.cm-line')[8]];
+					getSelection()!.setBaseAndExtent(link.firstChild!, 0, line.firstChild!, 1);
+				})
 		})) {
 			await test.step(name, async () => {
 				const count = asked.length;

@@ -141,7 +141,7 @@ A note can come from anywhere: a web clip, a shared vault, another server. So Re
 
 ### Links to headings and blocks
 
-A link such as `[[Note#Heading]]`, `[[#Heading]]` or `[[Note#^block-id]]` goes to that place of the note, by the same rules as an embed. If the place is in something that is folded, such as a callout, that is opened. If there is no such place, the note is only opened. A note that is open in Source mode or Live Preview, or was not open yet, is shown there from the line of that place on, also from a link in one of these two modes. If the editor has a text of the note that is not saved yet, the line is followed into that text; if the changes could also have changed where the place is, such as a new heading above it, the note is only opened. The previous reading view only opens the note.
+A link such as `[[Note#Heading]]`, `[[#Heading]]` or `[[Note#^block-id]]` goes to that place of the note, by the same rules as an embed. If the place is in something that is folded, such as a callout, that is opened. If there is no such place, the note is only opened. A note that is open in Source mode or Live Preview, or was not open yet, is shown there from the line of that place on, also from a link in one of these two modes. In these two modes, a link to a place in the note that is open itself saves the note first, as only the daemon knows the places; if it cannot be saved, the link goes nowhere. If the editor has a text of the note that is not saved yet, the line is followed into that text; if the changes could also have changed where the place is, such as a new heading above it, the note is only opened. The previous reading view only opens the note.
 
 ### Outline and search results
 
