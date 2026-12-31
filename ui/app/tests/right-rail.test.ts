@@ -34,7 +34,7 @@ test('right rail queries escape note paths before interpolating them', () => {
 
 test('buildRailMetadata shows all public fields generically', () => {
 	assert.deepEqual(
-		buildRailMetadata(note, {
+		buildRailMetadata({ ...note, tags: ['alpha', 'beta'] }, {
 			type: 'dashboard',
 			date: '2026-05-11',
 			tags: ['alpha', 42, 'beta']
