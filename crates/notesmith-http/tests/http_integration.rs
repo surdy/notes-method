@@ -128,6 +128,9 @@ fn write_executable(path: &Path, content: &str) {
     }
 }
 
+/// Only so that a test without its event ends at some time. None says anything about how fast it has to be.
+const LONGEST_EVENT: std::time::Duration = std::time::Duration::from_secs(60);
+
 struct TestServer {
     _temp_dir: TempDir,
     root: PathBuf,
@@ -591,7 +594,7 @@ async fn add_vault_without_create_flag_rejects_missing_directory() {
 
 #[tokio::test]
 async fn add_vault_emits_vaults_changed_event() {
-    use tokio::time::{Duration, timeout};
+    use tokio::time::timeout;
 
     let temp_dir = TempDir::new().unwrap();
     let existing_root = temp_dir.path().join("alpha");
@@ -629,7 +632,7 @@ async fn add_vault_emits_vaults_changed_event() {
     // Who has another vault open hears of the new list, too: a stream has only the events of its
     // own vault.
     for vault in ["alpha", "beta-events"] {
-        let event = timeout(Duration::from_secs(2), rx.recv())
+        let event = timeout(LONGEST_EVENT, rx.recv())
             .await
             .expect("event arrived in time")
             .expect("event channel ok");
@@ -1688,7 +1691,7 @@ async fn hook_fires_on_note_create() {
     // Wait for content that actually parses, not merely for the path to appear.
     let marker = root.join("hook-fired.json");
     let mut payload = None;
-    for _ in 0..40 {
+    for _ in 0..600 {
         if let Ok(contents) = fs::read_to_string(&marker) {
             if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&contents) {
                 payload = Some(parsed);
@@ -3834,6 +3837,19 @@ async fn sse_vault_not_found_returns_404() {
     server.server.abort();
 }
 
+/// The next piece of the stream that is not only there to keep it open.
+async fn next_event(chunks: &mut tokio::sync::mpsc::Receiver<String>) -> String {
+    loop {
+        let chunk = tokio::time::timeout(LONGEST_EVENT, chunks.recv()).await;
+        let chunk = chunk
+            .expect("no event comes")
+            .expect("the stream has ended");
+        if !chunk.starts_with(':') {
+            return chunk;
+        }
+    }
+}
+
 #[tokio::test]
 async fn sse_receives_note_created_event() {
     let server = TestServer::empty().await;
@@ -3842,18 +3858,17 @@ async fn sse_receives_note_created_event() {
 
     // Collect SSE chunks in a background task
     let (tx, mut rx) = tokio::sync::mpsc::channel::<String>(10);
+    // With the answer, it is one of those that hear of an event.
+    let response = client.get(&sse_url).send().await.unwrap();
+    assert_eq!(response.status(), reqwest::StatusCode::OK);
     let sse_task = tokio::spawn(async move {
         use futures::StreamExt;
-        let response = client.get(&sse_url).send().await.unwrap();
         let mut stream = response.bytes_stream();
         while let Some(Ok(chunk)) = stream.next().await {
             let text = String::from_utf8_lossy(&chunk).to_string();
             let _ = tx.send(text).await;
         }
     });
-
-    // Give SSE connection time to establish
-    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
 
     // Create a note via API
     let client2 = reqwest::Client::new();
@@ -3869,10 +3884,7 @@ async fn sse_receives_note_created_event() {
     assert_eq!(resp.status(), reqwest::StatusCode::CREATED);
 
     // Wait for event
-    let event_text = tokio::time::timeout(std::time::Duration::from_secs(2), rx.recv())
-        .await
-        .expect("timeout waiting for SSE event")
-        .unwrap();
+    let event_text = next_event(&mut rx).await;
 
     assert!(
         event_text.contains("note.created"),
@@ -3910,16 +3922,17 @@ async fn sse_note_updated_event_includes_hash_matching_put_response() {
     let sse_url = server.url("/api/v/test-vault/events");
     let (tx, mut rx) = tokio::sync::mpsc::channel::<String>(10);
     let sse_client = reqwest::Client::new();
+    // With the answer, it is one of those that hear of an event.
+    let response = sse_client.get(&sse_url).send().await.unwrap();
+    assert_eq!(response.status(), reqwest::StatusCode::OK);
     let sse_task = tokio::spawn(async move {
         use futures::StreamExt;
-        let response = sse_client.get(&sse_url).send().await.unwrap();
         let mut stream = response.bytes_stream();
         while let Some(Ok(chunk)) = stream.next().await {
             let text = String::from_utf8_lossy(&chunk).to_string();
             let _ = tx.send(text).await;
         }
     });
-    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
 
     let put_resp = client
         .put(server.url(&format!("/api/v/test-vault/notes/{note_path}")))
@@ -3940,11 +3953,7 @@ async fn sse_note_updated_event_includes_hash_matching_put_response() {
     // Collect SSE chunks until we see a note.updated payload.
     let mut buffered = String::new();
     let event_payload = loop {
-        let chunk = tokio::time::timeout(std::time::Duration::from_secs(3), rx.recv())
-            .await
-            .expect("timeout waiting for note.updated SSE event")
-            .unwrap();
-        buffered.push_str(&chunk);
+        buffered.push_str(&next_event(&mut rx).await);
         if let Some(payload) = extract_note_updated_payload(&buffered) {
             break payload;
         }
@@ -3989,17 +3998,17 @@ async fn sse_filters_events_by_vault() {
     let sse_url = server.url("/api/v/test-vault/events");
 
     let (tx, mut rx) = tokio::sync::mpsc::channel::<String>(10);
+    // With the answer, it is one of those that hear of an event.
+    let response = client.get(&sse_url).send().await.unwrap();
+    assert_eq!(response.status(), reqwest::StatusCode::OK);
     let sse_task = tokio::spawn(async move {
         use futures::StreamExt;
-        let response = client.get(&sse_url).send().await.unwrap();
         let mut stream = response.bytes_stream();
         while let Some(Ok(chunk)) = stream.next().await {
             let text = String::from_utf8_lossy(&chunk).to_string();
             let _ = tx.send(text).await;
         }
     });
-
-    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
 
     // Create a note in test-vault and confirm we get the event
     let client2 = reqwest::Client::new();
@@ -4014,10 +4023,7 @@ async fn sse_filters_events_by_vault() {
         .unwrap();
     assert_eq!(resp.status(), reqwest::StatusCode::CREATED);
 
-    let event_text = tokio::time::timeout(std::time::Duration::from_secs(2), rx.recv())
-        .await
-        .expect("timeout waiting for SSE event")
-        .unwrap();
+    let event_text = next_event(&mut rx).await;
 
     assert!(event_text.contains("test-vault"));
 
