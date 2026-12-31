@@ -1,11 +1,12 @@
 //! Saving a note changes the values of `updated` and `created`, and no other byte.
 
 mod any_note;
+mod any_value;
 
 use any_note::{AnyNote, Dice};
 use notesmith_vault::{
-    NotChangeable, append_text, apply_save_pipeline_with_timestamp, change_properties, note_with,
-    set_properties,
+    Changes, NotChangeable, append_text, apply_save_pipeline_with_timestamp, change_properties,
+    note_with, set_properties,
 };
 use pretty_assertions::assert_eq;
 use serde_yaml::{Mapping, Value};
@@ -20,18 +21,22 @@ fn yaml(text: &str) -> Mapping {
     serde_yaml::from_str(text).unwrap()
 }
 
+fn set_all(all: &mut Changes, properties: &Mapping) {
+    for (key, value) in properties {
+        all.set(key.as_str().unwrap(), value.clone());
+    }
+}
+
 /// In both ways, which have to say the same.
 fn set(note: &str, properties: &str) -> Result<String, NotChangeable> {
     let set = set_properties(note, &yaml(properties));
-    let changed = change_properties(note, |all| all.extend(yaml(properties)));
+    let changed = change_properties(note, |all| set_all(all, &yaml(properties)));
     assert_eq!(set, changed, "{note:?}");
     set
 }
 
 fn without(note: &str, key: &str) -> Result<String, NotChangeable> {
-    change_properties(note, |all| {
-        all.shift_remove(key);
-    })
+    change_properties(note, |all| all.remove(key))
 }
 
 #[test]
@@ -195,9 +200,7 @@ fn a_property_that_changes_leaves_the_others() {
             let wanted = top.replacen(from, to, 1).replace('\n', end);
             let found = match new.starts_with("1:") {
                 // `1` is a number for one parser and a text for the other.
-                true => change_properties(&note, |all| {
-                    all.insert(1.into(), "x".into());
-                }),
+                true => change_properties(&note, |all| all.set("1", "x")),
                 false => set(&note, new),
             };
             assert_eq!(found, Ok(wanted), "{new}");
@@ -343,8 +346,8 @@ fn a_value_is_written_so_that_it_is_read_as_the_same() {
                 Value::Mapping(Mapping::from_iter([("b".into(), text.into())])),
             ] {
                 let changed = change_properties(&note, |all| {
-                    all.insert("a".into(), value.clone());
-                    all.insert("new".into(), value.clone());
+                    all.set("a", value.clone());
+                    all.set("new", value.clone());
                 });
                 let changed = changed.unwrap_or_else(|error| panic!("{note:?} {value:?}: {error}"));
                 assert!(changed.starts_with("---\nk: 1\na:"), "{changed:?}");
@@ -356,6 +359,31 @@ fn a_value_is_written_so_that_it_is_read_as_the_same() {
             }
         }
     }
+}
+
+/// Whatever was there. Only a value that belongs to others too is refused.
+#[test]
+fn who_is_told_that_a_value_was_set_finds_it() {
+    let mut done = 0;
+    for &(old, said) in any_value::OLD {
+        for new in any_value::NEW {
+            let note = format!("---\n{}---\nb", any_value::properties("k", old));
+            let one = yaml(&format!("k: {new}"));
+            for changed in [
+                set_properties(&note, &one),
+                change_properties(&note, |all| set_all(all, &one)),
+            ] {
+                let Ok(changed) = changed else {
+                    assert_eq!(said, None, "{old:?} to {new}");
+                    continue;
+                };
+                any_value::assert_is(&changed, "k", (old, said), new);
+                done += 1;
+            }
+        }
+    }
+    let all = 2 * any_value::OLD.len() * any_value::NEW.len();
+    assert!(done >= all - 4 * any_value::NEW.len(), "{done} of {all}");
 }
 
 /// A value that looks the same to a careless comparison is still another one, and is written.
@@ -416,6 +444,34 @@ fn only_a_value_that_is_the_same_stays_as_it_is_written() {
         ("0", Value::from(-0.0), "-0.0"),
         ("0.0", Value::from(-0.0), "-0.0"),
         ("-0.0", int(0), "0"),
+        ("-0", int(0), "0"),
+        ("0", Value::from(-0.0), "-0.0"),
+        (
+            "9007199254740993.0",
+            int(9007199254740992),
+            "9007199254740992",
+        ),
+        (
+            "9.007199254740993e15",
+            int(9007199254740992),
+            "9007199254740992",
+        ),
+        (
+            "-9007199254740993.0",
+            int(-9007199254740992),
+            "-9007199254740992",
+        ),
+        (
+            "9007199254740993.0",
+            Value::from(9007199254740992.0),
+            "9007199254740992.0",
+        ),
+        ("0.10000000000000000001", Value::from(0.1), "0.1"),
+        ("1000", int(100), "100"),
+        // They are the same for some programs only.
+        ("0x1F", int(31), "31"),
+        ("017", int(17), "17"),
+        ("+.inf", Value::from(f64::INFINITY), ".inf"),
         ("1", Value::from("1"), "'1'"),
         ("'1'", int(1), "1"),
         ("true", Value::from("true"), "'true'"),
@@ -436,7 +492,7 @@ fn only_a_value_that_is_the_same_stays_as_it_is_written() {
         let wanted = format!("---\na: {written} # c\nl: [{old}]\n---\nb");
         let one = Mapping::from_iter([("a".into(), new.clone())]);
         assert_eq!(set_properties(&note, &one), Ok(wanted.clone()));
-        let changed = change_properties(&note, |all| all.extend(one.clone()));
+        let changed = change_properties(&note, |all| set_all(all, &one));
         assert_eq!(changed, Ok(wanted));
 
         // In a list too.
@@ -444,7 +500,7 @@ fn only_a_value_that_is_the_same_stays_as_it_is_written() {
         let found = set_properties(&note, &one).unwrap();
         assert_eq!(
             found,
-            change_properties(&note, |all| all.extend(one)).unwrap()
+            change_properties(&note, |all| set_all(all, &one)).unwrap()
         );
         let read = notesmith_vault::extract_frontmatter(&found).0.unwrap();
         assert_eq!(format!("{:?}", yaml(&read)["l"][0]), format!("{new:?}"));
@@ -454,7 +510,14 @@ fn only_a_value_that_is_the_same_stays_as_it_is_written() {
         ("1.0", int(1)),
         ("1", Value::from(1.0)),
         ("1e3", int(1000)),
-        ("0x1F", int(31)),
+        ("+5", int(5)),
+        ("5.", int(5)),
+        ("1.50e1", int(15)),
+        ("9007199254740993.0", int(9007199254740993)),
+        ("9.007199254740993e15", int(9007199254740993)),
+        ("0.0", int(0)),
+        ("0e7", int(0)),
+        ("-0", Value::from(-0.0)),
         (".5", Value::from(0.5)),
         ("9007199254740992.0", int(9007199254740992)),
         ("9007199254740993", int(9007199254740993)),
@@ -467,15 +530,16 @@ fn only_a_value_that_is_the_same_stays_as_it_is_written() {
         let note = format!("---\na: {old} # c\n---\nb");
         let one = Mapping::from_iter([("a".into(), new)]);
         assert_eq!(set_properties(&note, &one), Ok(note.clone()));
-        assert_eq!(change_properties(&note, |all| all.extend(one)), Ok(note));
+        assert_eq!(change_properties(&note, |all| set_all(all, &one)), Ok(note));
     }
     // Of a number that has no place in 64 bits, a request has only the first digits.
     let note = "---\na: 18446744073709551616\n---\n";
-    for (new, wanted) in [
-        (Value::from(18446744073709551616.0), note.to_string()),
-        (Value::from(u64::MAX), note.replace("616", "615")),
+    for (new, digits) in [
+        (Value::from(18446744073709551616.0), "1.8446744073709552e19"),
+        (Value::from(u64::MAX), "18446744073709551615"),
     ] {
         let one = Mapping::from_iter([("a".into(), new)]);
+        let wanted = note.replace("18446744073709551616", digits);
         assert_eq!(set_properties(note, &one), Ok(wanted));
     }
     // What an alias stands for is not looked up, so that nothing is said to be there that is not.
