@@ -1314,7 +1314,7 @@ tags: [meeting, inbox]
         };
         let engine = RoutingEngine::from_config(make_config(vec![rule]));
         for (tags, destination, wanted) in [
-            ("tags: [old]", "new/after/n.md", "tags:\n- new"),
+            ("tags: [old]", "new/after/n.md", "tags: [new]"),
             ("tags: old", "new/after/n.md", "tags:\n- new"),
             ("tags: ['#old', a]", "a-new/after/n.md", "tags: [a, new]"),
             ("Tags: [a, old]", "a-new/after/n.md", "Tags: [a, new]"),

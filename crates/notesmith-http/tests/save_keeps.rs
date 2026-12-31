@@ -681,7 +681,7 @@ async fn who_changes_the_tags_changes_those_that_count() {
             json!({ "tags": ["a", "c"] }),
             "Tags: [a, c]\nx: 1\ntags: [a, c]\n",
         ),
-        (json!({ "TAGS": ["d"] }), "Tags:\n- d\nx: 1\ntags: [a, c]\n"),
+        (json!({ "TAGS": ["d"] }), "Tags: [d]\nx: 1\ntags: [a, c]\n"),
         (json!({ "tags": ["a", "b"] }), own),
         (
             json!({ "Tags": ["a", "b"], "x": 1, "tags": ["a", "c"] }),
@@ -689,7 +689,7 @@ async fn who_changes_the_tags_changes_those_that_count() {
         ),
         (
             json!({ "Tags": ["a", "b"], "tags": ["d"] }),
-            "Tags: [a, b]\nx: 1\ntags:\n- d\n",
+            "Tags: [a, b]\nx: 1\ntags: [d]\n",
         ),
         // Only the tags are looked up like this.
         (
@@ -712,7 +712,7 @@ async fn who_changes_the_tags_changes_those_that_count() {
 async fn tags_keep_the_name_that_the_note_has() {
     let server = Server::start().await;
     for (note, wanted) in [
-        ("Tags: [a]\nb: 1\n", "Tags:\n- c\nb: 1\n"),
+        ("Tags: [a]\nb: 1\n", "Tags: [c]\nb: 1\n"),
         ("b: 1\ntags: a\n", "b: 1\ntags:\n- c\n"),
         ("b: 1\n", "b: 1\ntags:\n- c\n"),
     ] {
@@ -828,12 +828,10 @@ async fn who_is_told_that_a_value_was_set_finds_it() {
                 assert_eq!(found, note);
             } else if is_told {
                 assert_eq!(any_value::lines(&found, "k"), format!("k:{old}"));
-            } else if old == " [!t topic]" && new.contains(r#""topic""#) && new.starts_with('[') {
+            } else if old.contains("!t ") && new.contains(r#""topic""#) && new.starts_with('[') {
                 // The item comes back as it was told, without its tag, and so stays as it is written.
-                assert!(
-                    any_value::lines(&found, "k").contains("!t topic"),
-                    "{found}"
-                );
+                let kept = old.trim_matches([' ', '[', ']']);
+                assert!(any_value::lines(&found, "k").contains(kept), "{found}");
                 let (_, told) = server.send(Method::GET, "notes/n.md", &Value::Null).await;
                 assert_eq!(told["frontmatter"]["k"].to_string(), *new);
             } else {
