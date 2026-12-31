@@ -5038,7 +5038,7 @@ mod tests {
         assert!(stored.contains("Extra context stays here."));
         assert!(stored.contains("# Updated Title"));
         assert!(stored.contains("New claim text."));
-        assert!(stored.contains("- updated"));
+        assert!(stored.contains("tags: [fact, legacy, updated]\n"));
 
         let stale = ops
             .memory_update(
@@ -6263,7 +6263,7 @@ mod tests {
         let dir = TempDir::new().unwrap();
         let (ops, _) = own_fact(dir.path());
         for (old, new) in [
-            (" ['fact',  tea, \"gone\"] # c", " ['fact',  tea,  new] # c"),
+            (" ['fact',  tea, \"gone\"] # c", " ['fact',  tea, new] # c"),
             (
                 "\n  - 'fact' # f\n  # t\n  -  tea\n  - gone",
                 "\n  - 'fact' # f\n  # t\n  -  tea\n  - new",

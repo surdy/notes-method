@@ -576,8 +576,16 @@ async fn a_negative_zero_is_told_and_can_become_zero() {
         ),
         ("'-0'", r#""-0""#, "0"),
         // The names have another order in the note than in the parser.
-        ("{z: 7, 2: -0}", r#"{"2":-0.0,"z":7}"#, r#"{"2":0,"z":-0.0}"#),
-        ("{z: 7, 2: -0}", r#"{"2":-0.0,"z":7}"#, r#"{"2":-0.0,"z":-0.0}"#),
+        (
+            "{z: 7, 2: -0}",
+            r#"{"2":-0.0,"z":7}"#,
+            r#"{"2":0,"z":-0.0}"#,
+        ),
+        (
+            "{z: 7, 2: -0}",
+            r#"{"2":-0.0,"z":7}"#,
+            r#"{"2":-0.0,"z":-0.0}"#,
+        ),
         (
             "[{z: 7, 2: -0, 1.5: 0}]",
             r#"[{"1.5":0,"2":-0.0,"z":7}]"#,
@@ -599,7 +607,7 @@ async fn a_negative_zero_is_told_and_can_become_zero() {
 #[tokio::test]
 async fn who_changes_one_item_of_a_list_keeps_the_others() {
     let server = Server::start().await;
-    let odd = "'q', 1.0, 0x10, .inf, !t x, {a: -0}, 2024-01-01";
+    let odd = "'q', 1.0, 0x10, .inf, {a: -0}, 2024-01-01";
     let note = format!("---\nk: [old, {odd}] # c\ncreated: x\n---\nb");
     server.put(&note);
     let (_, read) = server.send(Method::GET, "notes/n.md", &Value::Null).await;

@@ -87,12 +87,12 @@ pub(crate) fn with_items(
     items: &[Item],
     style: Style,
 ) -> Option<(Range<usize>, String)> {
-    let numbers = items.iter().filter_map(|item| match item {
+    let mut numbers = items.iter().filter_map(|item| match item {
         Item::Old(at) => Some(*at),
         Item::New(_) => None,
     });
     let is_known = numbers.clone().is_sorted_by(|one, next| one < next);
-    if !is_known || numbers.last()? >= old.len() {
+    if !is_known || numbers.next_back()? >= old.len() {
         return None;
     }
     match note.as_bytes().get(list.start)? {
@@ -202,7 +202,7 @@ struct Part<'n> {
     written: &'n str,
     /// Up to the comma.
     after: &'n str,
-    /// A comment behind the comma. It is about this item.
+    /// A comment behind the comma, or behind the last item. It is about this item.
     comment: &'n str,
 }
 
@@ -222,28 +222,30 @@ fn in_brackets(
             return None;
         }
         let start = skip(note, at);
-        let written = note.get(start..value.end)?.trim_end_matches([' ', '\t', '\n', '\r']);
+        let written = note
+            .get(start..value.end)?
+            .trim_end_matches([' ', '\t', '\n', '\r']);
         let end = start + written.len();
         let comma = skip(note, end);
-        let mut comment = comma..comma;
-        match note.as_bytes().get(comma)? {
-            b',' => {
-                let rest = &note[comma + 1..];
-                let line = rest.split(['\n', '\r']).next().unwrap_or_default();
-                let has_comment = line.trim_start_matches([' ', '\t']).starts_with('#');
-                let length = if has_comment { line.len() } else { 0 };
-                comment = comma + 1..comma + 1 + length;
-            }
-            b']' => is_closed = true,
+        let behind = match note.as_bytes().get(comma)? {
+            b',' => comma + 1,
+            b']' => end,
             _ => return None,
-        }
+        };
+        is_closed = behind == end;
+        // The rest of the line is read only if it is a comment, as it can be long and have all items.
+        let rest = &note[behind..];
+        let length = match rest.trim_start_matches([' ', '\t']).starts_with('#') {
+            true => rest.find(['\n', '\r'])?,
+            false => 0,
+        };
         parts.push(Part {
             before: &note[at..start],
             written,
             after: if is_closed { "" } else { &note[end..comma] },
-            comment: &note[comment.clone()],
+            comment: &note[behind..behind + length],
         });
-        at = if is_closed { end } else { comment.end };
+        at = behind + length;
     }
     let end = skip(note, at);
     if !note[end..].starts_with(']') || end + 1 != list.end {
@@ -256,7 +258,11 @@ fn in_brackets(
         last if is_blank(last) && (parts.len() > 1 || last.contains('\n')) => last,
         _ => " ",
     };
-    let line_end = if note[list.clone()].contains("\r\n") { "\r\n" } else { "\n" };
+    let line_end = if note[list.clone()].contains("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    };
     let mut changed = String::from("[");
     // A comment goes to the end of its line.
     let push = |changed: &mut String, is_comment: bool, text: &str| {
@@ -274,7 +280,7 @@ fn in_brackets(
                 let part = &parts[*at];
                 let before = match part.before {
                     it if number == 0 && is_blank(it) && is_blank(first) => first,
-                    "" if number > 0 => " ",
+                    "" if number > 0 && *at == 0 => between,
                     it => it,
                 };
                 (before, part.written.to_string(), part.after, part.comment)
@@ -293,7 +299,8 @@ fn in_brackets(
         if !is_last || !is_blank(after) {
             changed.push_str(after);
         }
-        if !is_last || !is_closed || !comment.is_empty() {
+        let is_old_last = is_closed && *item == Item::Old(parts.len() - 1);
+        if !is_last || !is_closed || !(comment.is_empty() || is_old_last) {
             changed.push(',');
         }
         changed.push_str(comment);

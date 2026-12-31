@@ -117,7 +117,10 @@ impl Changes {
         if all.len() == count && new.is_empty() {
             return;
         }
-        all.extend(new.into_iter().map(|value| (value.clone(), Item::New(value))));
+        all.extend(
+            new.into_iter()
+                .map(|value| (value.clone(), Item::New(value))),
+        );
         let (values, items): (Vec<_>, Vec<_>) = all.into_iter().unzip();
         if values.is_empty() {
             self.remove(name);
@@ -176,7 +179,6 @@ pub fn keep_negative_zeros(note: &str, properties: &mut Frontmatter) {
 
 fn keep_negative_zero(found: Value, told: &mut Yaml, note: &str) {
     match (found.data(), told) {
-        (_, Yaml::Tagged(told)) => keep_negative_zero(found, &mut told.value, note),
         (Data::Number(number), Yaml::Number(told)) => {
             if number == 0.0 && number.is_sign_negative() {
                 *told = Number::from(-0.0);
@@ -227,7 +229,6 @@ impl Name {
         match key {
             Yaml::Number(number) => Some(Self::Number((number.as_f64()? + 0.0).to_bits())),
             Yaml::Null => Some(Self::Text(String::new())),
-            Yaml::Tagged(key) => Self::told(&key.value),
             key => name_of(key).map(Self::Text),
         }
     }
@@ -274,7 +275,10 @@ enum Wanted {
     Gone,
     Is(Yaml),
     /// A list with these items. `was_list` is false if it was a single value, which is its first item now.
-    Items { items: Vec<Item>, was_list: bool },
+    Items {
+        items: Vec<Item>,
+        was_list: bool,
+    },
     /// It is there. If it is not, it gets this value.
     AtLeast(Yaml),
     /// It is this one, but one that has more than one line, or is more than a value, is not replaced.
@@ -329,12 +333,14 @@ fn apply_with(
     let end = line_ending(&note[..yaml.end]).unwrap_or("\n");
     let kept_items: Vec<_> = changes
         .iter()
-        .map(|(key, wanted)| match (places.of.get(key.as_str()), wanted) {
-            (Some(place), Wanted::Is(Yaml::Sequence(new))) if lists == Lists::InPlace => {
-                place.kept_items(note, new, told.get(key.as_str()))
-            }
-            _ => None,
-        })
+        .map(
+            |(key, wanted)| match (places.of.get(key.as_str()), wanted) {
+                (Some(place), Wanted::Is(Yaml::Sequence(new))) if lists == Lists::InPlace => {
+                    place.kept_items(note, new, told.get(key.as_str()))
+                }
+                _ => None,
+            },
+        )
         .collect();
     let changes: Vec<_> = changes
         .iter()

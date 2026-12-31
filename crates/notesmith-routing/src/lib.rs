@@ -1149,10 +1149,20 @@ tags: [meeting, inbox]
             plan.unwrap().updated_content
         };
         for item in [
-            "{a: -0}", "-0", "1.0", "1e3", "0x10", ".inf", "2024-01-01", "!t x", "'q'", "~",
+            "{a: -0}",
+            "-0",
+            "1.0",
+            "1e3",
+            "0x10",
+            ".inf",
+            "2024-01-01",
+            "!t x",
+            "'q'",
+            "~",
         ] {
             for end in ["\n", "\r\n"] {
-                let note = |tags: &str| format!("---\ntags:{tags}\nz: 1\n---\nb").replace('\n', end);
+                let note =
+                    |tags: &str| format!("---\ntags:{tags}\nz: 1\n---\nb").replace('\n', end);
                 let brackets = note(&format!(" [old, {item}] # c"));
                 let wanted = note(&format!(" [old, {item}, new] # c"));
                 assert_eq!(changed(&brackets, &["new", "old"], &[]), wanted);
@@ -1272,9 +1282,7 @@ tags: [meeting, inbox]
                 .unwrap();
         assert!(content.contains("status: filed"));
         assert!(!content.contains("temp_notes"));
-        assert!(content.contains("- meeting"));
-        assert!(content.contains("- archived"));
-        assert!(!content.contains("- inbox"));
+        assert!(content.contains("tags: [meeting, archived]\n"));
         // Routing is filing, not archiving: a routed note stays active.
         assert!(!content.contains("archived: true"));
         assert!(!content.contains("archived-at:"));
