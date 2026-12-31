@@ -4,9 +4,10 @@ mod any_note;
 mod any_value;
 
 use any_note::{AnyNote, Dice};
+use notesmith_core::Frontmatter;
 use notesmith_vault::{
     Changes, NotChangeable, append_text, apply_save_pipeline_with_timestamp, change_properties,
-    note_with, set_properties,
+    keep_negative_zeros, note_with, set_properties, set_told_properties,
 };
 use pretty_assertions::assert_eq;
 use serde_yaml::{Mapping, Value};
@@ -174,7 +175,7 @@ fn a_property_that_changes_leaves_the_others() {
         ("list: [c]", "\n  - a   # first\n  - b\n", "\n- c\n"),
         ("list: []", "\n  - a   # first\n  - b\n", " []\n"),
         ("list: c", "\n  - a   # first\n  - b\n", " c\n"),
-        ("flow: [a, b, c]", " [a,  b]", "\n- a\n- b\n- c"),
+        ("flow: [a, b, c]", " [a,  b]", " [a,  b,  c]"),
         ("long: x", " >-\n  x\n  y\n", " x\n"),
         ("long: \"x\\ny\"", " >-\n  x\n  y\n", " |-\n  x\n  y\n"),
         ("empty: true", "empty:", "empty: true"),
@@ -565,6 +566,375 @@ fn only_a_value_that_is_the_same_stays_as_it_is_written() {
     assert_eq!(set_properties(note, &one), Ok(wanted));
     let one = Mapping::from_iter([("a".into(), Value::from(9007199254740992.0))]);
     assert_ne!(set_properties(note, &one).unwrap(), note);
+}
+
+/// Items that our reader and writer of YAML do not give back as they are written.
+const ODD_ITEMS: &[&str] = &[
+    "a",
+    "'b'",
+    "\"c\\u0064\"",
+    "1.0",
+    "1e3",
+    "0x10",
+    "0o7",
+    "-0",
+    ".inf",
+    ".NaN",
+    "18446744073709551615",
+    "9007199254740993.0",
+    "2024-01-01",
+    "2024-01-01T12:00:00Z",
+    "yes",
+    "~",
+    "TRUE",
+    "!t e",
+    "!!str 5",
+    "!<tag:yaml.org,2002:str> f",
+    "&v g",
+    "*w",
+    "{a: -0,  'b': 0x1F}",
+    "{z: 7, 2: -0}",
+    "[ -0,1.0 ]",
+    "!t {a: 1}",
+    "\"h # i\"",
+];
+
+#[test]
+fn items_that_nobody_names_keep_their_bytes() {
+    // How the items are put together, and where a new one goes.
+    let note = |parts: &[&str], (start, before, after, last): (&str, &str, &str, &str)| {
+        let count = parts.len();
+        let items = parts.iter().enumerate().map(|(at, item)| {
+            let after = if at + 1 == count { last } else { after };
+            format!("{before}{item}{after}")
+        });
+        format!(
+            "w: &w x\nk:{start}{}\nz: 1 # z\n",
+            items.collect::<String>()
+        )
+    };
+    let lines = [
+        ("", "\n- ", "", ""),
+        (" # of k", "\n  - ", "", ""),
+        (" &l", "\n- ", "", ""),
+        ("\n", "\n    - ", "", "\n\n# below"),
+    ];
+    let brackets = [
+        (" [", "", ", ", "] # c"),
+        (" &l [ ", "", ", ", " ]"),
+        (" [", "", ",", "]"),
+        (" [", "\n  ", ",", "\n]"),
+        (" [", "\n  ", ",", ",\n]"),
+        (" [", "\n    ", ", # why", "\n  # end\n]"),
+    ];
+    let new = Value::from("new");
+    for style in lines.into_iter().chain(brackets) {
+        for end in ["\n", "\r\n"] {
+            let of =
+                |parts: &[&str]| format!("---\n{}---\nb", note(parts, style)).replace('\n', end);
+            for (first, item) in ODD_ITEMS.iter().enumerate() {
+                let next = ODD_ITEMS[(first + 1) % ODD_ITEMS.len()];
+                // The one that goes is at the start, in the middle or at the end, and a new one comes.
+                for (old, kept) in [
+                    (vec![*item, "gone", next], vec![*item, next]),
+                    (vec!["gone", item, next], vec![*item, next]),
+                    (vec![*item, next, "gone"], vec![*item, next]),
+                    (vec!["gone", item, "gone"], vec![*item]),
+                    (vec![*item, next], vec![*item, next]),
+                ] {
+                    let before = of(&old);
+                    let is_gone = |it: &Value| it == "gone";
+                    let less = change_properties(&before, |all| {
+                        all.change_items("k", is_gone, vec![]);
+                    });
+                    // With a comment behind each comma, the one of the last item stays with its comma.
+                    if !style.2.contains('#') {
+                        assert_eq!(less.as_ref(), Ok(&of(&kept)), "{before:?}");
+                    }
+                    let added = change_properties(&before, |all| {
+                        all.change_items("k", is_gone, vec![new.clone()]);
+                    });
+                    let wanted: Vec<_> = kept.iter().copied().chain(["new"]).collect();
+                    let (added, wanted) = (added.unwrap(), of(&wanted));
+                    match style.2.contains('#') {
+                        true => kept
+                            .iter()
+                            .for_each(|it| assert!(added.contains(it), "{added:?}")),
+                        false => assert_eq!(added, wanted, "{before:?}"),
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn comments_stay_with_the_items_that_stay() {
+    for (list, goes, wanted) in [
+        (
+            "\n# all\n- a # of a\n# of b\n- gone # of it\n# of c\n-   c   # last\n# end",
+            "gone",
+            "\n# all\n- a # of a\n# of b\n# of c\n-   c   # last\n- new\n# end",
+        ),
+        (
+            " [\n  a, # of a\n  gone, # of it\n  # of c\n  c # last\n]",
+            "gone",
+            " [\n  a, # of a\n  # of c\n  c, # last\n  new\n]",
+        ),
+        (" [a, # of a\n gone]", "gone", " [a, # of a\n new]"),
+        (" [a,b,  gone]", "gone", " [a,b,  new]"),
+        (" [gone, # of it\n a]", "gone", " [a,\n new]"),
+        (" one # c", "", "\n- one\n- new # c"),
+        (" 0x10 # c", "", "\n- 0x10\n- new # c"),
+        (" !t 'one'", "", "\n- !t 'one'\n- new"),
+        (" {a: -0}", "", "\n- {a: -0}\n- new"),
+        (" !t [a, -0]", "", "\n- !t [a, -0]\n- new"),
+        (" [a, a: 1]", "", " [a, a: 1, new]"),
+        (" []", "", "\n- new"),
+        (" ~", "", "\n- new"),
+        (
+            "\n- |\n  a\n\n  b\n\n- gone\n\n",
+            "gone",
+            "\n- |\n  a\n\n  b\n- new\n\n\n",
+        ),
+        (
+            "\n- - a\n  - -0\n- b: -0\n  c: 1",
+            "",
+            "\n- - a\n  - -0\n- b: -0\n  c: 1\n- new",
+        ),
+        ("\n-\n- !t\n- &x", "", "\n-\n- !t\n- &x\n- new"),
+        // Over more than one line, but only texts.
+        (" >-\n  one", "", "\n- one\n- new"),
+    ] {
+        let note = format!("---\nk:{list}\nz: 1\n---\nb");
+        let changed = change_properties(&note, |all| {
+            all.change_items("k", |item| item == goes, vec!["new".into()]);
+        });
+        let wanted = format!("---\nk:{wanted}\nz: 1\n---\nb");
+        assert_eq!(changed, Ok(wanted), "{note:?}");
+    }
+    // The items are elsewhere, so a new list has to be written. That is only done if nothing is lost.
+    let note = |item: &str| format!("---\nl: &l [a, {item}]\nk: *l\n---\nb");
+    let added = |note: &str| {
+        change_properties(note, |all| {
+            all.change_items("k", |_| false, vec!["new".into()]);
+        })
+    };
+    let wanted = "---\nl: &l [a, 'b']\nk:\n- a\n- b\n- new\n---\nb";
+    assert_eq!(added(&note("'b'")).unwrap(), wanted);
+    for item in ["-0", "1.0", "!t b", "~", "{a: 1}"] {
+        let refused = Err(NotChangeable::NoPlace("k".to_string()));
+        assert_eq!(added(&note(item)), refused, "{item}");
+    }
+}
+
+#[test]
+fn items_can_be_changed_more_than_once() {
+    let note = "---\nk: ['a', 1.0, b]\nl: 'x'\n---\nb";
+    let changed = change_properties(note, |all| {
+        all.change_items("k", |item| item == "b", vec!["c".into()]);
+        all.change_items("k", |item| item == "c", vec!["d".into()]);
+        all.change_items("k", |_| false, vec![]);
+        all.change_items("l", |_| false, vec!["y".into()]);
+        all.change_items("l", |item| item == "y", vec!["z".into()]);
+        let now = |name: &str| all.get(name).unwrap().as_sequence().unwrap().len();
+        assert_eq!((now("k"), now("l")), (3, 2));
+    });
+    let wanted = "---\nk: ['a', 1.0, d]\nl:\n- 'x'\n- z\n---\nb";
+    assert_eq!(changed.unwrap(), wanted);
+    let changed = change_properties(note, |all| {
+        all.set("k", "s");
+        all.change_items("k", |_| false, vec!["t".into()]);
+        all.change_items("l", |_| true, vec![]);
+    });
+    assert_eq!(changed.unwrap(), "---\nk:\n- s\n- t\n---\nb");
+}
+
+#[test]
+fn of_a_list_that_is_set_only_the_other_items_are_written() {
+    let block = "\n- 'a' # of a\n- 1.0\n-  c # of c";
+    for (old, new, wanted) in [
+        (" ['a',  1.0, c]", "[a, 1, c, d]", " ['a',  1.0, c, d]"),
+        (" ['a',  1.0, c]", "[a, c]", " ['a', c]"),
+        (" ['a', 1.0, c]", "[a, 2, c]", " ['a', 2, c]"),
+        (" ['a', 1.0, c]", "[x, a, 1, c]", " [x, 'a', 1.0, c]"),
+        (" ['a', 1.0, c]", "[c, a, 1]", " [c, 'a', 1.0]"),
+        (
+            " ['a', c]",
+            "['p, q', '1', a, [x], {y: 1}]",
+            " [\"p, q\", '1', 'a', [\"x\"], {\"y\":1}]",
+        ),
+        (
+            block,
+            "[a, 1, x, c]",
+            "\n- 'a' # of a\n- 1.0\n- x\n-  c # of c",
+        ),
+        (block, "[c]", "\n-  c # of c"),
+        (
+            block,
+            "[a, {b: [1]}, c]",
+            "\n- 'a' # of a\n- b:\n  - 1\n-  c # of c",
+        ),
+        (
+            block,
+            "[a, \"x\\n\", c]",
+            "\n- 'a' # of a\n- \"x\\n\"\n-  c # of c",
+        ),
+        (" ['a' , b]", "[a]", " ['a']"),
+        (" ['a']", "[a, \"x\\ny\", z]", " ['a', \"x\\ny\", z]"),
+        (" [b, 'a' # last\n ]", "[a]", " ['a' # last\n ]"),
+        // Nothing of it stays.
+        (block, "[x]", "\n- x # of c"),
+        (" !t ['a', 1.0]", "[a, 1]", "\n- a\n- 1"),
+        ("\n- !t a\n- 'b'", "[a, b]", "\n- a\n- 'b'"),
+    ] {
+        for end in ["\n", "\r\n"] {
+            let of = |list: &str| format!("---\nk:{list}\nz: 1\n---\nb").replace('\n', end);
+            let changed = set(&of(old), &format!("k: {new}"));
+            assert_eq!(changed, Ok(of(wanted)), "{old:?} to {new}");
+        }
+    }
+}
+
+#[test]
+fn what_somebody_was_told_of_an_item_brings_it_back() {
+    let note = "---\nk: [.inf, 0x10, !t a, b]\nl: [.inf]\n---\nb";
+    let told = yaml("k: [null, 16, a, b]\nl: [null, 1]");
+    let new = yaml("k: [null, 16, a, c]\nl: [null, x]");
+    let changed = set_told_properties(note, &new, &told).unwrap();
+    // The two lists of `l` do not fit together, so nothing is known.
+    let wanted = "---\nk: [.inf, 0x10, !t a, c]\nl:\n- null\n- x\n---\nb";
+    assert_eq!(changed, wanted);
+    let changed = set_properties(note, &yaml("k: [null, 16, a, b]")).unwrap();
+    assert_eq!(changed, note.replace(".inf, 0x10, !t a", "null, 16, a"));
+}
+
+/// Wherever the tag is, the value is not the same as without it.
+#[test]
+fn a_tag_is_found_wherever_it_is() {
+    for (old, new) in [
+        (" !t\n- a", "[a]"),
+        (" !t # c\n- a", "[a]"),
+        (" # c\n !t a", "a"),
+        (" !<tag:yaml.org,2002:str> a", "a"),
+        (" &b !t a", "a"),
+        (" !t", "''"),
+        ("\n- a # c\n- !t\n  b", "[a, b]"),
+        (" [a, !t b]", "[a, b]"),
+        (" [[a],!t b]", "[[a], b]"),
+        (" {a: !t 1}", "{a: 1}"),
+        (" {b: 2, !t a: 1}", "{a: 1, b: 2}"),
+        (" {2: !t a, 1: b}", "{'1': b, '2': a}"),
+    ] {
+        let note = format!("---\nk:{old}\nz: 1\n---\nb");
+        let changed = set(&note, &format!("k: {new}")).unwrap();
+        assert!(
+            !changed.contains("!t") && !changed.contains("!<"),
+            "{changed:?}"
+        );
+        assert_eq!(
+            any_value::value(&changed, "k"),
+            yaml(&format!("k: {new}"))["k"]
+        );
+    }
+    // An alias does not say what it stands for.
+    let note = "---\nl: &l !t a\nk: *l\n---\nb";
+    assert_eq!(set(note, "k: a").unwrap(), note.replace("*l", "a"));
+    for (old, new) in [
+        (" ['!t', a]", "['!t', a]"),
+        (" [a!t, b]", "[a!t, b]"),
+        (" # !t\n  a", "a"),
+        ("\n- a # !t\n- b", "[a, b]"),
+        (" &b a", "a"),
+        (" {2: a, 1: b}", "{'1': b, '2': a}"),
+    ] {
+        let note = format!("---\nk:{old}\nz: 1\n---\nb");
+        assert_eq!(set(&note, &format!("k: {new}")), Ok(note));
+    }
+}
+
+#[test]
+fn minus_zeros_are_told_where_they_are() {
+    for (written, told) in [
+        ("{z: 7, 2: -0}", "{z: 7, 2: 0.0N}"),
+        ("{2: -0, z: 7, 1: 0}", "{2: 0.0N, z: 7, 1: 0}"),
+        (
+            "{z: -0, 0x10: 0, 1.0: -0, 7: 1}",
+            "{z: 0.0N, 16: 0, 1.0: 0.0N, 7: 1}",
+        ),
+        ("{'2': -0, 1: 0, -0: -0}", "{'2': 0.0N, 1: 0, 0: 0.0N}"),
+        ("{b: -0, true: 0, ~: -0}", "{b: 0.0N, true: 0, ~: 0.0N}"),
+        ("[{z: 7, 2: -0}, -0, 0]", "[{z: 7, 2: 0.0N}, 0.0N, 0]"),
+        (
+            "{z: {b: 1, 3: {y: 0, 1: -0}}, 2: 0}",
+            "{z: {b: 1, 3: {y: 0, 1: 0.0N}}, 2: 0}",
+        ),
+        ("{z: 7, 2: &a -0, 1: *a}", "{z: 7, 2: 0.0N, 1: 0.0N}"),
+    ] {
+        let note = format!("---\nk: {written}\n---\n");
+        let own = format!("k: {written}");
+        let mut found: Frontmatter = serde_yaml::from_str(&own).unwrap();
+        keep_negative_zeros(&note, &mut found);
+        let wanted = yaml(&format!("k: {}", told.replace("0.0N", "-0.0")));
+        assert_eq!(
+            format!("{:?}", found.fields["k"]),
+            format!("{:?}", wanted["k"]),
+            "{written}"
+        );
+    }
+}
+
+#[test]
+fn of_a_long_list_the_items_around_a_change_stay_as_they_are_written() {
+    let count = 2_000;
+    let note = |items: &[String]| format!("---\nk: [{}]\n---\nb", items.join(",  "));
+    let items: Vec<_> = (0..count).map(|it| format!("'{it}'")).collect();
+    let all: Vec<Value> = (0..count).map(|it| it.to_string().into()).collect();
+    let set = |all: &[Value]| {
+        let one = Mapping::from_iter([("k".into(), Value::Sequence(all.to_vec()))]);
+        set_properties(&note(&items), &one).unwrap()
+    };
+    assert!(set(&all[1..]) == note(&items[1..]));
+    assert!(set(&all[..count - 1]) == note(&items[..count - 1]));
+    let without = |at: usize| [&all[..at], &all[at + 1..]].concat();
+    assert!(set(&without(1_000)) == note(&[&items[..1_000], &items[1_001..]].concat()));
+}
+
+/// A list on one line is as long as the line, so to read the line again for each item would take minutes here.
+#[test]
+fn long_lists_take_no_longer_for_each_item() {
+    let count = 64_000;
+    let numbers: Vec<Value> = (0..count).map(Value::from).collect();
+    let texts: Vec<_> = (0..count).map(|it| it.to_string()).collect();
+    let entries: Vec<_> = (0..count).map(|it| format!("{{a: {it}}}")).collect();
+    let maps = (0..count).map(|it| Value::Mapping(Mapping::from_iter([("a".into(), it.into())])));
+    let maps: Vec<_> = maps.collect();
+    let start = std::time::Instant::now();
+    for (list, items) in [
+        (format!(" [{}]", texts.join(",")), &numbers),
+        (format!(" [{}]", texts.join(", ")), &numbers),
+        (format!("\n- {}", texts.join("\n- ")), &numbers),
+        (format!(" [{}]", entries.join(",")), &maps),
+    ] {
+        let note = format!("---\nk:{list}\n---\nb");
+        let mut new = items.clone();
+        let same = Mapping::from_iter([("k".into(), Value::Sequence(new.clone()))]);
+        // Not `assert_eq`, as it would compare all lines of the two in its message.
+        assert!(
+            set_properties(&note, &same).unwrap() == note,
+            "{}",
+            &note[..40]
+        );
+        *new.last_mut().unwrap() = "x".into();
+        let other = Mapping::from_iter([("k".into(), Value::Sequence(new))]);
+        let changed = set_properties(&note, &other).unwrap();
+        let all_but_last = list.rfind("63999").unwrap() - 6;
+        let end = &changed[changed.len() - 40..];
+        assert!(changed[..all_but_last] == note[..all_but_last], "{end}");
+        assert!(changed.len() < note.len(), "{end}");
+    }
+    let taken = start.elapsed();
+    assert!(taken.as_secs() < 60, "{taken:?}");
 }
 
 #[test]

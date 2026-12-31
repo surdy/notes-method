@@ -5,6 +5,7 @@ mod change_note;
 pub mod engine;
 mod frontmatter;
 pub mod index_changes;
+mod list_edit;
 pub mod managed_section;
 mod new_folder;
 mod new_note;
@@ -32,7 +33,7 @@ pub use new_note::{CreatedNote, create_note, create_note_at, numbered};
 pub use parser::{parse_note, parse_note_with};
 pub use property_edit::{
     Changes, NotChangeable, append_text, change_properties, ends_with_line, keep_negative_zeros,
-    line_ending, note_with, set_properties,
+    line_ending, note_with, set_properties, set_told_properties,
 };
 pub use rename::{rename_new, same_entry};
 pub use save_pipeline::{

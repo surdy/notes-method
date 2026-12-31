@@ -14,7 +14,7 @@ use notesmith_core::{Frontmatter, Note, VaultEngine, VaultName, VaultPath};
 use notesmith_index::SearchResult;
 use notesmith_vault::{
     WikilinkRewriteResult, append_text, apply_save_pipeline, extract_frontmatter,
-    keep_negative_zeros, parse_note_with, rename_new, same_entry, set_properties,
+    keep_negative_zeros, parse_note_with, rename_new, same_entry, set_told_properties,
     syntax::count_from_body,
 };
 use rusqlite::{Connection, params};
@@ -655,20 +655,27 @@ pub async fn put_note(
     Ok(Json(response))
 }
 
-/// The properties without those that [`get_note`] tells just so. JSON has no place for all that a note can say, such as `.inf`, the
-/// notation of a number or a tag. So who sends back what they were told does not ask for a change.
-fn without_told(asked: &Map<String, Value>, content: &str) -> Map<String, Value> {
+/// The properties as [`get_note`] tells them. JSON has no place for all that a note can say, such as `.inf`, the notation of a number or a
+/// tag. So who sends back what they were told does not ask for a change.
+fn told(content: &str) -> Map<String, Value> {
     let (yaml, _) = extract_frontmatter(content);
     let told = yaml.and_then(|yaml| serde_yaml::from_str::<Frontmatter>(&yaml).ok());
     let told = told.and_then(|mut told| {
         keep_negative_zeros(content, &mut told);
         serde_json::to_value(told).ok()
     });
+    match told {
+        Some(Value::Object(told)) => told,
+        _ => Map::new(),
+    }
+}
+
+/// The properties without those that were told just so.
+fn without_told(asked: &Map<String, Value>, told: &Map<String, Value>) -> Map<String, Value> {
     let is_told = |key: &str, value: &Value| {
-        let old = told.as_ref().and_then(|told| told.get(key));
         // -0 and 0 are the same number, but not the same text.
         let text = Value::to_string;
-        old.is_some_and(|old| text(old) == text(value))
+        told.get(key).is_some_and(|old| text(old) == text(value))
     };
     let asked = asked.iter().filter(|(key, value)| !is_told(key, value));
     asked
@@ -691,9 +698,11 @@ pub async fn patch_note(
 
     let note_path = VaultPath::new(note_path);
     let patched = |current_content: &str| {
-        let updates = without_told(&request.frontmatter, current_content);
+        let told = told(current_content);
+        let updates = without_told(&request.frontmatter, &told);
         let updates = json_frontmatter_to_mapping(&updates).map_err(internal_error)?;
-        let merged = set_properties(current_content, &updates)
+        let told = json_frontmatter_to_mapping(&told).map_err(internal_error)?;
+        let merged = set_told_properties(current_content, &updates, &told)
             .map_err(|reason| not_changeable(&note_path, &reason))?;
         Ok(apply_save_pipeline(&merged))
     };
