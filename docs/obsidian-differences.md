@@ -187,7 +187,7 @@ Notes come from many places: shared vaults, clipped web pages, agents. Notesmith
 25. **Styles as they were written.** Obsidian does not mean to change them. It lets what is around a table scroll, and with that its browser writes the whole style anew. Both say the same and look the same, and with the author's own words a copied page is what was written.
 26. **Directions that do not exist.** No browser does anything with such a value, so nothing changes for the reader, and an attribute without an effect is not kept elsewhere either, see 23.
 27. **Columns inside of columns.** With each level the browser has to try the layout of all that is inside several times over, so the time multiplies: twelve levels freeze the window for 40 seconds. Further in only the columns go. This is done by the app and not by the library, so the page of the library still has them all.
-28. **Comments and backslashes in styles.** Nobody sees them on the page, and a browser reads the same without them. So the page says plainly what counts, and the note itself keeps them.
+28. **Comments and backslashes in styles.** With them a note could try to hide a style that has to go, such as one that loads something. Nobody sees them on the page, and a browser reads the same without them. So the page says plainly what counts, and the note itself keeps them.
 
 **Tasks** follow Obsidian because the page and the lists of tasks must agree. Before, a box could be visible that the lists did not know, and a hidden line could count as a task. With one rule for both, each box that can be clicked is a task, and each task can be seen. Whoever uses a vault in both apps finds the same tasks.
 
