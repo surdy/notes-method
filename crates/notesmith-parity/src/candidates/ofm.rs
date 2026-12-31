@@ -5,7 +5,7 @@ use crate::corpus::{Document, Vault};
 use crate::json::{Json, Text};
 use crate::metadata::{FRONTMATTER_ORDER, Fields, keys_in_order};
 use crate::parts::{Part, Parts};
-use anyhow::{Context, anyhow};
+use anyhow::{Context, anyhow, bail};
 use notesmith_ofm::html::{self, Options};
 use notesmith_ofm::metadata::{self, Named, Point, Position};
 use notesmith_ofm::properties::{Data, Mapping, Value};
@@ -71,13 +71,9 @@ impl Resolver for Open<'_> {
 
 // A note that is refused is an error, with which all of its cases fail. It is never an empty page.
 impl Renderer for Open<'_> {
-    fn html(&self, document: &Document, strict_line_breaks: bool) -> anyhow::Result<String> {
-        let options = Options {
-            strict_line_breaks,
-            ..Options::default()
-        };
-        let note = parse(text(document)?)?;
-        Ok(html::write(&note, &document.path, &options, self)?)
+    /// Nothing asks for it, as there are always parts. If something did, its cases would fail.
+    fn html(&self, _: &Document, _strict_line_breaks: bool) -> anyhow::Result<String> {
+        bail!("the page is only there in parts")
     }
 
     fn parts(
@@ -543,9 +539,16 @@ mod tests {
     #[test]
     fn the_setting_for_line_breaks_is_passed_on() {
         let vault = vault(b"a\nb", "");
-        let page = |strict| Ofm.open(&vault).html(&vault.documents[0], strict).unwrap();
-        assert_eq!(page(true), "<p dir=\"auto\">a\nb</p>");
-        assert_eq!(page(false), "<p dir=\"auto\">a<br>\nb</p>");
+        let page = |strict| {
+            let page = Ofm.open(&vault).parts(&vault.documents[0], strict);
+            let parts = page.unwrap().unwrap().parts.into_iter();
+            parts
+                .map(|part| (part.frame, part.html))
+                .collect::<Vec<_>>()
+        };
+        let only = |html: &str| vec![(String::new(), html.to_string())];
+        assert_eq!(page(true), only("<p dir=\"auto\">a\nb</p>"));
+        assert_eq!(page(false), only("<p dir=\"auto\">a<br>\nb</p>"));
     }
 
     /// Even if Obsidian has nothing either, which an empty answer would match.
