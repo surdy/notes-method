@@ -1,7 +1,7 @@
 //! A page in parts: each is as safe as a page of its own, and they go together as the app does it, in the tree.
 
 use super::{Notes, PIECES, check_safe, random};
-use notesmith_ofm::html::{Options, Page, Part, write, write_parts};
+use notesmith_ofm::html::{Options, Page, Part, write, write_copy, write_parts};
 use notesmith_ofm::{Files, Resolver, parse};
 use notesmith_ofm_browser::{Node, tree};
 use std::borrow::Cow;
@@ -163,6 +163,44 @@ fn same(part: &Part) -> String {
     result
 }
 
+/// The copy for other programs, in one text. What is in it, and that nothing gets out of its element: not a note out of the page, and no embedded
+/// note out of its `section`.
+fn check_copy(source: &str, path: &str, resolver: &dyn Resolver) -> String {
+    const ELEMENTS: &str = " a abbr acronym address article aside b bdi bdo big blockquote br caption center cite code col colgroup dd del dfn dir \
+        div dl dt em figcaption figure font footer h1 h2 h3 h4 h5 h6 header hgroup hr i img ins kbd li main mark menu nav ol p pre q rp rt ruby \
+        s samp section small span strike strong sub sup table tbody td tfoot th thead time tr tt u ul var wbr ";
+    const ATTRIBUTES: &str = " align alt bgcolor border cellpadding cellspacing color colspan dir face height href id lang reversed rowspan \
+        scope size span src start style title valign value width ";
+    let note = parse(source).unwrap();
+    let copy = write_copy(&note, path, &Options::default(), resolver).unwrap();
+    let (_, body) = copy.split_once("<body>").unwrap();
+    let body = body.strip_suffix("</body>\n</html>").unwrap();
+    let mut outermost = 0;
+    for node in tree(body) {
+        let Node::Element(depth, name, attributes) = &node else {
+            assert!(!matches!(node, Node::Text(0, _)), "{copy}");
+            continue;
+        };
+        outermost += usize::from(*depth == 0);
+        assert!(ELEMENTS.contains(&format!(" {name} ")), "{node:?}\n{copy}");
+        for (attribute, value) in attributes {
+            let is_known = ATTRIBUTES.contains(&format!(" {attribute} "));
+            assert!(is_known, "{node:?}\n{copy}");
+            let address = match attribute.as_str() {
+                "href" => ["http://", "https://", "mailto:", "tel:", "sms:", "#fn"].as_slice(),
+                "src" => ["http://", "https://", "data:image/"].as_slice(),
+                "id" => ["fn-", "fnref-"].as_slice(),
+                _ => continue,
+            };
+            let value = value.to_ascii_lowercase();
+            let is_allowed = address.iter().any(|it| value.starts_with(it));
+            assert!(is_allowed && !value.contains("//vault/"), "{node:?}\n{copy}");
+        }
+    }
+    assert_eq!(outermost, 1, "{copy}");
+    body.to_string()
+}
+
 /// What was the reason for parts: the `div`s of an embedded note are in the paragraph, as in Obsidian.
 #[test]
 fn an_embedded_note_is_in_its_paragraph() {
@@ -256,6 +294,7 @@ fn parts_do_not_change_one_another() {
         count += page.parts.len() - 1;
         let checked = std::panic::catch_unwind(|| {
             check_parts(&page);
+            check_copy(&source, "a.md", &Notes(&notes));
             let others = ["<b>y".into(), String::new(), "</div>".into()];
             assert_eq!(
                 same(&page.parts[0]),
@@ -355,7 +394,7 @@ fn is_as_meant(html: &str) -> bool {
 
 /// With HTML that is valid where it is, and any Markdown.
 #[test]
-fn random_parts_are_the_trees_that_were_meant() {
+fn random_parts_and_copies_are_the_trees_that_were_meant() {
     const VALID: [&str; 28] = [
         " ![[n0]] ",
         "![[n1]]",
@@ -402,6 +441,8 @@ fn random_parts_are_the_trees_that_were_meant() {
                 assert!(is_as_meant(html), "{source:?} {notes:?}\n{html}");
             }
         }
+        let copy = check_copy(&source, "a.md", &Notes(&notes));
+        assert!(is_as_meant(&copy), "{source:?} {notes:?}\n{copy}");
     }
     assert!(count > 1_000, "{count}");
 }
@@ -435,7 +476,7 @@ fn walk(folder: &Path, found: &mut Vec<PathBuf>) {
 }
 
 #[test]
-fn each_part_is_the_tree_that_was_meant() {
+fn each_part_and_copy_is_the_tree_that_was_meant() {
     let corpus =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test-fixtures/obsidian-parity/corpus");
     let mut count = 0;
@@ -462,6 +503,8 @@ fn each_part_is_the_tree_that_was_meant() {
             let Ok(page) = write_parts(&note, path, &Options::default(), 0xAB, &vault) else {
                 continue;
             };
+            let copy = check_copy(&source, path, &vault);
+            assert!(is_as_meant(&copy), "{path}: {copy}");
             for (number, part) in page.parts.iter().enumerate() {
                 for html in [&part.html, &part.frame] {
                     count += 1;

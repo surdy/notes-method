@@ -1,0 +1,810 @@
+//! Makes the page of a note into one for other programs, such as a mail or a word processor.
+//!
+//! It is made from the finished page in parts, as the reading view has it, see [`write_parts`]. There each `<` starts a tag, each value is in double
+//! quotes, and all is escaped. What a browser does with nodes is done here with text, so a paragraph with an embedded note becomes
+//! a `div`: in one text a browser would end it before the note.
+//!
+//! **Nothing gets into a copy that is not in one of the lists here**: elements in [`KEPT`], attributes in [`is_kept`], and
+//! addresses in [`link`] and [`picture`]. So a new class or attribute of the page is not in a copy until somebody wants it there.
+//!
+//! The other program has no styles for it, and drops those in the head. So each element has its own, without variables or anything else that is
+//! new, and the most simple elements have none.
+
+use super::{Html, MOST_HTML, Options, Page, write_parts};
+use crate::{Document, Refusal, Resolver};
+use std::borrow::Cow;
+use std::collections::HashSet;
+use std::net::Ipv6Addr;
+
+/// It can begin with an `<li>` that is in no list. The `article` keeps a browser from looking for one further out.
+const START: &str = concat!(
+    "<!DOCTYPE html>\n<html>\n<head>\n<meta charset=\"utf-8\">\n</head>\n<body><article style=\"",
+    "color:#1f2937;background:#ffffff;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;",
+    "font-size:16px;line-height:1.6\">"
+);
+const END: &str = "</article></body>\n</html>";
+
+/// Around the name of something that is not in a copy.
+const NAME: (&str, &str) = ("<span style=\"color:#57606a\">", "</span>");
+const TAG: (&str, &str) = ("<span style=\"color:#2563eb\">", "</span>");
+/// What was a paragraph, but has a block in it, for which a browser would end it.
+const PARAGRAPH: &str = "margin:1em 0";
+/// Not a `div`, as its content can begin with an `<li>` too.
+const EMBEDDED_NOTE: (&str, &str) = (
+    "<section style=\"margin:1em 0;padding:0 0 0 1em;border-left:3px solid #d0d7de\">",
+    "</section>",
+);
+const TITLE_OF_NOTE: (&str, &str) = ("<div style=\"font-weight:600\">", "</div>");
+const SOURCE: (&str, &str) = (
+    concat!(
+        "<pre style=\"padding:1em;border:1px solid #d0d7de;background:#f6f8fa;",
+        "font-family:Consolas,Menlo,monospace;font-size:0.9em;white-space:pre-wrap\"><code>"
+    ),
+    "</code></pre>",
+);
+/// A formula on lines of its own. In a text it can only be code.
+const FORMULA: (&str, &str) = (
+    concat!(
+        "<div style=\"margin:1em 0;text-align:center\">",
+        "<code style=\"font-family:Consolas,Menlo,monospace;white-space:pre-wrap\">"
+    ),
+    "</code></div>",
+);
+const FORMULA_IN_TEXT: (&str, &str) = (
+    "<code style=\"font-family:Consolas,Menlo,monospace\">",
+    "</code>",
+);
+
+/// Without its end tag, and what is in it is never on the page.
+const VOID: [&str; 7] = ["br", "col", "hr", "img", "input", "source", "wbr"];
+
+macro_rules! kept {
+    ($($name:literal)*) => { [$(($name, concat!("</", $name, ">"))),*] };
+}
+
+/// The elements that stay, with their ends. They do nothing but look like something. In order.
+///
+/// Not there, so that only their text stays: what somebody can use or that moves (`button`, `select`, `textarea`, `marquee` and others). `details`,
+/// `audio`, `video` and `input` have rules of their own.
+static KEPT: [(&str, &str); 76] = kept![
+    "a" "abbr" "acronym" "address" "article" "aside" "b" "bdi" "bdo" "big" "blockquote" "br" "caption" "center" "cite" "code" "col"
+    "colgroup" "dd" "del" "dfn" "dir" "div" "dl" "dt" "em" "figcaption" "figure" "font" "footer" "h1" "h2" "h3" "h4" "h5" "h6" "header"
+    "hgroup" "hr" "i" "ins" "kbd" "li" "main" "mark" "menu" "nav" "ol" "p" "pre" "q" "rp" "rt" "ruby" "s" "samp" "section" "small"
+    "span" "strike" "strong" "sub" "sup" "table" "tbody" "td" "tfoot" "th" "thead" "time" "tr" "tt" "u" "ul" "var" "wbr"
+];
+
+/// Whether an element of a copy has this attribute as the page has it. None of these has an address, and none names something.
+fn is_kept(element: &str, name: &str) -> bool {
+    match name {
+        "dir" | "lang" | "title" => true,
+        "align" | "bgcolor" | "valign" => {
+            matches!(
+                element,
+                "table" | "thead" | "tbody" | "tfoot" | "tr" | "td" | "th" | "col" | "colgroup"
+            ) || name == "align"
+        }
+        "colspan" | "rowspan" | "scope" => matches!(element, "td" | "th"),
+        "span" => matches!(element, "col" | "colgroup"),
+        "border" | "cellpadding" | "cellspacing" => element == "table",
+        "width" | "height" => matches!(element, "img" | "table" | "td" | "th" | "col" | "hr"),
+        "start" | "reversed" => element == "ol",
+        "value" => element == "li",
+        "color" | "face" | "size" => element == "font",
+        "alt" => element == "img",
+        _ => false,
+    }
+}
+
+/// The page that [`write_parts`] makes, as a whole document that looks like something in programs that know nothing of Notesmith.
+///
+/// It has no address from [`Resolver::address`], which is not asked, no names of folders but those that the note shows, and no class, `data-` attribute or script. A
+/// link to another note is only its text, and a file of the vault its name. The page can be shown to anybody who may read
+/// the note and all that it embeds.
+///
+/// [`Options::most_html`] is for the page and for the copy, each by itself.
+pub fn write_copy(
+    note: &Document,
+    path: &str,
+    options: &Options,
+    resolver: &dyn Resolver,
+) -> Result<String, Refusal> {
+    // No note can have the attribute that this is in, so nobody has to guess it.
+    let page = write_parts(note, path, options, 0, &OnlyNames(resolver))?;
+    copy_of(&page, options.most_html.min(MOST_HTML))
+}
+
+/// How the address of a file of the vault starts on the page that a copy is made of. After it is the name of the file. A note can write such
+/// a one too, which then is a name in the copy.
+const FILE: &str = "copied-file:";
+
+struct OnlyNames<'a>(&'a dyn Resolver);
+
+impl Resolver for OnlyNames<'_> {
+    fn file(&self, note: &str, link: &str) -> Option<String> {
+        self.0.file(note, link)
+    }
+
+    fn text(&self, file: &str, most: usize) -> Option<Cow<'_, str>> {
+        self.0.text(file, most)
+    }
+
+    fn address(&self, file: &str) -> Option<String> {
+        let name = file.rsplit('/').next().unwrap_or_default();
+        Some(format!("{FILE}{name}"))
+    }
+}
+
+fn copy_of(page: &Page, most: usize) -> Result<String, Refusal> {
+    let length = page.parts.iter().map(|it| it.html.len()).sum();
+    let mut copy = Copy {
+        html: Html::new(length, most),
+        page,
+        texts: Vec::new(),
+        open: Vec::new(),
+        skipped: 0,
+        links: 0,
+        pre: 0,
+        with_blocks: with_blocks(page)?,
+    };
+    copy.html.push(START);
+    if let Some(note) = page.parts.first() {
+        copy.begin(&note.html, 0)?;
+    }
+    while let Some(text) = copy.texts.last_mut() {
+        if copy.html.refusal.is_some() {
+            break;
+        }
+        match text.pieces.next() {
+            Some(Piece::Text(text)) if copy.skipped == 0 => copy.html.push(text),
+            Some(Piece::Text(_)) => {}
+            Some(Piece::Tag(tag)) if tag.is_end => copy.end(tag.name),
+            Some(Piece::Tag(tag)) => copy.start(&tag)?,
+            None => copy.leave(),
+        }
+    }
+    copy.html.push(END);
+    copy.html.finish()
+}
+
+/// The paragraphs of the page that have an embedded note in them, by where the names of their tags are in memory. That note has blocks, and as HTML
+/// in one text they would end the paragraph.
+fn with_blocks(page: &Page) -> Result<HashSet<usize>, Refusal> {
+    let mut found = HashSet::new();
+    for part in &page.parts {
+        let mut open: Vec<&str> = Vec::new();
+        for piece in Pieces(&part.html) {
+            let Piece::Tag(tag) = piece else { continue };
+            if tag.is_end {
+                if open.last().is_some_and(|name| *name == tag.name) {
+                    open.pop();
+                }
+                continue;
+            }
+            if tag.is_embedded_note() {
+                for name in open.iter().rev().filter(|name| **name == "p") {
+                    let memory = found.try_reserve(1);
+                    memory.map_err(|_| Refusal::OutOfMemory)?;
+                    // Then those further out are known too.
+                    if !found.insert(place_of(name)) {
+                        break;
+                    }
+                }
+            }
+            if !VOID.contains(&tag.name) {
+                open.try_reserve(1).map_err(|_| Refusal::OutOfMemory)?;
+                open.push(tag.name);
+            }
+        }
+    }
+    Ok(found)
+}
+
+fn place_of(name: &str) -> usize {
+    name.as_ptr() as usize
+}
+
+/// The content of a part, or the frame around that.
+struct Text<'p> {
+    pieces: Pieces<'p>,
+    /// Which part it is of.
+    part: usize,
+    /// How many elements were open before it.
+    open: usize,
+}
+
+struct Copy<'p> {
+    html: Html,
+    page: &'p Page,
+    /// What is written now, after what that is in.
+    texts: Vec<Text<'p>>,
+    open: Vec<Open<'p>>,
+    /// How many of the open elements are left out with all that is in them.
+    skipped: usize,
+    links: usize,
+    pre: usize,
+    with_blocks: HashSet<usize>,
+}
+
+/// An element of the page whose end has not come yet.
+struct Open<'p> {
+    name: &'p str,
+    /// What the copy has at its end. Nothing if only its text stays.
+    end: &'static str,
+    is_skipped: bool,
+    is_link: bool,
+    /// Of a callout, for its title.
+    colour: Option<&'static str>,
+    is_title: bool,
+}
+
+impl<'p> Copy<'p> {
+    /// Goes on with this text, and then with the one that is open now.
+    fn begin(&mut self, text: &'p str, part: usize) -> Result<(), Refusal> {
+        let memory = self.texts.try_reserve(1);
+        memory.map_err(|_| Refusal::OutOfMemory)?;
+        self.texts.push(Text {
+            pieces: Pieces(text),
+            part,
+            open: self.open.len(),
+        });
+        Ok(())
+    }
+
+    /// The text has ended. Nothing in it can be open then, but if something is, it ends here.
+    fn leave(&mut self) {
+        let open = self.texts.pop().map_or(0, |text| text.open);
+        while self.open.len() > open {
+            if let Some(open) = self.open.pop() {
+                self.close(&open);
+            }
+        }
+    }
+
+    fn end(&mut self, name: &str) {
+        // They are in one another, see `clean.rs`. If one is not, it changes nothing.
+        let is_in_text = self
+            .texts
+            .last()
+            .is_some_and(|text| self.open.len() > text.open);
+        if is_in_text && self.open.last().is_some_and(|open| open.name == name) {
+            if let Some(open) = self.open.pop() {
+                self.close(&open);
+            }
+        }
+    }
+
+    fn close(&mut self, open: &Open) {
+        self.html.push(open.end);
+        self.skipped -= usize::from(open.is_skipped);
+        self.links -= usize::from(open.is_link);
+        self.pre -= usize::from(open.name == "pre");
+    }
+
+    fn start(&mut self, tag: &Tag<'p>) -> Result<(), Refusal> {
+        let is_void = VOID.contains(&tag.name);
+        if self.skipped > 0 || is_left_out(tag) || self.is_icon(tag) {
+            return if is_void {
+                Ok(())
+            } else {
+                self.push_open(tag, "", true)
+            };
+        }
+        if is_void {
+            self.void(tag);
+            return Ok(());
+        }
+        if let Some(part) = tag.part().filter(|_| tag.is_embedded_note()) {
+            // A part is only in one with a lower number, so this ends.
+            let is_after = self.texts.last().is_some_and(|text| part > text.part);
+            if let Some(note) = self.page.parts.get(part).filter(|_| is_after) {
+                self.wrap(tag, EMBEDDED_NOTE)?;
+                return self.begin(&note.frame, part);
+            }
+        }
+        if tag.has_class("internal-embed") {
+            self.name_of(tag);
+            return self.push_open(tag, "", true);
+        }
+        match tag.name {
+            "a" => self.link(tag),
+            // Nobody can play it there. The reading view has a link for a page of another site too.
+            "audio" | "video" => {
+                self.address(tag);
+                self.push_open(tag, "", true)
+            }
+            // All of it is there, as nobody can open it.
+            "details" | "fieldset" => self.wrap(tag, ("<div>", "</div>")),
+            "summary" | "legend" => self.wrap(tag, TITLE_OF_NOTE),
+            // Text of one would run into that of the next.
+            "option" => self.push_open(tag, " ", false),
+            "div" if tag.has_class("mermaid") => self.wrap(tag, SOURCE),
+            "div" if tag.has_class("math") => self.wrap(tag, FORMULA),
+            "span" if tag.has_class("math") => self.wrap(tag, FORMULA_IN_TEXT),
+            "div" if tag.has_class("markdown-embed-title") => self.wrap(tag, TITLE_OF_NOTE),
+            "div" if tag.has_class("callout") => self.callout(tag),
+            "div" if tag.has_class("callout-title") => {
+                let colour = self.open.iter().rev().find_map(|it| it.colour);
+                self.html.push("<div style=\"font-weight:600;color:");
+                self.html.push(colour.unwrap_or("inherit"));
+                self.html.push("\">");
+                self.push_open(tag, "</div>", false)
+            }
+            // It is in the frame of a part, and empty.
+            "div" if tag.has_class("markdown-preview-view") => {
+                self.push_open(tag, "", false)?;
+                let part = self.texts.last().map_or(0, |text| text.part);
+                match self.page.parts.get(part) {
+                    Some(note) if tag.is_in(&note.frame) => self.begin(&note.html, part),
+                    _ => Ok(()),
+                }
+            }
+            "div" if IN_BOXES.iter().any(|class| tag.has_class(class)) => {
+                self.push_open(tag, "", false)
+            }
+            "p" if self.with_blocks.contains(&place_of(tag.name)) => {
+                self.element(tag, "div", PARAGRAPH);
+                self.push_open(tag, "</div>", false)
+            }
+            name => match kept(name) {
+                Some((name, end)) => {
+                    self.element(tag, name, self.style(tag));
+                    self.push_open(tag, end, false)
+                }
+                None => self.push_open(tag, "", false),
+            },
+        }
+    }
+
+    /// Of the title of a callout. A note can have these classes elsewhere, and then they mean nothing.
+    fn is_icon(&self, tag: &Tag) -> bool {
+        let is_in_title = self.open.last().is_some_and(|it| it.is_title);
+        is_in_title && (tag.has_class("callout-icon") || tag.has_class("callout-fold"))
+    }
+
+    fn push_open(
+        &mut self,
+        tag: &Tag<'p>,
+        end: &'static str,
+        is_skipped: bool,
+    ) -> Result<(), Refusal> {
+        let memory = self.open.try_reserve(1);
+        memory.map_err(|_| Refusal::OutOfMemory)?;
+        self.skipped += usize::from(is_skipped);
+        self.pre += usize::from(tag.name == "pre");
+        self.open.push(Open {
+            name: tag.name,
+            end,
+            is_skipped,
+            is_link: false,
+            colour: None,
+            is_title: tag.has_class("callout-title"),
+        });
+        Ok(())
+    }
+
+    fn wrap(&mut self, tag: &Tag<'p>, (start, end): (&str, &'static str)) -> Result<(), Refusal> {
+        self.html.push(start);
+        self.push_open(tag, end, false)
+    }
+
+    /// Its start tag, with our style before that of the note, which counts more.
+    fn element(&mut self, tag: &Tag, name: &str, own: &str) {
+        self.html.push("<");
+        self.html.push(name);
+        self.push_id(tag);
+        for (name, value) in tag.attributes() {
+            if is_kept(tag.name, name) {
+                self.push_escaped_attribute(name, value);
+            }
+        }
+        let of_note = tag.value("style").unwrap_or_default();
+        if !own.is_empty() || !of_note.is_empty() {
+            self.html.push(" style=\"");
+            self.html.push(own);
+            if !own.is_empty() && !of_note.is_empty() {
+                self.html.push(";");
+            }
+            self.html.push(of_note);
+            self.html.push("\"");
+        }
+        self.html.push(">");
+    }
+
+    fn push_direction(&mut self, tag: &Tag) {
+        if let Some(direction) = tag.value("dir") {
+            self.push_escaped_attribute("dir", direction);
+        }
+    }
+
+    /// It is in double quotes on the page.
+    fn push_escaped_attribute(&mut self, name: &str, value: &str) {
+        for part in [" ", name, "=\"", value, "\""] {
+            self.html.push(part);
+        }
+    }
+
+    fn style(&self, tag: &Tag) -> &'static str {
+        match tag.name {
+            "blockquote" => {
+                "margin:1em 0;padding:0.25em 1em;border-left:4px solid #cbd5e1;color:#475569"
+            }
+            "pre" => concat!(
+                "padding:1em;border:1px solid #d0d7de;background:#f6f8fa;",
+                "font-family:Consolas,Menlo,monospace;font-size:0.9em;white-space:pre-wrap"
+            ),
+            "code" if self.pre > 0 => "",
+            "code" => concat!(
+                "padding:0.1em 0.3em;background:#f3f4f6;",
+                "font-family:Consolas,Menlo,monospace;font-size:0.9em"
+            ),
+            "table" => "border-collapse:collapse",
+            // A browser has it in the middle.
+            "th" if tag.value("align").is_none() => {
+                "padding:0.4em 0.75em;border:1px solid #d0d7de;background:#f6f8fa;text-align:left"
+            }
+            "th" => "padding:0.4em 0.75em;border:1px solid #d0d7de;background:#f6f8fa",
+            "td" => "padding:0.4em 0.75em;border:1px solid #d0d7de",
+            "hr" => "border:0;border-top:1px solid #d0d7de",
+            "li" if tag.has_class("task-list-item") => "list-style-type:none",
+            "section" | "div" if tag.has_class("footnotes") => "font-size:0.9em",
+            "img" => "max-width:100%",
+            "mark" => match tag.value("data-highlight") {
+                Some("red") => "background:#ffc9c9",
+                Some("orange") => "background:#ffd8a8",
+                Some("green") => "background:#b2f2bb",
+                Some("blue") => "background:#a5d8ff",
+                Some("purple") => "background:#d0bfff",
+                _ => "background:#fff3a3",
+            },
+            _ => "",
+        }
+    }
+
+    fn void(&mut self, tag: &Tag) {
+        match tag.name {
+            "img" => self.picture(tag),
+            "input" if tag.value("type") == Some("checkbox") => {
+                let is_checked = tag.value("checked").is_some();
+                self.html
+                    .push(if is_checked { "\u{2611} " } else { "\u{2610} " });
+            }
+            name => {
+                if let Some((name, _)) = kept(name) {
+                    self.element(tag, name, self.style(tag));
+                }
+            }
+        }
+    }
+
+    /// Those of the vault are in an embed, see [`Copy::name_of`], if they are not in HTML of the note.
+    fn picture(&mut self, tag: &Tag) {
+        let source = tag.value("src").map(meaning).unwrap_or_default();
+        if !picture(&source) {
+            let file = tag.value("src").and_then(|it| it.strip_prefix(FILE));
+            let text = tag.value("alt").filter(|it| !it.is_empty()).or(file);
+            if let Some(text) = text {
+                self.push_name(text);
+            }
+            return;
+        }
+        self.html.push("<img");
+        self.html.push_attribute("src", &source);
+        for (name, value) in tag.attributes() {
+            if is_kept("img", name) {
+                self.push_escaped_attribute(name, value);
+            }
+        }
+        self.html.push(" style=\"max-width:100%");
+        if let Some(style) = tag.value("style").filter(|it| !it.is_empty()) {
+            self.html.push(";");
+            self.html.push(style);
+        }
+        self.html.push("\">");
+    }
+
+    fn link(&mut self, tag: &Tag<'p>) -> Result<(), Refusal> {
+        if tag.has_class("tag") {
+            return self.wrap(tag, TAG);
+        }
+        let address = tag.value("href").map(meaning).unwrap_or_default();
+        let is_of_footnote = tag.has_class("footnote-link") || tag.has_class("footnote-backref");
+        // There can be no link in a link: a browser would end the outer one. An embedded note can have some.
+        let is_link = self.links == 0
+            && !tag.has_class("internal-link")
+            && (link(&address) || is_of_footnote && address.starts_with("#fn"));
+        if !is_link {
+            return self.push_open(tag, "", false);
+        }
+        self.html.push("<a");
+        self.html.push_attribute("href", &address);
+        self.push_id(tag);
+        for (name, value) in tag.attributes() {
+            if is_kept("a", name) {
+                self.push_escaped_attribute(name, value);
+            }
+        }
+        self.html.push(" style=\"color:#2563eb");
+        if let Some(style) = tag.value("style").filter(|it| !it.is_empty()) {
+            self.html.push(";");
+            self.html.push(style);
+        }
+        self.html.push("\">");
+        self.push_open(tag, "</a>", false)?;
+        if let Some(open) = self.open.last_mut() {
+            open.is_link = true;
+            self.links += 1;
+        }
+        Ok(())
+    }
+
+    /// Of a footnote and its references. No other is there, and no note can have one of these, see `IDS` in `clean.rs`.
+    fn push_id(&mut self, tag: &Tag) {
+        let id = tag.value("id").unwrap_or_default();
+        if id.starts_with("fn-") || id.starts_with("fnref-") {
+            self.push_escaped_attribute("id", id);
+        }
+    }
+
+    fn callout(&mut self, tag: &Tag<'p>) -> Result<(), Refusal> {
+        let (colour, background) = colours_of(tag.value("data-callout").unwrap_or_default());
+        self.html.push("<div");
+        self.push_direction(tag);
+        self.html
+            .push(" style=\"margin:1em 0;padding:0.75em 1em;border-left:4px solid ");
+        self.html.push(colour);
+        self.html.push(";background:");
+        self.html.push(background);
+        self.html.push("\">");
+        self.push_open(tag, "</div>", false)?;
+        if let Some(open) = self.open.last_mut() {
+            open.colour = Some(colour);
+        }
+        Ok(())
+    }
+
+    /// Of a file that is not in the copy: what the note says for it, or the name of the file without its folders.
+    fn name_of(&mut self, tag: &Tag) {
+        let link = tag.value("src").unwrap_or_default();
+        let file = link.split('#').next().unwrap_or_default();
+        // Without a text of its own it is the link, with ` > ` for each `#`.
+        let is_own = |text: &&str| !text.is_empty() && text.split(" &gt; ").next() != Some(file);
+        let text = tag.value("alt").filter(is_own);
+        let name = file.rsplit(['/', '\\']).next().unwrap_or_default();
+        self.push_name(text.unwrap_or(name));
+    }
+
+    /// `text` is escaped.
+    fn push_name(&mut self, text: &str) {
+        for part in [NAME.0, text, NAME.1] {
+            self.html.push(part);
+        }
+    }
+
+    /// Of a film or a sound in HTML of the note.
+    fn address(&mut self, tag: &Tag) {
+        if let Some(file) = tag.value("src").and_then(|it| it.strip_prefix(FILE)) {
+            return self.push_name(file);
+        }
+        let address = tag.value("src").map(meaning).unwrap_or_default();
+        if !link(&address) {
+            return;
+        }
+        if self.links > 0 {
+            return self.html.push_value(&address);
+        }
+        self.html.push("<a");
+        self.html.push_attribute("href", &address);
+        self.html.push(" style=\"color:#2563eb\">");
+        self.html.push_value(&address);
+        self.html.push("</a>");
+    }
+}
+
+/// The boxes of a callout and of an embedded note that only the app needs.
+const IN_BOXES: [&str; 3] = [
+    "callout-content",
+    "callout-title-inner",
+    "markdown-embed-content",
+];
+
+/// With all that is in it: what the page does not show, and what only the app can use.
+fn is_left_out(tag: &Tag) -> bool {
+    let is_hidden = |name| tag.value(name).is_some();
+    let is_ours = |class| tag.has_class(class);
+    tag.name == "svg"
+        || ["hidden", "popover"].into_iter().any(is_hidden)
+        || ["copy-code-button", "frontmatter"].into_iter().any(is_ours)
+}
+
+fn kept(name: &str) -> Option<(&'static str, &'static str)> {
+    let at = KEPT.binary_search_by(|(it, _)| (*it).cmp(name)).ok()?;
+    KEPT.get(at).copied()
+}
+
+/// Of a kind of callout: of its title and border, and behind its text.
+fn colours_of(kind: &str) -> (&'static str, &'static str) {
+    match kind {
+        "abstract" | "summary" | "tldr" | "info" | "todo" => ("#0e7490", "#ecfeff"),
+        "tip" | "hint" | "important" => ("#0f766e", "#f0fdfa"),
+        "success" | "check" | "done" => ("#15803d", "#f0fdf4"),
+        "question" | "help" | "faq" | "warning" | "caution" | "attention" => ("#b45309", "#fffbeb"),
+        "failure" | "fail" | "missing" | "danger" | "error" | "bug" => ("#b91c1c", "#fef2f2"),
+        "example" => ("#6d28d9", "#f5f3ff"),
+        "quote" | "cite" => ("#57606a", "#f6f8fa"),
+        _ => ("#1d4ed8", "#eff6ff"),
+    }
+}
+
+/// Whether a link of a copy can lead there. Nothing on the computer of whoever opens it, such as the daemon of Notesmith.
+fn link(address: &str) -> bool {
+    let after = |start: &str| after(address, start).filter(|rest| !rest.is_empty());
+    match after("https://").or_else(|| after("http://")) {
+        Some(rest) => !is_local(rest),
+        None => ["mailto:", "tel:", "sms:"]
+            .into_iter()
+            .any(|it| after(it).is_some()),
+    }
+}
+
+/// Whether a copy can show the picture. The bytes of one can be in the note.
+fn picture(address: &str) -> bool {
+    let web = after(address, "https://").or_else(|| after(address, "http://"));
+    web.is_some_and(|rest| !is_local(rest)) || after(address, "data:image/").is_some()
+}
+
+/// What is behind this start, in whatever case that is.
+fn after<'a>(address: &'a str, start: &str) -> Option<&'a str> {
+    let (begin, rest) = address.split_at_checked(start.len())?;
+    begin.eq_ignore_ascii_case(start).then_some(rest)
+}
+
+/// Of an address without its scheme: whether it is of the computer itself. As browsers read a host, `127.1` and `0x7f000001` are too.
+fn is_local(rest: &str) -> bool {
+    let host = rest.trim_start_matches(['/', '\\']);
+    let host = host.split(['/', '\\', '?', '#']).next().unwrap_or_default();
+    let host = host.rsplit('@').next().unwrap_or_default();
+    // As the page has them in a link of Markdown.
+    let host = host.replace("%5B", "[").replace("%5D", "]");
+    if let Some(six) = host.strip_prefix('[') {
+        let six = six.split(']').next().unwrap_or_default();
+        return six.parse::<Ipv6Addr>().is_ok_and(|it| {
+            let four = it.to_ipv4_mapped().map(|it| it.octets());
+            it.is_loopback() || it.is_unspecified() || four.is_some_and(|[first, ..]| is_own(first))
+        });
+    }
+    let name = host.split(':').next().unwrap_or_default();
+    let name = name.strip_suffix('.').unwrap_or(name);
+    let last = name.rsplit('.').next().unwrap_or_default();
+    if last.eq_ignore_ascii_case("localhost") {
+        return true;
+    }
+    let numbers: Option<Vec<u32>> = name.split('.').take(5).map(number).collect();
+    match numbers.as_deref() {
+        Some([all]) => is_own((all >> 24) as u8),
+        Some([first, _, ..]) => u8::try_from(*first).is_ok_and(is_own),
+        _ => false,
+    }
+}
+
+/// The first number of an IPv4 address.
+fn is_own(first: u8) -> bool {
+    matches!(first, 0 | 127)
+}
+
+fn number(text: &str) -> Option<u32> {
+    let hexadecimal = text.strip_prefix("0x").or_else(|| text.strip_prefix("0X"));
+    match (hexadecimal, text.strip_prefix('0')) {
+        (Some(digits), _) => u32::from_str_radix(digits, 16).ok(),
+        (None, Some(digits)) if !digits.is_empty() => u32::from_str_radix(digits, 8).ok(),
+        _ => text.parse().ok(),
+    }
+}
+
+/// What a value of the page says. It has no other references than these.
+fn meaning(value: &str) -> Cow<'_, str> {
+    if !value.contains('&') {
+        return Cow::Borrowed(value);
+    }
+    let value = value.replace("&lt;", "<").replace("&gt;", ">");
+    let value = value.replace("&quot;", "\"").replace("&nbsp;", "\u{a0}");
+    Cow::Owned(value.replace("&amp;", "&"))
+}
+
+enum Piece<'p> {
+    /// Escaped, as it is on the page.
+    Text(&'p str),
+    Tag(Tag<'p>),
+}
+
+struct Tag<'p> {
+    name: &'p str,
+    is_end: bool,
+    /// Behind the name.
+    attributes: &'p str,
+}
+
+impl<'p> Tag<'p> {
+    /// `text` is what is between `<` and `>`.
+    fn new(text: &'p str) -> Self {
+        let (is_end, text) = match text.strip_prefix('/') {
+            Some(text) => (true, text),
+            None => (false, text),
+        };
+        let end = text.find([' ', '\n', '/']).unwrap_or(text.len());
+        let (name, attributes) = text.split_at_checked(end).unwrap_or((text, ""));
+        Self {
+            name,
+            is_end,
+            attributes,
+        }
+    }
+
+    /// Their names and values, as they are on the page. One without a value has an empty one.
+    fn attributes(&self) -> impl Iterator<Item = (&'p str, &'p str)> + use<'p> {
+        let mut rest = self.attributes;
+        std::iter::from_fn(move || {
+            rest = rest.trim_start_matches([' ', '\n']);
+            let end = rest.find([' ', '\n', '=']).unwrap_or(rest.len());
+            let (name, behind) = rest.split_at_checked(end)?;
+            if name.is_empty() {
+                return None;
+            }
+            let (value, behind) = match behind.strip_prefix("=\"") {
+                Some(behind) => behind.split_once('"')?,
+                None => ("", behind),
+            };
+            rest = behind;
+            Some((name, value))
+        })
+    }
+
+    fn value(&self, name: &str) -> Option<&'p str> {
+        self.attributes()
+            .find_map(|(it, value)| (it == name).then_some(value))
+    }
+
+    fn has_class(&self, class: &str) -> bool {
+        let classes = self.value("class").unwrap_or_default();
+        classes.split(' ').any(|it| it == class)
+    }
+
+    /// The number of the part that belongs here.
+    fn part(&self) -> Option<usize> {
+        let (_, number) = self.value("data-ns-part")?.split_once(' ')?;
+        number.parse().ok()
+    }
+
+    /// Whether it is written in this very text.
+    fn is_in(&self, text: &str) -> bool {
+        let start = place_of(text);
+        (start..start + text.len()).contains(&place_of(self.name))
+    }
+
+    fn is_embedded_note(&self) -> bool {
+        self.name == "span" && self.has_class("internal-embed") && self.has_class("markdown-embed")
+    }
+}
+
+/// Of a text that is left of the page, in order.
+struct Pieces<'p>(&'p str);
+
+impl<'p> Iterator for Pieces<'p> {
+    type Item = Piece<'p>;
+
+    fn next(&mut self) -> Option<Piece<'p>> {
+        if self.0.is_empty() {
+            return None;
+        }
+        let Some(inside) = self.0.strip_prefix('<') else {
+            let (text, rest) = self
+                .0
+                .split_at_checked(self.0.find('<').unwrap_or(self.0.len()))?;
+            self.0 = rest;
+            return Some(Piece::Text(text));
+        };
+        // No value has one in it, as all are escaped.
+        let (inside, rest) = inside.split_once('>')?;
+        self.0 = rest;
+        Some(Piece::Tag(Tag::new(inside)))
+    }
+}

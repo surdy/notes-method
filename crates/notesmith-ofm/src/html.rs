@@ -22,9 +22,11 @@ use std::fmt::Write;
 
 use crate::{Alignment, Colour, Document, Fold, Kind, NodeId, Refusal, Resolver};
 
+mod copy;
 mod embed;
 mod parts;
 
+pub use copy::write_copy;
 pub use embed::media_type;
 
 use embed::Embeds;
