@@ -983,7 +983,8 @@ The second step of #326, `properties.rs` in `notesmith-vault`:
 - **Links** that are all of a text are those of `metadata::extract`. For others `metadata::wikilinks_in` finds each `[[link]]` in a text, difference 29. For `[[a]] [[b]]` Obsidian has one link with the name `a]] [[b`; here there are two.
 - **There is one reader.** `Properties::of_note` gives the properties, tags and links of a note, and `parse_note` has the same in the `Note`. The index, lists, filing and the memory tools ask one of them, and a list asks the index. `Frontmatter` has no `tags()` any more, which had its own rules.
   `crates/notesmith-cli/tests/one_answer.rs` asks all of them for the same notes. Prompts, skills and templates in the folders of the app and of a vault are no notes. They have formats of their own, and stay with `serde_yaml`.
-- What changes text on disk still reads and writes the YAML with `serde_yaml`. Renaming no longer writes the properties anew, but copies their bytes.
+- **What changes properties does not write them anew.** `property_edit.rs` takes the places of the properties from the library and replaces the bytes of those that change. Of a list, `list_edit.rs` keeps each item that stays. Then the note is read again, and if anything else changed with it, nothing is saved. `serde_yaml` only writes new values.
+  Renaming still changes links with a program of its own, and copies the bytes of the properties.
 
 ### Tags
 
