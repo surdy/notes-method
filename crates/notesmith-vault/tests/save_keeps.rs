@@ -888,6 +888,19 @@ fn minus_zeros_are_told_where_they_are() {
     }
 }
 
+/// Whoever calls it may have the entries in another order than the note.
+#[test]
+fn minus_zeros_go_by_the_name_and_not_by_the_place() {
+    let note = "---\nk: {1: 5, 2: -0, z: 0}\n---\n";
+    let mut found = Properties::of_note(note).frontmatter.unwrap();
+    found
+        .fields
+        .insert("k".into(), yaml("{z: 0, '1': 5, '2': 0}").into());
+    keep_negative_zeros(note, &mut found);
+    let wanted = Value::from(yaml("{z: 0, '1': 5, '2': -0.0}"));
+    assert_eq!(format!("{:?}", found.fields["k"]), format!("{wanted:?}"));
+}
+
 #[test]
 fn of_a_long_list_the_items_around_a_change_stay_as_they_are_written() {
     let count = 2_000;

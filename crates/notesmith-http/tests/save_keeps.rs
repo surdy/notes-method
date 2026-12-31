@@ -443,6 +443,167 @@ async fn if_one_note_cannot_be_filed_none_is() {
     assert_eq!(answer["routed"], 2);
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn two_notes_of_a_request_never_get_the_same_place() {
+    let server = Server::start().await;
+    let rule = |mode: &str| {
+        format!(
+            "  - id: {mode}\n    on_exists: {mode}\n    when:\n      mode: {mode}\n    then:\n      move_to: \"{{{{ to }}}}\"\n"
+        )
+    };
+    let rules = ["skip", "rename", "overwrite"].map(rule).concat();
+    let rules = format!("version: 1\nrules:\n{rules}");
+    fs::write(server.root.join(".notesmith/routing.yaml"), rules).unwrap();
+    let path = |name: &str| server.root.join(name);
+    std::os::unix::fs::symlink("Out", path("link")).unwrap();
+
+    // `Out/old.md` is there. Without places the request is refused.
+    type Note<'a> = (&'a str, &'a str, &'a str);
+    let cases: &[([Note; 2], Option<[&str; 2]>)] = &[
+        (
+            [
+                ("a.md", "rename", "Out/old.md"),
+                ("b.md", "skip", "Out/old (1).md"),
+            ],
+            None,
+        ),
+        (
+            [
+                ("a.md", "rename", "Out/old.md"),
+                ("b.md", "overwrite", "Out/old (1).md"),
+            ],
+            None,
+        ),
+        (
+            [
+                ("a.md", "rename", "Out/old.md"),
+                ("b.md", "rename", "Out/old (1).md"),
+            ],
+            Some(["Out/old (1).md", "Out/old (1) (1).md"]),
+        ),
+        (
+            [
+                ("a.md", "rename", "Out/old.md"),
+                ("b.md", "rename", "link/old.md"),
+            ],
+            Some(["Out/old (1).md", "link/old (2).md"]),
+        ),
+        (
+            [("a.md", "skip", "Out/n.md"), ("b.md", "skip", "Out/./n.md")],
+            None,
+        ),
+        (
+            [("a.md", "skip", "new/n.md"), ("b.md", "skip", "new/./n.md")],
+            None,
+        ),
+        (
+            [
+                ("a.md", "skip", "Out/n.md"),
+                ("b.md", "overwrite", "link/n.md"),
+            ],
+            None,
+        ),
+        (
+            [
+                ("a.md", "overwrite", "Out/n.md"),
+                ("b.md", "overwrite", "Out/n.md"),
+            ],
+            None,
+        ),
+        (
+            [
+                ("a.md", "overwrite", "Out/old.md"),
+                ("b.md", "overwrite", "link//old.md"),
+            ],
+            None,
+        ),
+        (
+            [
+                ("a.md", "overwrite", "Out/old.md"),
+                ("b.md", "rename", "Out/old.md"),
+            ],
+            Some(["Out/old.md", "Out/old (1).md"]),
+        ),
+        // The place of one that is filed later, before, or stays.
+        (
+            [("a.md", "overwrite", "b.md"), ("b.md", "skip", "Out/n.md")],
+            None,
+        ),
+        (
+            [("a.md", "rename", "b.md"), ("b.md", "skip", "Out/n.md")],
+            Some(["b (1).md", "Out/n.md"]),
+        ),
+        (
+            [("b.md", "skip", "Out/n.md"), ("a.md", "skip", "b.md")],
+            Some(["Out/n.md", "b.md"]),
+        ),
+        (
+            [("a.md", "skip", "a.md"), ("b.md", "overwrite", "a.md")],
+            None,
+        ),
+        (
+            [("a.md", "overwrite", "b.md"), ("b.md", "skip", "b.md")],
+            None,
+        ),
+        // One in the other.
+        (
+            [
+                ("a.md", "skip", "Out/n.md"),
+                ("b.md", "skip", "Out/n.md/b.md"),
+            ],
+            None,
+        ),
+        (
+            [
+                ("a.md", "skip", "Out/n.md/b.md"),
+                ("b.md", "skip", "Out/n.md"),
+            ],
+            None,
+        ),
+        (
+            [("a.md", "skip", "Out/a.md"), ("b.md", "skip", "a.md/b.md")],
+            None,
+        ),
+    ];
+    for (notes, places) in cases {
+        for folder in ["Out", "new"] {
+            let _ = fs::remove_dir_all(path(folder));
+        }
+        for name in ["a.md", "b.md", "b (1).md"] {
+            let _ = fs::remove_file(path(name));
+        }
+        fs::create_dir(path("Out")).unwrap();
+        fs::write(path("Out/old.md"), "old").unwrap();
+        let text = |(name, mode, to): &Note| format!("---\nmode: {mode}\nto: {to}\n---\n{name}");
+        for note in notes {
+            fs::write(path(note.0), text(note)).unwrap();
+        }
+        let body = json!({ "paths": notes.map(|it| it.0) });
+        let (status, answer) = server.send(Method::POST, "route/apply", &body).await;
+        let found = places.unwrap_or(notes.map(|it| it.0));
+        assert_eq!(status.is_success(), places.is_some(), "{notes:?}: {answer}");
+        assert!(!status.is_server_error(), "{notes:?}: {answer}");
+        for (note, place) in notes.iter().zip(found) {
+            assert_eq!(server.text(place), text(note), "{notes:?}");
+        }
+        if places.is_none() {
+            assert_eq!(server.text("Out/old.md"), "old", "{notes:?}");
+            assert_eq!(fs::read_dir(path("Out")).unwrap().count(), 1, "{notes:?}");
+        } else {
+            assert_eq!(answer["routed"], 2);
+            assert_eq!(answer["results"][1]["to"], found[1]);
+        }
+    }
+
+    // One note by two names.
+    fs::write(path("c.md"), "---\nmode: skip\nto: Out/c.md\n---\n").unwrap();
+    let body = json!({ "paths": ["c.md", "./c.md"] });
+    let (status, answer) = server.send(Method::POST, "route/apply", &body).await;
+    assert!(status.is_success(), "{answer}");
+    assert_eq!(answer["routed"], 1);
+}
+
 /// What the move itself would refuse.
 #[cfg(unix)]
 #[tokio::test]

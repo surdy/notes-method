@@ -263,39 +263,142 @@ impl RoutingEngine {
         self.apply_inner(vault_root, note_path, engine, false)
     }
 
-    /// Why [`Self::apply`] would refuse one of these notes, filed one after the other, without a change. So that not only some are
-    /// filed. A full disk or a note that somebody saves meanwhile cannot be known here.
-    pub fn check_all(
+    /// [`Self::apply`] for several notes. All of them get their places first, as the vault is then, and if one cannot be filed, none is.
+    /// Two never get the same place, also not with `overwrite`. After that only what cannot be known before stops it half way, such as a
+    /// full disk or somebody who saves a note meanwhile. `filed` is called after each note.
+    pub fn apply_all(
         &self,
         vault_root: &Path,
         paths: &[String],
         engine: &dyn notesmith_core::VaultEngine,
-    ) -> Result<(), RoutingError> {
-        // The places of those before.
-        let (mut left, mut taken) = (HashSet::new(), HashSet::new());
+        mut filed: impl FnMut(&RouteResult),
+    ) -> Result<Vec<RouteResult>, RoutingError> {
+        let mut results = Vec::new();
+        for filing in self.plan_all(vault_root, paths, engine)? {
+            let to = VaultPath::new(filing.to.clone()).resolve_for_writing(vault_root)?;
+            // The plan knows them already, unless the disk takes two names for the same that differ in it.
+            let is_of_another = |it: &RouteResult| {
+                let other = VaultPath::new(it.to.clone()).resolve_for_writing(vault_root);
+                other.is_ok_and(|other| notesmith_vault::same_entry(&other, &to))
+            };
+            if results.iter().any(is_of_another) {
+                return Err(RoutingError::DestinationExists { path: filing.to });
+            }
+            let result = self.apply_planned(vault_root, &filing, engine)?;
+            filed(&result);
+            results.push(result);
+        }
+        Ok(results)
+    }
+
+    fn plan_all(
+        &self,
+        vault_root: &Path,
+        paths: &[String],
+        engine: &dyn notesmith_core::VaultEngine,
+    ) -> Result<Vec<Filing>, RoutingError> {
+        let place = |path: &str| notesmith_vault::real_place(vault_root, &VaultPath::new(path));
+        let mut sources = HashSet::new();
+        let mut notes = Vec::new();
         for path in paths {
-            let from = VaultPath::new(path.clone());
+            let from = place(path)?;
+            // One that is named twice is filed once.
+            if sources.insert(from.clone()) {
+                notes.push((path, from));
+            }
+        }
+        let mut places = Places::default();
+        let mut filings = Vec::new();
+        for (path, from) in notes {
+            let vault_path = VaultPath::new(path.clone());
+            let content = engine.read(vault_root, &vault_path)?;
+            let plan = self.plan_route(path, &content, false)?;
+            let is_free = |to: &str| -> Result<bool, RoutingError> {
+                let place = place(to)?;
+                Ok(!places.is_taken(&place)
+                    && (places.left.contains(&place) || !file_exists(vault_root, to)?))
+            };
+            let taken = |path: &str| RoutingError::DestinationExists {
+                path: path.to_string(),
+            };
+            let wanted = plan.destination;
+            let to = if wanted == *path || is_free(&wanted)? {
+                wanted.clone()
+            } else {
+                match plan.on_exists {
+                    OnExists::Skip => return Err(taken(&wanted)),
+                    OnExists::Rename => next_free_destination(&wanted, is_free)?,
+                    OnExists::Overwrite => {
+                        let at = place(&wanted)?;
+                        // Nor one that is filed only later.
+                        let is_of_another = at != from && sources.contains(&at);
+                        if places.is_taken(&at) || is_of_another {
+                            return Err(taken(&wanted));
+                        }
+                        wanted.clone()
+                    }
+                }
+            };
+            let at = place(&to)?;
+            if places.is_taken(&at) {
+                return Err(taken(&to));
+            }
+            let hash = blake3::hash(content.as_bytes()).to_hex();
+            let replace = plan.on_exists == OnExists::Overwrite;
+            // With another text by now it is read again when it is filed.
+            notesmith_vault::check_move(
+                vault_root,
+                &vault_path,
+                &VaultPath::new(to.clone()),
+                hash.as_str(),
+                replace,
+            )?;
+            places.move_note(from, at);
+            filings.push(Filing {
+                path: path.clone(),
+                wanted,
+                to,
+            });
+        }
+        Ok(filings)
+    }
+
+    /// Files a note where the plan says, and nowhere else.
+    fn apply_planned(
+        &self,
+        vault_root: &Path,
+        filing: &Filing,
+        engine: &dyn notesmith_core::VaultEngine,
+    ) -> Result<RouteResult, RoutingError> {
+        let from = VaultPath::new(filing.path.clone());
+        for _ in 0..MAX_TRIES {
             let content = engine.read(vault_root, &from)?;
             let hash = blake3::hash(content.as_bytes()).to_hex();
-            let plan = self.plan_route(path, &content, false)?;
-            let to = plan.destination;
-            let replace = plan.on_exists == OnExists::Overwrite;
-            let at = VaultPath::new(to.clone());
-            // With another text by now it is read again when it is filed.
-            notesmith_vault::check_move(vault_root, &from, &at, hash.as_str(), replace)?;
-            if taken.contains(&to) {
-                if plan.on_exists == OnExists::Skip {
-                    return Err(RoutingError::DestinationExists { path: to });
-                }
-            } else if !left.contains(&to) {
-                resolve_destination(vault_root, path, &to, &plan.on_exists)?;
+            let plan = self.plan_route(&filing.path, &content, false)?;
+            // With this text it belongs elsewhere.
+            if plan.destination != filing.wanted {
+                break;
             }
-            if to != *path {
-                left.insert(path.clone());
+            let on_exists = match plan.on_exists {
+                OnExists::Overwrite => OnExists::Overwrite,
+                _ => OnExists::Skip,
+            };
+            let saved = save_at_destination(
+                vault_root,
+                &from,
+                hash.as_str(),
+                &plan.updated_content,
+                filing.to.clone(),
+                &on_exists,
+                engine,
+            )?;
+            if let Some(to) = saved {
+                return Ok(plan.result(&filing.path, to));
             }
-            taken.insert(to);
         }
-        Ok(())
+        Err(RoutingError::SavedMeanwhile {
+            path: filing.path.clone(),
+        })
     }
 
     /// Route a single note and stamp it `archived: true` / `archived-at`.
@@ -339,17 +442,7 @@ impl RoutingEngine {
                 continue;
             };
 
-            let route_log = RouteLogEntry {
-                to_path: destination.clone(),
-                note_path: destination.clone(),
-                ..plan.route_log
-            };
-            return Ok(RouteResult {
-                from: note_path.to_string(),
-                to: destination,
-                rule_id: plan.rule_id,
-                route_log,
-            });
+            return Ok(plan.result(note_path, destination));
         }
         Err(RoutingError::SavedMeanwhile {
             path: note_path.to_string(),
@@ -409,6 +502,55 @@ impl RoutingEngine {
         Err(RoutingError::NoMatch {
             path: note_path.to_string(),
         })
+    }
+}
+
+impl RoutePlan {
+    /// Once the note is filed at `to`.
+    fn result(self, from: &str, to: String) -> RouteResult {
+        let route_log = RouteLogEntry {
+            to_path: to.clone(),
+            note_path: to.clone(),
+            ..self.route_log
+        };
+        RouteResult {
+            from: from.to_string(),
+            to,
+            rule_id: self.rule_id,
+            route_log,
+        }
+    }
+}
+
+/// Where a note of a request goes.
+struct Filing {
+    path: String,
+    /// What the rule says.
+    wanted: String,
+    /// The same, or with a number.
+    to: String,
+}
+
+/// The [real places](notesmith_vault::real_place) of a vault that change with the notes filed so far.
+#[derive(Default)]
+struct Places {
+    left: HashSet<PathBuf>,
+    taken: HashSet<PathBuf>,
+    /// Those that the taken ones are in.
+    folders: HashSet<PathBuf>,
+}
+
+impl Places {
+    /// Whether one of the notes will be here, or this is in a note or a folder of one.
+    fn is_taken(&self, place: &Path) -> bool {
+        self.folders.contains(place) || place.ancestors().any(|it| self.taken.contains(it))
+    }
+
+    fn move_note(&mut self, from: PathBuf, to: PathBuf) {
+        let folders = to.ancestors().skip(1).map(Path::to_path_buf);
+        self.folders.extend(folders);
+        self.left.insert(from);
+        self.taken.insert(to);
     }
 }
 
@@ -779,6 +921,14 @@ fn next_available_destination(
     vault_root: &Path,
     destination: &str,
 ) -> Result<String, RoutingError> {
+    next_free_destination(destination, |path| Ok(!file_exists(vault_root, path)?))
+}
+
+/// The same name with the first number that is free.
+fn next_free_destination(
+    destination: &str,
+    is_free: impl Fn(&str) -> Result<bool, RoutingError>,
+) -> Result<String, RoutingError> {
     let destination_path = Path::new(destination);
     let stem = destination_path
         .file_stem()
@@ -799,7 +949,7 @@ fn next_available_destination(
             parent.join(&candidate_name)
         };
         let candidate_string = candidate.to_string_lossy().replace('\\', "/");
-        if !file_exists(vault_root, &candidate_string)? {
+        if is_free(&candidate_string)? {
             return Ok(candidate_string);
         }
     }

@@ -1683,7 +1683,13 @@ A text that somebody saves at the same moment is never replaced by an older one:
 **Errors:** as for `route/preview`, and
 - `409` — there is a file at the destination already, or the note was saved again each time it was to be filed; it stays as it is
 
-The daemon looks at all notes of the request before it moves the first. If one cannot be read, has no rule, or may not be changed or moved, for example because it or a folder is read-only, or if two would get the same place, none is filed. **It can still stop half way** for reasons that show only when a note is moved: a full disk, a name that is too long for the file system, or another program that changes a note or a folder meanwhile. Then the notes before that one stay filed, and the answer has only the error. A note that is named twice is filed once.
+The daemon gives all notes of the request their places before it moves the first. **If one cannot be filed, none is**: if it cannot be read, has no rule, may not be changed or moved, for example because it or a folder is read-only, or if its place is taken.
+
+- **Two notes of a request never get the same place**, whatever `on_exists` says, also if the rules write it in two ways, such as `Out/n.md` and `Out/./n.md`, or by a folder that is a link. With `rename` the second one gets a number, and otherwise the answer is `409`. `overwrite` only replaces notes that are not in the request.
+- All are checked against the vault as it is before the first move. A note can go where one before it in the request was, but not into a folder that can only be made after another note has left its name. Send two requests for that.
+- A note that is named twice is filed once.
+
+**It can still stop half way** for reasons that show only when a note is moved: a full disk, a name that is too long for the file system, or another program that changes a note or a folder meanwhile. Then the notes before that one stay filed, and the answer has only the error.
 
 ---
 

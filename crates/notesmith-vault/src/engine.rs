@@ -2,13 +2,14 @@ use crate::{
     new_folder::create_folders,
     parse_note,
     rename::{ChangeFailed, change_and_move},
-    rename_new,
+    rename_new, same_entry,
     temp_file::{TempFile, file_system_of, lock_changes, lock_move},
 };
 use notesmith_core::{
     Note, NotesmithError, VaultEngine, VaultName, VaultPath, WriteResult, is_markdown_file_name,
     is_reserved_folder, traits::Result,
 };
+use notesmith_ofm::normal_path;
 use std::{
     collections::HashMap,
     fs,
@@ -223,6 +224,34 @@ pub fn check_move(
         return Err(refused(to, OTHER_FILE_SYSTEM));
     }
     Ok(None)
+}
+
+/// The same for all names of one place: links to folders are followed, and folders that are not there yet are taken as they are
+/// written. A link at the place itself is not followed.
+pub fn real_place(root: &Path, path: &VaultPath) -> Result<PathBuf> {
+    let file = path.resolve_for_writing(root)?;
+    let (Some(folder), Some(name)) = (file.parent(), file.file_name()) else {
+        return Err(refused(path, "it names no file"));
+    };
+    let there = folder.ancestors().find(|it| it.exists());
+    let there = there.unwrap_or(folder);
+    let mut place = fs::canonicalize(there).unwrap_or_else(|_| there.to_path_buf());
+    // Their parts, so without a `.` between them.
+    place.extend(folder.strip_prefix(there).into_iter().flatten());
+    place.push(name);
+    Ok(match folds_names(root) {
+        true => folded(&place),
+        false => place,
+    })
+}
+
+/// Whether `a` and `A` are the same file on the disk of this vault.
+fn folds_names(root: &Path) -> bool {
+    same_entry(&root.join(".notesmith"), &root.join(".NOTESMITH"))
+}
+
+fn folded(place: &Path) -> PathBuf {
+    normal_path(&place.to_string_lossy()).to_lowercase().into()
 }
 
 const OTHER_FILE_SYSTEM: &str =
@@ -696,6 +725,31 @@ mod tests {
     }
 
     #[cfg(unix)]
+    #[cfg(unix)]
+    #[test]
+    fn all_names_of_a_place_are_the_same_place() {
+        let root = tempfile::tempdir().unwrap();
+        fs::create_dir(root.path().join("a")).unwrap();
+        std::os::unix::fs::symlink("a", root.path().join("link")).unwrap();
+        let place = |path: &str| real_place(root.path(), &VaultPath::new(path)).unwrap();
+        for (one, other) in [
+            ("a/n.md", "a/./n.md"),
+            ("a/n.md", "./a//n.md"),
+            ("a/n.md", "link/n.md"),
+            ("a/b/c/n.md", "link/b/./c/n.md"),
+            ("new/n.md", "new/./n.md"),
+        ] {
+            assert_eq!(place(one), place(other), "{one} {other}");
+        }
+        assert_ne!(place("a/n.md"), place("n.md"));
+        // On a disk where the case of letters does not matter.
+        assert_ne!(place("a/n.md"), place("a/N.md"));
+        assert_eq!(
+            folded(Path::new("a/u\u{308}.md")),
+            folded(Path::new("A/\u{dc}.md"))
+        );
+    }
+
     #[test]
     fn the_list_has_what_a_note_can_show_and_the_notes_that_are_hidden() {
         use std::os::unix::{ffi::OsStrExt, fs::symlink};
