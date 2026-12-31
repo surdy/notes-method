@@ -40,10 +40,13 @@ switch of the reading view in [`viewer-switch.md`](viewer-switch.md).
 | Properties | left out | left out |
 | HTML in the note | what DOMPurify leaves, also SVG | what the library leaves, without fields, sound and film |
 
-**Rules.** The copied page is made from the finished page of `write` by a list of what may be there: elements, and for each its attributes. So nothing gets in only because
+**Rules.** The copied page is made from the finished page in parts (`write_parts`), the same that the reading view gets, by a list of what may be there: elements, and for each its attributes. So nothing gets in only because
 nobody thought of it. Not in it: classes, `data-*`, `id` but for footnotes, names of files in attributes, addresses of the daemon or with a token, scripts, fields, buttons, frames. The
-resolver for it gives out no addresses at all. An embedded note is read by the same rules as for the reading view: not if it is outside of the vault, hidden, or in a reserved folder.
-The page can begin with an `<li>` without a list, so it stands in an `<article>`.
+resolver for it gives out no addresses, only names of files. An embedded note is read by the same rules as for the reading view: not if it is outside of the vault, hidden, or in a reserved folder.
+A note can begin with an `<li>` without a list, so the page stands in an `<article>`, and each embedded note in a `<section>`.
+
+**Why not from `write`:** the plan was that at first. But in one text an embedded note with HTML falls out of its paragraph and out of its box (difference 10). From
+the parts, the copy can turn a paragraph with a note in it into a `<div>`, and nothing falls out. The parts are also what the judge compares.
 
 ## Steps
 
@@ -57,11 +60,11 @@ The page can begin with an `<li>` without a list, so it stands in an `<article>`
 
 ## What is needed from `notesmith-parity`
 
-Since the adapter hands over pages in parts, `write` is not compared with any capture, and from step 1 on it is what copying starts from. Needed **before step 1 is merged**, in the judge:
+For step 1 nothing, as copying starts from the parts, which are compared with the captures. `write`, the page as one text, has been compared with none since the adapter
+hands over parts, and after step 1 nothing but tests and the adapter calls it. So one of two things, neither of which holds up step 1:
 
-- each case also compared as one text, from `Renderer::render` of `candidates/ofm.rs`, which still calls `write`
-- a list of known failures of its own for that, because embedded notes with HTML differ on purpose in one text (difference 10)
-- pages without embeds have to pass or fail as those in parts do; anything else is a mistake in the library
+- **`write` goes** (recommended), with the rules in the library that only a joined text needs. `Renderer::render` of `candidates/ofm.rs` then has to do without it: a change of the judge first.
+- or it stays, and then each case has to be compared as one text too, with a list of known failures of its own for embedded notes with HTML.
 
 Before step 4: a judge without `current`, and `guard.rs` without the path of `notesmith-html`. The copied page itself has no capture, as Obsidian has no such page. Its tests have fixed texts.
 
