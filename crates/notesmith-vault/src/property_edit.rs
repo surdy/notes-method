@@ -591,14 +591,27 @@ fn is_same(one: Value, other: Value) -> bool {
     }
 }
 
+/// Whether the value behind this text has a tag, such as `!t`. An anchor can be between them.
+fn has_tag(before: &str) -> bool {
+    let line = &before[line_start(before, before.len())..];
+    let mut words = line.split_whitespace().rev();
+    let word = words.find(|word| !word.starts_with('&'));
+    let word = word.unwrap_or_default().trim_start_matches(['[', '{']);
+    // With one of these it is the end of a text or of another value.
+    word.starts_with('!') && !word.contains(['\'', '"', ',', ']', '}'])
+}
+
 /// Whether this value of the note is the wanted one.
 fn is(found: Value, wanted: &Yaml, note: &str) -> bool {
+    let written = note.get(found.span()).unwrap_or_default();
+    // Obsidian does not look at a tag, but for others the value is not the same with it.
+    if has_tag(&note[..found.span().start.min(note.len())]) {
+        return false;
+    }
     match (found.data(), wanted) {
         (Data::Null, Yaml::Null) => true,
         (Data::Bool(found), Yaml::Bool(wanted)) => found == *wanted,
-        (Data::Number(_), Yaml::Number(wanted)) => {
-            is_number(note.get(found.span()).unwrap_or_default(), wanted)
-        }
+        (Data::Number(_), Yaml::Number(wanted)) => is_number(written, wanted),
         (Data::Text(found), Yaml::String(wanted)) => found == wanted,
         (Data::List(found), Yaml::Sequence(wanted)) => {
             found.len() == wanted.len() && found.zip(wanted).all(|(found, it)| is(found, it, note))

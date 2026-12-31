@@ -6153,7 +6153,8 @@ mod tests {
             )
         };
         let answer = update(None).and_then(|told| update(told["preview_token"].as_str()));
-        (answer, std::fs::read_to_string(file).unwrap())
+        // Another title is another file.
+        (answer, std::fs::read_to_string(file).unwrap_or_default())
     }
 
     #[test]

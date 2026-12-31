@@ -1092,11 +1092,6 @@ tags: [meeting, inbox]
         for &(old, said) in super::any_value::OLD {
             let own = super::any_value::properties("tags", old);
             let note = format!("---\n{own}---\nb");
-            let before = match super::any_value::value(&note, "tags") {
-                Value::Null => Vec::new(),
-                Value::Sequence(items) => items,
-                one => vec![one],
-            };
             for (add, remove) in [
                 (&["new"][..], &[][..]),
                 (&["topic", "123"], &[]),
@@ -1108,6 +1103,11 @@ tags: [meeting, inbox]
                 let Ok(plan) = plan else {
                     assert_eq!(said, None, "{old:?}");
                     continue;
+                };
+                let before = match super::any_value::value(&note, "tags") {
+                    Value::Null => Vec::new(),
+                    Value::Sequence(items) => items,
+                    one => vec![one],
                 };
                 let is = |item: &Value, tag: &&str| match item {
                     Value::String(text) => text == tag,

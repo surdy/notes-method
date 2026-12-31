@@ -361,6 +361,23 @@ fn a_value_is_written_so_that_it_is_read_as_the_same() {
     }
 }
 
+#[test]
+fn the_last_of_several_changes_of_a_property_counts() {
+    let note = "---\na: 1\n2: x\n---\nb";
+    let changed = change_properties(note, |all| {
+        assert_eq!(all.get("2"), Some(&"x".into()));
+        all.set("a", 5);
+        all.remove("a");
+        assert_eq!(all.get("a"), None);
+        all.set("a", 3);
+        all.set("2", "y");
+        assert_eq!(all.get("2"), Some(&"y".into()));
+        all.set("new", 1);
+        all.remove("new");
+    });
+    assert_eq!(changed.unwrap(), "---\na: 3\n2: y\n---\nb");
+}
+
 /// Whatever was there. Only a value that belongs to others too is refused.
 #[test]
 fn who_is_told_that_a_value_was_set_finds_it() {

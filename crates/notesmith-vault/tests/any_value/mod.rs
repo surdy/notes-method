@@ -55,6 +55,10 @@ pub const OLD: &[(&str, Option<&str>)] = &[
     (" {a: 1}", Some(r#"{"a":1}"#)),
     ("\n  a: 1.0", Some(r#"{"a":1}"#)),
     (" !t topic", None),
+    (" !t &v topic", None),
+    (" &v !t topic", None),
+    (" [!t topic]", None),
+    (" ['x !t', topic]", Some(r#"["x !t","topic"]"#)),
     (" *w", None),
     (" &v topic", Some(r#""topic""#)),
 ];
@@ -82,6 +86,7 @@ pub const NEW: &[&str] = &[
     "-9007199254740992",
     "[]",
     r#"["topic"]"#,
+    r#"["x !t","topic"]"#,
     r#"["fact"]"#,
     r#"["fact","topic"]"#,
     "[123]",
