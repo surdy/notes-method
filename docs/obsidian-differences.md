@@ -2,7 +2,7 @@
 
 Notesmith has a new parser, `notesmith-ofm`, which is to show and index notes as Obsidian 1.16.2 does ([epic #309](https://github.com/surdy/notes-method/issues/309)). It is compared with the real Obsidian on thousands of notes. This page lists where the two differ **on purpose**. Any other difference is a mistake to be fixed.
 
-The reading view, [tasks](#tasks), and the [links, tags and inline fields](#links-tags-and-inline-fields) that the index has from the text of notes go by it. Not yet the properties, which note a link leads to, renaming, and the editor ([#326](https://github.com/surdy/notes-method/issues/326)), and **Copy as HTML** ([#327](https://github.com/surdy/notes-method/issues/327)): for those this describes what is to come. None of it changes a note on disk.
+The reading view, **Copy as HTML** (which Obsidian does not have, see [what is in it](view-modes.md#copy-as-html)), [tasks](#tasks), and the [links, tags and inline fields](#links-tags-and-inline-fields) that the index has from the text of notes go by it. Not yet the properties, which note a link leads to, renaming, and the editor ([#326](https://github.com/surdy/notes-method/issues/326)): for those this describes what is to come. None of it changes a note on disk.
 
 The maintainer decided all of these from 2026-12-26 to 2026-12-30. A new one needs such a decision too. The numbers stay as they are, so new ones are at the end of a table.
 

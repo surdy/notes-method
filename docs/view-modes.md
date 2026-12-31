@@ -124,7 +124,7 @@ For now, **Settings → Editor → Previous reading view** brings the reading vi
 
 A note can come from anywhere: a web clip, a shared vault, another server. So Reading View only shows HTML that cannot run a script or change the app around it. What stays, and what is different from Obsidian, is in [Differences from Obsidian](obsidian-differences.md#html-written-in-a-note).
 
-**Copy as HTML** and the previous reading view have other rules for now:
+The previous reading view has other rules:
 
 | In a note | Result |
 |-----------|--------|
@@ -138,6 +138,24 @@ A note can come from anywhere: a web clip, a shared vault, another server. So Re
 | Elements with more than 200 attributes, or nested more than 500 deep | the note is shown as text, with the reason |
 | Scripts, event handlers such as `onclick`, and links that run script | dropped |
 | Forms, buttons and other controls, `<object>`, `<embed>`, `<base>`, `<meta>` | dropped; their text stays |
+
+### Copy as HTML
+
+**Copy as HTML** in the command palette, and `notesmith copy-html`, make a page of the saved note for other programs, such as a mail or a word processor. It has the text that Reading View shows, also that of embedded notes, with styles of its own. It is for others, so some things are not as in Reading View:
+
+| In the note | In the copy |
+|-------------|-------------|
+| Links to notes and to headings | only their text |
+| Links to other sites, and `mailto:`, `tel:` and `sms:` | stay. Those with any other scheme, or to this computer, such as `http://localhost`, are only text |
+| Pictures, sound, PDF and other files of the vault | their name, or the text that the note has for them |
+| Pictures from the web | stay, and load from there when the copy is shown |
+| Tasks | ☐, or ☑ for every other status |
+| Callouts and `<details>` that are folded | open |
+| Formulas and Mermaid diagrams | their source |
+| Buttons, fields, sound and video | left out; of sound and video from the web the address is there |
+| Properties, comments, and what is hidden | left out |
+
+A copy has no address of Notesmith and no folder of the computer in it, but for what the text of the note says.
 
 ### Links to headings and blocks
 

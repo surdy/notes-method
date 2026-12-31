@@ -169,7 +169,7 @@ export async function getNoteHtmlInline(vault: string, path: string): Promise<st
 	const res = await apiFetch(
 		`${API_BASE}/api/v/${encodeURIComponent(vault)}/html/${encodePath(path)}?inline_styles=true`
 	);
-	if (!res.ok) throw new Error(`Failed to render note HTML: ${res.status}`);
+	if (!res.ok) throw await refusal(res, 'Failed to render note HTML');
 	return res.text();
 }
 

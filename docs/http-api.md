@@ -431,7 +431,7 @@ Render a single note body to HTML using the daemon's markdown renderer. YAML fro
 
 | Parameter | Description | Default |
 |-----------|-------------|---------|
-| `inline_styles` | When `true`, returns a complete HTML document with embedded CSS and plain `href` links for portable clipboard/email pasting. | `false` |
+| `inline_styles` | When `true`, returns the note as a complete HTML document for other programs, with embedded notes and with its styles in each element. [What is in it](view-modes.md#copy-as-html), and why. | `false` |
 
 **Example:**
 ```bash
@@ -443,7 +443,7 @@ curl "http://127.0.0.1:27183/api/v/work/html/Customers/Acme%20Corp/Acme%20Corp.m
 
 **Response:** `200 OK` — HTML markup as `text/html`
 
-HTML in the note is passed through as it is, script included. A client that puts the answer into a page of its own must filter it first, as the app does.
+Without `inline_styles`, which is for the previous reading view, HTML in the note is passed through as it is, script included. A client that puts the answer into a page of its own must filter it first, as the app does.
 
 **Errors:**
 - `404` — vault or note not found
