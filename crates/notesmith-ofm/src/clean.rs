@@ -1303,6 +1303,41 @@ struct Cleaner<'p> {
     in_paragraph: Vec<InParagraph>,
 }
 
+/// Which places of a page are in a tag of the writer, asked from the front to the back. What the page has there nobody typed, but the author typed
+/// the text between those tags. That goes by the signs alone: outside of the HTML of the note each `<` starts a tag of the writer and each
+/// `>` ends one, as in its texts and values both are escaped, and no such tag goes on into the HTML of the note.
+#[derive(Clone, Copy)]
+struct OwnTags<'p> {
+    page: &'p str,
+    notes: &'p [(u32, u32)],
+    at: usize,
+    is_in: bool,
+}
+
+impl OwnTags<'_> {
+    fn from(mut self, at: usize) -> Self {
+        self.are_at(at);
+        self
+    }
+
+    fn are_at(&mut self, at: usize) -> bool {
+        let before = self
+            .notes
+            .partition_point(|(start, _)| *start as usize <= at);
+        let last = before.checked_sub(1).and_then(|it| self.notes.get(it));
+        let end = last.map_or(0, |(_, end)| *end as usize);
+        if self.at < end {
+            (self.at, self.is_in) = (end, false);
+        }
+        let signs = self.page.get(self.at..at).unwrap_or_default();
+        if let Some(sign) = signs.rfind(['<', '>']) {
+            self.is_in = signs.get(sign..).is_some_and(|it| it.starts_with('<'));
+        }
+        self.at = self.at.max(at);
+        self.is_in
+    }
+}
+
 /// A table that has ended its paragraph, and that was the first thing in there, or in an element in there. For Obsidian it is in it, so
 /// its cells have directions if nothing comes behind it, by captures that are not in the corpus yet.
 struct InParagraph {
@@ -1581,6 +1616,17 @@ impl<'p> Cleaner<'p> {
             .partition_point(|(start, _)| *start as usize <= at);
         let last = before.checked_sub(1).and_then(|it| self.all_notes.get(it));
         last.is_some_and(|(_, end)| at < *end as usize)
+    }
+
+    /// From this place on.
+    fn own_tags(&self, at: usize) -> OwnTags<'p> {
+        OwnTags {
+            page: self.page,
+            notes: self.all_notes,
+            at: 0,
+            is_in: false,
+        }
+        .from(at)
     }
 
     /// Where a tag of the note ends in this part of it, which is no value in quotes: at the first `&gt;` of the writer, or not in there.
@@ -1981,6 +2027,7 @@ impl<'p> Cleaner<'p> {
         let mut at = skip(start, is_in_name);
         let name = start..at;
         self.attributes.0.clear();
+        let mut tags = self.own_tags(at);
         loop {
             let before = at;
             at = skip(at, |it| is_space(it) || it == '/');
@@ -2010,12 +2057,7 @@ impl<'p> Cleaner<'p> {
                 let start = skip(equals + 1, is_space);
                 let quote = page.get(start..)?.chars().next()?;
                 if matches!(quote, '"' | '\'') {
-                    let quotes = page.get(start + 1..)?.match_indices(quote);
-                    let mut quotes = quotes.map(|(at, _)| start + 1 + at).peekable();
-                    let first = quotes.peek().copied()?;
-                    // If there is no other one, all of the page would be in the value. So the first one counts then.
-                    let last = quotes.find(|at| !self.is_of_direction(*at, start + 1));
-                    value = start + 1..last.unwrap_or(first);
+                    value = start + 1..self.end_of_value(start + 1, quote, tags)?;
                     at = value.end + 1;
                 } else {
                     // `a=>` has no value.
@@ -2026,7 +2068,7 @@ impl<'p> Cleaner<'p> {
             }
             // Obsidian gives the writer's elements theirs later, so a tag that goes on into one of these does not take it.
             let is_direction = page.get(name.start..at) == Some(DIRECTION.trim_start());
-            if is_direction && !self.is_in_note(name.start) {
+            if is_direction && tags.are_at(name.start) {
                 continue;
             }
             if self.attributes.0.len() < MOST_ATTRIBUTES {
@@ -2039,25 +2081,41 @@ impl<'p> Cleaner<'p> {
         }
     }
 
-    /// Whether the quotation mark at this place is one of those around a direction that the writer gives in this value. Obsidian adds that later, so
-    /// for a tag of the note that goes on up to there, it is not there.
-    fn is_of_direction(&self, at: usize, value: usize) -> bool {
-        let is_start = |start: usize| {
-            let rest = self.page.get(start..);
-            let is_one = rest.is_some_and(|it| it.starts_with(DIRECTION));
-            is_one && start >= value && !self.is_in_note(start)
+    /// Where a value of the note ends that starts here, behind this quotation mark. The next one that the author typed ends it, also behind a blank
+    /// line, as in Obsidian. The directions of the writer are not there yet for Obsidian. Any other quotation mark of the writer would end the
+    /// value there. Here the value has no end then, as when there is none at all, and the first one of the page counts: whatever that is, all of
+    /// the text behind it is shown.
+    fn end_of_value(&self, start: usize, quote: char, mut tags: OwnTags<'p>) -> Option<usize> {
+        let quotes = self.page.get(start..)?.match_indices(quote);
+        let mut quotes = quotes.map(|(at, _)| start + at).peekable();
+        let first = quotes.peek().copied()?;
+        // Both of its marks, unless it starts before the value: then the tag of the note has this direction itself.
+        let is_of_direction = |at: usize| {
+            let before = self.page.get(start..at).unwrap_or_default();
+            let is_behind = |sign: &str| {
+                let parts = DIRECTION.rsplit_once(sign).unwrap_or_default();
+                before.ends_with(parts.0)
+            };
+            is_behind("\"auto\"") || is_behind("\"")
         };
-        let (first, last) = (" dir=".len(), DIRECTION.len() - 1);
-        [first, last]
-            .into_iter()
-            .any(|it| at.checked_sub(it).is_some_and(is_start))
+        for at in quotes {
+            if !tags.are_at(at) {
+                return Some(at);
+            }
+            if !is_of_direction(at) {
+                break;
+            }
+        }
+        Some(first)
     }
 
     /// The value of an attribute, without the directions of the writer that are in it.
     fn without_directions(&self, value: Range<usize>) -> Result<Cow<'p, str>, Refusal> {
         let page = self.page;
         let text = page.get(value.clone()).unwrap_or_default();
-        let is_of_writer = |(at, _): &(usize, &str)| !self.is_in_note(value.start + at);
+        let mut tags = self.own_tags(value.start);
+        // The same can be in a text, where the author typed it.
+        let is_of_writer = |(at, _): &(usize, &str)| tags.are_at(value.start + at);
         let mut directions = text
             .match_indices(DIRECTION)
             .filter(is_of_writer)

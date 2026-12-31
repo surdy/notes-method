@@ -5834,24 +5834,172 @@ fn quotation_marks_that_go_on_behind_a_block() {
     }
 }
 
-/// It would take all that is behind it, as in Obsidian. By the list of broken HTML in `docs/obsidian-differences.md` it does not.
+/// All that is no tag. In a value no `<` and no `>` stays as it is.
+fn shown_text(page: &str) -> String {
+    let parts = page.split('<').map(|it| it.rsplit('>').next().unwrap());
+    parts.collect()
+}
+
+/// It would take all that is behind it, as in Obsidian. By the list of broken HTML in `docs/obsidian-differences.md` it does not. The quotation
+/// marks of the writer's own tags end nothing either.
 #[test]
 fn a_quotation_mark_that_is_never_closed_does_not_take_the_note() {
-    for (source, shown) in [
-        ("<div title=\"a\n\nb\n\nc", vec!["c"]),
-        ("<div title=\"a\n\n- b\n- c\n\nd", vec!["c", "d"]),
-        (
-            "x\n\n> [!note] a\n> <div title=\"b\n\nc\n\nd",
-            vec!["x", "d"],
-        ),
-        ("- <div title=\"a\n- b\n\nc", vec!["c"]),
+    for behind in [
+        "c",
+        "- c\n- d",
+        "c [[link]] d",
+        "c [link](http://e.com) d",
+        "c [link](b.md \"title\") d",
+        "## c",
+        "- [ ] c",
+        "> [!note] c\n> d",
+        "c ![[n0]] d",
+        "```js\nc\n```",
+        "```\nc\n```",
+        "c #tag d",
+        "| c | d |\n| --- | :-: |\n| e | f |",
+        // Nothing of the writer has this one, and all is gone with it, in Obsidian too.
+        "c it\u{2019}s d",
     ] {
-        let found = page(source, false);
-        check_elements(&found);
-        for part in shown {
-            assert!(found.contains(&format!(">{part}</")), "{source:?}: {found}");
+        for open in [
+            "<div title=\"a\n\nb\n\n",
+            "> [!note] a\n> <div title=\"a\n\nb\n\n",
+        ] {
+            let source = format!("{open}{behind}\n\ne");
+            let found = page(&source, false);
+            check_elements(&found);
+            let text = shown_text(&found);
+            let words = ["b", "c", "link", "d", "e"];
+            for word in words
+                .iter()
+                .filter(|it| behind.contains(**it) || ["b", "e"].contains(it))
+            {
+                assert!(text.contains(word), "{word} of {source:?}: {found}");
+            }
         }
     }
+    // Links, headings and the like behind it are still what they are.
+    for (behind, element) in [
+        ("[[link]]", "<a class=\"internal-link\""),
+        ("## c", "<h2 "),
+        ("- [ ] c", "<ul class=\"contains-task-list\""),
+        ("```js\nc\n```", "<pre class=\"language-js\""),
+        ("![[n0]]", "class=\"internal-embed"),
+    ] {
+        let found = page(&format!("<div title=\"a\n\nb\n\n{behind}\n\ne"), false);
+        assert!(found.contains(element), "{behind:?}: {found}");
+    }
+}
+
+/// The author typed it, so it is no direction that Obsidian does not have yet.
+#[test]
+fn a_direction_in_a_text_is_a_text() {
+    for (source, expected) in [
+        // It ends the value.
+        (
+            "<div title=\"a\n\nb dir=\"auto\" c\n\nd \"e\" f",
+            "<div title=\"a\n&lt;p&gt;b dir=\">\n<p dir=\"auto\">d \"e\" f</p></div>",
+        ),
+        // With the other quotation marks it stays in it, and that of the paragraph does not.
+        (
+            "<div title='a\n\nb dir=\"auto\" c' d>e</div>",
+            "<div title=\"a\n&lt;p&gt;b dir=&quot;auto&quot; c\">e</div><p dir=\"auto\"></p>",
+        ),
+        // Straight behind HTML of the note, with a direction of the writer before that.
+        (
+            "<div title=\"a\n\n<i>b</i>\"c",
+            "<div title=\"a\n&lt;p&gt;&lt;i&gt;b&lt;/i&gt;\"></div>",
+        ),
+        // A tag that goes on up to there takes it.
+        (
+            "<div title=\"a\n\nb \" dir=\"auto\" lang=\"de\">c",
+            "<div title=\"a\n&lt;p&gt;b\" lang=\"de\" dir=\"auto\">c<p></p></div>",
+        ),
+    ] {
+        assert_eq!(page(source, false), expected, "{source:?}");
+    }
+}
+
+/// Notes of parts with a value that is never closed before them. In Obsidian the text is lost up to the first quotation mark, whoever wrote it, but for
+/// directions. Here it may never be more, and if the writer wrote that one, or nobody, nothing is lost.
+#[test]
+fn an_open_value_takes_no_more_than_in_obsidian() {
+    #[derive(Clone, Copy, PartialEq)]
+    enum By {
+        Nobody,
+        Author,
+        Writer,
+    }
+    const PARTS: [(&str, By); 24] = [
+        ("W", By::Nobody),
+        ("- W\n- x", By::Nobody),
+        ("> W", By::Nobody),
+        ("*W* it's", By::Nobody),
+        ("1. W", By::Nobody),
+        ("<i>W</i>", By::Nobody),
+        ("W dir=auto", By::Nobody),
+        ("say \"x\" W", By::Author),
+        ("x dir=\"auto\" W", By::Author),
+        (" dir=\"auto\"", By::Author),
+        ("<b title=\"x\">W</b>", By::Author),
+        ("<p dir=\"auto\">W</p>", By::Author),
+        ("- \"W", By::Author),
+        ("> [!note] W", By::Writer),
+        ("# W", By::Writer),
+        ("[[W]]", By::Writer),
+        ("[W](http://x.com)", By::Writer),
+        ("- [ ] W", By::Writer),
+        ("#W", By::Writer),
+        ("```js\nW\n```", By::Writer),
+        ("![[W]] W", By::Writer),
+        ("$x$ W", By::Writer),
+        ("[[x\"y]] W", By::Writer),
+        ("[W](b.md \"x\")", By::Writer),
+    ];
+    const OPEN: [&str; 6] = [
+        "<div title=\"a",
+        "x <b title=\"a",
+        "> [!note] x\n> <div title=\"a",
+        "- <span class=\"a",
+        "<div><a href=\"a",
+        "<p dir=\"rtl\" title = \"a",
+    ];
+    let mut random = 1_u64;
+    let mut next = |below: usize| {
+        random ^= random << 13;
+        random ^= random >> 7;
+        random ^= random << 17;
+        (random % below as u64) as usize
+    };
+    let mut counts = [0; 3];
+    for _ in 0..if cfg!(debug_assertions) {
+        20_000
+    } else {
+        200_000
+    } {
+        let parts: Vec<_> = (0..1 + next(7)).map(|_| PARTS[next(PARTS.len())]).collect();
+        let mut source = OPEN[next(OPEN.len())].to_string();
+        for (index, (part, _)) in parts.iter().enumerate() {
+            source.push_str("\n\n");
+            source.push_str(&part.replace('W', &format!("word{index}")));
+        }
+        let first = parts.iter().position(|it| it.1 != By::Nobody);
+        let by = first.map_or(By::Nobody, |it| parts[it].1);
+        counts[by as usize] += 1;
+        // What is in the part that ends the value can be in the tag still.
+        let from = first.filter(|_| by == By::Author).map_or(0, |it| it + 1);
+        let found = page(&source, false);
+        check_elements(&found);
+        let text = shown_text(&found);
+        for (index, (part, _)) in parts.iter().enumerate().skip(from) {
+            let word = format!("word{index}");
+            assert!(
+                !part.contains('W') || text.contains(&word),
+                "{word} of {source:?}: {found}"
+            );
+        }
+    }
+    assert!(counts.iter().all(|it| *it > 500), "{counts:?}");
 }
 
 /// Obsidian has the table in the paragraph, so the first `</p>` ends that. Only what is behind it makes another one.

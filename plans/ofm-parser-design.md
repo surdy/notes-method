@@ -677,8 +677,11 @@ a browser does and writes a new one:
 - **A table ends its paragraph**, as in a browser that reads the page in the standard way. In Obsidian it is in the paragraph, and so is text of the table that is outside of its cells: `a <table>b</table>` is `a b` there.
   Here `b` is behind the paragraph and before the table. To have it in the paragraph, what is written already would have to change for a text that comes later. The empty `<p>` that the end tag of the paragraph
   leaves has no `dir`. It has that for the first `</p>` only: a second one makes an empty paragraph in Obsidian too, with its `dir`.
-- **A value that goes on behind its block** (#323), because its second `"` is missing, ends at the next `"` of the page. Obsidian gives the directions later, so those of the writer are not there for it: they
-  neither end the value nor are they in it. If there is no other `"`, the first one counts as before, or the value would take all that is left of the note, as it does in Obsidian. A value never goes beyond its page: an embedded note is read alone first. All else that the writer has and Obsidian does not can still end it sooner or later, such as other attributes of a callout.
+- **A value that goes on behind its block** (#323), because its second `"` is missing, ends at the next `"` that the author typed, in HTML or in text. Obsidian gives the directions later, so those of the writer are not there for it: they
+  neither end the value nor are they in it. Any other `"` of the writer, such as in the tag of a link or a heading, ends it in Obsidian, and the text up to there is gone. If one of these comes first, or none at all, the value has no end for us: the first `"` of the page counts,
+  whatever it is of, which is mostly the direction of the next paragraph, and all text behind it is shown. So never more text is lost than in Obsidian (`an_open_value_takes_no_more_than_in_obsidian`).
+  Who wrote a `"` goes by where it is and not by how it looks, as somebody can type ` dir="auto"`: outside of the HTML of the note, what is between a `<` and a `>` is a tag of the writer, because in its texts and values both are escaped, and the rest is typed (`OwnTags`).
+  A value never goes beyond its page: an embedded note is read alone first, and for what is before it the page ends there. With `'` it is the same, but the writer has none outside of values, so without a second one all that is behind it is gone, as in Obsidian.
 
 What the HTML standard says in 13.2.4.3 and 13.2.6 about elements that start again (`a`, `b`, `code`, `nobr` and so on, in the
 "list of active formatting elements"), and what becomes of it on a page:

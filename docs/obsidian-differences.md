@@ -42,7 +42,7 @@ These are the cases of 10 that are known:
 - a table in HTML that starts inside a paragraph, such as `a <table>…</table>`: Notesmith ends the paragraph before the table, as any browser does with a standard page, and Obsidian has the table inside it. Text that is in the table but outside of its cells is in the same line as `a` in Obsidian, and in a line of its own in Notesmith, between `a` and the table. The order is the same.
 - an unknown tag, or an `<object>`, that ends while formatting inside it is still open, such as `<x><b>a</x>b`: what looks the same can be in one element here and in two there.
 - a comment, a `<style>` or a `<title>` that starts in the title of a callout that can be folded, and is not closed: the callout has nothing below its title in both, but here it still counts as folded.
-- a value in quotes that is never closed, in a block of HTML, such as `<div title="a`, a blank line and more text: Obsidian shows nothing of what is behind it, Notesmith shows it.
+- a value in double quotes without its second `"`, such as `<div title="a`, a blank line and more text: Obsidian shows nothing of the text up to the next `"` of its page, which can be one of its own, such as that of a link or a heading, or of all of it. Notesmith shows that text, unless the next `"` is one that is typed in the note: up to there it is a part of the value, as in Obsidian.
 - an embedded note that has HTML, or that is within HTML of the note around it, such as a `<b>` that is never closed: some tags at the border between the two go or change, such as those of list items without a list. The reading view does not have this, as embedded notes are parts of their own there. It is to stay only for copying as HTML.
 
 ### Other notes

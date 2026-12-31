@@ -827,6 +827,35 @@ fn a_note_in_code_with_a_language_is_its_link() {
 
 /// A quotation mark that is left open in an embedded note takes nothing of the note around it, and one in that nothing behind its page.
 /// The embedded note is read alone, before the page has it.
+/// A quotation mark that is only in an embedded note ends no value of the note around it.
+#[test]
+fn an_embedded_note_ends_no_value_around_it() {
+    for text in [
+        "in \"x\" y",
+        "<b title=\"x\">in</b>",
+        "in dir=\"auto\"",
+        "<div title=\"in",
+        "\"",
+        "in",
+    ] {
+        let vault = Vault::new(&[("a.md", ""), ("b.md", text)]);
+        for open in [
+            "<div title=\"a\n\none",
+            "> [!note] x\n> <div title=\"a\n\none",
+        ] {
+            let page = vault.page(&format!("{open}\n\n![[b]]\n\ntwo"));
+            let (before, after) = page.split_once("internal-embed").expect(&page);
+            assert!(before.contains(">one<"), "{text:?} {open:?}: {page}");
+            assert!(after.contains(">two</p>"), "{text:?} {open:?}: {page}");
+            // One of the note itself does, but not beyond the embed.
+            let page = vault.page(&format!("{open} \"\n\nbetween\n\n![[b]]\n\ntwo"));
+            assert!(!page.contains(">one"), "{text:?} {open:?}: {page}");
+            assert!(page.contains(">between</p>"), "{text:?} {open:?}: {page}");
+            assert!(page.contains(">two</p>"), "{text:?} {open:?}: {page}");
+        }
+    }
+}
+
 #[test]
 fn an_open_value_stays_in_its_note() {
     for open in [

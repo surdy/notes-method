@@ -576,6 +576,18 @@ pub fn all(bytes: usize) -> Vec<(&'static str, String)> {
         after("<main title=\"a\n\n", "b\n\n"),
     ));
     patterns.push((
+        "a value over directions that are typed",
+        after("<main title='a\n\n", "b dir=\"auto\" ") + "'>",
+    ));
+    patterns.push((
+        "typed directions in a tag",
+        after("<main title=\"a\n\n\"", "b dir=\"auto\" "),
+    ));
+    patterns.push((
+        "values without an end over links",
+        after("", "<i title=\"a\n\n[[b]]\n\n"),
+    ));
+    patterns.push((
         "texts beside a table",
         after("<table>", "b</td> </td><c></c>"),
     ));
