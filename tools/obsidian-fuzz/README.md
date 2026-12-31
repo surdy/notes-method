@@ -118,6 +118,7 @@ The rules are in `src/approved_page.rs` of the crate for pages and in `src/appro
   same declarations in the same order and both end with the `overflow-x: auto` that Obsidian and the library add, and if no style of the note has an `overflow` of its own. A colour with a `#` may be the same one with `rgb` or `rgba`, a 0 may be
   `0px` where a length can be, a number may have another spelling, and words may have other capitals, but not names of fonts and bullets. All else that a browser makes shorter or longer counts, such as `rgb(1 2 3)`, and so does such a style
   together with one that goes.
+- **A table has to scroll.** What an author lets scroll goes, but if an element with a table right inside of it has any `overflow` or `overflow-x` on Obsidian's page, the candidate's has to have `overflow-x: auto`, whatever the note says.
 - **A `dir` that does not exist** may be missing, and so may a `src` or an `href` on an element that does nothing with it, mostly in a tag that was not closed before the next one.
 - **A frame without an address**, or with one that begins with `about:`, is taken out. If the candidate has anything in its place, that counts.
 - **`id` and `name` that the browser has itself**, such as `title` or `links`: Obsidian takes them away, because a page could hide something of the

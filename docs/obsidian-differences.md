@@ -114,7 +114,7 @@ These go too, by the same reasons. They were found later, by tries and measureme
 | `text-shadow` in a unit that goes by the size of the text, such as `em`; more than four shadows | beside large text the shadow is far away, over other text; many of them take WebKit half a minute |
 | `text-wrap: balance` and `text-wrap: pretty` | WebKit takes up to 70 times as long for long paragraphs |
 
-And these, which are rare in notes. A `*` stands for all names that begin so, and a name also stands for its spellings with `-webkit-`, `-moz-`, `-ms-` or `-o-` before it, such as `-moz-columns`.
+And these, which are rare in notes. A `*` stands for all names that begin so, and a name also stands for its spellings with `-webkit-`, `-moz-`, `-ms-` or `-o-` before it, such as `-moz-columns`. Styles that count do so only under their plain name, so `-webkit-border-radius` goes, too.
 
 | Group | Styles | What is seen in Notesmith |
 |---|---|---|

@@ -2864,6 +2864,84 @@ fn a_style_like_the_one_of_another_element() {
     }
 }
 
+/// What an author lets scroll does not have to, but a table does.
+#[test]
+fn a_table_that_does_not_scroll_any_more() {
+    let page = |first: &str, inside: &str, second: &str| {
+        format!("<div{first}>{inside}</div><div{second}>b</div>")
+    };
+    let style = |style: &str| format!(" style=\"{style}\"");
+    let why = "style with other properties";
+    let (author, gone) = (style("opacity:0;overflow-x:auto"), style("opacity:0"));
+    for (tag, own, without) in [
+        (
+            style("color:red"),
+            style("color: red; overflow-x: auto;"),
+            style("color: red;"),
+        ),
+        (String::new(), style("overflow-x: auto;"), String::new()),
+        (
+            style("float:left"),
+            style("float: left; overflow-x: auto;"),
+            String::new(),
+        ),
+    ] {
+        let note = page(&tag, TABLE, &author);
+        let theirs = page(&own, TABLE, &author);
+        assert_left(&note, &theirs, &page(&without, TABLE, &author));
+        assert_left(&note, &theirs, &page(&without, TABLE, &gone));
+        let theirs = page(&own, &format!("<b>c</b>{TABLE}"), &author);
+        assert_left(
+            &note,
+            &theirs,
+            &page(&without, &format!("<b>c</b>{TABLE}"), &gone),
+        );
+    }
+    // Also if the author has it on this very element, or only in code.
+    for own in [
+        "overflow-x: auto; color: red;",
+        "overflow: auto;",
+        "overflow: auto hidden; color: red;",
+    ] {
+        let theirs = page(&style(own), TABLE, "");
+        let color = if own.contains("color") {
+            style("color: red;")
+        } else {
+            String::new()
+        };
+        assert_left(&theirs, &theirs, &page(&color, TABLE, ""));
+    }
+    let theirs = page(&style("overflow-x: auto;"), TABLE, "");
+    assert_left(
+        "`<div style=\"overflow-x: hidden\">`",
+        &theirs,
+        &page("", TABLE, ""),
+    );
+    // This is no scrolling.
+    let own = style("overflow-wrap: anywhere; float: left;");
+    let ours = page(&style("overflow-wrap: anywhere;"), TABLE, "");
+    assert_approved(&page(&own, TABLE, ""), &page(&own, TABLE, ""), &ours, why);
+    // The author's own goes, and what else goes may do so if the table still scrolls.
+    let (tag, own) = (style("color:red"), style("color:red; overflow-x: auto;"));
+    let ours = page(&own, TABLE, &gone);
+    assert_approved(
+        &page(&tag, TABLE, &author),
+        &page(&own, TABLE, &author),
+        &ours,
+        why,
+    );
+    let (own, left) = ("float: left; overflow-x: auto;", style("overflow-x: auto;"));
+    let note = page(&style("float:left"), TABLE, "");
+    assert_approved(
+        &note,
+        &page(&style(own), TABLE, ""),
+        &page(&left, TABLE, ""),
+        why,
+    );
+    let note = page(&author, "a", "");
+    assert_approved(&note, &note, &page(&gone, "a", ""), why);
+}
+
 /// Difference 26.
 #[test]
 fn a_direction_that_does_not_exist() {

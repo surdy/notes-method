@@ -704,7 +704,8 @@ fn at_place(
             }
             return why(ANEW);
         }
-        if let Some(found) = attributes(tags, theirs, ours) {
+        let has_table = place_of_table(&obsidian[at..]).is_some();
+        if let Some(found) = attributes(tags, has_table, theirs, ours) {
             let (name, new) = found;
             obsidian[at] = new;
             return why(name);
@@ -1046,7 +1047,12 @@ const COPY_ICON: &str = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" 
 // --- Attributes ---------------------------------------------------------------------------------
 
 /// Obsidian's element with one of the approved changes, if the candidate has this change.
-fn attributes(tags: &[Node], theirs: &Node, ours: &Node) -> Option<(&'static str, Node)> {
+fn attributes(
+    tags: &[Node],
+    has_table: bool,
+    theirs: &Node,
+    ours: &Node,
+) -> Option<(&'static str, Node)> {
     let (
         Data::Element { name, attrs },
         Data::Element {
@@ -1070,7 +1076,9 @@ fn attributes(tags: &[Node], theirs: &Node, ours: &Node) -> Option<(&'static str
         let is_gone = ours.is_none();
         let why = match attribute.as_str() {
             "style"
-                if is_free && is_allowed_style(name, value, ours.map_or("", String::as_str)) =>
+                if is_free
+                    && is_allowed_style(name, value, ours.map_or("", String::as_str))
+                    && !(has_table && stops_scrolling(value, ours.map_or("", String::as_str))) =>
             {
                 "style with other properties"
             }
@@ -1504,18 +1512,14 @@ const ANEW: &str = "style that a browser writes anew";
 /// `rgb(136, 136, 136)`. Whether both have a table at the same place in this element, and if their styles say the same,
 /// one by one, with the scrolling at the end of both.
 fn is_written_anew(obsidian: &[Node], candidate: &[Node]) -> bool {
-    let table = |tree: &[Node]| {
-        let mut inside = tree[1..].iter().take_while(|it| it.depth > tree[0].depth);
-        inside.position(|it| it.depth == tree[0].depth + 1 && it.name() == "table")
-    };
-    let place = table(obsidian);
+    let place = place_of_table(obsidian);
     let styles =
         [obsidian, candidate].map(|tree| declarations(tree[0].attr("style").unwrap_or("")));
     let [[theirs @ .., last], [ours @ .., our_last]] = [&*styles[0], &*styles[1]] else {
         return false;
     };
     place.is_some()
-        && place == table(candidate)
+        && place == place_of_table(candidate)
         && obsidian[0].name() == candidate[0].name()
         && !is_made_by_the_app(&obsidian[0])
         && is_scrolling(last)
@@ -1525,6 +1529,19 @@ fn is_written_anew(obsidian: &[Node], candidate: &[Node]) -> bool {
             .iter()
             .zip(ours)
             .all(|(theirs, ours)| is_anew_of(theirs, ours))
+}
+
+/// Where the first table right inside of the first element is.
+fn place_of_table(tree: &[Node]) -> Option<usize> {
+    let mut inside = tree[1..].iter().take_while(|it| it.depth > tree[0].depth);
+    inside.position(|it| it.depth == tree[0].depth + 1 && it.name() == "table")
+}
+
+/// Around a table Obsidian lets an element scroll, and the candidate has to do so, too, whatever the note says. With an
+/// `overflow` of the author, a browser may write it as `overflow: auto`, and not as the last one.
+fn stops_scrolling(theirs: &str, ours: &str) -> bool {
+    let is_overflow = |it: &Declaration| matches!(&*it.name, "overflow" | "overflow-x");
+    declarations(theirs).iter().any(is_overflow) && !declarations(ours).iter().any(is_scrolling)
 }
 
 /// Where a length may be, so that a 0 is one, too.
