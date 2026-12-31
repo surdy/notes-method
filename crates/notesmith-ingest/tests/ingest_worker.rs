@@ -6,6 +6,8 @@
 
 #[path = "../../notesmith-vault/tests/any_note/mod.rs"]
 mod any_note;
+#[path = "../../notesmith-vault/tests/any_value/mod.rs"]
+mod any_value;
 
 use any_note::{AnyNote, Dice};
 use std::fs;
@@ -610,6 +612,43 @@ fn whatever_a_note_has_only_the_lines_about_its_document_change() {
         fs::rename(root.join("raw/new.pdf"), root.join("raw/old.pdf")).unwrap();
     }
     assert!(done > 150, "{done}");
+}
+
+#[test]
+fn whatever_the_value_was_a_note_that_followed_its_document_says_where_it_is() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write_raw(root, "raw/old.pdf", &sample_pdf(&["portable content"]));
+    worker(root).run().unwrap();
+    let (old, new) = (root.join("ingested/old.md"), root.join("ingested/new.md"));
+    let made = fs::read_to_string(&old).unwrap();
+    let text = |name: &str| any_value::value(&made, name).as_str().unwrap().to_string();
+    let hash = text("source_hash");
+    for key in ["ingested_at", "source_mtime", "title"] {
+        for &(value, said) in any_value::OLD {
+            let own = any_value::properties(key, value);
+            let note = format!("---\n{own}source_path: raw/old.pdf\nsource_hash: {hash}\n---\nb");
+            fs::write(&old, &note).unwrap();
+            fs::rename(root.join("raw/old.pdf"), root.join("raw/new.pdf")).unwrap();
+            let report = worker(root).run().unwrap();
+            let found = fs::read_to_string(&new).unwrap();
+            if report.renamed() == 0 {
+                assert_eq!((said, fs::read_to_string(&old).unwrap()), (None, note));
+            } else {
+                assert_eq!(any_value::value(&found, "source_path"), "raw/new.pdf");
+                match key {
+                    // It is the user's.
+                    "title" => assert_eq!(any_value::lines(&found, key), format!("{key}:{value}")),
+                    _ => {
+                        let wanted = format!("{:?}", text(key));
+                        any_value::assert_is(&found, key, (value, said), &wanted);
+                    }
+                }
+            }
+            fs::remove_file(&new).unwrap();
+            fs::rename(root.join("raw/new.pdf"), root.join("raw/old.pdf")).unwrap();
+        }
+    }
 }
 
 #[test]

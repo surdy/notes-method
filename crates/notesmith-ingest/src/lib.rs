@@ -481,21 +481,21 @@ impl IngestWorker {
             .read(&self.vault_root, &old_path)
             .map_err(|error| write_error(&old_path, error))?;
         let (old_name, new_name) = (file_name(&sidecar.source_path), file_name(&raw.rel_path));
-        let changed = change_properties(&old, |fm| {
+        let changed = change_properties(&old, |properties| {
             // Another title is that of the document, or of the user.
-            match fm.get("title").and_then(|title| title.as_str()) {
-                Some(title) if title == old_name => fm_put(fm, "title", new_name.into()),
+            match properties.get("title").and_then(|title| title.as_str()) {
+                Some(title) if title == old_name => properties.set("title", new_name),
                 Some(title) if title == stem(old_name) => {
-                    fm_put(fm, "title", stem(new_name).into());
+                    properties.set("title", stem(new_name));
                 }
                 _ => {}
             }
-            fm_put(fm, "source_path", raw.rel_path.as_str().into());
-            fm_put(fm, "source_hash", current_hash.into());
+            properties.set("source_path", raw.rel_path.as_str());
+            properties.set("source_hash", current_hash);
             if let Some(mtime) = file_mtime(&raw.abs_path) {
-                fm_put(fm, "source_mtime", rfc3339(mtime).into());
+                properties.set("source_mtime", rfc3339(mtime));
             }
-            fm_put(fm, "ingested_at", rfc3339(self.now).into());
+            properties.set("ingested_at", rfc3339(self.now));
         });
         let note = match changed {
             Ok(note) => note,

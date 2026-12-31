@@ -626,7 +626,7 @@ Delete a note.
 
 ### `POST /api/v/{vault}/notes-append/{path...}`
 
-Append content to an existing note, and set its [dates](#save-pipeline). The content starts on a new line and gets the line endings of the note, LF or CR LF. It ends as it was sent. In a note whose lines end only with CR, the content keeps its own line endings; if a line break is needed before it, that is LF.
+Append content to an existing note, and set its [dates](#save-pipeline). The content starts on a new line and gets the line endings of the note, LF or CR LF. It ends as it was sent. In a note whose lines end only with CR, the content keeps its own line endings; if a line break is needed before it, that is the content's own, or LF if it has none.
 
 **Request body:**
 ```json
@@ -836,7 +836,9 @@ The `hash` in an answer is always that of the file as it was saved.
 
 Changing properties, with `PATCH`, routing rules, archiving or the memory tools, follows the same rule: only the lines of the properties that get another value are written. Lists in both ways of writing, texts in quotes or over several lines and empty values can all be changed, added and taken away. In rare cases that is not possible without changing something else, for example if another property refers to the value with an alias, or if all properties are in `{…}`. Then nothing is saved, and the answer says so.
 
-A value that is there already stays as it is written. For numbers that means the same number: `1.0` stays if 1 is asked for, and `1e3` for 1000. Whole numbers are compared by all their digits if they have 64 bits or less. Of larger ones JSON clients and the daemon keep only about 16 digits, so send them as text if all digits count.
+A value that is there already stays as it is written. For numbers that means the same number by all its digits: `1.0` stays if 1 is asked for, and `1e3` for 1000. A number in another notation, such as `0x1F`, is written anew if a request has it. JSON clients and the daemon keep all digits only of whole numbers with 64 bits or less, and about 16 of others, so send a longer number as text if all digits count, and only if it is to change.
+
+The memory tools write only the properties that a request names. All others of the fact stay as they are, and none is added.
 
 **The editor of the app** follows the same rule: a note is different only where something was typed, and in its dates. Every line keeps its ending, LF, CR LF or a CR alone, and a new line gets that of the line it was typed in, but never a CR alone. A byte order mark, blank lines anywhere and the end of the file stay as they are.
 

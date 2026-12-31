@@ -35,36 +35,70 @@ pub fn set_properties(note: &str, properties: &Mapping) -> Result<String, NotCha
     apply(note, &changes.collect::<Result<Vec<_>, _>>()?)
 }
 
-/// [`set_properties`] for changes that depend on what is there, or take something away. `change` gets the properties of the note, and only
-/// what is different after it is written.
+/// [`set_properties`] for changes that depend on what is there, or take something away. Only what `change` sets or removes is written.
 pub fn change_properties(
     note: &str,
-    change: impl FnOnce(&mut Mapping),
+    change: impl FnOnce(&mut Changes),
 ) -> Result<String, NotChangeable> {
     let before = match yaml_of(note) {
         Some(yaml) => parse_frontmatter_mapping(&note[yaml]).ok_or(NotChangeable::Unreadable)?,
         None => Mapping::new(),
     };
-    // Obsidian takes `1` for a name as well. Other names that are no text cannot be told apart by it.
-    let name = |key: &Yaml| {
-        let known = name_of(key).filter(|_| !key.is_f64());
-        known.ok_or(NotChangeable::NoPlace(String::new()))
-    };
-    let mut after = before.clone();
-    change(&mut after);
-    let removed = before.keys().filter(|key| !after.contains_key(key));
-    let removed = removed.map(|key| (key, Wanted::Gone));
-    let set = after
-        .iter()
-        // For `==`, -0 is 0. What is the same after all is found again later.
-        .filter(|(key, value)| {
-            let old = before.get(key);
-            old != Some(value) || format!("{old:?}") != format!("{:?}", Some(value))
-        })
-        .map(|(key, value)| (key, Wanted::Is(value.clone())));
-    let changes = removed.chain(set);
-    let changes = changes.map(|(key, wanted)| Ok((name(key)?, wanted)));
-    apply(note, &changes.collect::<Result<Vec<_>, _>>()?)
+    let mut changes = Changes::of(before);
+    change(&mut changes);
+    apply(note, &changes.made)
+}
+
+/// The properties of a note and what is to be changed in them.
+///
+/// What is asked for is written down here, and not found out by comparing before and after: a value that was read is not all that the
+/// author has written, so a comparison can miss a change.
+pub struct Changes {
+    now: Mapping,
+    /// By name, each once.
+    made: Vec<(String, Wanted)>,
+}
+
+impl Changes {
+    pub fn of(properties: Mapping) -> Self {
+        Self {
+            now: properties,
+            made: Vec::new(),
+        }
+    }
+
+    /// As it is with the changes so far.
+    pub fn get(&self, name: &str) -> Option<&Yaml> {
+        self.now.get(self.key(name))
+    }
+
+    pub fn set(&mut self, name: &str, value: impl Into<Yaml>) {
+        let value = value.into();
+        self.now.insert(self.key(name), value.clone());
+        self.make(name, Wanted::Is(value));
+    }
+
+    pub fn remove(&mut self, name: &str) {
+        self.now.shift_remove(self.key(name));
+        self.make(name, Wanted::Gone);
+    }
+
+    /// The properties with the changes.
+    pub fn into_properties(self) -> Mapping {
+        self.now
+    }
+
+    fn make(&mut self, name: &str, wanted: Wanted) {
+        self.made.retain(|(other, _)| other != name);
+        self.made.push((name.to_string(), wanted));
+    }
+
+    /// Obsidian takes `1` for a name as well.
+    fn key(&self, name: &str) -> Yaml {
+        let mut known = self.now.keys();
+        let known = known.find(|key| name_of(key).as_deref() == Some(name));
+        known.cloned().unwrap_or_else(|| name.into())
+    }
 }
 
 /// The note with `updated` set to this time, and `created` too if it is missing. None if it has no properties, or none that can be
@@ -557,15 +591,27 @@ fn is_same(one: Value, other: Value) -> bool {
     }
 }
 
+/// Whether the value behind this text has a tag, such as `!t`. An anchor can be between them.
+fn has_tag(before: &str) -> bool {
+    let line = &before[line_start(before, before.len())..];
+    let mut words = line.split_whitespace().rev();
+    let word = words.find(|word| !word.starts_with('&'));
+    let word = word.unwrap_or_default().trim_start_matches(['[', '{']);
+    // With one of these it is the end of a text or of another value.
+    word.starts_with('!') && !word.contains(['\'', '"', ',', ']', '}'])
+}
+
 /// Whether this value of the note is the wanted one.
 fn is(found: Value, wanted: &Yaml, note: &str) -> bool {
+    let written = note.get(found.span()).unwrap_or_default();
+    // Obsidian does not look at a tag, but for others the value is not the same with it.
+    if has_tag(&note[..found.span().start.min(note.len())]) {
+        return false;
+    }
     match (found.data(), wanted) {
         (Data::Null, Yaml::Null) => true,
         (Data::Bool(found), Yaml::Bool(wanted)) => found == *wanted,
-        (Data::Number(number), Yaml::Number(wanted)) => {
-            let written = note.get(found.span()).unwrap_or_default();
-            is_number(number, written, wanted)
-        }
+        (Data::Number(_), Yaml::Number(wanted)) => is_number(written, wanted),
         (Data::Text(found), Yaml::String(wanted)) => found == wanted,
         (Data::List(found), Yaml::Sequence(wanted)) => {
             found.len() == wanted.len() && found.zip(wanted).all(|(found, it)| is(found, it, note))
@@ -586,33 +632,54 @@ fn is(found: Value, wanted: &Yaml, note: &str) -> bool {
     }
 }
 
-/// Whether they are the same number, however it is written: `1e3` is 1000 and `1.0` is 1. But -0 is not 0, and large whole numbers
-/// are compared by all their digits. `found` has only the first 15 or so, as in Obsidian.
-fn is_number(found: f64, written: &str, wanted: &Number) -> bool {
-    let is_same =
-        |one: f64, other: f64| one.to_bits() == other.to_bits() || (one.is_nan() && other.is_nan());
-    if !wanted.as_f64().is_some_and(|wanted| is_same(found, wanted)) {
-        return false;
+/// Whether they are the same number, by all digits that are written: `1e3` is 1000 and `1.0` is 1, but -0 is not 0. What was read from
+/// the note is not looked at, because it can have fewer digits. A number that is written in another way than a plain decimal one, such as
+/// `0x1F`, is never the same, so it is written anew.
+fn is_number(written: &str, wanted: &Number) -> bool {
+    let wanted = wanted.to_string();
+    // These have no digits.
+    if matches!(wanted.as_str(), ".nan" | ".inf" | "-.inf") {
+        return written == wanted;
     }
-    // Below this every whole number has its own `f64`.
-    if found.is_nan() || found.abs() < 9_007_199_254_740_992.0 {
-        return true;
-    }
-    match serde_yaml::from_str(written) {
-        Ok(Yaml::Number(written)) => match (whole(&written), whole(wanted)) {
-            (Some(written), Some(wanted)) => written == wanted,
-            // Of neither is more known than the `f64`.
-            (None, None) => true,
-            (Some(whole), None) | (None, Some(whole)) => found as i128 == whole,
-        },
-        // More than 64 bits, and so more than any whole number of a request, or not a number by itself, such as an alias.
-        _ => whole(wanted).is_none() && !written.starts_with('*'),
-    }
+    let written = Decimal::read(written);
+    written.is_some() && written == Decimal::read(&wanted)
 }
 
-fn whole(number: &Number) -> Option<i128> {
-    let signed = number.as_i64().map(i128::from);
-    signed.or(number.as_u64().map(i128::from))
+/// `digits` times ten to the power of `exponent`. There are no zeros around the digits, so that each number is written in one way only.
+#[derive(PartialEq)]
+struct Decimal {
+    is_negative: bool,
+    digits: String,
+    exponent: i64,
+}
+
+impl Decimal {
+    fn read(text: &str) -> Option<Self> {
+        let is_negative = text.starts_with('-');
+        let number = text.strip_prefix(['-', '+']).unwrap_or(text);
+        let (number, exponent) = match number.split_once(['e', 'E']) {
+            Some((number, exponent)) => (number, exponent.parse::<i64>().ok()?),
+            None => (number, 0),
+        };
+        let (whole, part) = number.split_once('.').unwrap_or((number, ""));
+        let digits = format!("{whole}{part}");
+        // For some programs, a zero in front makes it a number with the base 8.
+        let is_plain = !whole.starts_with('0') || whole == "0";
+        if !is_plain || digits.is_empty() || !digits.bytes().all(|it| it.is_ascii_digit()) {
+            return None;
+        }
+        let short = digits.trim_end_matches('0');
+        let zeros = digits.len() - short.len();
+        let exponent = exponent.checked_add(i64::try_from(zeros).ok()?)?;
+        let exponent = exponent.checked_sub(i64::try_from(part.len()).ok()?)?;
+        let digits = short.trim_start_matches('0').to_string();
+        let exponent = if digits.is_empty() { 0 } else { exponent };
+        Some(Self {
+            is_negative,
+            digits,
+            exponent,
+        })
+    }
 }
 
 fn name_of(key: &Yaml) -> Option<String> {

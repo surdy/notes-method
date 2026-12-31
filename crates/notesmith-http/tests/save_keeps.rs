@@ -2,6 +2,8 @@
 
 #[path = "../../notesmith-vault/tests/any_note/mod.rs"]
 mod any_note;
+#[path = "../../notesmith-vault/tests/any_value/mod.rs"]
+mod any_value;
 
 use any_note::{AnyNote, Dice};
 use std::{fs, path::PathBuf, sync::Arc};
@@ -472,6 +474,43 @@ async fn whatever_a_note_has_filing_and_archiving_change_only_their_lines() {
         done += 1;
     }
     assert!(done > 400, "{done}");
+}
+
+#[tokio::test]
+async fn who_is_told_that_a_value_was_set_finds_it() {
+    let server = Server::start().await;
+    for &(old, said) in any_value::OLD {
+        for new in any_value::NEW {
+            let note = format!("---\n{}---\nb", any_value::properties("k", old));
+            server.put(&note);
+            let body = format!("{{\"frontmatter\":{{\"k\":{new}}}}}");
+            let body = serde_json::from_str(&body).unwrap();
+            let (status, _) = server.send(Method::PATCH, "notes/n.md", &body).await;
+            if status.is_success() {
+                any_value::assert_is(&server.text("n.md"), "k", (old, said), new);
+            } else {
+                assert_eq!((said, server.text("n.md")), (None, note));
+            }
+        }
+        // Filing, by HTTP and by an agent.
+        for is_agent in [false, true] {
+            let note = format!("---\n{}---\nb", any_value::properties("state", old));
+            server.put(&note);
+            let is_done = if is_agent {
+                server.ops().await.archive_note("n.md").is_ok()
+            } else {
+                let body = json!({ "paths": ["n.md"] });
+                let (status, _) = server.send(Method::POST, "route/apply", &body).await;
+                status.is_success()
+            };
+            if is_done {
+                let found = server.text("Out/n.md");
+                any_value::assert_is(&found, "state", (old, said), r#""filed""#);
+            } else {
+                assert_eq!((said, server.text("n.md")), (None, note));
+            }
+        }
+    }
 }
 
 #[tokio::test]
