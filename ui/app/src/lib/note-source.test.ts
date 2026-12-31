@@ -81,6 +81,72 @@ describe('the text of the file', () => {
 		expect(isSavedAs(text, as(`${file} `))).toBe(false);
 	});
 
+	const [OLD, NEW] = ['2025-01-01 10:00', '2026-01-01 10:00'];
+
+	// In each, others have changed the line with `N`, and it is not the property that the daemon sets.
+	it.each([
+		'a: |\n  updated: N\ncreated: x\nupdated: O',
+		'a: |\n  updated: N\nupdated: O\ncreated: x',
+		'a:\n  - b: >-\n      updated: N\n    c: 1\ncreated: x\nupdated: O',
+		'a: "\nupdated: N\n"\ncreated: x\nupdated: O',
+		"a: 'b\nupdated: N\n'\ncreated: x\nupdated: O",
+		"a:\n  - c\n  - 'b\nupdated: N\n  '\ncreated: x\n'updated': O",
+		'a: {\nupdated: N\n}\ncreated: x\n"updated": O',
+		'a: [b,\nupdated: N\n]\ncreated: x\n"updated": O',
+		'a: b\n  updated: N\ncreated: x\nupdated: O',
+		'a:\n  updated: N\ncreated: x\nupdated: O',
+		'a:\n- updated: N\ncreated: x\nupdated: O',
+		'b: {updated: N}\ncreated: x\nupdated: O',
+		'# updated: N\ncreated: x\nupdated: O',
+		'created: x\nupdated: O # updated: N',
+		'created: x\nupdated: O # N',
+		'created: N\nupdated: O',
+		'created: x\nupdated: N\nupdated: O',
+		'created: x\nupdated: N\n"updated": O',
+		'created: x\nupdated: N\n"up\\u0064ated": O',
+		'created: x\nupdated: N\n? updated\n: O',
+		'{created: x,\nupdated: N\n}',
+		'created: x\nupdated: [N]',
+		'created: x\nupdated:\n  - N',
+		'created: x\nupdated: |\n  N',
+		'created: x\nupdated: !t N',
+		'created: x\nupdated: &a N',
+		'<<: {updated: O}\nupdated: N\nupdated : O\ncreated: x'
+	])('sees a change by others in %j', (properties) => {
+		for (const end of ['\n', '\r\n']) {
+			const of = (time: string, own: string) =>
+				`---\n${properties.replace('N', time).replace('O', own)}\n---\nhere`.replaceAll('\n', end);
+			expect(isSavedAs(of(OLD, OLD), as(of(NEW, OLD)))).toBe(false);
+			expect(isSavedAs(of('x', OLD), as(of(NEW, NEW)))).toBe(false);
+		}
+	});
+
+	it('does not take it for a date that the daemon has set if the line has changed in another way', () => {
+		for (const [text, file] of [
+			['updated: [2024]', `updated: ${NEW}`],
+			['updated: |\n  x', `updated: ${NEW}\n  x`],
+			['updated:\n  x', `updated: ${NEW}\n  x`],
+			["updated: 'x'", `updated: ${NEW}`],
+			['updated: x', `updated: '${NEW}'`],
+			['updated: x # a', `updated: ${NEW}`],
+			['updated: x', `updated:  ${NEW}`],
+			['"updated": x', `updated: ${NEW}`]
+		]) {
+			expect(isSavedAs(`---\ncreated: x\n${text}\n---\nb`, as(`---\ncreated: x\n${file}\n---\nb`)), text).toBe(false);
+		}
+	});
+
+	it.each([
+		"title: don't # it's\nupdated: O\ncreated: x",
+		'a: "b: \\"c\\"" # d\nl: [x, "[y"] # z\nm: {a: [1], b: \'}\'}\nupdated: O # e\ncreated: x',
+		'a: |\n  "not closed\n\n   [\nupdated: "O"\ncreated: x',
+		'l:\n- "a"\n- b: |-\n    \'\n  c: http://x\n-\n  - d\n2024: a:b\nupdated: O\ncreated: x',
+		'a: b\n  c\n\n  d\ncreated: x\nupdated: O'
+	])('knows its own date in %j', (properties) => {
+		const of = (time: string) => `---\n${properties.replace('O', time)}\n---\nhere`;
+		expect(isSavedAs(of(OLD), as(of(NEW)))).toBe(true);
+	});
+
 	it.each([
 		['plain', 'plain\n'],
 		['a\nb', 'a\r\nb'],

@@ -14,6 +14,8 @@ export interface QueuedSave {
 	vault: string;
 	path: string;
 	content: string;
+	/** As in `KeptText`. */
+	isExact?: boolean;
 	timestamp: number;
 	retryCount: number;
 	/**
@@ -73,6 +75,8 @@ export interface SentLater {
 export interface SaveOptions {
 	later?: SentLater;
 	expectedHash?: string | null;
+	/** As in `KeptText`. */
+	isExact?: boolean;
 	fallbackHash?: string | null;
 	/** Send it also if the page goes away meanwhile. */
 	keepalive?: boolean;
@@ -121,14 +125,14 @@ function toOtherWindows(): BroadcastChannel | null {
 }
 
 /** For a save of a page that is gone, or that the storage did not take there. */
-function keepRefused({ vault, path, content, expectedHash }: QueuedSaveRecord, error: unknown) {
+function keepRefused({ vault, path, content, isExact, expectedHash }: QueuedSaveRecord, error: unknown) {
 	const same = keptTexts
 		.of(vault, (candidate) => candidate === path)
 		.find(({ text }) => text === content);
 	const id = same?.id ?? keptTexts.newId();
 	// Without a version nobody knows what it would replace.
 	const hash = expectedHash ?? '';
-	if (!same) keptTexts.put({ id, vault, path, text: content, hash });
+	if (!same) keptTexts.put({ id, vault, path, text: content, isExact, hash });
 	keptTexts.fail(id, failureOf(error));
 }
 
@@ -232,6 +236,7 @@ export class SaveQueue {
 				vault,
 				path,
 				content,
+				isExact: options.isExact ?? false,
 				timestamp: Date.now(),
 				retryCount: 0,
 				expectedHash: options.expectedHash ?? null

@@ -284,8 +284,9 @@ describe('what the queue sends', () => {
 			getNote: async () => ({ hash: 'v0', body: 'old' }) as NoteDetail
 		});
 		const save = { vault: 'v', timestamp: 0, retryCount: 0, expectedHash: 'v0' };
-		await offlineQueue.enqueue({ ...save, path: 'a.md', content: 'mine' });
+		await offlineQueue.enqueue({ ...save, path: 'a.md', content: 'mine', isExact: true });
 		await offlineQueue.enqueue({ ...save, path: 'b.md', content: 'mine too' });
+		await offlineQueue.enqueue({ ...save, path: 'c.md', content: 'of an older app' });
 		// The page that is gone wrote this one down as well.
 		keptTexts.put({ id: 'known', vault: 'v', path: 'b.md', text: 'mine too', hash: 'v0' });
 		await queue.flushOnReconnect();
@@ -293,8 +294,11 @@ describe('what the queue sends', () => {
 		const failed = { kind: 'other', message: 'a.md is read-only' };
 		expect(kept.sort()).toEqual([
 			['a.md', 'mine', 'v0', failed],
-			['b.md', 'mine too', 'v0', failed]
+			['b.md', 'mine too', 'v0', failed],
+			['c.md', 'of an older app', 'v0', failed]
 		]);
+		const exact = keptTexts.all().filter(({ isExact }) => isExact);
+		expect(exact.map(({ path }) => path)).toEqual(['a.md']);
 	});
 });
 

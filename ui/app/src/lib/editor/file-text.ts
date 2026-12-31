@@ -7,7 +7,6 @@
  */
 import { invertedEffects } from '@codemirror/commands';
 import {
-	MapMode,
 	StateEffect,
 	StateField,
 	Text,
@@ -24,15 +23,34 @@ interface FileText {
 	mark: string;
 	/** What the note has in most lines: `LF` or `CRLF`. */
 	usual: number;
-	/** What is behind each line but the last one. Null if that is `usual` for all. */
-	ends: Uint8Array | null;
+	/** What is behind each line but the last one. */
+	kinds: Uint8Array;
+	isAllUsual: boolean;
+	/** A number for each of these breaks. One that comes back with undo has the number that it had. */
+	ids: Int32Array;
+	/** The breaks that were taken away, by their places. */
+	gone: GoneBreaks[];
+	nextId: number;
+}
+
+/**
+ * Breaks that all were at this place, in their order. They stay here for undo. The history does not tell an effect where its changes
+ * are after a change that is not in the history, so the places are followed here.
+ */
+interface GoneBreaks {
+	at: number;
+	ids: number[];
+	kinds: number[];
 }
 
 /** The lines of a file for the editor, and what else is in it. */
-function read(file: string): { doc: Text; rest: FileText } {
+function read(file: string): { doc: Text; mark: string; usual: number; kinds: Uint8Array } {
 	const mark = /^\uFEFF*/.exec(file)![0];
 	const text = file.slice(mark.length);
-	if (!text.includes('\r')) return { doc: Text.of(text.split('\n')), rest: { mark, usual: LF, ends: null } };
+	if (!text.includes('\r')) {
+		const doc = Text.of(text.split('\n'));
+		return { doc, mark, usual: LF, kinds: new Uint8Array(doc.lines - 1).fill(LF) };
+	}
 	const lines: string[] = [];
 	const found: number[] = [];
 	const count = [0, 0, 0];
@@ -45,33 +63,22 @@ function read(file: string): { doc: Text; rest: FileText } {
 		from = index + end.length;
 	}
 	lines.push(text.slice(from));
-	const usual = count[CRLF] > count[LF] ? CRLF : LF;
-	const ends = count[usual] === found.length ? null : Uint8Array.from(found);
-	return { doc: Text.of(lines), rest: { mark, usual, ends } };
+	return { doc: Text.of(lines), mark, usual: count[CRLF] > count[LF] ? CRLF : LF, kinds: Uint8Array.from(found) };
 }
 
-/** What line endings are from now on, by the places of the breaks in the new text. */
-const setEnds = StateEffect.define<{ places: number[]; ends: number[] }>({
-	map: ({ places, ends }, changes) => {
-		const kept = { places: [] as number[], ends: [] as number[] };
-		places.forEach((place, index) => {
-			const now = changes.mapPos(place, 1, MapMode.TrackAfter);
-			if (now === null) return;
-			kept.places.push(now);
-			kept.ends.push(ends[index]);
-		});
-		return kept;
-	}
-});
-
-const allUsual = (count: number, usual: number) => new Uint8Array(count).fill(usual);
+/** Another text of the file takes the place of all lines. */
+const setFile = StateEffect.define<{ mark: string; kinds: Uint8Array }>();
+const setMark = StateEffect.define<string>();
+/** With an undo or a redo: which breaks come back, and which go that came since. */
+const bringBack = StateEffect.define<{ ids: number[]; kinds: number[]; born: number[] }>();
 
 /** The endings of the lines that a change puts in the place of `old`, whose own are `ends`. `near` is for those that are new. */
-function endsOf(lines: Text, old: Text, ends: Uint8Array, near: number): Uint8Array {
+function endsOf(lines: Text, old: Text, ends: Uint8Array, near: number, isInput: boolean): Uint8Array {
 	const [count, before] = [lines.lines - 1, ends.length];
-	if (count === before) return ends;
 	const result = new Uint8Array(count).fill(near);
-	if (count === 0 || before === 0) return result;
+	// What somebody types, pastes or drops are new lines, whatever they are put in the place of.
+	if (count === 0 || before === 0 || isInput) return result;
+	if (count === before) return ends;
 	// Commands and widgets also replace lines that stay the same.
 	const [now, was] = [lines.toJSON(), old.toJSON()];
 	const most = Math.min(count, before);
@@ -90,87 +97,171 @@ function endNear(ends: Uint8Array, line: number, usual: number): number {
 	return end === undefined || end === CR ? usual : end;
 }
 
-function update(value: FileText, tr: Transaction): FileText {
-	const given = tr.effects.filter((effect) => effect.is(setEnds));
-	if (!tr.docChanged || (value.ends === null && given.length === 0)) return value;
-	const old = value.ends ?? allUsual(tr.startState.doc.lines - 1, value.usual);
-	const { doc: before } = tr.startState;
-	const ends = new Uint8Array(tr.newDoc.lines - 1);
-	let [from, to] = [0, 0];
+interface Step {
+	value: FileText;
+	/** What undo needs. */
+	back: StateEffect<unknown>[];
+}
+
+const steps = new WeakMap<Transaction, Step>();
+
+/** What a transaction makes of the endings. Both the field and the history ask for it. */
+function step(tr: Transaction): Step {
+	let done = steps.get(tr);
+	if (!done) {
+		done = follow(tr.startState.field(field), tr);
+		steps.set(tr, done);
+	}
+	return done;
+}
+
+function follow(value: FileText, tr: Transaction): Step {
+	const back: StateEffect<unknown>[] = [];
+	let kindsOfFile: Uint8Array | null = null;
+	const kindsBack = new Map<number, number>();
+	const born = new Set<number>();
+	for (const effect of tr.effects) {
+		if (effect.is(setFile)) kindsOfFile = effect.value.kinds;
+		if (effect.is(setFile) || effect.is(setMark)) {
+			back.push(setMark.of(value.mark));
+			value = { ...value, mark: effect.is(setMark) ? effect.value : effect.value.mark };
+		}
+		if (effect.is(bringBack)) {
+			effect.value.ids.forEach((id, index) => kindsBack.set(id, effect.value.kinds[index]));
+			for (const id of effect.value.born) born.add(id);
+		}
+	}
+	if (!tr.docChanged) return { value, back: back.slice(0, 1) };
+
+	const before = tr.startState.doc;
+	let [added, removed] = [0, 0];
 	tr.changes.iterChanges((fromA, toA, _fromB, _toB, inserted) => {
+		added += inserted.lines - 1;
+		removed += before.lineAt(toA).number - before.lineAt(fromA).number;
+	}, true);
+	if (added === 0 && removed === 0) {
+		const gone = value.gone.length === 0 ? value.gone : value.gone.map((some) => ({ ...some, at: tr.changes.mapPos(some.at, 1) }));
+		return { value: { ...value, gone }, back: back.slice(0, 1) };
+	}
+
+	// The history gives back all that went, also at places that have become one. The order is the same as here.
+	const returning = value.gone.flatMap(({ ids }) => ids.filter((id) => kindsBack.has(id) && !born.has(id)));
+	const isBack = returning.length === added;
+	const returned = new Set(isBack ? returning : []);
+	const isInput = tr.isUserEvent('input');
+	const kinds = new Uint8Array(tr.newDoc.lines - 1);
+	const ids = new Int32Array(kinds.length);
+	const gone: GoneBreaks[] = [];
+	const inverse = { ids: [] as number[], kinds: [] as number[], born: [] as number[] };
+	let { nextId } = value;
+	let [from, to, next, returnedCount] = [0, 0, 0, 0];
+	let shift = 0;
+	const stay = (until: number) => {
+		kinds.set(value.kinds.subarray(from, until), to);
+		ids.set(value.ids.subarray(from, until), to);
+		to += until - from;
+		from = until;
+	};
+	tr.changes.iterChanges((fromA, toA, fromB, toB, inserted) => {
 		const first = before.lineAt(fromA).number;
 		const last = toA === fromA ? first : before.lineAt(toA).number;
-		const same = old.subarray(from, first - 1);
-		ends.set(same, to);
-		to += same.length;
-		const added = endsOf(inserted, before.slice(fromA, toA), old.subarray(first - 1, last - 1), endNear(old, first, value.usual));
-		ends.set(added, to);
-		to += added.length;
+		stay(first - 1);
+
+		// All that is gone from here now, in the order that it had.
+		for (; next < value.gone.length && value.gone[next].at < fromA; next += 1) {
+			gone.push({ ...value.gone[next], at: value.gone[next].at + fromB - fromA });
+		}
+		const [above, below]: GoneBreaks[] = [fromB, toB].map((at) => ({ at, ids: [], kinds: [] }));
+		let isAbove = isBack && returning.length > 0;
+		const take = (id: number, kind: number) => {
+			if (returned.has(id)) {
+				isAbove = false;
+				return;
+			}
+			const side = isAbove ? above : below;
+			side.ids.push(id);
+			side.kinds.push(kind);
+		};
+		const takeUntil = (place: number) => {
+			for (; next < value.gone.length && value.gone[next].at <= place; next += 1) {
+				const some = value.gone[next];
+				some.ids.forEach((id, index) => take(id, some.kinds[index]));
+			}
+		};
+		for (let line = first; line < last; line += 1) {
+			takeUntil(before.line(line).to);
+			const [id, kind] = [value.ids[line - 1], value.kinds[line - 1]];
+			take(id, kind);
+			inverse.ids.push(id);
+			inverse.kinds.push(kind);
+		}
+		takeUntil(toA);
+		for (const some of [above, below]) if (some.ids.length > 0) gone.push(some);
+
+		const old = value.kinds.subarray(first - 1, last - 1);
+		const near = endNear(value.kinds, first, value.usual);
+		const own = isBack ? null : endsOf(inserted, before.slice(fromA, toA), old, near, isInput);
+		for (let index = 0; index < inserted.lines - 1; index += 1) {
+			const id = isBack ? returning[returnedCount++] : nextId++;
+			ids[to] = id;
+			kinds[to] = own ? own[index] : kindsBack.get(id)!;
+			inverse.born.push(id);
+			to += 1;
+		}
 		from = last - 1;
+		shift = toB - toA;
 	}, true);
-	ends.set(old.subarray(from), to);
-	for (const { value: { places, ends: kinds } } of given) {
-		places.forEach((place, index) => {
-			const line = tr.newDoc.lineAt(place);
-			if (line.to === place && line.number < tr.newDoc.lines) ends[line.number - 1] = kinds[index];
-		});
-	}
-	return { ...value, ends };
+	stay(value.kinds.length);
+	for (; next < value.gone.length; next += 1) gone.push({ ...value.gone[next], at: value.gone[next].at + shift });
+
+	const all = kindsOfFile?.length === kinds.length ? kindsOfFile : kinds;
+	return {
+		value: { ...value, kinds: all, isAllUsual: all.every((kind) => kind === value.usual), ids, gone, nextId },
+		back: [...back.slice(0, 1), bringBack.of(inverse)]
+	};
 }
 
-/** What undo has to give back: the endings of the lines that this takes away. */
-function lost(tr: Transaction): StateEffect<unknown>[] {
-	const value = tr.startState.field(field, false);
-	if (!value || !tr.docChanged) return [];
-	if (value.ends === null && !tr.effects.some((effect) => effect.is(setEnds))) return [];
-	const { doc } = tr.startState;
-	const places: number[] = [];
-	const ends: number[] = [];
-	tr.changes.iterChanges((from, to) => {
-		if (from === to) return;
-		for (let line = doc.lineAt(from); line.to < to; line = doc.line(line.number + 1)) {
-			places.push(line.to);
-			ends.push(value.ends?.[line.number - 1] ?? value.usual);
-		}
-	}, true);
-	return places.length > 0 ? [setEnds.of({ places, ends })] : [];
-}
+const start = ({ mark, usual, kinds }: Pick<FileText, 'mark' | 'usual' | 'kinds'>): FileText => ({
+	mark,
+	usual,
+	kinds,
+	isAllUsual: kinds.every((kind) => kind === usual),
+	ids: Int32Array.from(kinds.keys()),
+	gone: [],
+	nextId: kinds.length
+});
 
 const field = StateField.define<FileText>({
-	create: () => ({ mark: '', usual: LF, ends: null }),
-	update
+	create: () => start({ mark: '', usual: LF, kinds: new Uint8Array(0) }),
+	update: (value, tr) => (tr.docChanged || tr.effects.length > 0 ? step(tr).value : value)
 });
 
 /** The text of a file for a new editor state. */
 export function openFile(file: string): { doc: Text; extension: Extension } {
-	const { doc, rest } = read(file);
-	return { doc, extension: [field.init(() => rest), invertedEffects.of(lost)] };
+	const { doc, ...rest } = read(file);
+	return { doc, extension: [field.init(() => start(rest)), invertedEffects.of((tr) => step(tr).back)] };
 }
 
 /** The file with what the editor has now. */
 export function fileText(state: EditorState): string {
-	const { mark, usual, ends } = state.field(field);
+	const { mark, usual, kinds, isAllUsual } = state.field(field);
 	const { doc } = state;
-	if (ends === null) return mark + doc.sliceString(0, doc.length, ENDINGS[usual]);
+	if (isAllUsual) return mark + doc.sliceString(0, doc.length, ENDINGS[usual]);
 	const parts = [mark];
 	let line = 0;
 	for (const text of doc.iterLines()) {
-		parts.push(text, line < ends.length ? ENDINGS[ends[line]] : '');
+		parts.push(text, line < kinds.length ? ENDINGS[kinds[line]] : '');
 		line += 1;
 	}
 	return parts.join('');
 }
 
-/** Puts another text of the same file in the place of all that is there, with its line endings. */
-export function replaceFile(state: EditorState, file: string): TransactionSpec {
-	const { doc, rest } = read(file);
+/**
+ * Puts another text of the same file in the place of all that is there. If it `isExact`, it is what `fileText` gave. An older app wrote
+ * all texts down with LF only and without the byte order mark. Of such a text, the lines that are the same keep their endings.
+ */
+export function replaceFile(state: EditorState, file: string, isExact: boolean): TransactionSpec {
+	const { doc, mark, kinds } = read(file);
 	const changes = { from: 0, to: state.doc.length, insert: doc };
-	// An older app wrote all texts down with LF only. Then what is the same keeps its endings.
-	if (!file.includes('\r')) return { changes };
-	const places: number[] = [];
-	let place = -1;
-	for (const text of doc.iterLines()) places.push((place += text.length + 1));
-	places.pop();
-	const ends = Array.from(rest.ends ?? allUsual(places.length, rest.usual));
-	return { changes, effects: setEnds.of({ places, ends }) };
+	return isExact || file.includes('\r') ? { changes, effects: setFile.of({ mark, kinds }) } : { changes };
 }

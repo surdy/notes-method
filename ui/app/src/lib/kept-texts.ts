@@ -16,6 +16,8 @@ export interface KeptText {
 	vault: string;
 	path: string;
 	text: string;
+	/** The text has the line endings and the byte order mark of the file. Older apps wrote only LF, and did not say so. */
+	isExact?: boolean;
 	/** The version of the note that was changed, or empty if nobody knows it. */
 	hash: string;
 	/** An older text that was on its way. The note has it if that save arrived. */

@@ -163,6 +163,77 @@ test('a text that could not be saved has its bytes after a reload', async ({ pag
 	await expect.poll(() => daemon.file).toBe(file.replace('here', 'here new'));
 });
 
+/** Types and pastes without an answer from the daemon, and loads the page again. */
+async function reloadUnsaved(page: Page, daemon: Daemon, change: () => Promise<void>, shown: string) {
+	daemon.answer = 503;
+	await change();
+	await expect(editor(page)).toContainText(shown);
+	const count = daemon.sent.length;
+	await page.keyboard.press('ControlOrMeta+s');
+	await expect.poll(() => daemon.sent.length).toBeGreaterThan(count);
+	daemon.answer = 200;
+	await page.reload();
+	await expect(editor(page)).toContainText(shown);
+}
+
+const paste = (page: Page, text: string) =>
+	editor(page).evaluate((element, text) => {
+		const clipboardData = new DataTransfer();
+		clipboardData.setData('text/plain', text);
+		element.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData }));
+	}, text);
+
+test('a byte order mark that was pasted is still there after a reload', async ({ page }) => {
+	const daemon = await open(page, 'here\n');
+	const change = async () => {
+		await editor(page).focus();
+		await page.keyboard.press('ControlOrMeta+Home');
+		await paste(page, '\uFEFF');
+		await page.keyboard.press('End');
+		await page.keyboard.type(' new');
+	};
+	await reloadUnsaved(page, daemon, change, 'here new');
+	await expect.poll(() => daemon.file).toBe('\uFEFFhere new\n');
+});
+
+test('the lines that are left keep their endings over a reload, also if all have the same now', async ({ page }) => {
+	const daemon = await open(page, 'a\r\nb\nhere');
+	const change = async () => {
+		await editor(page).focus();
+		await page.keyboard.press('ControlOrMeta+Home');
+		for (const key of ['Delete', 'Delete', 'End']) await page.keyboard.press(key);
+		await page.keyboard.type(' new');
+		await page.keyboard.press('ControlOrMeta+End');
+		await page.keyboard.type(' changed');
+	};
+	await reloadUnsaved(page, daemon, change, 'here changed');
+	await expect.poll(() => daemon.file).toBe('b new\nhere changed');
+});
+
+test('pasted lines do not get the lone CR of those that they replace', async ({ page }) => {
+	const daemon = await open(page, 'here\rb\rc');
+	await editor(page).focus();
+	await page.keyboard.press('ControlOrMeta+a');
+	await paste(page, 'x\ny\nz');
+	await expect.poll(() => daemon.file).toBe('x\ny\nz');
+});
+
+test('a line of a text that only looks like the date is a change by others', async ({ page }) => {
+	const of = (inner: string, own: string, word: string) => `---\na: |\n  updated: ${inner}\ncreated: x\nupdated: ${own}\n---\n${word}`;
+	const daemon = await open(page, of('x', 'old', 'here'));
+	await goBehindHere(page, daemon.file);
+	daemon.answer = 503;
+	await page.keyboard.type(' new');
+	await expect.poll(() => daemon.sent.at(-1)).toBe(of('x', 'old', 'here new'));
+	// The text arrived all the same, and then others changed the line.
+	const theirs = of('2026-01-01 10:00', NOW, 'here new');
+	daemon.change(theirs);
+	daemon.answer = 200;
+	await page.keyboard.press('ControlOrMeta+s');
+	await expect(page.getByRole('button', { name: 'Keep mine' })).toBeVisible();
+	expect(daemon.file).toBe(theirs);
+});
+
 test('a note that was changed by others is shown and saved with the new bytes', async ({ page }) => {
 	const daemon = await open(page, 'say here\n\n');
 	const tell = () =>

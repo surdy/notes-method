@@ -1,4 +1,4 @@
-import { history, moveLineDown, redo, undo } from '@codemirror/commands';
+import { history, moveLineDown, redo, redoDepth, undo, undoDepth } from '@codemirror/commands';
 import { EditorState, Transaction, type TransactionSpec } from '@codemirror/state';
 import { describe, expect, it } from 'vitest';
 
@@ -87,6 +87,24 @@ describe('a file in the editor', () => {
 		}
 	});
 
+	it('takes no ending from lines that pasted ones replace, also if there are as many', () => {
+		const paste = (file: string, text: string, from: number, to: number) => {
+			const state = open(file);
+			const spec = { changes: { from, to, insert: state.toText(text) }, userEvent: 'input.paste' };
+			return fileText(change(state, spec));
+		};
+		expect(paste('here\rb\rc', 'x\ny\nz', 0, 8)).toBe('x\ny\nz');
+		expect(paste('here\rb\rc', 'here\nb\nz', 0, 8)).toBe('here\nb\nz');
+		expect(paste('a\nb\r\nc\r\n', 'x\ny', 2, 5)).toBe('a\nx\r\ny\r\n');
+	});
+
+	it('gives endings back also after a change behind them that is not in the history', () => {
+		let state = open('aa\nbb\ncc\r\ndd\nee');
+		state = change(state, { changes: { from: 4, to: 10 } });
+		state = change(state, { changes: { from: state.doc.length, insert: 'TAIL\n' }, annotations: addedByOthers });
+		expect(fileText(run(state, undo))).toBe('aa\nbb\ncc\r\ndd\neeTAIL\n');
+	});
+
 	it('keeps the endings of lines that a command writes again', () => {
 		const state = open('a\r\n|1|2|\n|-|-|\r\n|3|4|\nb\r\n');
 		const [from, to] = [2, state.doc.toString().indexOf('\nb')];
@@ -149,7 +167,21 @@ describe('a kept text', () => {
 		['a\rb\r', 'a\rb\rc']
 	])('takes the place of %j with its own endings', (file, kept) => {
 		const state = open(file);
-		const back = change(state, replaceFile(state, kept));
+		const back = change(state, replaceFile(state, kept, false));
+		expect(fileText(back)).toBe(kept);
+		expect(fileText(run(back, undo))).toBe(file);
+		expect(fileText(run(run(back, undo), redo))).toBe(kept);
+	});
+
+	it.each([
+		['a\r\nb\nhere', 'b new\nhere changed'],
+		['here\n', '\uFEFFhere new\n'],
+		['\uFEFFhere\r\n', 'here'],
+		['\uFEFFa\rb', 'x\ny\r\n\uFEFF'],
+		['a\r\nb', '']
+	])('is there again just so in the place of %j', (file, kept) => {
+		const state = open(file);
+		const back = change(state, replaceFile(state, kept, true));
 		expect(fileText(back)).toBe(kept);
 		expect(fileText(run(back, undo))).toBe(file);
 		expect(fileText(run(run(back, undo), redo))).toBe(kept);
@@ -157,7 +189,7 @@ describe('a kept text', () => {
 
 	it('does not turn the endings of the file into LF if an older app has kept it', () => {
 		const state = open('\uFEFFa\r\nb\r\nc\nd\r\n');
-		const back = change(state, replaceFile(state, 'a\nb\nnew\nc\nd\n'));
+		const back = change(state, replaceFile(state, 'a\nb\nnew\nc\nd\n', false));
 		expect(fileText(back)).toBe('\uFEFFa\r\nb\r\nnew\r\nc\nd\r\n');
 	});
 });
@@ -215,4 +247,179 @@ it('saves any file with nothing but the changes, after random ones, undo and red
 			expect(fileText(state)).toBe(states[at]);
 		}
 	}
+});
+
+/**
+ * A file as a list of signs, of which each knows whether it is there. A line ending is one sign. So undo is to turn some on and off, and
+ * nothing has a place that could get wrong.
+ */
+class Model {
+	private signs: { text: string; isThere: boolean }[];
+	mark: string;
+	private readonly usual: string;
+	readonly done: ModelEvent[] = [];
+	readonly undone: ModelEvent[] = [];
+
+	constructor(file: string) {
+		this.mark = /^\uFEFF*/.exec(file)![0];
+		this.signs = signsOf(file.slice(this.mark.length));
+		const count = (end: string) => this.signs.filter(({ text }) => text === end).length;
+		this.usual = count('\r\n') > count('\n') ? '\r\n' : '\n';
+	}
+
+	get there() {
+		return this.signs.filter(({ isThere }) => isThere);
+	}
+
+	file = () => this.mark + this.there.map(({ text }) => text).join('');
+
+	/** The ending of a line that comes at this place. */
+	private newEnd(at: number): string {
+		const isEnd = ({ text }: { text: string }) => /[\r\n]/.test(text);
+		const near = (this.there.slice(at).find(isEnd) ?? this.there.slice(0, at).findLast(isEnd))?.text;
+		return near === undefined || near === '\r' ? this.usual : near;
+	}
+
+	edit(from: number, to: number, typed: string): ModelEvent {
+		const end = this.newEnd(from);
+		const added = [...typed].map((text) => ({ text: text === '\n' ? end : text, isThere: true }));
+		const removed = this.there.slice(from, to);
+		const above = from === 0 ? 0 : this.signs.indexOf(this.there[from - 1]) + 1;
+		this.signs.splice(above, 0, ...added);
+		for (const sign of removed) sign.isThere = false;
+		return { added, removed, marks: [this.mark, this.mark] };
+	}
+
+	/** All of it is another text now. */
+	replace(file: string): ModelEvent {
+		const next = new Model(file);
+		const event = { added: next.signs, removed: this.there, marks: [this.mark, next.mark] as [string, string] };
+		for (const sign of event.removed) sign.isThere = false;
+		this.signs = [...next.signs, ...this.signs];
+		this.mark = next.mark;
+		return event;
+	}
+
+	remember(event: ModelEvent, isJoined: boolean) {
+		const last = isJoined ? this.done.pop() : undefined;
+		this.done.push({
+			added: [...(last?.added ?? []), ...event.added],
+			removed: [...(last?.removed ?? []), ...event.removed],
+			marks: [(last ?? event).marks[0], event.marks[1]]
+		});
+		this.undone.length = 0;
+	}
+
+	undo() {
+		const event = this.done.pop()!;
+		for (const sign of event.removed) sign.isThere = true;
+		for (const sign of event.added) sign.isThere = false;
+		this.mark = event.marks[0];
+		this.undone.push(event);
+	}
+
+	redo() {
+		const event = this.undone.pop()!;
+		for (const sign of event.added) sign.isThere = true;
+		for (const sign of event.removed) sign.isThere = false;
+		this.mark = event.marks[1];
+		this.done.push(event);
+	}
+}
+
+interface ModelEvent {
+	added: { text: string; isThere: boolean }[];
+	removed: { text: string; isThere: boolean }[];
+	marks: [string, string];
+}
+
+const signsOf = (text: string) => (text.match(/\r\n|[^]/g) ?? []).map((sign) => ({ text: sign, isThere: true }));
+
+it('saves any file as it should be, also with changes by others, undo between them, pasted lines and reloads', () => {
+	const roll = dice(11);
+	const parts = ['a', 'b', ' ', '\uFEFF', '\t', '\u2028', 'é'];
+	const breaks = ['\n', '\r\n', '\r'];
+	const seen = { undo: 0, redo: 0, others: 0, reload: 0, same: 0, joined: 0, unclear: 0 };
+	for (let round = 0; round < 4000; round += 1) {
+		const uneven = roll(3);
+		let file = ['', '\uFEFF', ''][roll(3)];
+		for (let count = roll(24); count > 0; count -= 1) {
+			const next = roll(2) ? parts[roll(parts.length)] : breaks[uneven === 2 ? roll(3) : uneven === 1 ? roll(2) : 1];
+			if (!(next === '\n' && file.endsWith('\r'))) file += next;
+		}
+		const extensions = history({ newGroupDelay: roll(2) ? 0 : 1e9 });
+		const openHere = (text: string) => {
+			const { doc, extension } = openFile(text);
+			return EditorState.create({ doc, extensions: [extension, extensions] });
+		};
+		let [disk, state, model] = [file, openHere(file), new Model(file)];
+		const steps: unknown[] = [file];
+		for (let count = 0; count < 14; count += 1) {
+			const length = model.there.length;
+			const kind = roll(12);
+			if (kind < 6 || kind === 11) {
+				const isOthers = kind >= 4;
+				const from = roll(length + 1);
+				const to = roll(3) === 0 ? from : Math.min(length, from + roll(7));
+				const old = state.doc.sliceString(from, to).split('\n').length - 1;
+				// Those of others can be told from all that is around them, so that it is clear what comes before what.
+				let typed = isOthers ? ['', 'P\nQ', 'R', 'S\n\nT'][roll(4)] : ['', 'x', '\n', 'y\n', 'p\nq\n\nr', '\uFEFF'][roll(6)];
+				if (old > 0 && roll(3) === 0) {
+					typed = isOthers ? `U${'\n'.repeat(old)}V` : Array.from({ length: old + 1 }, () => 'z').join('\n');
+					seen.same += 1;
+				}
+				if (typed === '' && from === to) continue;
+				steps.push([isOthers ? 'others' : 'edit', from, to, typed]);
+				const depth = undoDepth(state);
+				state = change(state, {
+					changes: { from, to, insert: state.toText(typed) },
+					userEvent: typed === '' ? 'delete.selection' : 'input.type',
+					annotations: isOthers ? [addedByOthers] : []
+				});
+				const event = model.edit(from, to, typed);
+				if (isOthers) {
+					seen.others += 1;
+					// The history forgets what has become nothing.
+					while (model.done.length > undoDepth(state)) model.done.pop();
+					while (model.undone.length > redoDepth(state)) model.undone.pop();
+				} else {
+					const isJoined = depth > 0 && undoDepth(state) === depth;
+					if (isJoined) seen.joined += 1;
+					model.remember(event, isJoined);
+				}
+			} else if (kind < 9 && undoDepth(state) > 0) {
+				steps.push('undo');
+				seen.undo += 1;
+				state = run(state, undo);
+				model.undo();
+			} else if (kind === 9 && redoDepth(state) > 0) {
+				steps.push('redo');
+				seen.redo += 1;
+				state = run(state, redo);
+				model.redo();
+			} else if (kind === 10) {
+				const kept = fileText(state);
+				if (roll(2)) {
+					steps.push('save');
+					disk = kept;
+					continue;
+				}
+				steps.push('reload');
+				seen.reload += 1;
+				[state, model] = [openHere(disk), new Model(disk)];
+				state = change(state, replaceFile(state, kept, true));
+				if (undoDepth(state) > 0) model.remember(model.replace(kept), false);
+			}
+			const wanted = model.file();
+			const asLines = (text: string) => text.replace(/\r\n?/g, '\n');
+			if (model.mark + state.doc.toString() !== asLines(wanted)) {
+				// Two texts at one place: the history has put them in the other order.
+				seen.unclear += 1;
+				break;
+			}
+			if (fileText(state) !== wanted) expect(fileText(state), JSON.stringify(steps)).toBe(wanted);
+		}
+	}
+	expect(Math.min(seen.undo, seen.redo, seen.others, seen.reload, seen.same, seen.joined)).toBeGreaterThan(500);
+	expect(seen.unclear).toBeLessThan(400);
 });

@@ -27,46 +27,120 @@ function asWritten(text: string, isCreatedAdded: boolean): string {
 }
 
 const IN_FILE = /^\uFEFF*---\r*\n(?:[^]*?\n)??---\r*(?:\n|$)/;
-const TIME = /\d{4}-\d\d-\d\d \d\d:\d\d/;
+const TIME = /\d{4}-\d\d-\d\d \d\d:\d\d/g;
 
-/** The lines of the properties, with their fences and endings, and the rest. */
-function parts(file: string): [string[], string] {
-	const above = IN_FILE.exec(file)?.[0] ?? '';
-	return [above.match(/[^\n]*\n|[^\n]+$/g) ?? [], file.slice(above.length)];
+const QUOTED = /"(?:[^"\\]|\\.)*"|'(?:[^']|'')*'/.source;
+/** A name and its colon. One in quotes with a `\` in it can be another name than it looks like. */
+const NAME = /^(?:"([^"\\]*)"|'([^']*)'|([^\s\-?:,[\]{}#&*!|>'"%@`](?:[^:#]|:(?=\S)|(?<=\S)#)*?))[ \t]*:(?=[ \t]|$)/;
+const COMMENT = /^(?:[ \t]+#.*|[ \t]*)$/;
+
+/** Whether a value, or a part of one, ends on its line for sure. What starts with a quote or a bracket can go on, also at the start of a line. */
+function endsHere(value: string): boolean {
+	const own = value.replace(/^(?:[!&]\S*(?:[ \t]+|$))*/, '');
+	const quoted = new RegExp(`^(?:${QUOTED})`).exec(own);
+	if (quoted) return COMMENT.test(own.slice(quoted[0].length));
+	if (/^["']/.test(own)) return false;
+	if (!/^[[{]/.test(own)) return true;
+	const bare = own.replace(new RegExp(QUOTED, 'g'), '');
+	const flow = /^([[{].*[\]}])(.*)$/.exec(bare.replace(/[ \t]#.*$/, ''));
+	if (!flow || /["'#]/.test(bare) || !COMMENT.test(flow[2])) return false;
+	return bare.split(/[[{]/).length === bare.split(/[\]}]/).length;
 }
 
-/** The name and the indent of a line that has a date. */
-const dateOf = (line: string) => /^(\s*)(["']?)(created|updated)\2\s*:/.exec(line)?.filter((_, at) => at === 1 || at === 3).join('');
-
-/** Whether the daemon has only set the time in this line. */
-function isStamped(line: string, saved: string): boolean {
-	const time = TIME.exec(saved);
-	if (!time || !dateOf(line)?.endsWith('updated')) return false;
-	const [before, behind] = [saved.slice(0, time.index).trimEnd(), saved.slice(time.index + time[0].length)];
-	return line.length >= before.length + behind.length && line.startsWith(before) && line.endsWith(behind);
+/** The properties of a note by name, each with the number of its line, and what is before each name. Null if that is not sure. */
+function namesOf(lines: string[]): { names: Map<string, number>; indent: string } | null {
+	const names = new Map<string, number>();
+	let indent: string | null = null;
+	/** How far in the lines of a text below `|` or `>` are at least, as long as it goes on. */
+	let block: number | null = null;
+	for (const [number, line] of lines.entries()) {
+		const spaces = /^ */.exec(line)![0];
+		if (/^[ \t]*$/.test(line)) continue;
+		if (block !== null && spaces.length > block) continue;
+		block = null;
+		if (line[spaces.length] === '#') continue;
+		if (/[\t\r]/.test(line[spaces.length])) return null;
+		indent ??= spaces;
+		if (spaces.length < indent.length) return null;
+		let rest = line.slice(spaces.length);
+		let column = spaces.length;
+		if (spaces === indent && !/^-(?:[ \t]|$)/.test(rest)) {
+			const name = NAME.exec(rest);
+			const text = name?.[1] ?? name?.[2] ?? name?.[3];
+			if (text === undefined || text === '<<' || names.has(text)) return null;
+			names.set(text, number);
+		} else if (names.size === 0) {
+			return null;
+		}
+		for (let part; (part = /^-(?:[ \t]+|$)/.exec(rest) ?? NAME.exec(rest)); ) {
+			const isName = part[0].endsWith(':');
+			const after = rest.slice(part[0].length);
+			if (!isName && after === '') break;
+			column = line.length - rest.length;
+			rest = isName ? after.trimStart() : after;
+		}
+		if (/^\?(?:[ \t]|$)/.test(rest)) return null;
+		const header = /^(?:[!&]\S*[ \t]+)*[|>]([^#]*)(?:[ \t]#.*)?$/.exec(rest);
+		if (header) {
+			// With a `+`, what is added below becomes a part of the text.
+			if (header[1].includes('+')) return null;
+			block = column;
+		} else if (!endsHere(rest)) {
+			return null;
+		}
+	}
+	return { names, indent: indent ?? '' };
 }
 
-/** Whether a file is this text with its dates. The daemon sets `updated`, and adds what is missing to the end of the properties. */
-function isDated(text: string, file: string): boolean {
-	const [[own, body], [saved, savedBody]] = [parts(text), parts(file)];
-	if (body !== savedBody) return false;
-	const added = saved.length - own.length;
-	// Without properties there are no dates.
-	if (added < 0 || own.length === 0) return text === file;
-	const end = own.length - 1;
-	const names = [...own, ...saved.slice(end, end + added)].map(dateOf);
-	const isNew = (line: string) => names.filter((name) => name !== undefined && name === dateOf(line)).length === 1;
-	return (
-		own.every((line, at) => {
-			const now = saved[at < end ? at : at + added];
-			return line === now || isStamped(line, now);
-		}) && saved.slice(end, end + added).every((line) => isNew(line) && TIME.test(line))
-	);
+/** The line of a date with another one, as the daemon writes it. Null if it leaves such a line alone, or if that is not sure. */
+function withTime(line: string, time: string): string | null {
+	const [, name, space, value] = /^(.*?:)([ \t]*)(.*)$/.exec(line)!;
+	if (value === '' || value.startsWith('#')) return `${name} ${time}${space}${value}`;
+	const quoted = new RegExp(`^(?:${QUOTED})`).exec(value)?.[0];
+	if (quoted) return name + space + quoted[0] + time + quoted[0] + value.slice(quoted.length);
+	if (/^[*|>&![{"'%@`]/.test(value)) return null;
+	const plain = /^.*?(?=[ \t]+#|[ \t]*$)/.exec(value)![0];
+	return name + space + time + value.slice(plain.length);
 }
 
 /**
- * Whether `text` is what the daemon made this note from. If anything else is different, such as the end of a line, the answer is no:
- * that must not be taken for a saved text.
+ * What the daemon makes of a text at this time: it sets `updated`, and adds what is missing to the end of the properties. Null if that is
+ * not sure, as with a name that could also be a line of a longer text. The app cannot read all YAML.
+ */
+function withDates(text: string, time: string): string | null {
+	const above = IN_FILE.exec(text)?.[0];
+	if (above === undefined) return null;
+	const lines = above.match(/[^\n]*\n|[^\n]+$/g)!;
+	const split = lines.slice(1, -1).map((line) => /^([^]*?)(\r?\n)$/.exec(line)!.slice(1));
+	if (split.some(([line]) => line.includes('\r'))) return null;
+	const found = namesOf(split.map(([line]) => line));
+	if (!found) return null;
+	const { names, indent } = found;
+	const updated = names.get('updated');
+	const own = split.map(([line, end]) => line + end);
+	if (updated !== undefined) {
+		const next = split.slice(updated + 1).find(([line]) => !/^[ \t]*(?:#.*)?$/.test(line))?.[0];
+		// Its value goes on, or is a list.
+		if (next !== undefined && (/^ */.exec(next)![0].length > indent.length || /^ *-(?:[ \t]|$)/.test(next))) return null;
+		const line = withTime(split[updated][0], time);
+		if (line === null) return null;
+		own[updated] = line + split[updated][1];
+	}
+	const end = lines.at(-2)!.endsWith('\r\n') ? '\r\n' : '\n';
+	const added = ['created', 'updated'].filter((name) => !names.has(name)).map((name) => `${indent}${name}: ${time}${end}`);
+	return [lines[0], ...own, ...added, lines.at(-1), text.slice(above.length)].join('');
+}
+
+/** Whether a file is this text, or this text with its dates. */
+function isDated(text: string, file: string): boolean {
+	if (text === file) return true;
+	const times = new Set(IN_FILE.exec(file)?.[0].match(TIME) ?? []);
+	return [...times].some((time) => withDates(text, time) === file);
+}
+
+/**
+ * Whether `text` is what the daemon made this note from. If anything else is different, such as the end of a line, or if that is not
+ * sure, the answer is no: a change by others must not be taken for a saved text, as the next save would overwrite it.
  */
 export function isSavedAs(text: string, note: Source): boolean {
 	if (note.before_body !== undefined) return isDated(text, noteSource(note));

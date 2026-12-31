@@ -498,7 +498,7 @@ tabStore.noteRead(path, note.frontmatter ?? null);
 const saved = view?.state.doc;
 if (kept && view) {
 	// As a change, so that undo leads to what is saved.
-	view.dispatch(replaceFile(view.state, kept.text));
+	view.dispatch(replaceFile(view.state, kept.text, kept.isExact ?? false));
 	openNote.keep();
 }
 diskChanges.opened();
