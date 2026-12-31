@@ -836,6 +836,8 @@ A value that is there already stays as it is written, for example `1.0` if 1 is 
 
 `PATCH` with what `GET` has just told in `frontmatter` changes nothing but the dates, also where JSON cannot say all that is in the note: `.inf` is `null` there, and `0x1F` is 31.
 
+In a list, the same goes for each item: one that is there already, or that comes back as `GET` told it, stays as it is written, with its quotes and comments, and only the others are written, added or taken away. A routing rule changes only the tags that it names. If it adds one to a single value, such as `tags: one`, that becomes a list.
+
 The memory tools write only the properties that a request names. All others of the fact stay as they are, and none is added.
 
 **The editor of the app** still changes more: a note with Windows line endings (CR LF) gets LF in all lines when it is saved there, and blank lines at the end of the properties are lost.

@@ -4990,7 +4990,7 @@ mod tests {
         assert!(stored.contains("Extra context stays here."));
         assert!(stored.contains("# Updated Title"));
         assert!(stored.contains("New claim text."));
-        assert!(stored.contains("- updated"));
+        assert!(stored.contains("tags: [fact, legacy, updated]\n"));
 
         let stale = ops
             .memory_update(
@@ -6207,6 +6207,29 @@ mod tests {
                 assert_eq!(found, wanted + "\nSuperseded by [[Coffee]].\n");
                 std::fs::remove_file(dir.path().join("facts/Coffee.md")).unwrap();
             }
+        }
+    }
+
+    #[test]
+    fn the_tags_that_a_fact_has_already_stay_as_they_are_written() {
+        let dir = TempDir::new().unwrap();
+        let (ops, _) = own_fact(dir.path());
+        for (old, new) in [
+            (" ['fact',  tea, \"gone\"] # c", " ['fact',  tea, new] # c"),
+            (
+                "\n  - 'fact' # f\n  # t\n  -  tea\n  - gone",
+                "\n  - 'fact' # f\n  # t\n  -  tea\n  - new",
+            ),
+        ] {
+            let of = |tags: &str| {
+                format!(
+                    "---\ntype: fact\nscope: user\ntags:{tags}\nstatus: active\ncreated: x\nupdated: 2026-05-09 14:30\n---\n# Tea\n\nI prefer tea.\n"
+                )
+            };
+            let asked = json!({ "tags": ["fact", "tea", "new"] });
+            let (answer, found) = updated(&ops, dir.path(), &of(old), &asked);
+            assert!(answer.is_ok(), "{answer:?}");
+            assert_eq!(found, of(new));
         }
     }
 
