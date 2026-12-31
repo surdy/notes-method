@@ -390,20 +390,16 @@ List all notes in a vault from the SQLite cache.
   {
     "path": "Customers/Acme Corp/Acme Corp.md",
     "title": "Acme Corp",
-    "type": "customer",
-    "customer": "Acme Corp",
-    "stream": null,
-    "state": "Active",
-    "status": null,
-    "date": null,
+    "tags": ["customer"],
     "created_at": "2026-01-15",
     "updated_at": "2026-04-01",
-    "archived": false,
     "mtime_unix": 0,
-    "frontmatter": { "..." }
+    "frontmatter": { "type": "customer", "tags": ["customer"], "...": "..." }
   }
 ]
 ```
+
+`tags` are all tags of the note, as in the `tags` table: those in its properties, also if they are called `Tags`, and those in its text. `frontmatter.tags` has the same, and is empty if nothing that the note has there is a tag. It is not there if the note has neither.
 
 ### `GET /api/v/{vault}/notes/{path...}`
 
@@ -414,7 +410,7 @@ Fetch a single note with full metadata (body, links, tags, tasks, inline fields,
 curl http://127.0.0.1:27183/api/v/work/notes/Customers/Acme%20Corp/Acme%20Corp.md
 ```
 
-**Response:** `200 OK` — full `Note` object including `frontmatter`, `body`, `tasks`, `links`, `text_tags`, `inline_fields`, `blocks`, and `hash`. All positions in it count from the start of `body`. Lists and SQL give lines from the start of the file.
+**Response:** `200 OK` — full `Note` object including `frontmatter`, `body`, `tasks`, `links`, `text_tags`, `property_tags`, `inline_fields`, `blocks`, and `hash`. All positions in it count from the start of `body`. Lists and SQL give lines from the start of the file.
 
 - `links`, `text_tags` and `blocks` are [what Obsidian finds](obsidian-differences.md#links-tags-and-inline-fields) in the text. Those in the properties are in `property_tags` and `property_links`, which are there only if there are any; a link has `target`, `display_text` and `is_markdown`.
 - `blocks` has the blocks with an id, `^id`, which a link can lead to.

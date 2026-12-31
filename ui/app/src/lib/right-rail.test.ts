@@ -13,7 +13,7 @@ const baseNote: NoteSummary = {
 describe('buildRailMetadata', () => {
 	it('shows all public frontmatter keys and tags as generic metadata', () => {
 		expect(
-			buildRailMetadata(baseNote, {
+			buildRailMetadata({ ...baseNote, tags: ['research', 'prototype'] }, {
 				date: '2025-01-16',
 				tags: ['research', 'prototype'],
 				stage: 'discovery',
@@ -37,6 +37,19 @@ describe('buildRailMetadata', () => {
 				{ _icon: '🔬', _system: 'internal' }
 			)
 		).toBeNull();
+	});
+
+	it('shows the tags that the daemon found, whatever stands in the properties', () => {
+		for (const [tags, frontmatter] of [
+			[['work'], { Tags: ['#work'] }],
+			[['work'], { tags: ['work', 'project x', '2024'] }],
+			[['work'], { tags: 'work' }]
+		] as const) {
+			expect(buildRailMetadata({ ...baseNote, tags: [...tags] }, frontmatter)).toEqual({ tags });
+		}
+		expect(buildRailMetadata({ ...baseNote, tags: [] }, { tags: ['2024'] })).toBeNull();
+		// The list of notes is not there yet.
+		expect(buildRailMetadata(null, { tags: ['work'] })).toEqual({ tags: ['work'] });
 	});
 
 	it('uses tags from note when frontmatter has none', () => {

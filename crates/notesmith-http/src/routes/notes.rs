@@ -12,13 +12,14 @@ use axum::{
 };
 use notesmith_core::{Note, VaultEngine, VaultName, VaultPath};
 use notesmith_index::SearchResult;
+use notesmith_index::note_properties::note_properties;
 use notesmith_vault::{
     WikilinkRewriteResult, apply_save_pipeline, parse_note, parse_note_with, rename_new,
     same_entry, syntax::count_from_body,
 };
-use rusqlite::{Connection, params};
+use rusqlite::params;
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
 use crate::changed_folders::{Changed, Follower};
 use crate::events::{self, EventType, VaultEvent};
@@ -236,88 +237,19 @@ pub async fn list_notes(
 
     let mut notes = Vec::with_capacity(base_rows.len());
     for (path, title, created_at, updated_at, mtime_unix) in base_rows {
-        let frontmatter =
-            load_note_frontmatter(&conn, &vault_name, &path).map_err(internal_error)?;
-        let tags = extract_tags(&frontmatter);
+        let properties = note_properties(&conn, &vault_name, &path).map_err(internal_error)?;
         notes.push(NoteSummary {
             path,
             title,
-            tags,
+            tags: properties.tags,
             created_at,
             updated_at,
             mtime_unix,
-            frontmatter,
+            frontmatter: Value::Object(properties.fields),
         });
     }
 
     Ok(Json(notes))
-}
-
-fn load_note_frontmatter(
-    conn: &Connection,
-    vault_name: &str,
-    path: &str,
-) -> rusqlite::Result<Value> {
-    let mut fields_stmt = conn.prepare(
-        "SELECT key, value, value_type FROM fields WHERE vault_name = ?1 AND note_path = ?2 ORDER BY key",
-    )?;
-    let mut field_rows = fields_stmt.query(params![vault_name, path])?;
-    let mut frontmatter = Map::new();
-    while let Some(row) = field_rows.next()? {
-        let key: String = row.get(0)?;
-        let value: String = row.get(1)?;
-        let value_type: String = row.get(2)?;
-        frontmatter.insert(key, parse_field_json_value(&value, &value_type));
-    }
-    drop(field_rows);
-    drop(fields_stmt);
-
-    let mut tags_stmt =
-        conn.prepare("SELECT tag FROM tags WHERE vault_name = ?1 AND note_path = ?2 ORDER BY tag")?;
-    let mut tag_rows = tags_stmt.query(params![vault_name, path])?;
-    let mut tags = Vec::new();
-    while let Some(row) = tag_rows.next()? {
-        tags.push(row.get::<_, String>(0)?);
-    }
-    if !tags.is_empty() {
-        frontmatter.insert(
-            "tags".to_string(),
-            Value::Array(tags.into_iter().map(Value::String).collect()),
-        );
-    }
-
-    Ok(Value::Object(frontmatter))
-}
-
-fn parse_field_json_value(value: &str, value_type: &str) -> Value {
-    match value_type {
-        "boolean" => Value::Bool(value == "true"),
-        "number" => value
-            .parse::<i64>()
-            .map(|number| Value::Number(number.into()))
-            .or_else(|_| {
-                value
-                    .parse::<f64>()
-                    .ok()
-                    .and_then(serde_json::Number::from_f64)
-                    .map(Value::Number)
-                    .ok_or(())
-            })
-            .unwrap_or_else(|_| Value::String(value.to_string())),
-        "list" => serde_yaml::from_str::<Value>(value)
-            .unwrap_or_else(|_| Value::String(value.to_string())),
-        _ => Value::String(value.to_string()),
-    }
-}
-
-fn extract_tags(frontmatter: &Value) -> Vec<String> {
-    match frontmatter.get("tags") {
-        Some(Value::Array(arr)) => arr
-            .iter()
-            .filter_map(|v| v.as_str().map(|s| s.to_string()))
-            .collect(),
-        _ => Vec::new(),
-    }
 }
 
 pub async fn get_folders(

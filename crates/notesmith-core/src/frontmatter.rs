@@ -3,7 +3,8 @@ use serde_yaml::Value;
 use std::collections::HashMap;
 
 /// Generic frontmatter — a flat map of string keys to YAML values.
-/// No hardcoded note types. `type`/`kind` is just another field.
+/// No hardcoded note types. `type`/`kind` is just another field. Which of them are tags of the note is in
+/// [`Note::property_tags`](crate::Note::property_tags).
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct Frontmatter {
     /// All key-value pairs from the YAML frontmatter
@@ -12,22 +13,6 @@ pub struct Frontmatter {
 }
 
 impl Frontmatter {
-    /// The texts in the `tags` field if it is a list, as they stand there. Which of them are tags of the note is in
-    /// [`Note::property_tags`](crate::Note::property_tags).
-    pub fn tags(&self) -> Vec<String> {
-        self.fields
-            .get("tags")
-            .and_then(|v| match v {
-                Value::Sequence(seq) => Some(
-                    seq.iter()
-                        .filter_map(|item| item.as_str().map(String::from))
-                        .collect(),
-                ),
-                _ => None,
-            })
-            .unwrap_or_default()
-    }
-
     /// Get a field value as a string
     pub fn get_str(&self, key: &str) -> Option<&str> {
         self.fields.get(key).and_then(|v| v.as_str())
@@ -87,7 +72,6 @@ nested:
             Some("true".to_string())
         );
         assert_eq!(frontmatter.get_string("score"), Some("3".to_string()));
-        assert_eq!(frontmatter.tags(), vec!["research", "prototype"]);
         assert_eq!(
             frontmatter.get_string("date"),
             Some("2025-01-15".to_string())
@@ -143,15 +127,6 @@ list:
                     .to_string()
             )
         );
-    }
-
-    #[test]
-    fn tags_ignores_missing_or_non_sequence_values() {
-        let no_tags: Frontmatter = serde_yaml::from_str("title: Note").unwrap();
-        let string_tags: Frontmatter = serde_yaml::from_str("tags: research").unwrap();
-
-        assert!(no_tags.tags().is_empty());
-        assert!(string_tags.tags().is_empty());
     }
 
     #[test]

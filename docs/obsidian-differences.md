@@ -63,6 +63,7 @@ These are the cases of 10 that are known:
 | 19 | a task that is not done but has something in its box, such as `- [/]` or `- [?]` | its box has a tick | its box has a dash; done and cancelled ones, `- [x]` and `- [-]`, have the tick |
 | 20 | a Markdown image whose address holds the file itself, `data:`, but does not say that it is an image, such as `![](data:text/html,a)` | keeps the address | no image, only its text; those with `data:image/` stay |
 | 29 | a link inside a longer text of a property, such as `about: see [[A]] and [[B]]` | text; only a property, or an item in one, that is a link as a whole counts | counts as a link, in the index and in lists of links |
+| 30 | a whole number in the properties with more than about 16 digits, beyond 2^53, such as `id: 1234567890123456789` | rounded, to `1234567890123456800` | stays exactly as it is written |
 
 ### Tasks
 
@@ -93,8 +94,8 @@ What is a link or a tag in the text of a note is **as in Obsidian**: in the inde
 
 - **New:** the properties of a note with a byte order mark at its start, or with spaces behind the last `---`. A tag in `tags: one`, or under `Tags`, in any case of its letters. A Markdown link to a file, such as `up: "[a](b.md)"`.
 - **Gone:** all properties of a note in which Obsidian cannot read them, for example because a name is there twice. The daemon names the note in its warnings. In `tags`, what is no tag for Obsidian: a text with a space or a comma, or of digits only, such as `project x` or `"2024"`. The text itself stays in the property.
-- **Not the same:** `1.0` is the number `1`.
-- **As before:** a link inside a longer text counts (number 27 above). `tag` is not `tags`.
+- **Not the same:** `1.0` is the number `1`, and `010` is `10`, as in Obsidian. Whoever needs the zeros writes quotation marks, `"010"`.
+- **As before:** a link inside a longer text counts (number 29 above), and so do all digits of a large whole number (30). `tag` is not `tags`.
 
 Properties count even if the text of the note is too large to be parsed.
 
@@ -200,6 +201,8 @@ Notes come from many places: shared vaults, clipped web pages, agents. Notesmith
 28. **Comments and backslashes in styles.** With them a note could try to hide a style that has to go, such as one that loads something. Nobody sees them on the page, and a browser reads the same without them. So the page says plainly what counts, and the note itself keeps them.
 
 29. **Links in the text of a property.** Notesmith has always counted them, and people and agents write sentences into properties, such as a summary that names two notes. Without this, such a note would vanish from the backlinks of the others. When the note is renamed, a link that is not known would lead nowhere from then on. Obsidian reads the same file as ever; only its own list of links is shorter.
+
+30. **Large whole numbers.** A rounded number is a wrong one. Numbers that long are mostly IDs, for which somebody searches, and which lead to nothing or to something else if a digit changes. The note itself is not changed either way, neither here nor in Obsidian.
 
 **Tasks** follow Obsidian because the page and the lists of tasks must agree. Before, a box could be visible that the lists did not know, and a hidden line could count as a task. With one rule for both, each box that can be clicked is a task, and each task can be seen. Whoever uses a vault in both apps finds the same tasks.
 

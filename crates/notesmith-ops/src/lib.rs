@@ -18,6 +18,7 @@ use notesmith_config::{PeriodicConfig, VaultConfig};
 use notesmith_core::{
     Note, NotesmithError, PeriodKind, VaultEngine, VaultName, VaultPath, WriteResult,
 };
+use notesmith_index::note_properties::note_properties;
 use notesmith_index::{SearchIndex, VaultCache};
 use notesmith_query::execute_sql;
 use notesmith_routing::{RoutingEngine, RoutingError};
@@ -28,7 +29,7 @@ use notesmith_vault::{
     NativeVaultEngine, apply_save_pipeline, apply_save_pipeline_with_timestamp, change_note,
     create_note_at, delete_unchanged, parse_note,
 };
-use rusqlite::{Connection, params};
+use rusqlite::params;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use serde_yaml::{Mapping, Value as YamlValue};
@@ -540,7 +541,6 @@ struct FactDraft {
 struct LoadedFactNote {
     path: String,
     note: Note,
-    frontmatter: Mapping,
     title: String,
     claim: String,
     description: String,
@@ -1004,11 +1004,7 @@ impl LocalOps {
                     continue;
                 }
             };
-            if loaded
-                .tags
-                .iter()
-                .any(|tag| tag.eq_ignore_ascii_case("example"))
-            {
+            if has_example_tag(&loaded.note) {
                 continue;
             }
             if let Some(scope_filter) = scope {
@@ -1057,7 +1053,6 @@ impl LocalOps {
         if parsed_frontmatter.get_str("type") != Some("fact") {
             anyhow::bail!("memory tools only operate on notes whose current type is type: fact");
         }
-        let frontmatter = raw_frontmatter_to_mapping(note.raw_frontmatter.as_deref())?;
         let title = parsed_frontmatter
             .title()
             .map(ToOwned::to_owned)
@@ -1067,8 +1062,8 @@ impl LocalOps {
             .filter(|value| !value.trim().is_empty())
             .unwrap_or_else(|| first_fact_paragraph(&note.body).unwrap_or_else(|| title.clone()));
         let claim = first_fact_paragraph(&note.body).unwrap_or_else(|| description.clone());
-        let tags = parsed_frontmatter.tags();
-        if for_change && tags.iter().any(|tag| tag.eq_ignore_ascii_case("example")) {
+        let tags = note.property_tags.clone();
+        if for_change && has_example_tag(&note) {
             anyhow::bail!("memory tools do not delete or mutate example facts");
         }
         let scope = parsed_frontmatter.get_string("scope");
@@ -1087,7 +1082,6 @@ impl LocalOps {
         Ok(LoadedFactNote {
             path: path.to_string(),
             note,
-            frontmatter,
             title,
             claim,
             description,
@@ -2045,7 +2039,8 @@ impl Ops for LocalOps {
 
         let mut rows = Vec::new();
         for (path, title, created_at, updated_at, mtime_unix) in base_rows {
-            let frontmatter = load_note_frontmatter(&conn, &self.vault_name, &path)?;
+            let properties = note_properties(&conn, &self.vault_name, &path)?;
+            let frontmatter = Value::Object(properties.fields);
             let resolved_type = frontmatter_string(&frontmatter, "type")
                 .or_else(|| frontmatter_string(&frontmatter, "kind"))
                 .unwrap_or_else(|| "note".to_string());
@@ -2687,7 +2682,7 @@ impl Ops for LocalOps {
             .map(ToOwned::to_owned)
             .unwrap_or_else(|| rebuild_fact_body(&current.note.body, &draft.title, &draft.claim));
         let merged_frontmatter = update_fact_frontmatter(
-            current.frontmatter.clone(),
+            raw_frontmatter_to_mapping(current.note.raw_frontmatter.as_deref())?,
             Some(&draft.title),
             Some(&draft.description),
             Some(&draft.scope),
@@ -2814,7 +2809,7 @@ impl Ops for LocalOps {
         )?
         .hash;
         let old_mapping = update_fact_frontmatter(
-            current.frontmatter.clone(),
+            raw_frontmatter_to_mapping(current.note.raw_frontmatter.as_deref())?,
             None,
             None,
             None,
@@ -3383,59 +3378,6 @@ fn json_frontmatter_to_mapping(frontmatter: &Map<String, Value>) -> Result<Mappi
     }
 }
 
-fn load_note_frontmatter(conn: &Connection, vault_name: &str, path: &str) -> Result<Value> {
-    let mut fields_stmt = conn.prepare(
-        "SELECT key, value, value_type FROM fields WHERE vault_name = ?1 AND note_path = ?2 ORDER BY key",
-    )?;
-    let mut field_rows = fields_stmt.query(params![vault_name, path])?;
-    let mut frontmatter = Map::new();
-    while let Some(row) = field_rows.next()? {
-        let key: String = row.get(0)?;
-        let value: String = row.get(1)?;
-        let value_type: String = row.get(2)?;
-        frontmatter.insert(key, parse_field_json_value(&value, &value_type));
-    }
-    drop(field_rows);
-    drop(fields_stmt);
-
-    let mut tags_stmt =
-        conn.prepare("SELECT tag FROM tags WHERE vault_name = ?1 AND note_path = ?2 ORDER BY tag")?;
-    let mut tag_rows = tags_stmt.query(params![vault_name, path])?;
-    let mut tags = Vec::new();
-    while let Some(row) = tag_rows.next()? {
-        tags.push(row.get::<_, String>(0)?);
-    }
-    if !tags.is_empty() {
-        frontmatter.insert(
-            "tags".to_string(),
-            Value::Array(tags.into_iter().map(Value::String).collect()),
-        );
-    }
-
-    Ok(Value::Object(frontmatter))
-}
-
-fn parse_field_json_value(value: &str, value_type: &str) -> Value {
-    match value_type {
-        "boolean" => Value::Bool(value == "true"),
-        "number" => value
-            .parse::<i64>()
-            .map(|number| Value::Number(number.into()))
-            .or_else(|_| {
-                value
-                    .parse::<f64>()
-                    .ok()
-                    .and_then(serde_json::Number::from_f64)
-                    .map(Value::Number)
-                    .ok_or(())
-            })
-            .unwrap_or_else(|_| Value::String(value.to_string())),
-        "list" => serde_yaml::from_str::<Value>(value)
-            .unwrap_or_else(|_| Value::String(value.to_string())),
-        _ => Value::String(value.to_string()),
-    }
-}
-
 fn frontmatter_string(frontmatter: &Value, key: &str) -> Option<String> {
     frontmatter.get(key).and_then(|value| match value {
         Value::String(text) if !text.is_empty() => Some(text.clone()),
@@ -3503,6 +3445,12 @@ fn stem_of(path: &str) -> String {
     } else {
         file.to_string()
     }
+}
+
+/// Whether it has the tag of an example, in its properties or its text. That is what `memory_recall` asks the index.
+fn has_example_tag(note: &Note) -> bool {
+    let mut tags = note.property_tags.iter().chain(&note.text_tags);
+    tags.any(|tag| tag.eq_ignore_ascii_case("example"))
 }
 
 fn is_example_fact_path(path: &str) -> bool {

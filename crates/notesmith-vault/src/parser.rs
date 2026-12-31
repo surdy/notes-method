@@ -20,10 +20,7 @@ pub fn parse_note_with(
     statuses: &TaskStatusMap,
 ) -> Note {
     let (raw_frontmatter, body) = extract_frontmatter(content);
-    let properties = match raw_frontmatter {
-        Some(_) => Properties::of(&content[..content.len() - body.len()]),
-        None => Properties::default(),
-    };
+    let properties = Properties::of_note(content);
     let found = Found::of(content, path, statuses);
 
     Note {
