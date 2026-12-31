@@ -13,7 +13,7 @@ vi.mock('./api', () => ({
 	createNote,
 	ensureDaily: vi.fn(),
 	getNote: vi.fn(),
-	getNoteHtmlInline: vi.fn(),
+	getNoteCopy: vi.fn(),
 	instantiateTemplate: vi.fn(),
 	listTemplates,
 	routeApply: vi.fn()
@@ -184,6 +184,46 @@ describe('buildCommands', () => {
 		expect(createNote).toHaveBeenCalledWith('vault-a', 'Acme', '# Acme\n', 'Customers/Acme');
 		expect(loadNotes).toHaveBeenCalledOnce();
 		expect(onNavigate).toHaveBeenCalledWith('Customers/Acme/Acme.md');
+	});
+
+	it('saves a note before it copies it, or says what was copied', async () => {
+		const write = vi.fn();
+		vi.stubGlobal('navigator', { clipboard: { write } });
+		vi.stubGlobal('ClipboardItem', class { constructor(public types: Record<string, Blob>) {} });
+		const api = await import('./api');
+		const { registerOpenEditor } = await import('./open-editor');
+		const { tabStore } = await import('./tab-store.svelte');
+		tabStore.selectedPath = 'a.md';
+		const steps: string[] = [];
+		vi.mocked(api.getNoteCopy).mockImplementation(async (vault, path) => {
+			steps.push(`copy ${vault} ${path}`);
+			return { html: '<p>a</p>', markdown: 'a' };
+		});
+		const { buildCommands } = await import('./commands.ts');
+		const copy = buildCommands('vault-a', vi.fn()).find((command) => command.id === 'copy-as-html');
+		for (const isLost of [false, true]) {
+			const unregister = registerOpenEditor({
+				path: () => 'a.md',
+				save: async () => {
+					steps.push('save');
+					if (isLost) throw new Error('conflict');
+				},
+				moving: () => () => {}
+			});
+			await copy?.execute();
+			unregister();
+		}
+		tabStore.selectedPath = '';
+		vi.unstubAllGlobals();
+
+		expect(steps).toEqual(['save', 'copy vault-a a.md', 'save', 'copy vault-a a.md']);
+		const types = write.mock.calls[0][0][0].types;
+		expect(await types['text/plain'].text()).toBe('a');
+		expect(await types['text/html'].text()).toContain('<p>a</p>');
+		expect(toastAdd.mock.calls).toEqual([
+			['Copied note as HTML.', 'success'],
+			['Copied the last saved text of the note. It has changes that could not be saved.', 'warning']
+		]);
 	});
 
 	it('opens an archived note at its new path without waiting for the list', async () => {

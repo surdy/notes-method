@@ -92,6 +92,6 @@ describe('HTML in the page', () => {
 		expect(read('lib/components/agent/ChatMessage.svelte')).toContain(
 			"let html = $derived(isAgent && item.text ? chatHtml(renderMarkdown(item.text)) : '');"
 		);
-		expect(read('lib/commands.ts')).toContain('const html = noteDocument(copy);');
+		expect(read('lib/commands.ts')).toContain('const html = noteDocument(copy.html);');
 	});
 });
