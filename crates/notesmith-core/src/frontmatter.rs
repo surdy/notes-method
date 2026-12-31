@@ -12,7 +12,8 @@ pub struct Frontmatter {
 }
 
 impl Frontmatter {
-    /// Get the `tags` field as a Vec<String>, if present
+    /// The texts in the `tags` field if it is a list, as they stand there. Which of them are tags of the note is in
+    /// [`Note::property_tags`](crate::Note::property_tags).
     pub fn tags(&self) -> Vec<String> {
         self.fields
             .get("tags")

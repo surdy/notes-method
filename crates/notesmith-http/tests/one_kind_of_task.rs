@@ -339,10 +339,10 @@ async fn a_note_counts_the_lines_of_its_tasks_from_its_body() {
             vec![(1, "a"), (3, "b")],
         ),
         ("---\r\nc: d\r\n---\r\n\r\n- [ ] a\r\n", vec![(2, "a")]),
-        // Obsidian ends the properties at the first `---`, also with a space behind it. The body begins below the second.
+        // As in Obsidian, the properties end at the first `---`, also with a space behind it.
         (
             "---\nc: d\n--- \n- [ ] above\n---\n- [ ] a\n",
-            vec![(1, "a")],
+            vec![(1, "above"), (3, "a")],
         ),
     ] {
         let server = Server::start(note).await;

@@ -15,7 +15,7 @@ pub mod url_scheme;
 // Re-exports for convenience
 pub use error::NotesmithError;
 pub use frontmatter::Frontmatter;
-pub use link::{Block, InlineField, Link, LinkType, SourcePosition};
+pub use link::{Block, InlineField, Link, LinkType, PropertyLink, SourcePosition};
 pub use note::Note;
 pub use paths::{
     is_markdown_file_name, is_reserved_folder, resolve_configured_script, resolve_template_script,

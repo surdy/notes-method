@@ -3554,7 +3554,6 @@ dependencies = [
  "notesmith-core",
  "notesmith-vault",
  "pretty_assertions",
- "regex",
  "rusqlite",
  "serde",
  "serde_json",

@@ -155,7 +155,7 @@ ORDER BY due.value IS NULL, due.value;
 
 ## v_backlinks
 
-Resolved inbound links. Wikilinks inside frontmatter values (e.g. a
+Resolved inbound links. Links inside frontmatter values (e.g. a
 `customers` list of `"[[Acme]]"` entries) are indexed as link edges too, so
 entity notes get backlinks from every note referencing them in metadata.
 

@@ -9,6 +9,7 @@ pub mod managed_section;
 mod new_folder;
 mod new_note;
 pub mod parser;
+mod properties;
 mod rename;
 pub mod save_pipeline;
 pub mod syntax;

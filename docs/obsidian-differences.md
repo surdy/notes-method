@@ -2,7 +2,7 @@
 
 Notesmith has a new parser, `notesmith-ofm`, which is to show and index notes as Obsidian 1.16.2 does ([epic #309](https://github.com/surdy/notes-method/issues/309)). It is compared with the real Obsidian on thousands of notes. This page lists where the two differ **on purpose**. Any other difference is a mistake to be fixed.
 
-The reading view, [tasks](#tasks), and the [links, tags and inline fields](#links-tags-and-inline-fields) that the index has from the text of notes go by it. Not yet the properties, which note a link leads to, renaming, and the editor ([#326](https://github.com/surdy/notes-method/issues/326)), and **Copy as HTML** ([#327](https://github.com/surdy/notes-method/issues/327)): for those this describes what is to come. None of it changes a note on disk.
+The reading view, [tasks](#tasks), and the [links, tags, inline fields and properties](#links-tags-and-inline-fields) that the index has go by it. Not yet which note a link leads to, renaming, and the editor ([#326](https://github.com/surdy/notes-method/issues/326)), and **Copy as HTML** ([#327](https://github.com/surdy/notes-method/issues/327)): for those this describes what is to come. None of it changes a note on disk.
 
 The maintainer decided all of these from 2026-12-26 to 2026-12-30. A new one needs such a decision too. The numbers stay as they are, so new ones are at the end of a table.
 
@@ -58,6 +58,7 @@ These are the cases of 10 that are known:
 | 18 | half of a character in the properties, written as a code, such as `"\ud83d"`, which is the first half of an emoji | keeps the half, which cannot be shown | has the sign `�` in its place |
 | 19 | a task that is not done but has something in its box, such as `- [/]` or `- [?]` | its box has a tick | its box has a dash; done and cancelled ones, `- [x]` and `- [-]`, have the tick |
 | 20 | a Markdown image whose address holds the file itself, `data:`, but does not say that it is an image, such as `![](data:text/html,a)` | keeps the address | no image, only its text; those with `data:image/` stay |
+| 27 | a link inside a longer text of a property, such as `about: see [[A]] and [[B]]` | text; only a property, or an item in one, that is a link as a whole counts | counts as a link, in the index and in lists of links |
 
 ### Tasks
 
@@ -83,6 +84,15 @@ What is a link or a tag in the text of a note is **as in Obsidian**: in the inde
 - **Another number:** `line_number` of a link counts from the start of the file, as with tasks. Before, the properties did not count.
 
 **A note that is too large to be parsed is not one without links.** The index says that they are unknown: `links_unknown` in [`v_notes`](sql-views.md#v_notes), `unknown` in the [statistics](mcp.md#vault_stats), where it is no orphan, a line in the panel beside a note, and a warning of the daemon. **The same goes for a note with a part that is nested too deep** (number 13 above): the index has what was found, and says that there may be more.
+
+**Properties** are read as Obsidian reads them, too. So there are:
+
+- **New:** the properties of a note with a byte order mark at its start, or with spaces behind the last `---`. A tag in `tags: one`, or under `Tags`, in any case of its letters. A Markdown link to a file, such as `up: "[a](b.md)"`.
+- **Gone:** all properties of a note in which Obsidian cannot read them, for example because a name is there twice. The daemon names the note in its warnings. In `tags`, what is no tag for Obsidian: a text with a space or a comma, or of digits only, such as `project x` or `"2024"`. The text itself stays in the property.
+- **Not the same:** `1.0` is the number `1`.
+- **As before:** a link inside a longer text counts (number 27 above). `tag` is not `tags`.
+
+Properties count even if the text of the note is too large to be parsed.
 
 Inline fields, `[key:: value]`, are Notesmith's own and stay. A field no longer counts if its bracket is that of something else, such as the link `[[a:: b]]`, `[a:: b](c)`, or `\[a:: b]`, or if it is in a formula.
 
@@ -145,6 +155,8 @@ Notes come from many places: shared vaults, clipped web pages, agents. Notesmith
 22. **`id` and `name` of browsers.** Obsidian drops them because a page could take an element for something that belongs to the browser. An `id` never replaces a name that the browser has, and a `name` could only do so on a form, a frame, an embedded object or an image, where Notesmith leaves it out. So there is no harm in them, and without them a link to such a place, such as `[up](#title)`, leads nowhere. In the app, the `name` of a field has a prefix, as it only groups fields, and elements other than fields, `details` and `a` lose theirs, as it does nothing there.
 23. **Attributes that do something.** Opening a note must not start a sound, and a click on a word in it must not press a button of the app: `for`, `command` and `popovertarget` act on whatever has that `id`, and an `id` of a note can be the same as one of the app. `usemap` and `ismap` change where a click on an image leads. A `pattern` is run by the browser, and one that is made for it can stop the window for minutes. Another `tabindex` would put a note before the app for those who use the keyboard. With the `aria` names and the roles a note could talk over the app in a screen reader, or tell it that the app is not there. What people write to describe something, such as `aria-label`, `lang`, `width` or `align`, stays. A `<label>` around its field works without `for`. Attributes that have no effect where they stand, such as `method` or `src` on a `<div>`, go too.
 24. **Names from drawings.** Words such as `path`, `text`, `line`, `image`, `filter` and `view` in `<…>` are mostly placeholders that somebody wrote in a note. Obsidian drops what follows without a word. Outside of a drawing such a tag does nothing for a browser, so the text can stay without any risk.
+
+27. **Links in the text of a property.** Notesmith has always counted them, and people and agents write sentences into properties, such as a summary that names two notes. Without this, such a note would vanish from the backlinks of the others. When the note is renamed, a link that is not known would lead nowhere from then on. Obsidian reads the same file as ever; only its own list of links is shorter.
 
 **Tasks** follow Obsidian because the page and the lists of tasks must agree. Before, a box could be visible that the lists did not know, and a hidden line could count as a task. With one rule for both, each box that can be clicked is a task, and each task can be seen. Whoever uses a vault in both apps finds the same tasks.
 

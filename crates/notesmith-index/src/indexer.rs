@@ -1,9 +1,8 @@
 use notesmith_config::PeriodicConfig;
 use notesmith_core::{Frontmatter, LinkType, Note, PeriodKind, StatusGroup, Task, TaskStatusMap};
-use regex::Regex;
 use rusqlite::{Connection, params};
 use serde_yaml::Value;
-use std::{collections::HashSet, sync::OnceLock};
+use std::collections::HashSet;
 use tracing::warn;
 
 use crate::stop::{IsWanted, check_not_stopping};
@@ -273,7 +272,7 @@ impl<'a> CacheIndexer<'a> {
         self.index_inline_fields(vault_name, note)?;
         self.index_tags(vault_name, note)?;
         self.index_links(vault_name, note)?;
-        self.index_frontmatter_links(vault_name, note)?;
+        self.index_property_links(vault_name, note)?;
         self.index_tasks(vault_name, note)?;
         self.index_periodic_note(vault_name, note, &note_type)?;
 
@@ -391,9 +390,7 @@ impl<'a> CacheIndexer<'a> {
 
     fn index_tags(&self, vault_name: &str, note: &Note) -> anyhow::Result<()> {
         let mut tags = HashSet::new();
-        if let Some(frontmatter) = note.frontmatter.as_ref() {
-            tags.extend(frontmatter.tags());
-        }
+        tags.extend(note.property_tags.iter().cloned());
         tags.extend(note.text_tags.iter().cloned());
 
         for tag in tags {
@@ -449,30 +446,27 @@ impl<'a> CacheIndexer<'a> {
         Ok(())
     }
 
-    /// Index wikilinks found inside frontmatter values (e.g. a `customers`
-    /// list of `"[[Acme]]"` entries) as link edges with `source =
+    /// Links in properties (e.g. a `customers` list of `"[[Acme]]"` entries) are link edges with `source =
     /// 'frontmatter'`, so entity notes get real backlinks and unresolved
     /// targets surface in `v_dangling_links`.
-    fn index_frontmatter_links(&self, vault_name: &str, note: &Note) -> anyhow::Result<()> {
-        let Some(frontmatter) = note.frontmatter.as_ref() else {
-            return Ok(());
-        };
-
-        let mut targets = Vec::new();
-        for value in frontmatter.fields.values() {
-            collect_wikilink_targets(value, &mut targets);
-        }
-
-        for (target, alias) in targets {
+    fn index_property_links(&self, vault_name: &str, note: &Note) -> anyhow::Result<()> {
+        for link in &note.property_links {
+            // As in `index_links`, nobody looks for the file of a Markdown link yet (#326).
+            let (kind, target_path) = if link.is_markdown {
+                ("markdown_link", None)
+            } else {
+                ("wikilink", Some(link.target.as_str()))
+            };
             self.insert(
                 "INSERT INTO links (vault_name, source_path, target_path, raw_target, link_text, kind, line_number, source)
-                 VALUES (?1, ?2, ?3, ?4, ?5, 'wikilink', NULL, 'frontmatter')",
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, NULL, 'frontmatter')",
                 params![
                     vault_name,
                     note.path.as_str(),
-                    target.as_str(),
-                    target.as_str(),
-                    alias.as_deref(),
+                    target_path,
+                    link.target.as_str(),
+                    link.display_text.as_deref(),
+                    kind,
                 ],
             )?;
         }
@@ -605,47 +599,6 @@ fn looks_like_date(value: &str) -> bool {
             4 | 7 => ch == '-',
             _ => ch.is_ascii_digit(),
         })
-}
-
-/// Recursively collect `[[Target]]` / `[[Target|Alias]]` references from a
-/// frontmatter value (strings, list elements, nested mapping values). A
-/// `#heading` / `^block` suffix is stripped down to the note target, matching
-/// body-link resolution. Malformed or empty targets are skipped.
-fn collect_wikilink_targets(value: &Value, targets: &mut Vec<(String, Option<String>)>) {
-    match value {
-        Value::String(text) => {
-            for capture in frontmatter_wikilink_regex().captures_iter(text) {
-                let inner = capture[1].trim();
-                let (target_part, alias) = match inner.split_once('|') {
-                    Some((target, alias)) => (target, Some(alias.trim().to_string())),
-                    None => (inner, None),
-                };
-                let target = target_part
-                    .split_once('#')
-                    .map_or(target_part, |(base, _)| base)
-                    .trim();
-                if !target.is_empty() {
-                    targets.push((target.to_string(), alias));
-                }
-            }
-        }
-        Value::Sequence(items) => {
-            for item in items {
-                collect_wikilink_targets(item, targets);
-            }
-        }
-        Value::Mapping(mapping) => {
-            for (_key, nested) in mapping {
-                collect_wikilink_targets(nested, targets);
-            }
-        }
-        _ => {}
-    }
-}
-
-fn frontmatter_wikilink_regex() -> &'static Regex {
-    static REGEX: OnceLock<Regex> = OnceLock::new();
-    REGEX.get_or_init(|| Regex::new(r"\[\[([^\]]+)\]\]").expect("valid wikilink regex"))
 }
 
 fn task_id(note_path: &str, task: &Task) -> i64 {
@@ -1077,11 +1030,11 @@ mod tests {
     fn frontmatter_wikilinks_index_as_link_edges() {
         let conn = test_connection();
         let acme = make_note("Customers/Acme/Acme.md", "acme body");
-        let mut meeting = make_note("Meetings/2026/07/sync.md", "See [[Roadmap]] in body.");
-        meeting.frontmatter = Some(make_frontmatter(
-            "kind: meeting\naudience: internal\ncustomers:\n  - \"[[Acme]]\"\nattendees:\n  - \"[[Jane Smith]]\"\nrelated: \"[[Old Note|Old]]\"\n",
-        ));
-        meeting.links = vec![make_link(LinkType::WikiLink, "Roadmap", None, 3)];
+        let meeting = notesmith_vault::parse_note(
+            &notesmith_core::VaultName::new(VAULT_NAME),
+            &notesmith_core::VaultPath::new("Meetings/2026/07/sync.md"),
+            "---\nkind: meeting\naudience: internal\ncustomers:\n  - \"[[Acme]]\"\nattendees:\n  - \"[[Jane Smith]]\"\nrelated: \"[[Old Note|Old]]\"\nsource: \"[Plan](Work/Plan.md)\"\n---\nSee [[Roadmap]] in body.",
+        );
 
         let indexer = CacheIndexer::new(&conn);
         indexer.index_note(VAULT_NAME, &acme).unwrap();
@@ -1136,6 +1089,22 @@ mod tests {
             )
             .unwrap();
         assert_eq!(alias, ("Old Note".to_string(), Some("Old".to_string())));
+
+        // A Markdown link is one of its kind, as in the body.
+        let markdown: [Option<String>; 4] = conn
+            .query_row(
+                "SELECT target_path, link_text, kind, source FROM links WHERE vault_name = ?1 AND raw_target = 'Work/Plan.md'",
+                [VAULT_NAME],
+                |row| Ok([row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?]),
+            )
+            .unwrap();
+        let wanted = [
+            None,
+            Some("Plan"),
+            Some("markdown_link"),
+            Some("frontmatter"),
+        ];
+        assert_eq!(markdown.each_ref().map(Option::as_deref), wanted);
 
         // Plain scalar values (audience, kind) never become links.
         let non_link_count: i64 = conn
@@ -1538,6 +1507,7 @@ mod tests {
         let conn = test_connection();
         let mut note = make_note("remove-me.md", "remove me body #cleanup");
         note.frontmatter = Some(make_frontmatter("status: active\ntags:\n  - cleanup\n"));
+        note.property_tags = vec!["cleanup".to_string()];
         note.inline_fields = vec![make_inline_field("owner", "alice", 2)];
         note.links = vec![make_link(LinkType::WikiLink, "Target", None, 2)];
         let mut task = make_task(' ', StatusGroup::Open, "cleanup task", 2);
@@ -1630,6 +1600,9 @@ mod tests {
             text_tags: Vec::new(),
             tasks_unknown: None,
             links_unknown: None,
+            properties_unknown: None,
+            property_links: Vec::new(),
+            property_tags: Vec::new(),
         }
     }
 
