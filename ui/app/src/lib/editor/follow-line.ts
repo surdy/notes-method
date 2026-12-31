@@ -65,3 +65,49 @@ function endsProperties(old: string[], line: number, changed: string[]): boolean
 	const isMark = (it: string) => /^\s*---/.test(it);
 	return isMark(old[0]) && !old.slice(1, line - 1).some((it) => /^---[ \t]*$/.test(it)) && changed.some(isMark);
 }
+
+/** Where a text is, or only a line near it if it cannot be known which one it is now. */
+export type TextPlace = { line: number; from: number | null };
+
+/**
+ * The same for a `text` in a line of the saved text, by its column there if that is known. `from` is only there if no other one can be meant: all up to
+ * the end of it is as it was, or all from its start on, and none came or went.
+ */
+export function followText(saved: Text, now: Text, line: number, column: number | null, text: string): TextPlace | null {
+	if (line < 1 || line > saved.lines) return null;
+	const start = saved.line(line);
+	const place = column === null ? null : start.from + column;
+	if (place !== null && saved.sliceString(place, place + text.length) !== text) return null;
+	if (saved.eq(now)) return { line, from: place };
+	const [old, current] = [saved.toString(), now.toString()];
+	const most = Math.min(old.length, current.length);
+	let above = 0;
+	while (above < most && old[above] === current[above]) above += 1;
+	let below = 0;
+	while (below < most && old[old.length - 1 - below] === current[current.length - 1 - below]) below += 1;
+	// If they overlap, as in `a a` that is `a` now, what is in both can be the start or the end.
+	const same = Math.min(above, most - below);
+	const sameEnd = old.length - Math.min(below, most - above);
+	const shift = current.length - old.length;
+	const known = (from: number, to: number) => (to <= same ? 0 : from >= sameEnd ? shift : null);
+	const moved = place === null ? null : known(place, place + text.length);
+	if (place !== null && moved !== null && countOf(old, text) === countOf(current, text)) {
+		const from = place + moved;
+		return { line: now.lineAt(from).number, from };
+	}
+	const ofStart = known(start.from, start.from);
+	if (ofStart !== null) return { line: now.lineAt(start.from + ofStart).number, from: null };
+	const ofEnd = known(start.to, start.to);
+	if (ofEnd !== null) return { line: now.lineAt(start.to + ofEnd).number, from: null };
+	let nearest = 0;
+	now.toJSON().forEach((it, at) => {
+		if (it === start.text && Math.abs(at + 1 - line) < Math.abs(nearest - line)) nearest = at + 1;
+	});
+	return { line: nearest || Math.min(line, now.lines), from: null };
+}
+
+function countOf(text: string, part: string): number {
+	let count = 0;
+	for (let at = text.indexOf(part); at >= 0; at = text.indexOf(part, at + 1)) count += 1;
+	return count;
+}

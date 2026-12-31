@@ -13,8 +13,10 @@
 //! program.
 
 use crate::chars::is_white_space;
-use crate::entity::{Rules, decoded, open_end};
-use crate::html::{COPY_BUTTON, Html, is_letter_from_right, is_program, move_back, without_blanks};
+use crate::entity::{Rules, decoded, is_in_entity, open_end};
+use crate::html::{
+    COPY_BUTTON, Html, is_letter_from_right, is_program, length_shown, move_back, without_blanks,
+};
 use crate::maths;
 use crate::open::{self, Element, Elements, End, Insertion};
 use crate::source::offset;
@@ -454,25 +456,54 @@ pub(crate) enum Place {
 }
 
 /// The page that a browser would make of this one, without what is not allowed. `notes` says where it has HTML of the
-/// note. All else is of the writer: its tags are whole, and in its text and its values `<` and `>` are escaped. `mark` is an attribute
-/// for a tag of the writer, and where in that it belongs. If HTML of the note is there, an empty `span` before it has the attribute.
+/// note. All else is of the writer: its tags are whole, and in its text and its values `<` and `>` are escaped.
 ///
 /// `embedded` says where the content of an embedded note is, which was read before and is good in any `div`.
+///
+/// Also gives how much text is between the place of the reader and the text that is looked for, see [`Page::before`](crate::html::Page::before).
 pub(crate) fn clean(
     page: &str,
     notes: &[(u32, u32)],
     embedded: &[(u32, u32)],
     most: usize,
     place: Place,
-    mark: Option<(usize, &str)>,
+    reader: Reader,
     file: FindFile,
-) -> Result<String, Refusal> {
+) -> Result<(String, Option<usize>), Refusal> {
     let mut cleaner = Cleaner::new(page, notes, most, file);
-    cleaner.mark = mark;
+    cleaner.mark = reader.place;
+    let hit = reader.hit.and_then(|at| page.get(at..));
+    cleaner.hit = hit.map(|rest| rest.as_ptr() as usize);
     cleaner.open.is_embedded = place == Place::Embedded;
     cleaner.is_part = place == Place::Part;
-    let (cleaned, all) = cleaner.clean(embedded)?;
-    with_directions_by_parents(with_what_is_inside(cleaned, most, all)?)
+    let (cleaned, all, is_moved) = cleaner.clean(embedded)?;
+    let mut page = with_directions_by_parents(with_what_is_inside(cleaned, most, all)?)?;
+    let marked = reader.place.and_then(|_| page.find(MARKED));
+    if let Some(marked) = marked {
+        page.replace_range(marked..marked + MARKED.len(), "");
+    }
+    let Some(found) = hit.and_then(|_| page.find(HIT)) else {
+        return Ok((page, None));
+    };
+    page.remove(found);
+    let before = length_shown(&page, marked.unwrap_or(0), found);
+    Ok((page, before.filter(|_| !is_moved)))
+}
+
+/// Before the text that is looked for, until the page is done. No page has this, as a browser drops it.
+const HIT: char = '\0';
+
+/// At the end of the value of [`Reader::place`], until then too. The text of a note can look like that attribute, but it never has this.
+const MARKED: &str = "\0\0";
+
+/// What the page is to say about a place in it.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Reader<'m> {
+    /// An attribute for a tag of the writer, and where in that it belongs. If HTML of the note is there, an empty `span` before it has
+    /// the attribute.
+    pub(crate) place: Option<(usize, &'m str)>,
+    /// Where a text of the page is that somebody looks for.
+    pub(crate) hit: Option<usize>,
 }
 
 /// Whether a browser has nothing on the page yet after this start of one, such as only a comment or a `<style>` and white space.
@@ -490,17 +521,14 @@ pub(crate) fn leaves_nothing(
     }
 }
 
-/// How an empty `span` with the mark of [`clean`] starts.
-const MARK: &str = "<span data-ns-at=";
-
-/// How long that `span` is, if this starts with one, or 0. The rest of the page is the same as without it.
+/// Where the empty `span` with the mark of [`clean`] is in this, if it has one. The rest of the page is the same as without it.
 /// [`with_what_is_inside`] need not know it: within an element there is always a line ending before it, which counts as something too.
-fn length_of_mark(page: &str) -> usize {
-    const END: &str = "></span>";
-    if !page.starts_with(MARK) {
-        return 0;
-    }
-    page.find(END).map_or(0, |at| at + END.len())
+fn mark_in(page: &str) -> Option<Range<usize>> {
+    let at = page.find(MARKED)?;
+    let start = page.get(..at)?.rfind('<')?;
+    let end = "\0\0\"></span>";
+    let is_it = page.get(start..)?.starts_with("<span ") && page.get(at..)?.starts_with(end);
+    is_it.then_some(start..at + end.len())
 }
 
 /// How the class of a language starts.
@@ -566,8 +594,9 @@ fn texts(page: &str, (start, end): (usize, usize)) -> impl Iterator<Item = &str>
 /// Whether colours leave something else of it.
 fn is_changed_by_colours(page: &str, content: (usize, usize)) -> bool {
     let text = page.get(content.0..content.1).unwrap_or_default();
-    let (before, rest) = text.split_at(text.find(MARK).unwrap_or(text.len()));
-    let rest = rest.get(length_of_mark(rest)..).unwrap_or_default();
+    let mark = mark_in(text).unwrap_or(0..0);
+    let before = text.get(..mark.start).unwrap_or_default();
+    let rest = text.get(mark.end..).unwrap_or_default();
     // An entity can be a U+00A0.
     let is_it = |text: &str| text.contains(['<', '&', '\u{a0}']);
     (is_it(before) || is_it(rest)) && texts(page, content).next().is_some()
@@ -1063,7 +1092,12 @@ fn with_what_is_inside(page: String, most: usize, all: All) -> Result<String, Re
                         }
                         let rest = part.strip_prefix('\n').filter(|_| is_after_return);
                         is_after_return &= part.is_empty();
-                        html.push_coloured(rest.unwrap_or(part));
+                        for (index, part) in rest.unwrap_or(part).split(HIT).enumerate() {
+                            if index > 0 {
+                                html.push(HIT.encode_utf8(&mut [0; 4]));
+                            }
+                            html.push_coloured(part);
+                        }
                     }
                 }
             }
@@ -1217,8 +1251,17 @@ struct Cleaner<'p> {
     started: usize,
     /// Elements of the writer that are open, from the first one in a `select` on, and whether they are on the page.
     in_select: Vec<(&'static Element, bool)>,
-    /// See [`clean`].
+    /// See [`Reader::place`].
     mark: Option<(usize, &'p str)>,
+    /// See [`Reader::hit`]. This is its address in memory.
+    hit: Option<usize>,
+    /// Where these two are on the new page.
+    marked: Option<usize>,
+    found: Option<usize>,
+    /// The outermost table that has text in none of its cells, which a browser moves before it. By where its tag is.
+    moved: Option<usize>,
+    /// One of the two is in that. So between them there is not what the browser has there.
+    is_moved: bool,
     /// The next ones, or the one that this is in.
     notes: std::slice::Iter<'p, (u32, u32)>,
     note: Option<(u32, u32)>,
@@ -1302,6 +1345,11 @@ impl<'p> Cleaner<'p> {
             started: 0,
             in_select: Vec::new(),
             mark: None,
+            hit: None,
+            marked: None,
+            found: None,
+            moved: None,
+            is_moved: false,
             note: notes.next().copied(),
             notes,
             html: Html::new(page.len(), most),
@@ -1318,7 +1366,7 @@ impl<'p> Cleaner<'p> {
         }
     }
 
-    fn clean(mut self, embedded: &[(u32, u32)]) -> Result<(String, All), Refusal> {
+    fn clean(mut self, embedded: &[(u32, u32)]) -> Result<(String, All, bool), Refusal> {
         let page = self.page;
         // It stays, though a browser drops it: `html-blocks/1c68e2513c`.
         let start = page.len() - page.trim_start_matches(is_space).len();
@@ -1354,7 +1402,24 @@ impl<'p> Cleaner<'p> {
         if !self.open.insertions.is_empty() {
             html = with_tags(&html, self.open.insertions, most)?;
         }
-        Ok((html, all))
+        Ok((html, all, self.is_moved))
+    }
+
+    /// One of the places of the reader is here now.
+    fn is_here(&mut self) -> Option<usize> {
+        let table = self.open.outermost_table();
+        self.is_moved |= table.is_some() && table == self.moved;
+        Some(self.html.text.len())
+    }
+
+    /// Before text. If it is in a table and in none of its cells, a browser moves it before that.
+    fn move_text(&mut self) {
+        if !self.open.is_among_cells() {
+            return;
+        }
+        self.moved = self.open.outermost_table();
+        let is_in_it = |place: Option<usize>| place > self.moved;
+        self.is_moved |= is_in_it(self.marked) || is_in_it(self.found);
     }
 
     /// Up to the end of `page`.
@@ -1466,9 +1531,17 @@ impl<'p> Cleaner<'p> {
         // A browser would move it out of there.
         if !self.open.is_in_select() && !self.open.is_among_cells() {
             self.html.push("<span");
-            self.html.push(mark);
+            self.push_mark(mark);
             self.html.push("></span>");
         }
+    }
+
+    fn push_mark(&mut self, mark: &str) {
+        self.mark = None;
+        self.html.push(mark.strip_suffix('"').unwrap_or(mark));
+        self.html.push(MARKED);
+        self.html.push("\"");
+        self.marked = self.is_here();
     }
 
     /// Whether this place is in HTML of the note.
@@ -1531,20 +1604,44 @@ impl<'p> Cleaner<'p> {
     fn push_plain(&mut self, text: &str) {
         for part in text.split('\0') {
             let Some((end, is_entity)) = open_end(part) else {
-                self.html.push(part);
+                self.push_found(part);
                 continue;
             };
             let (before, after) = part.split_at_checked(end).unwrap_or((part, ""));
-            self.html.push(before);
+            self.push_found(before);
             self.html.push(if is_entity { ";" } else { "amp;" });
-            self.html.push(after);
+            self.push_found(after);
         }
+    }
+
+    /// The text that is looked for can be in this one.
+    fn push_found(&mut self, text: &str) {
+        let at = self
+            .hit
+            .and_then(|hit| hit.checked_sub(text.as_ptr() as usize));
+        let Some((before, after)) = at
+            .filter(|at| *at < text.len())
+            .and_then(|at| text.split_at_checked(at))
+        else {
+            self.html.push(text);
+            return;
+        };
+        self.html.push(before);
+        // In a character reference it is not on the page.
+        if !is_in_entity(text, before.len()) {
+            self.found = self.is_here();
+            self.html.push(HIT.encode_utf8(&mut [0; 4]));
+        }
+        self.html.push(after);
     }
 
     fn before_text(&mut self, is_blank: bool) {
         self.is_in_head = false;
         self.open.text(is_blank);
         self.write_tags();
+        if !is_blank {
+            self.move_text();
+        }
     }
 
     /// Those that a browser would think of here.
@@ -1595,7 +1692,9 @@ impl<'p> Cleaner<'p> {
         let length = length.unwrap_or(rest.len());
         let tag = rest.get(..length).unwrap_or_default();
         let mark = self.mark.and_then(|(at, mark)| {
-            let name = at.checked_sub(self.at).filter(|it| *it > 0)?;
+            // Right behind the tag it belongs to what comes then.
+            let name = at.checked_sub(self.at);
+            let name = name.filter(|it| (1..tag.len()).contains(it))?;
             Some((tag.split_at_checked(name)?, mark))
         });
         self.at += length;
@@ -1628,7 +1727,7 @@ impl<'p> Cleaner<'p> {
             let mut tag = tag;
             if let Some(((name, others), mark)) = mark {
                 self.html.push(name);
-                self.html.push(mark);
+                self.push_mark(mark);
                 tag = others;
             }
             if has_direction_by_parent(element.name) {
@@ -1914,6 +2013,7 @@ impl<'p> Cleaner<'p> {
             self.others += usize::from(self.is_outermost());
             self.before_start(element);
             self.push_start(element);
+            self.move_text();
         }
         let start = self.at;
         let end = self.skip(name, false, false);

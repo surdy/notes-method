@@ -362,6 +362,12 @@ impl Elements {
         part.is_some_and(|it| !(it.element.is(PART) && it.element.is(SCOPE)))
     }
 
+    /// Where the tag of the first open table is on the page.
+    pub(crate) fn outermost_table(&self) -> Option<usize> {
+        let table = self.open.iter().find(|it| it.element.name == "table");
+        table.map(|it| it.tag.0 as usize)
+    }
+
     pub(crate) fn is_in_button(&self) -> bool {
         self.find("button", |it| it.is(SCOPE)).is_some()
     }
