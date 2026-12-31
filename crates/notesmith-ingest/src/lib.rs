@@ -21,7 +21,8 @@ use chrono::{DateTime, SecondsFormat, Utc};
 use notesmith_core::{NotesmithError, VaultEngine, VaultName, VaultPath};
 use notesmith_document::{ChunkOptions, DocumentError, DocumentKind, parse_document};
 use notesmith_vault::{
-    NativeVaultEngine, apply_save_pipeline, create_note_at, numbered, parse_note,
+    NativeVaultEngine, apply_save_pipeline, change_properties, create_note_at, ends_with_line,
+    numbered, parse_note,
 };
 use sha2::{Digest, Sha256};
 
@@ -133,7 +134,6 @@ struct Sidecar {
     source_path: String,
     source_hash: String,
     status: String,
-    body: String,
 }
 
 /// One raw file found in the drop folder.
@@ -354,15 +354,17 @@ impl IngestWorker {
             if !raw_set.contains(sidecar.source_path.as_str())
                 && followed.insert(sidecar.note_path.clone())
             {
-                let note_path =
+                let renamed =
                     self.rename_note(engine, sidecar, raw, &current_hash, &expected_note)?;
-                report.items.push(IngestItem {
-                    source_path: raw.rel_path.clone(),
-                    note_path,
-                    source_hash: current_hash.clone(),
-                    outcome: ItemOutcome::Renamed,
-                });
-                return Ok(());
+                if let Some(note_path) = renamed {
+                    report.items.push(IngestItem {
+                        source_path: raw.rel_path.clone(),
+                        note_path,
+                        source_hash: current_hash.clone(),
+                        outcome: ItemOutcome::Renamed,
+                    });
+                    return Ok(());
+                }
             }
         }
 
@@ -459,8 +461,12 @@ impl IngestWorker {
         }
     }
 
-    /// Move a sidecar note to follow a raw-file rename, reusing the note body so
-    /// the document is not re-extracted (ADR 0022 §3).
+    /// Move a sidecar note to follow a raw-file rename, so the document is not
+    /// re-extracted (ADR 0022 §3). Only what is about the raw file changes in it:
+    /// the text and all other properties can be those of the user.
+    ///
+    /// None if its properties cannot be changed. Then it stays as it is, and the
+    /// raw file gets a note of its own.
     fn rename_note(
         &self,
         engine: &NativeVaultEngine,
@@ -468,23 +474,49 @@ impl IngestWorker {
         raw: &RawFile,
         current_hash: &str,
         new_note_path: &str,
-    ) -> Result<String, IngestError> {
-        let mtime = file_mtime(&raw.abs_path);
-        let note = self.render_note_with_body(
-            file_name(&raw.rel_path),
-            &raw.rel_path,
-            current_hash,
-            mtime,
-            &sidecar.status,
-            &sidecar.body,
-        );
+    ) -> Result<Option<String>, IngestError> {
+        let old_path = VaultPath::new(sidecar.note_path.clone());
+        // Read again, because the user can have saved it since the scan.
+        let old = engine
+            .read(&self.vault_root, &old_path)
+            .map_err(|error| write_error(&old_path, error))?;
+        let (old_name, new_name) = (file_name(&sidecar.source_path), file_name(&raw.rel_path));
+        let changed = change_properties(&old, |fm| {
+            // Another title is that of the document, or of the user.
+            match fm.get("title").and_then(|title| title.as_str()) {
+                Some(title) if title == old_name => fm_put(fm, "title", new_name.into()),
+                Some(title) if title == stem(old_name) => {
+                    fm_put(fm, "title", stem(new_name).into());
+                }
+                _ => {}
+            }
+            fm_put(fm, "source_path", raw.rel_path.as_str().into());
+            fm_put(fm, "source_hash", current_hash.into());
+            if let Some(mtime) = file_mtime(&raw.abs_path) {
+                fm_put(fm, "source_mtime", rfc3339(mtime).into());
+            }
+            fm_put(fm, "ingested_at", rfc3339(self.now).into());
+        });
+        let note = match changed {
+            Ok(note) => note,
+            Err(reason) => {
+                tracing::warn!(
+                    item = %raw.rel_path,
+                    stage = "rename",
+                    reason = %reason,
+                    note = %old_path,
+                    "the note stays as it is; the renamed file gets a new one"
+                );
+                return Ok(None);
+            }
+        };
         if sidecar.note_path == new_note_path {
             self.write_note(engine, new_note_path, &note)?;
-            return Ok(new_note_path.to_string());
+            return Ok(Some(new_note_path.to_string()));
         }
         let note_path = self.create_note(engine, new_note_path, &raw.rel_path, &note)?;
-        let _ = engine.delete(&self.vault_root, &VaultPath::new(sidecar.note_path.clone()));
-        Ok(note_path)
+        let _ = engine.delete(&self.vault_root, &old_path);
+        Ok(Some(note_path))
     }
 
     /// Save the first note about `source_path`, and return where it is. A note that is about
@@ -573,30 +605,12 @@ impl IngestWorker {
             fm_put(&mut fm, "reason", reason.into());
         }
         let yaml = serde_yaml::to_string(&serde_yaml::Value::Mapping(fm)).unwrap_or_default();
-        format!("---\n{yaml}---\n\n# {title}\n\n{body}\n")
-    }
-
-    fn render_note_with_body(
-        &self,
-        title: &str,
-        source_path: &str,
-        source_hash: &str,
-        source_mtime: Option<DateTime<Utc>>,
-        status: &str,
-        body: &str,
-    ) -> String {
-        // Reused on rename: keep the original heading/body, refresh provenance.
-        let mut fm = serde_yaml::Mapping::new();
-        fm_put(&mut fm, "title", title.into());
-        fm_put(&mut fm, "source_path", source_path.into());
-        fm_put(&mut fm, "source_hash", source_hash.into());
-        if let Some(mtime) = source_mtime {
-            fm_put(&mut fm, "source_mtime", rfc3339(mtime).into());
+        let heading = format!("---\n{yaml}---\n\n# {title}\n");
+        match body {
+            "" => heading,
+            _ if ends_with_line(body) => format!("{heading}\n{body}"),
+            _ => format!("{heading}\n{body}\n"),
         }
-        fm_put(&mut fm, "ingested_at", rfc3339(self.now).into());
-        fm_put(&mut fm, "status", status.into());
-        let yaml = serde_yaml::to_string(&serde_yaml::Value::Mapping(fm)).unwrap_or_default();
-        format!("---\n{yaml}---\n\n{body}\n")
     }
 
     /// The sidecar note path wanted for a raw file: mirror its path under the
@@ -638,7 +652,6 @@ impl IngestWorker {
                 source_path: source_path.to_string(),
                 source_hash: source_hash.to_string(),
                 status,
-                body: note.body.clone(),
             });
         }
         Ok(sidecars)

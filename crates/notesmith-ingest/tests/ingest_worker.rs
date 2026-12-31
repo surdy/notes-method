@@ -496,3 +496,72 @@ fn a_note_in_a_linked_folder_is_updated() {
     }
     assert_eq!(notes(&root), ["talk.md"]);
 }
+
+#[test]
+fn a_note_keeps_what_the_user_added_when_its_document_is_renamed() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let bytes = sample_pdf(&["portable content"]);
+    write_raw(root, "raw/original.pdf", &bytes);
+    worker(root).run().unwrap();
+    let old = root.join("ingested/original.md");
+    let note = fs::read_to_string(&old).unwrap();
+    let mine = note.replacen(
+        "---\n",
+        "---\n# mine\nproject: 'a'   # why\ntags: [x,  y]\n",
+        1,
+    ) + "\nMy text  \n\n\n";
+    fs::write(&old, &mine).unwrap();
+
+    for name in ["renamed", "again"] {
+        let from = ["renamed", "original"][usize::from(name == "renamed")];
+        let raw = |name: &str| root.join(format!("raw/{name}.pdf"));
+        fs::rename(raw(from), raw(name)).unwrap();
+        assert_eq!(worker(root).run().unwrap().renamed(), 1);
+        assert!(!root.join(format!("ingested/{from}.md")).exists());
+    }
+
+    let found = fs::read_to_string(root.join("ingested/again.md")).unwrap();
+    // The same lines, except for those about the file and the time.
+    let is_about_file = |line: &&str| {
+        let names = [
+            "source_path:",
+            "source_mtime:",
+            "ingested_at:",
+            "updated:",
+            "title:",
+        ];
+        names.iter().any(|name| line.starts_with(name))
+    };
+    let others = |text: &str| -> Vec<String> {
+        let lines = text.split('\n').filter(|line| !is_about_file(line));
+        lines.map(str::to_string).collect()
+    };
+    assert_eq!(others(&found), others(&mine));
+    assert!(found.contains("\nsource_path: raw/again.pdf\n"));
+    assert!(found.contains("\nsource_type: "));
+}
+
+#[test]
+fn a_note_that_cannot_follow_its_document_stays() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let bytes = sample_pdf(&["portable content"]);
+    write_raw(root, "raw/original.pdf", &bytes);
+    worker(root).run().unwrap();
+    let old = root.join("ingested/original.md");
+    let hash = fs::read_to_string(&old).unwrap();
+    let hash = hash
+        .lines()
+        .find(|line| line.starts_with("source_hash"))
+        .unwrap();
+    let mine = format!("---\n{{source_path: raw/original.pdf, {hash}}}\n---\nmine");
+    fs::write(&old, &mine).unwrap();
+    fs::rename(root.join("raw/original.pdf"), root.join("raw/new.pdf")).unwrap();
+
+    let report = worker(root).run().unwrap();
+    assert_eq!((report.renamed(), report.ingested()), (0, 1));
+    assert_eq!(fs::read_to_string(&old).unwrap(), mine);
+    let new = fs::read_to_string(root.join("ingested/new.md")).unwrap();
+    assert!(new.contains("portable content"));
+}
