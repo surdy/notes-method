@@ -10,17 +10,16 @@ use axum::{
     http::StatusCode,
     response::{Html, IntoResponse, Response},
 };
-use notesmith_core::{Frontmatter, Note, VaultEngine, VaultName, VaultPath};
+use notesmith_core::{Note, VaultEngine, VaultName, VaultPath};
 use notesmith_index::SearchResult;
 use notesmith_index::note_properties::note_properties;
 use notesmith_vault::{
-    WikilinkRewriteResult, append_text, apply_save_pipeline, extract_frontmatter,
-    keep_negative_zeros, parse_note_with, rename_new, same_entry, set_properties,
-    syntax::count_from_body,
+    Properties, WikilinkRewriteResult, append_text, apply_save_pipeline, keep_negative_zeros,
+    parse_note_with, rename_new, same_entry, set_properties, syntax::count_from_body,
 };
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use crate::changed_folders::{Changed, Follower};
 use crate::events::{self, EventType, VaultEvent};
@@ -590,8 +589,7 @@ pub async fn put_note(
 /// The properties without those that [`get_note`] tells just so. JSON has no place for all that a note can say, such as `.inf`, the
 /// notation of a number or a tag. So who sends back what they were told does not ask for a change.
 fn without_told(asked: &Map<String, Value>, content: &str) -> Map<String, Value> {
-    let (yaml, _) = extract_frontmatter(content);
-    let told = yaml.and_then(|yaml| serde_yaml::from_str::<Frontmatter>(&yaml).ok());
+    let told = Properties::of_note(content).frontmatter;
     let told = told.and_then(|mut told| {
         keep_negative_zeros(content, &mut told);
         serde_json::to_value(told).ok()
