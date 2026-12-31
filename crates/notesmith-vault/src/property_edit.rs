@@ -13,7 +13,9 @@ use std::collections::HashMap;
 use std::ops::Range;
 
 use crate::frontmatter::extract_frontmatter;
-use crate::list_edit::{Item, one_with_items, same_items, with_items};
+use crate::list_edit::{
+    Item, Matching, Single, only_comments, own_comments, same_items, skip, with_items,
+};
 use crate::save_pipeline::parse_frontmatter_mapping;
 
 /// Why no property was changed.
@@ -30,7 +32,7 @@ pub enum NotChangeable {
 ///
 /// New ones go to the end of the properties. A note without properties gets some if there is a new one.
 ///
-/// Of a list, the items that it has already stay as they are written, and only the others are written.
+/// Of a list, the items that it has already stay as they are written, also in another order, and only the others are written.
 pub fn set_properties(note: &str, properties: &Mapping) -> Result<String, NotChangeable> {
     set_told_properties(note, properties, &Mapping::new())
 }
@@ -123,7 +125,8 @@ impl Changes {
         );
         let (values, items): (Vec<_>, Vec<_>) = all.into_iter().unzip();
         if values.is_empty() {
-            self.remove(name);
+            self.now.shift_remove(self.key(name));
+            self.make(name, Wanted::Emptied);
         } else if items.iter().all(|item| matches!(item, Item::New(_))) {
             self.set(name, values);
         } else {
@@ -271,6 +274,8 @@ const BOM: char = '\u{feff}';
 /// What has to be true of a property.
 enum Wanted {
     Gone,
+    /// It is gone, as its list has no items any more. The comments that are on lines of their own in it stay.
+    Emptied,
     Is(Yaml),
     /// A list with these items. `was_list` is false if it was a single value, which is its first item now.
     Items {
@@ -329,26 +334,26 @@ fn apply_with(
     let mut splices: Vec<(Range<usize>, String)> = Vec::new();
     let mut added = String::new();
     let end = line_ending(&note[..yaml.end]).unwrap_or("\n");
-    let kept_items: Vec<_> = changes
+    let new_items: Vec<_> = changes
         .iter()
         .map(
             |(key, wanted)| match (places.of.get(key.as_str()), wanted) {
-                (Some(place), Wanted::Is(Yaml::Sequence(new))) if lists == Lists::InPlace => {
-                    place.kept_items(note, new, told.get(key.as_str()))
+                (Some(place), Wanted::Is(Yaml::Sequence(new))) => {
+                    place.items(note, key, new, told.get(key.as_str()), lists)
                 }
-                _ => None,
+                _ => Ok(None),
             },
         )
-        .collect();
+        .collect::<Result<_, _>>()?;
     let changes: Vec<_> = changes
         .iter()
-        .zip(&kept_items)
-        .map(|((key, wanted), kept)| (key.as_str(), kept.as_ref().unwrap_or(wanted)))
+        .zip(&new_items)
+        .map(|((key, wanted), items)| (key.as_str(), items.as_ref().unwrap_or(wanted)))
         .collect();
     for &(key, wanted) in &changes {
         let place = places.of.get(key);
         match (place, wanted) {
-            (None, Wanted::Gone) | (Some(_), Wanted::AtLeast(_)) => {}
+            (None, Wanted::Gone | Wanted::Emptied) | (Some(_), Wanted::AtLeast(_)) => {}
             (Some(place), Wanted::Is(value)) if place.is(value, note) => {}
             (None, Wanted::Is(value) | Wanted::AtLeast(value) | Wanted::OnItsLine(value)) => {
                 added.push_str(places.indent);
@@ -357,19 +362,30 @@ fn apply_with(
             (Some(place), Wanted::Gone) => {
                 splices.push((place.lines(note, key, places.indent)?, String::new()));
             }
+            (Some(place), Wanted::Emptied) => {
+                let comments = place.own_comments(note, key, places.indent)?;
+                splices.push((place.lines(note, key, places.indent)?, comments));
+            }
             (Some(place), Wanted::Is(value)) => {
                 splices.push(place.replace(note, key, value, style, places.indent, false)?);
             }
             (None, Wanted::Items { .. }) => return Err(NotChangeable::NoPlace(key.to_string())),
-            (Some(place), Wanted::Items { items, was_list }) => splices.push(match lists {
-                Lists::InPlace => {
-                    place.change_items(note, key, items, *was_list, style, places.indent)?
-                }
-                Lists::Whole => {
-                    let value = place.whole_list(note, key, items, *was_list)?;
-                    place.replace(note, key, &value, style, places.indent, false)?
-                }
-            }),
+            (Some(place), Wanted::Items { items, was_list }) => {
+                let whole = match lists {
+                    Lists::InPlace => None,
+                    Lists::Whole => Some(place.whole_list(note, key, items, *was_list)?),
+                };
+                let items = whole.as_deref().unwrap_or(items);
+                let how = (lists, style);
+                splices.push(place.change_items(
+                    note,
+                    key,
+                    items,
+                    *was_list,
+                    how,
+                    places.indent,
+                )?);
+            }
             (Some(place), Wanted::OnItsLine(value)) => {
                 splices.push(place.replace(note, key, value, style, places.indent, true)?);
             }
@@ -441,7 +457,7 @@ fn check(
     for &(key, wanted) in changes {
         let (old, new) = (before.remove(key), after.remove(key));
         let is_right = match (wanted, old, new) {
-            (Wanted::Gone, _, None) => true,
+            (Wanted::Gone | Wanted::Emptied, _, None) => true,
             (Wanted::AtLeast(_), Some((_, old)), Some((_, new))) => is_same(old, new),
             (Wanted::Items { items, was_list }, Some((_, old)), Some((_, new))) => {
                 has_items(new, items, old, *was_list, changed)
@@ -577,62 +593,59 @@ impl Place<'_> {
         is(self.key.end, self.value, wanted, note)
     }
 
-    /// The items of a new list, if some of them are in the old one. Then only the others are written.
-    fn kept_items(&self, note: &str, new: &[Yaml], told: Option<&Yaml>) -> Option<Wanted> {
-        let Data::List(old) = self.value.data() else {
-            return None;
-        };
-        let span = self.value.span();
-        // Who sets a list does not ask for its tag.
-        if self.is(&new.to_vec().into(), note) || has_mark(note, self.key.end, &span) {
-            return None;
+    /// The items of a new list, with those of the old one that are the same. None if the value is this list already.
+    fn items(
+        &self,
+        note: &str,
+        key: &str,
+        new: &[Yaml],
+        told: Option<&Yaml>,
+        lists: Lists,
+    ) -> Result<Option<Wanted>, NotChangeable> {
+        if self.is(&new.to_vec().into(), note) {
+            return Ok(None);
         }
-        let old: Vec<_> = items_of(old, span.start).collect();
-        let told = told.and_then(Yaml::as_sequence).map_or(&[][..], |it| it);
-        let items = same_items(old.len(), new, told, |at, new| {
+        let was_list = matches!(self.value.data(), Data::List(_));
+        let old = match self.value.data() {
+            Data::Null => Vec::new(),
+            _ => self.old_items(note, was_list),
+        };
+        let told = match told {
+            Some(Yaml::Sequence(told)) if was_list => told,
+            Some(told) if !was_list => std::slice::from_ref(told),
+            _ => &[],
+        };
+        let is_old = |at: usize, new: &Yaml| {
             let (start, value) = old[at];
             is(start, value, new, note)
-        });
-        let has_old = items.iter().any(|item| matches!(item, Item::Old(_)));
-        has_old.then_some(Wanted::Items {
-            items,
-            was_list: true,
-        })
-    }
-
-    fn change_items(
-        &self,
-        note: &str,
-        key: &str,
-        items: &[Item],
-        was_list: bool,
-        style: Style,
-        indent: &str,
-    ) -> Result<(Range<usize>, String), NotChangeable> {
-        let start = self.after_colon(note, key, indent)?;
-        let end = self.end(note, start);
-        let changed = match self.value.data() {
-            Data::List(old) if was_list => {
-                let span = self.value.span();
-                let old: Vec<_> = items_of(old, span.start)
-                    .map(|(start, value)| (start, value.span()))
-                    .collect();
-                with_items(note, span, &old, items, style)
-            }
-            _ => one_with_items(note, start..end, items, style, indent),
         };
-        changed.ok_or_else(|| NotChangeable::NoPlace(key.to_string()))
+        let keys = old.iter();
+        let mut items = same_items(
+            new,
+            Matching {
+                told,
+                keys: keys
+                    .map(|(start, it)| found_key(*start, *it, note))
+                    .collect(),
+                key_of: wanted_key,
+                is: is_old,
+            },
+        );
+        if lists == Lists::Whole {
+            for (item, new) in items.iter_mut().zip(new) {
+                // Somebody was told less than it says, so nobody asked for the value to be lost.
+                if matches!(item, Item::Old(at) if !is_old(*at, new)) {
+                    return Err(NotChangeable::NoPlace(key.to_string()));
+                }
+                *item = Item::New(new.clone());
+            }
+        }
+        Ok(Some(Wanted::Items { items, was_list }))
     }
 
-    /// The list as a value. Only plain texts are sure to be the same then.
-    fn whole_list(
-        &self,
-        note: &str,
-        key: &str,
-        items: &[Item],
-        was_list: bool,
-    ) -> Result<Yaml, NotChangeable> {
-        let old: Vec<_> = match self.value.data() {
+    /// The items, each with the place where the one before it ends.
+    fn old_items(&self, note: &str, was_list: bool) -> Vec<(usize, Value<'_>)> {
+        match self.value.data() {
             Data::List(old) if was_list => {
                 let mut start = self.value.span().start;
                 if note[start..].starts_with('*') {
@@ -643,18 +656,105 @@ impl Place<'_> {
                 items_of(old, start).collect()
             }
             _ => vec![(self.key.end, self.value)],
+        }
+    }
+
+    /// The places of the items. None if the value is no list here, or is an alias.
+    fn places_of_items(&self, note: &str) -> Option<Vec<Range<usize>>> {
+        let span = self.value.span();
+        match self.value.data() {
+            Data::List(old) if !note[span.start..].starts_with('*') => {
+                Some(old.map(|value| value.span()).collect())
+            }
+            _ => None,
+        }
+    }
+
+    fn change_items(
+        &self,
+        note: &str,
+        key: &str,
+        items: &[Item],
+        was_list: bool,
+        (lists, style): (Lists, Style),
+        indent: &str,
+    ) -> Result<(Range<usize>, String), NotChangeable> {
+        let error = || NotChangeable::NoPlace(key.to_string());
+        let start = self.after_colon(note, key, indent)?;
+        let end = self.end(note, start);
+        let span = self.value.span();
+        let written = &note[start..end];
+        if was_list {
+            let old = self
+                .places_of_items(note)
+                .filter(|_| lists == Lists::InPlace);
+            if let Some(old) = old.filter(|old| !old.is_empty() || has_comment(written)) {
+                // Who sets a list does not ask for its tag.
+                let above = without_tag(&note[start..span.start]);
+                let changed = with_items(note, &above, span, &old, items, style);
+                let (end, text) = changed.ok_or_else(error)?;
+                return Ok((start..end, text));
+            }
+            // All of it is written, so no comment may be in it.
+            let is_lines = note[span.start..].starts_with('-');
+            let rest = note[end..].split('\n').next().filter(|_| is_lines);
+            let has_old = items.iter().any(|item| matches!(item, Item::Old(_)));
+            if has_old || has_comment(written) || rest.is_some_and(has_comment) {
+                return Err(error());
+            }
+        }
+        let single = Single {
+            start,
+            value: match span.is_empty() {
+                true => start..end,
+                false => skip(note, start).min(end)..end,
+            },
+            has_comment: !was_list && !matches!(self.value.data(), Data::Null),
         };
+        single.with(note, items, style, indent).ok_or_else(error)
+    }
+
+    /// The comments in the value that are on lines of their own.
+    fn own_comments(&self, note: &str, key: &str, indent: &str) -> Result<String, NotChangeable> {
+        let start = self.after_colon(note, key, indent)?;
+        let span = self.value.span();
+        let above = &note[start..skip(note, start).min(span.start.max(start))];
+        let mut comments = match above.split_once('\n') {
+            Some((_, below)) if !span.is_empty() => {
+                // The last line is that of the value.
+                only_comments(&below[..below.rfind('\n').map_or(0, |at| at + 1)])
+            }
+            _ => String::new(),
+        };
+        let written = &note[start + above.len()..self.end(note, start).max(start + above.len())];
+        if let Some(old) = self.places_of_items(note) {
+            let own = own_comments(note, &span, &old);
+            comments.push_str(&own.ok_or_else(|| NotChangeable::NoPlace(key.to_string()))?);
+        } else if matches!(self.value.data(), Data::List(_)) && has_comment(written) {
+            return Err(NotChangeable::NoPlace(key.to_string()));
+        }
+        Ok(comments)
+    }
+
+    /// The items as values. Only plain texts are sure to be the same then.
+    fn whole_list(
+        &self,
+        note: &str,
+        key: &str,
+        items: &[Item],
+        was_list: bool,
+    ) -> Result<Vec<Item>, NotChangeable> {
+        let old = self.old_items(note, was_list);
         let value = |item: &Item| match item {
-            Item::New(value) => Some(value.clone()),
+            Item::New(value) => Some(Item::New(value.clone())),
             Item::Old(at) => {
                 let (start, value) = *old.get(*at)?;
                 let text = Yaml::from(value.text()?);
-                is(start, value, &text, note).then_some(text)
+                is(start, value, &text, note).then_some(Item::New(text))
             }
         };
         let values: Option<Vec<_>> = items.iter().map(value).collect();
-        let values = values.ok_or_else(|| NotChangeable::NoPlace(key.to_string()))?;
-        Ok(values.into())
+        values.ok_or_else(|| NotChangeable::NoPlace(key.to_string()))
     }
 
     /// Where the value can start: behind the colon.
@@ -709,9 +809,60 @@ impl Place<'_> {
         }
         let line_end = note[start..].find('\n');
         let line_end = line_end.map_or("\n", |at| ending_at(note, start + at));
+        let line = self.lines(note, key, indent)?;
+        if matches!(self.value.data(), Data::List(_)) && has_comment(&note[start..line.end]) {
+            return self.replace_list(note, key, new, style, indent);
+        }
         let value = value_of(new, style).ok_or_else(error)?;
         let value = value.replace('\n', &format!("{line_end}{indent}"));
         Ok((start..self.end(note, start), value))
+    }
+
+    /// A value that is no list in place of a list with comments. Those on the lines of the items go with them, and all others stay.
+    fn replace_list(
+        &self,
+        note: &str,
+        key: &str,
+        new: &Yaml,
+        style: Style,
+        indent: &str,
+    ) -> Result<(Range<usize>, String), NotChangeable> {
+        let error = || NotChangeable::NoPlace(key.to_string());
+        let start = self.after_colon(note, key, indent)?;
+        let line_end = note[start..].find('\n').ok_or_else(error)?;
+        let line_end = ending_at(note, start + line_end);
+        let own = self.own_comments(note, key, indent)?;
+
+        let span = self.value.span();
+        let line = |at: usize| note[at..].split(['\n', '\r']).next().unwrap_or_default();
+        let is_lines = note[span.start..].starts_with('-');
+        // Those on the line of the name, behind the `[` and behind the `]`. Only one of them has a place.
+        let end = self.end(note, start);
+        let mut comments = vec![line(start)];
+        if !is_lines {
+            comments.extend([line(span.start + 1), line(end)]);
+        }
+        comments.retain(|comment| comment.trim_start().starts_with('#'));
+        let comment = match comments[..] {
+            [] => "",
+            [one] => one,
+            _ => return Err(error()),
+        };
+        if comment.is_empty() && has_comment(line(start)) && is_lines {
+            return Err(error());
+        }
+
+        let value = value_of(new, style).filter(|it| it.starts_with('\n') || !it.contains('\n'));
+        let value = value.or_else(|| Some(format!(" {}", json(new)?)));
+        let value = value.ok_or_else(error)?;
+        let value = value.replace('\n', &format!("{line_end}{indent}"));
+        let mut changed = match value.starts_with(line_end) {
+            true => format!("{comment}{value}"),
+            false => format!("{value}{comment}"),
+        };
+        changed.push_str(line_end);
+        changed.push_str(&own);
+        Ok((start..self.lines(note, key, indent)?.end, changed))
     }
 
     /// Where the value is, if it is only a text, a number or the like without an anchor or a tag, and all on the line of its name.
@@ -904,6 +1055,96 @@ fn has_tag(between: &str) -> bool {
             _ => rest.trim_start_matches(|it: char| !it.is_whitespace()),
         };
     }
+}
+
+/// What is before a value, without the tag.
+fn without_tag(above: &str) -> String {
+    let mut at = 0;
+    loop {
+        at = skip(above, at);
+        let mark = above[at..].split([' ', '\t', '\n', '\r']).next();
+        match mark.filter(|mark| !mark.is_empty()) {
+            None => return above.to_string(),
+            Some(mark) if mark.starts_with('!') => {
+                let before = above[..at].trim_end_matches([' ', '\t']);
+                return format!("{before}{}", &above[at + mark.len()..]);
+            }
+            Some(mark) => at += mark.len(),
+        }
+    }
+}
+
+/// Whether there may be a comment in it.
+fn has_comment(written: &str) -> bool {
+    let mut marks = written.match_indices('#');
+    marks.any(|(at, _)| at == 0 || !written[..at].ends_with(|it: char| !it.is_whitespace()))
+}
+
+/// A text that is the same as the `wanted_key` of each value for which `is` is true. So those that are the same can be looked up. None if
+/// there is no such value.
+fn found_key(start: usize, found: Value, note: &str) -> Option<String> {
+    let span = found.span();
+    if has_mark(note, start, &span) {
+        return None;
+    }
+    Some(match found.data() {
+        Data::Null => "~".to_string(),
+        Data::Bool(value) => value.to_string(),
+        Data::Number(_) => match &note[span] {
+            ".nan" => number_key(f64::NAN),
+            ".inf" => number_key(f64::INFINITY),
+            "-.inf" => number_key(f64::NEG_INFINITY),
+            written => number_key(written.parse().ok()?),
+        },
+        Data::Text(text) => format!("{text:?}"),
+        Data::List(items) => {
+            let keys = items_of(items, span.start).map(|(start, it)| found_key(start, it, note));
+            format!("[{}]", keys.collect::<Option<Vec<_>>>()?.join(","))
+        }
+        Data::Mapping(entries) => {
+            let mut entries: Vec<_> = entries.collect();
+            entries.sort_by_key(|(key, _)| key.span().start);
+            let mut end = span.start;
+            let keys = entries.into_iter().map(|(key, value)| {
+                let start = std::mem::replace(&mut end, value.span().end);
+                let is_plain = !has_mark(note, start, &key.span());
+                let value = found_key(key.span().end, value, note).filter(|_| is_plain)?;
+                Some(format!("{:?}:{value}", key.text().unwrap_or_default()))
+            });
+            key_of_entries(keys.collect::<Option<_>>()?)
+        }
+        _ => return None,
+    })
+}
+
+fn wanted_key(wanted: &Yaml) -> Option<String> {
+    Some(match wanted {
+        Yaml::Null => "~".to_string(),
+        Yaml::Bool(value) => value.to_string(),
+        Yaml::Number(number) => number_key(number.as_f64()?),
+        Yaml::String(text) => format!("{text:?}"),
+        Yaml::Sequence(items) => {
+            let keys = items.iter().map(wanted_key);
+            format!("[{}]", keys.collect::<Option<Vec<_>>>()?.join(","))
+        }
+        Yaml::Mapping(entries) => {
+            let keys = entries
+                .iter()
+                .map(|(key, value)| Some(format!("{:?}:{}", name_of(key)?, wanted_key(value)?)));
+            key_of_entries(keys.collect::<Option<_>>()?)
+        }
+        Yaml::Tagged(_) => return None,
+    })
+}
+
+/// The two have them in another order.
+fn key_of_entries(mut entries: Vec<String>) -> String {
+    entries.sort_unstable();
+    format!("{{{}}}", entries.join(","))
+}
+
+fn number_key(number: f64) -> String {
+    format!("{number:?}")
 }
 
 /// Whether this value of the note is the wanted one. `start` is where the name or the value before it ends.

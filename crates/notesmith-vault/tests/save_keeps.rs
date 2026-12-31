@@ -171,8 +171,8 @@ fn a_property_that_changes_leaves_the_others() {
         ("z: two", "'one'   #", "'two'   #"),
         ("z: it's", "'one'", "'it''s'"),
         ("z: 3", "'one'", "3"),
-        ("z: [a, b]", " 'one'   # why", "\n- a\n- b   # why"),
-        ("list: [c]", "\n  - a   # first\n  - b\n", "\n- c\n"),
+        ("z: [a, b]", " 'one'   # why", "\n- a\n- b"),
+        ("list: [c]", "\n  - a   # first\n  - b\n", "\n  - c\n"),
         ("list: []", "\n  - a   # first\n  - b\n", " []\n"),
         ("list: c", "\n  - a   # first\n  - b\n", " c\n"),
         ("flow: [a, b, c]", " [a,  b]", " [a,  b,  c]"),
@@ -684,8 +684,8 @@ fn comments_stay_with_the_items_that_stay() {
         (" [a, # of a\n gone]", "gone", " [a, # of a\n new]"),
         (" [a,b,  gone]", "gone", " [a,b,  new]"),
         (" [gone, # of it\n a]", "gone", " [a,\n new]"),
-        (" one # c", "", "\n- one\n- new # c"),
-        (" 0x10 # c", "", "\n- 0x10\n- new # c"),
+        (" one # c", "", "\n- one # c\n- new"),
+        (" 0x10 # c", "", "\n- 0x10 # c\n- new"),
         (" !t 'one'", "", "\n- !t 'one'\n- new"),
         (" {a: -0}", "", "\n- {a: -0}\n- new"),
         (" !t [a, -0]", "", "\n- !t [a, -0]\n- new"),
@@ -695,7 +695,7 @@ fn comments_stay_with_the_items_that_stay() {
         (
             "\n- |\n  a\n\n  b\n\n- gone\n\n",
             "gone",
-            "\n- |\n  a\n\n  b\n- new\n\n\n",
+            "\n- |\n  a\n\n  b\n\n- new\n\n",
         ),
         (
             "\n- - a\n  - -0\n- b: -0\n  c: 1",
@@ -747,7 +747,7 @@ fn items_can_be_changed_more_than_once() {
         all.change_items("k", |_| false, vec!["t".into()]);
         all.change_items("l", |_| true, vec![]);
     });
-    assert_eq!(changed.unwrap(), "---\nk:\n- s\n- t\n---\nb");
+    assert_eq!(changed.unwrap(), "---\nk: [s, t]\n---\nb");
 }
 
 #[test]
@@ -784,8 +784,8 @@ fn of_a_list_that_is_set_only_the_other_items_are_written() {
         (" ['a']", "[a, \"x\\ny\", z]", " ['a', \"x\\ny\", z]"),
         (" [b, 'a' # last\n ]", "[a]", " ['a' # last\n ]"),
         // Nothing of it stays.
-        (block, "[x]", "\n- x # of c"),
-        (" !t ['a', 1.0]", "[a, 1]", "\n- a\n- 1"),
+        (block, "[x]", "\n- x"),
+        (" !t ['a', 1.0]", "[a, 1]", " ['a', 1.0]"),
         ("\n- !t a\n- 'b'", "[a, b]", "\n- a\n- 'b'"),
     ] {
         for end in ["\n", "\r\n"] {
@@ -803,7 +803,7 @@ fn what_somebody_was_told_of_an_item_brings_it_back() {
     let new = yaml("k: [null, 16, a, c]\nl: [null, x]");
     let changed = set_told_properties(note, &new, &told).unwrap();
     // The two lists of `l` do not fit together, so nothing is known.
-    let wanted = "---\nk: [.inf, 0x10, !t a, c]\nl:\n- null\n- x\n---\nb";
+    let wanted = "---\nk: [.inf, 0x10, !t a, c]\nl: [null, x]\n---\nb";
     assert_eq!(changed, wanted);
     let changed = set_properties(note, &yaml("k: [null, 16, a, b]")).unwrap();
     assert_eq!(changed, note.replace(".inf, 0x10, !t a", "null, 16, a"));
