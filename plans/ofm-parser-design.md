@@ -968,7 +968,7 @@ The second step of #326, `properties.rs` in `notesmith-vault`:
 - **They are read alone**: the note up to its last fence is a note of its own. So the properties of a note are known even if its text is too large.
 - The values are the library's. `1.0` is `1`. Only a whole number beyond 2^53, which JavaScript rounds, stays as it is written, because the index is searched for it, such as a long id.
 - **Tags** by `metadata::property_tags`, from a vault of 94 notes, for which the public API of Obsidian 1.16.2 was asked (`parseFrontMatterTags`, and the list of all tags of the vault). A key `tags` in any case counts and `tag` does not. There is no split at a comma or a space: `a, b` is one text and no tag. The list of all tags has only those that could be one in a text.
-- **Links** that are all of a text are those of `metadata::extract`. For others `metadata::wikilinks_in` finds each `[[link]]` in a text, difference 27. For `[[a]] [[b]]` Obsidian has one link with the name `a]] [[b`; here there are two.
+- **Links** that are all of a text are those of `metadata::extract`. For others `metadata::wikilinks_in` finds each `[[link]]` in a text, difference 29. For `[[a]] [[b]]` Obsidian has one link with the name `a]] [[b`; here there are two.
 - What changes text on disk still reads and writes the YAML with `serde_yaml`. Renaming no longer writes the properties anew, but copies their bytes.
 
 ### Tags

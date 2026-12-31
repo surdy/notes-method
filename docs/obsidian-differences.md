@@ -62,7 +62,7 @@ These are the cases of 10 that are known:
 | 18 | half of a character in the properties, written as a code, such as `"\ud83d"`, which is the first half of an emoji | keeps the half, which cannot be shown | has the sign `�` in its place |
 | 19 | a task that is not done but has something in its box, such as `- [/]` or `- [?]` | its box has a tick | its box has a dash; done and cancelled ones, `- [x]` and `- [-]`, have the tick |
 | 20 | a Markdown image whose address holds the file itself, `data:`, but does not say that it is an image, such as `![](data:text/html,a)` | keeps the address | no image, only its text; those with `data:image/` stay |
-| 27 | a link inside a longer text of a property, such as `about: see [[A]] and [[B]]` | text; only a property, or an item in one, that is a link as a whole counts | counts as a link, in the index and in lists of links |
+| 29 | a link inside a longer text of a property, such as `about: see [[A]] and [[B]]` | text; only a property, or an item in one, that is a link as a whole counts | counts as a link, in the index and in lists of links |
 
 ### Tasks
 
@@ -199,7 +199,7 @@ Notes come from many places: shared vaults, clipped web pages, agents. Notesmith
 27. **Columns inside of columns.** With each level the browser has to try the layout of all that is inside several times over, so the time multiplies: twelve levels freeze the window for 40 seconds. Further in only the columns go. This is done by the app and not by the library, so the page of the library still has them all.
 28. **Comments and backslashes in styles.** With them a note could try to hide a style that has to go, such as one that loads something. Nobody sees them on the page, and a browser reads the same without them. So the page says plainly what counts, and the note itself keeps them.
 
-27. **Links in the text of a property.** Notesmith has always counted them, and people and agents write sentences into properties, such as a summary that names two notes. Without this, such a note would vanish from the backlinks of the others. When the note is renamed, a link that is not known would lead nowhere from then on. Obsidian reads the same file as ever; only its own list of links is shorter.
+29. **Links in the text of a property.** Notesmith has always counted them, and people and agents write sentences into properties, such as a summary that names two notes. Without this, such a note would vanish from the backlinks of the others. When the note is renamed, a link that is not known would lead nowhere from then on. Obsidian reads the same file as ever; only its own list of links is shorter.
 
 **Tasks** follow Obsidian because the page and the lists of tasks must agree. Before, a box could be visible that the lists did not know, and a hidden line could count as a task. With one rule for both, each box that can be clicked is a task, and each task can be seen. Whoever uses a vault in both apps finds the same tasks.
 
