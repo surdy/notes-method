@@ -86,7 +86,16 @@ fn comments_go_where_their_items_go() {
         (" ['a', 'b'] # C", "[x]", " [x] # C"),
         (" [] # C", "[x]", " # C\n- x"),
         (" [ # C\n ]", "[x]", " [ # C\n x\n ]"),
+        (" ['a' , b, c]", "[a, c]", " ['a' , c]"),
+        (" [a\n  ,\n  b, c]", "[a, c]", " [a, c]"),
+        ("\n- .inf # I\n- a", "[a, .inf]", "\n- a\n- .inf # I"),
+        (
+            "\n- .nan # N\n- -.inf # I",
+            "[-.inf, .nan]",
+            "\n- -.inf # I\n- .nan # N",
+        ),
         // Single values.
+        ("\n  # own\n  ~ # K", "[new]", "\n  # own\n # K\n- new"),
         (" old # O", "[old, new]", "\n- old # O\n- new"),
         (" 'old' # O", "[new, old]", "\n- new\n- 'old' # O"),
         (" old # O", "[new]", "\n- new"),
@@ -135,6 +144,7 @@ fn a_list_that_a_rule_empties_leaves_the_comments_on_their_own_lines() {
         ),
         (" # K\n  # own\n  a # A", "\n  # own"),
         (" # K\n  # own\n  [a, a]", "\n  # own"),
+        (" [\n  a,\n\n  # own\n  a\n]", "\n  # own"),
         (" [a, a] # K", ""),
         (" a # K", ""),
     ] {
@@ -199,6 +209,21 @@ fn an_item_is_found_wherever_it_goes() {
             "[1, 1]",
             "[18446744073709551614, 18446744073709551615]",
             "[18446744073709551614, 18446744073709551615]",
+        ),
+        ("[.inf, 1.0]", "[null, null]", "[x, null]", "[x, 1.0]"),
+        ("['a', b, \"a\"]", "[a, b, a]", "[b, a]", "[b, \"a\"]"),
+        (
+            "[.inf, ~, c]",
+            "[null, null, c]",
+            "[x, y, z, null]",
+            "[x, y, z, .inf]",
+        ),
+        // Nothing is known of what was told.
+        (
+            "[{2: 'x', 1: 1.0}, c]",
+            "[0, 0]",
+            "[c, {'1': 1, '2': x}]",
+            "[c, {2: 'x', 1: 1.0}]",
         ),
         ("[!t a, 'a']", "[x, x]", "[y, z, a]", "[y, z, 'a']"),
     ] {
@@ -578,5 +603,14 @@ fn comments_that_belong_to_no_item_stay_when_the_list_goes() {
                 "{old:?} to {new}"
             );
         }
+    }
+}
+
+#[test]
+fn a_text_in_place_of_a_list_is_refused_if_a_comment_has_no_place() {
+    for old in [" # K\n  [a] # C", " &l # K\n- a"] {
+        let one = yaml("k: x").as_mapping().unwrap().clone();
+        let refused = Err(NotChangeable::NoPlace("k".to_string()));
+        assert_eq!(set_properties(&note(old), &one), refused, "{old:?}");
     }
 }

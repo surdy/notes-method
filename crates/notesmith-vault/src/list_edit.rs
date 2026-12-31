@@ -414,7 +414,7 @@ struct Between<'n> {
 }
 
 impl<'n> Between<'n> {
-    fn read(note: &'n str, start: usize) -> Option<Self> {
+    fn read(note: &'n str, start: usize) -> Self {
         let end = skip_with_comma(note, start);
         let written = &note[start..end];
         let mut lines = written.split_inclusive('\n');
@@ -457,9 +457,7 @@ impl<'n> Between<'n> {
         if written.ends_with('\n') {
             found.lead = line_end.to_string();
         }
-        // For some programs a CR alone ends a line.
-        let is_known = !written.replace("\r\n", "").contains('\r');
-        is_known.then_some(found)
+        found
     }
 }
 
@@ -486,15 +484,10 @@ impl<'n> Brackets<'n> {
         };
         let mut at = list.start + 1;
         for number in 0..=old.len() {
-            let between = Between::read(note, at)?;
+            let between = Between::read(note, at);
             let start = at + between.written.len();
-            let is_right = match number {
-                0 => !between.has_comma,
-                _ => between.has_comma || number == old.len(),
-            };
             found.between.push(between);
-            let is_end = note[start..].starts_with(']');
-            if !is_right || is_end != (number == old.len()) {
+            if note[start..].starts_with(']') != (number == old.len()) {
                 return None;
             }
             match old.get(number) {

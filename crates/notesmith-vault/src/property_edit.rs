@@ -696,10 +696,12 @@ impl Place<'_> {
                 return Ok((start..end, text));
             }
             // All of it is written, so no comment may be in it.
-            let is_lines = note[span.start..].starts_with('-');
-            let rest = note[end..].split('\n').next().filter(|_| is_lines);
+            let all = match note[span.start..].starts_with('-') {
+                true => start..self.lines(note, key, indent)?.end,
+                false => start..end,
+            };
             let has_old = items.iter().any(|item| matches!(item, Item::Old(_)));
-            if has_old || has_comment(written) || rest.is_some_and(has_comment) {
+            if has_old || has_comment(&note[all]) {
                 return Err(error());
             }
         }
@@ -726,12 +728,9 @@ impl Place<'_> {
             }
             _ => String::new(),
         };
-        let written = &note[start + above.len()..self.end(note, start).max(start + above.len())];
         if let Some(old) = self.places_of_items(note) {
             let own = own_comments(note, &span, &old);
             comments.push_str(&own.ok_or_else(|| NotChangeable::NoPlace(key.to_string()))?);
-        } else if matches!(self.value.data(), Data::List(_)) && has_comment(written) {
-            return Err(NotChangeable::NoPlace(key.to_string()));
         }
         Ok(comments)
     }
@@ -852,9 +851,7 @@ impl Place<'_> {
             return Err(error());
         }
 
-        let value = value_of(new, style).filter(|it| it.starts_with('\n') || !it.contains('\n'));
-        let value = value.or_else(|| Some(format!(" {}", json(new)?)));
-        let value = value.ok_or_else(error)?;
+        let value = value_of(new, style).ok_or_else(error)?;
         let value = value.replace('\n', &format!("{line_end}{indent}"));
         let mut changed = match value.starts_with(line_end) {
             true => format!("{comment}{value}"),
@@ -1102,13 +1099,8 @@ fn found_key(start: usize, found: Value, note: &str) -> Option<String> {
             format!("[{}]", keys.collect::<Option<Vec<_>>>()?.join(","))
         }
         Data::Mapping(entries) => {
-            let mut entries: Vec<_> = entries.collect();
-            entries.sort_by_key(|(key, _)| key.span().start);
-            let mut end = span.start;
-            let keys = entries.into_iter().map(|(key, value)| {
-                let start = std::mem::replace(&mut end, value.span().end);
-                let is_plain = !has_mark(note, start, &key.span());
-                let value = found_key(key.span().end, value, note).filter(|_| is_plain)?;
+            let keys = entries.map(|(key, value)| {
+                let value = found_key(key.span().end, value, note)?;
                 Some(format!("{:?}:{value}", key.text().unwrap_or_default()))
             });
             key_of_entries(keys.collect::<Option<_>>()?)
