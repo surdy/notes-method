@@ -636,7 +636,9 @@ async fn a_negative_zero_is_told_and_can_become_zero() {
         let body = json!({ "frontmatter": { "k": new } });
         hash_in(server.send(Method::PATCH, "notes/n.md", &body).await);
         let (_, read) = server.send(Method::GET, "notes/n.md", &Value::Null).await;
-        assert_eq!(read["frontmatter"]["k"].to_string(), new.to_string());
+        // A whole number is told as one, as it is for Obsidian.
+        let new = new.to_string().replace("0.0", "0");
+        assert_eq!(read["frontmatter"]["k"].to_string(), new);
     }
 }
 
