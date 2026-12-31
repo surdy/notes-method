@@ -112,6 +112,15 @@ impl Server {
         response.json().await.unwrap()
     }
 
+    async fn copy(&self, path: &str) -> (u16, String) {
+        let address = format!(
+            "{}/api/v/vault/html/{path}?inline_styles=true",
+            self.address
+        );
+        let answer = self.client.get(address).send().await.unwrap();
+        (answer.status().as_u16(), answer.text().await.unwrap())
+    }
+
     async fn error(&self, path: &str) -> (u16, String) {
         error(self.ask(path).await).await
     }
@@ -468,6 +477,12 @@ async fn nothing_from_outside_of_the_vault_is_embedded() {
     let page = server.page("n.md").await;
     let text = page.to_string();
     assert!(!text.contains(SECRET), "{text}");
+    // A copy goes to others.
+    let copy = server.copy("n.md").await.1;
+    assert!(
+        copy.contains(">far</span>") && !copy.contains(SECRET),
+        "{copy}"
+    );
     assert_eq!(text.contains("CLOSED"), is_readable);
     let files = files(&page);
     for name in [
@@ -529,6 +544,55 @@ async fn a_page_over_the_limits_is_refused_with_a_reason() {
     ] {
         assert_eq!(server.page(path).await, json!({ "refused": reason }));
     }
+}
+
+/// It leaves the computer, so it says nothing of that.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_copy_has_the_embedded_notes_and_no_address_of_the_daemon() {
+    let config = "name = \"vault\"\n[editor]\nstrict_line_breaks = true\n";
+    let server = Server::start(&[
+        (".notesmith/vault.toml", config),
+        (
+            "n.md",
+            "---\nk: v\n---\none\ntwo\n\n![[in#Part]]\n\n![[a.png]] ![[s.mp3]] <img src=\"sub/a.png\">",
+        ),
+        ("sub/in.md", "before\n\n# Part\n\n- [x] done [[n]]"),
+        ("sub/a.png", "PNG"),
+        ("sub/s.mp3", "MP3"),
+    ])
+    .await;
+    let (status, copy) = server.copy("n.md").await;
+    assert_eq!(status, 200);
+    assert!(copy.starts_with("<!DOCTYPE html>"), "{copy}");
+    for there in [
+        "one\ntwo</p>",
+        ">Part</h1>",
+        "\u{2611} done n</li>",
+        ">a.png</span>",
+        ">s.mp3</span>",
+    ] {
+        assert!(copy.contains(there), "{there} in {copy}");
+    }
+    let folder = server.root.to_str().unwrap();
+    for not in [
+        "before",
+        "k: v",
+        "/api/",
+        "?k=",
+        "sub/",
+        "127.0.0.1",
+        "class=",
+        "data-",
+        "<img",
+        folder,
+    ] {
+        assert!(!copy.contains(not), "{not} in {copy}");
+    }
+    assert_eq!(server.copy("none.md").await.0, 404);
+    server.put("long.md", "a ".repeat((16 << 20) / 2 + 1));
+    let (status, reason) = server.copy("long.md").await;
+    assert_eq!(status, 422);
+    assert!(reason.contains("because the note is too long"), "{reason}");
 }
 
 /// The slowest ones that are known, more than are made at once.

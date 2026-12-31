@@ -28,6 +28,7 @@ use super::helpers::{
     WriteNoteResponse, build_note_document, build_note_document_from_yaml, change_note,
     internal_error, merge_frontmatter, note_error, raw_frontmatter_to_mapping, write_note,
 };
+use super::note_page::copied_note;
 
 #[derive(Debug, Serialize)]
 pub struct NoteSummary {
@@ -554,6 +555,19 @@ pub async fn render_note_html(
     State(state): State<SharedAppState>,
     Path((vault_name, note_path)): Path<(String, String)>,
     Query(query): Query<HtmlRenderQuery>,
+) -> Result<Response, Response> {
+    if query.inline_styles {
+        return copied_note(&state, &vault_name, note_path).await;
+    }
+    let page = old_page(&state, vault_name, note_path).await;
+    page.map_err(IntoResponse::into_response)
+}
+
+/// For the previous reading view.
+async fn old_page(
+    state: &SharedAppState,
+    vault_name: String,
+    note_path: String,
 ) -> Result<Response, (StatusCode, Json<Value>)> {
     let state = state.read().await;
     let vault = state.vaults.get(&vault_name).ok_or_else(|| {
@@ -569,43 +583,36 @@ pub async fn render_note_html(
         .read(&vault.root, &vault_path)
         .map_err(note_error)?;
     let hardbreaks = !vault.vault_config.load().editor.strict_line_breaks;
-    Ok(if query.inline_styles {
-        Html(notesmith_html::render_to_html_with_inline_styles_opts(
-            &content, hardbreaks,
-        ))
-        .into_response()
-    } else {
-        let statuses = vault.cache.statuses();
-        let vault_name = VaultName::new(vault_name);
-        let note = parse_note_with(&vault_name, &vault_path, &content, &statuses);
-        let unique = notesmith_tasks::unique_task_hashes(&content, &note.tasks);
-        let groups: HashMap<_, _> = note
-            .tasks
-            .into_iter()
-            .filter_map(|task| Some((task.content_hash?, task.status_group)))
-            .collect();
-        // What a click on the box asks for: the hash of the line, and its new status. None if the
-        // hash does not tell which line it is.
-        let mark = |line: &str| {
-            let hash = notesmith_tasks::task_content_hash(line);
-            if !unique.contains(&hash) {
-                return None;
-            }
-            let status = if groups.get(&hash)?.is_open() {
-                "done"
-            } else {
-                "todo"
-            };
-            Some(format!("{hash} {status}"))
+    let statuses = vault.cache.statuses();
+    let vault_name = VaultName::new(vault_name);
+    let note = parse_note_with(&vault_name, &vault_path, &content, &statuses);
+    let unique = notesmith_tasks::unique_task_hashes(&content, &note.tasks);
+    let groups: HashMap<_, _> = note
+        .tasks
+        .into_iter()
+        .filter_map(|task| Some((task.content_hash?, task.status_group)))
+        .collect();
+    // What a click on the box asks for: the hash of the line, and its new status. None if the
+    // hash does not tell which line it is.
+    let mark = |line: &str| {
+        let hash = notesmith_tasks::task_content_hash(line);
+        if !unique.contains(&hash) {
+            return None;
+        }
+        let status = if groups.get(&hash)?.is_open() {
+            "done"
+        } else {
+            "todo"
         };
-        let rendered = notesmith_html::render_to_html_with_tasks(
-            notesmith_html::strip_frontmatter(&content),
-            hardbreaks,
-            mark,
-        );
-        // Not in the HTML, where the note could have the same.
-        ([(TASK_KEY_HEADER, rendered.key)], Html(rendered.html)).into_response()
-    })
+        Some(format!("{hash} {status}"))
+    };
+    let rendered = notesmith_html::render_to_html_with_tasks(
+        notesmith_html::strip_frontmatter(&content),
+        hardbreaks,
+        mark,
+    );
+    // Not in the HTML, where the note could have the same.
+    Ok(([(TASK_KEY_HEADER, rendered.key)], Html(rendered.html)).into_response())
 }
 
 pub async fn put_note(

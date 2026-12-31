@@ -33,6 +33,7 @@ pub const API_SCHEMA_VERSION: u32 = 1;
 pub use access::{AccessPolicy, GuardedRouter};
 pub use events::{EventBuffer, EventSender, EventType, VaultEvent, create_event_channel};
 pub use hooks::{HookVaultContext, start_hook_listener};
+pub use note_page::{CopiedNote, NotCopied, copy_note};
 pub use routes::files::file_address;
 pub use scheduler::{catch_up_daily_notes, ensure_daily_note};
 pub use server::{

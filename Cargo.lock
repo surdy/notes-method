@@ -3315,7 +3315,6 @@ dependencies = [
  "notesmith-core",
  "notesmith-embed",
  "notesmith-git",
- "notesmith-html",
  "notesmith-http",
  "notesmith-index",
  "notesmith-ingest",

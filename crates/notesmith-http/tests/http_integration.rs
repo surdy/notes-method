@@ -1529,14 +1529,10 @@ async fn get_note_html_with_inline_styles_returns_portable_document() {
     assert_eq!(response.status(), reqwest::StatusCode::OK);
 
     let body = response.text().await.unwrap();
-    assert!(body.contains("<html"), "body was: {body}");
-    assert!(body.contains("<style>"), "body was: {body}");
+    assert!(body.starts_with("<!DOCTYPE html>"), "body was: {body}");
     assert!(!body.contains("status: draft"), "body was: {body}");
-    assert!(
-        body.contains(r#"<a href="Target">Alias</a>"#),
-        "body was: {body}"
-    );
-    assert!(!body.contains("class=\"wikilink\""), "body was: {body}");
+    let note = "<h1 dir=\"auto\">Heading</h1>\n<p dir=\"auto\">Alias</p></article>";
+    assert!(body.contains(note), "body was: {body}");
 
     server.server.abort();
 }

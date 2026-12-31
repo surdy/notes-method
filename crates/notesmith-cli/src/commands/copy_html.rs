@@ -3,9 +3,9 @@ use std::path::Path;
 use anyhow::Context;
 use arboard::Clipboard;
 use clap::Args;
-use notesmith_config::{GlobalConfig, detect_vault};
-use notesmith_core::{VaultEngine, VaultPath};
-use notesmith_vault::NativeVaultEngine;
+use notesmith_config::{GlobalConfig, VaultConfig, detect_vault};
+use notesmith_core::VaultPath;
+use notesmith_http::copy_note;
 
 #[derive(Debug, Args)]
 pub struct CopyHtmlCommand {
@@ -59,9 +59,10 @@ mod tests {
         fs::create_dir_all(vault_root.join("Inbox")).unwrap();
         fs::write(
             vault_root.join("Inbox/Rendered.md"),
-            "---\nstatus: draft\n---\n# Heading\n\n[[Target|Alias]]\n",
+            "---\nstatus: draft\n---\n# Heading\n\n[[Target|Alias]] ![[Part]]\n",
         )
         .unwrap();
+        fs::write(vault_root.join("Part.md"), "*in it*").unwrap();
 
         let payload = render_clipboard_payload(
             &GlobalConfig::default(),
@@ -71,18 +72,16 @@ mod tests {
         )
         .unwrap();
 
-        assert!(payload.html.contains("<html"), "html was: {}", payload.html);
-        assert!(
-            !payload.html.contains("status: draft"),
-            "html was: {}",
-            payload.html
+        let html = payload.html;
+        assert!(html.starts_with("<!DOCTYPE html>"), "html was: {html}");
+        assert!(!html.contains("status: draft"), "html was: {html}");
+        assert!(html.contains(">Heading</h1>"), "html was: {html}");
+        assert!(html.contains(">Alias <div "), "html was: {html}");
+        assert!(html.contains("<em>in it</em>"), "html was: {html}");
+        assert_eq!(
+            payload.plain_text,
+            "# Heading\n\n[[Target|Alias]] ![[Part]]\n"
         );
-        assert!(
-            payload.html.contains(r#"<a href="Target">Alias</a>"#),
-            "html was: {}",
-            payload.html
-        );
-        assert_eq!(payload.plain_text, "# Heading\n\n[[Target|Alias]]\n");
     }
 }
 
@@ -98,13 +97,13 @@ fn render_clipboard_payload(
     path: &str,
 ) -> anyhow::Result<ClipboardPayload> {
     let detected = detect_vault(cwd, explicit_vault, global_config)?;
-    let engine = NativeVaultEngine;
-    let content = engine
-        .read(&detected.root, &VaultPath::new(path))
-        .with_context(|| format!("failed to read note at {path}"))?;
+    let config = VaultConfig::load_from_vault(&detected.root)?;
+    let strict_line_breaks = config.editor.strict_line_breaks;
+    let copied = copy_note(&detected.root, VaultPath::new(path), strict_line_breaks);
+    let copied = copied.with_context(|| format!("failed to copy the note at {path}"))?;
 
     Ok(ClipboardPayload {
-        html: notesmith_html::render_to_html_with_inline_styles(&content),
-        plain_text: notesmith_html::strip_frontmatter(&content).to_string(),
+        html: copied.html,
+        plain_text: copied.markdown,
     })
 }

@@ -23,10 +23,10 @@ use notesmith_core::{
 };
 use notesmith_ofm::{
     Files, Resolver,
-    html::{Asked, At, MOST_HTML, Options, media_type, write_parts_for},
+    html::{Asked, At, MOST_HTML, Options, media_type, write_copy, write_parts_for},
     normal_path, parse,
 };
-use notesmith_vault::syntax::extract;
+use notesmith_vault::{extract_frontmatter, syntax::extract};
 use serde::Serialize;
 use uuid::Uuid;
 
@@ -164,7 +164,68 @@ struct Refused {
     refused: String,
 }
 
+/// A note for other programs.
+#[derive(Debug)]
+pub struct CopiedNote {
+    /// A whole document, with its styles.
+    pub html: String,
+    /// The note as it is, without its properties.
+    pub markdown: String,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum NotCopied {
+    #[error(transparent)]
+    Unreadable(#[from] NotesmithError),
+    #[error("this note cannot be copied as HTML, because {0}")]
+    Refused(String),
+}
+
+/// Makes the copy without a daemon, from the files that are in the vault now. It waits for the disk.
+pub fn copy_note(
+    root: &Path,
+    path: VaultPath,
+    strict_line_breaks: bool,
+) -> Result<CopiedNote, NotCopied> {
+    let page = NotePage {
+        vault: String::new(),
+        root: root.to_path_buf(),
+        path,
+        files: Arc::new(FileList::read(root).map_err(NotesmithError::from)?),
+        statuses: Arc::default(),
+        strict_line_breaks,
+        at: None,
+        hit: None,
+    };
+    page.copy()
+}
+
 impl NotePage {
+    /// For other programs. What it embeds is read by the same rules as for the page.
+    pub fn copy(&self) -> Result<CopiedNote, NotCopied> {
+        let refused = |refusal: notesmith_ofm::Refusal| NotCopied::Refused(refusal.to_string());
+        let on_disk = self.path.resolve_file(&self.root)?;
+        let opened = open(&self.root, &on_disk).map_err(|error| note_error(error, &self.path))?;
+        let text = read(&opened, MOST_NOTE).map_err(|error| note_error(error, &self.path))?;
+        let text = text.ok_or_else(|| NotCopied::Refused("the note is too long".to_string()))?;
+        let path = path_in_vault(&opened, &on_disk).unwrap_or_else(|| self.path.to_string());
+        let options = Options {
+            strict_line_breaks: self.strict_line_breaks,
+            most_html: MOST_PAGE,
+            footnotes: random(),
+        };
+        let note = parse(&text).map_err(refused)?;
+        let html = write_copy(&note, &path, &options, &Embedded::new(self)).map_err(refused)?;
+        let markdown = match extract_frontmatter(&text) {
+            (Some(_), body) => body.trim_start_matches(['\r', '\n']),
+            (None, body) => body,
+        };
+        Ok(CopiedNote {
+            html,
+            markdown: markdown.to_string(),
+        })
+    }
+
     /// The answer as JSON.
     pub fn make(&self) -> Result<Vec<u8>, NotesmithError> {
         let on_disk = self.path.resolve_file(&self.root)?;

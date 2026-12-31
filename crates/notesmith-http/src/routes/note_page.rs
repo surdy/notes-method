@@ -1,16 +1,18 @@
 use std::{collections::BTreeMap, sync::Mutex, time::Duration};
 
 use axum::{
+    Json,
     extract::{Path, Query, State},
-    http::{HeaderValue, header},
-    response::{IntoResponse, Response},
+    http::{HeaderValue, StatusCode, header},
+    response::{Html, IntoResponse, Response},
 };
 use notesmith_core::VaultPath;
 use serde::Deserialize;
+use serde_json::json;
 use tokio::sync::Semaphore;
 
 use crate::{
-    note_page::{Hit, NotePage},
+    note_page::{Hit, NotCopied, NotePage},
     off_thread::Workers,
     routes::helpers::{note_error, vault},
     server::{SharedAppState, vault_unavailable},
@@ -26,7 +28,7 @@ static PAGES: Workers = Workers {
     longest_work: Duration::from_secs(30),
 };
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 pub struct PageQuery {
     /// What a link to the note says after its first `#`.
     at: Option<String>,
@@ -35,16 +37,16 @@ pub struct PageQuery {
     hit_text: Option<String>,
 }
 
-/// `GET /api/v/{vault}/page/{path}?at={place}`, or `?hit_rest={bytes}&hit_text={text}`
-pub async fn get_note_page(
-    State(state): State<SharedAppState>,
-    Path((vault_name, path)): Path<(String, String)>,
-    Query(query): Query<PageQuery>,
-) -> Result<Response, Response> {
-    // Nothing that can take long holds the lock.
+/// What a page is made of, once the note may be read. Nothing that can take long holds the lock of the state.
+async fn page_of(
+    state: &SharedAppState,
+    vault_name: &str,
+    path: String,
+    query: PageQuery,
+) -> Result<NotePage, Response> {
     let (root, files, statuses, config) = {
         let state = state.read().await;
-        let vault = vault(&state, &vault_name).map_err(IntoResponse::into_response)?;
+        let vault = vault(&state, vault_name).map_err(IntoResponse::into_response)?;
         (
             vault.root.clone(),
             vault.files.clone(),
@@ -57,9 +59,8 @@ pub async fn get_note_page(
     is_allowed.map_err(|error| note_error(error).into_response())?;
     let list = files.list(&root).await;
     let files = list.map_err(|error| vault_unavailable(error.to_string()).into_response())?;
-    let turns_of = vault_name.clone();
-    let page = NotePage {
-        vault: vault_name,
+    Ok(NotePage {
+        vault: vault_name.to_string(),
         root,
         path,
         files,
@@ -70,8 +71,17 @@ pub async fn get_note_page(
             .hit_rest
             .zip(query.hit_text)
             .map(|(rest, text)| Hit { rest, text }),
-    };
-    let json = PAGES.run(&turns_of, move |_| page.make()).await?;
+    })
+}
+
+/// `GET /api/v/{vault}/page/{path}?at={place}`, or `?hit_rest={bytes}&hit_text={text}`
+pub async fn get_note_page(
+    State(state): State<SharedAppState>,
+    Path((vault_name, path)): Path<(String, String)>,
+    Query(query): Query<PageQuery>,
+) -> Result<Response, Response> {
+    let page = page_of(&state, &vault_name, path, query).await?;
+    let json = PAGES.run(&vault_name, move |_| page.make()).await?;
     let json = json.map_err(|error| note_error(error).into_response())?;
     let headers = [
         (
@@ -82,4 +92,22 @@ pub async fn get_note_page(
         (header::CACHE_CONTROL, HeaderValue::from_static("no-store")),
     ];
     Ok((headers, json).into_response())
+}
+
+/// The note as a document for other programs.
+pub(crate) async fn copied_note(
+    state: &SharedAppState,
+    vault_name: &str,
+    path: String,
+) -> Result<Response, Response> {
+    let page = page_of(state, vault_name, path, PageQuery::default()).await?;
+    let copy = PAGES.run(vault_name, move |_| page.copy()).await?;
+    let copy = copy.map_err(|error| match error {
+        NotCopied::Unreadable(error) => note_error(error).into_response(),
+        NotCopied::Refused(_) => {
+            let body = json!({ "error": "note_not_copied", "message": error.to_string() });
+            (StatusCode::UNPROCESSABLE_ENTITY, Json(body)).into_response()
+        }
+    })?;
+    Ok(Html(copy.html).into_response())
 }
