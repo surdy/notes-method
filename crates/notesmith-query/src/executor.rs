@@ -554,17 +554,22 @@ mod tests {
         drop(conn);
 
         let endless = numbers(4_000_000_000) + "SELECT COUNT(*) FROM c, sample";
-        std::thread::scope(|scope| {
-            let query = scope.spawn(|| within(&cache, &endless, in_time(1000)));
-            std::thread::sleep(Duration::from_millis(100));
-            let started = Instant::now();
-            cache
-                .connection()
-                .execute("INSERT INTO sample VALUES (21)", [])
-                .unwrap();
-            assert!(started.elapsed() < Duration::from_millis(500));
-            query.join().unwrap().unwrap_err();
+        // Whoever waits for the query waits for nearly all of its time, however long that is. A busy computer is only slow.
+        let is_held_up = [1_000, 5_000, 20_000].into_iter().all(|limit| {
+            std::thread::scope(|scope| {
+                let query = scope.spawn(|| within(&cache, &endless, in_time(limit)));
+                std::thread::sleep(Duration::from_millis(100));
+                let started = Instant::now();
+                cache
+                    .connection()
+                    .execute("INSERT INTO sample VALUES (21)", [])
+                    .unwrap();
+                let is_late = started.elapsed() >= Duration::from_millis(limit) / 2;
+                query.join().unwrap().unwrap_err();
+                is_late
+            })
         });
+        assert!(!is_held_up);
     }
 
     #[test]

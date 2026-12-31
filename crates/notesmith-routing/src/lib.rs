@@ -194,7 +194,10 @@ impl From<notesmith_core::NotesmithError> for RoutingError {
 
 #[derive(Debug, Clone)]
 struct ParsedNote {
-    mapping: Mapping,
+    /// As the index has them.
+    properties: Mapping,
+    tags: Vec<String>,
+    raw_frontmatter: String,
     body: String,
     context: NoteContext,
 }
@@ -321,7 +324,7 @@ impl RoutingEngine {
         stamp_archived: bool,
     ) -> Result<RoutePlan, RoutingError> {
         let parsed = parse_note(note_path, content)?;
-        if is_archived(&parsed.mapping) {
+        if is_archived(&parsed.properties) {
             return Err(RoutingError::AlreadyArchived {
                 path: note_path.to_string(),
             });
@@ -329,18 +332,27 @@ impl RoutingEngine {
 
         for rule in &self.config.rules {
             if evaluate(&rule.when, &parsed.context) {
-                let mut draft_mapping = parsed.mapping.clone();
-                apply_action_mutations(&mut draft_mapping, &rule.then);
-                if stamp_archived {
-                    stamp_archived_fields(&mut draft_mapping);
+                // What is written comes from the text of the properties.
+                let written = notesmith_vault::parse_frontmatter_mapping(&parsed.raw_frontmatter);
+                let mut written = written.ok_or_else(|| RoutingError::InvalidFrontmatter {
+                    path: note_path.to_string(),
+                    reason: "they cannot be written again, so change them in the text of the note"
+                        .to_string(),
+                })?;
+                let mut draft = parsed.properties.clone();
+                for mapping in [&mut written, &mut draft] {
+                    apply_action_mutations(mapping, &rule.then);
+                    if stamp_archived {
+                        stamp_archived_fields(mapping);
+                    }
                 }
 
-                let draft_context = note_context_from_mapping(note_path, &draft_mapping);
+                let draft_context = note_context(note_path, &draft, &parsed.tags);
                 let destination = match &rule.then.move_to {
                     Some(template) => render_destination(template, &draft_context, note_path)?,
                     None => note_path.to_string(),
                 };
-                let updated_content = rebuild_content(&draft_mapping, &parsed.body);
+                let updated_content = rebuild_content(&written, &parsed.body);
                 let route_log = build_route_log(note_path, &destination, &rule.id, &rule.then);
 
                 return Ok(RoutePlan {
@@ -467,43 +479,37 @@ fn parse_note(note_path: &str, content: &str) -> Result<ParsedNote, RoutingError
         path: note_path.to_string(),
     })?;
 
-    let mapping =
-        notesmith_vault::parse_frontmatter_mapping(&raw_frontmatter).ok_or_else(|| {
-            RoutingError::InvalidFrontmatter {
-                path: note_path.to_string(),
-                reason: "frontmatter must be a YAML mapping".to_string(),
-            }
-        })?;
-
-    let context = note_context_from_mapping(note_path, &mapping);
+    let properties = notesmith_vault::Properties::of_note(content);
+    let reason = properties.unknown;
+    // None without a reason are empty ones.
+    if let Some(reason) = reason {
+        return Err(RoutingError::InvalidFrontmatter {
+            path: note_path.to_string(),
+            reason,
+        });
+    }
+    let fields = properties.frontmatter.unwrap_or_default().fields;
+    let fields = fields.into_iter().map(|(key, value)| (key.into(), value));
+    let fields = fields.collect::<Mapping>();
     Ok(ParsedNote {
-        mapping,
+        context: note_context(note_path, &fields, &properties.tags),
+        properties: fields,
+        tags: properties.tags,
+        raw_frontmatter,
         body: body.to_string(),
-        context,
     })
 }
 
-fn note_context_from_mapping(note_path: &str, mapping: &Mapping) -> NoteContext {
-    let mut fields = HashMap::new();
-    let mut tags = Vec::new();
-
-    for (key, value) in mapping {
-        let Some(key) = yaml_key(key) else {
-            continue;
-        };
-
-        if key == "tags" {
-            tags = parse_tags(value);
-            continue;
-        }
-
-        fields.insert(key, first_scalar_value(value));
-    }
-
+/// `tags` are those that the index has from the properties.
+fn note_context(note_path: &str, properties: &Mapping, tags: &[String]) -> NoteContext {
+    let fields = properties.iter().filter_map(|(key, value)| {
+        let key = yaml_key(key).filter(|key| key != "tags")?;
+        Some((key, first_scalar_value(value)))
+    });
     NoteContext {
         path: note_path.to_string(),
-        fields,
-        tags,
+        fields: fields.collect(),
+        tags: tags.to_vec(),
     }
 }
 
@@ -516,7 +522,13 @@ fn apply_action_mutations(mapping: &mut Mapping, action: &RoutingAction) {
         mapping.insert(Value::String(key.clone()), Value::String(value.clone()));
     }
 
-    let tags_key = Value::String("tags".to_string());
+    // The first one counts, whether `tags` or `Tags`.
+    let is_tags = |key: &&Value| {
+        key.as_str()
+            .is_some_and(|it| it.eq_ignore_ascii_case("tags"))
+    };
+    let tags_key = mapping.keys().find(is_tags).cloned();
+    let tags_key = tags_key.unwrap_or_else(|| Value::String("tags".to_string()));
     let existing_tags = mapping.get(&tags_key).map(parse_tags).unwrap_or_default();
     let updated_tags = mutate_tags(existing_tags, action);
     if updated_tags.is_empty() {

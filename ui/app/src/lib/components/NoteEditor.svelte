@@ -20,6 +20,7 @@ getLinesBelow,
 getNote,
 toggleTaskStatus,
 type NoteDetail,
+type NotePlace,
 type TaskMutationStatus
 } from '$lib/api';
 import { classifyError, isNoteGone } from '$lib/api/error-classify';
@@ -27,7 +28,7 @@ import ErrorBanner from '$lib/components/ErrorBanner.svelte';
 import { countWords, editorStatus, getCursorPosition } from '$lib/editor-status.svelte';
 import { registerOpenEditor } from '$lib/open-editor';
 import { DiskChanges, type DiskNotice } from '$lib/editor/disk-changes';
-import { followLine } from '$lib/editor/follow-line';
+import { followLine, followText, type TextPlace } from '$lib/editor/follow-line';
 import { findActiveHeadingIndex, parseHeadings } from '$lib/editor/headings';
 import { createLineNumberExtensions } from '$lib/editor/line-numbers';
 import { createLivePreviewExtension } from '$lib/editor/live-preview';
@@ -52,7 +53,7 @@ import TitleHeader from '$lib/components/TitleHeader.svelte';
 import WorkspaceStart from '$lib/components/WorkspaceStart.svelte';
 import { headingStore } from '$lib/heading-store.svelte';
 import { shouldLoadSelectedNote } from '$lib/note-loading';
-import { noteSource } from '$lib/note-source';
+import { lineBefore, noteSource } from '$lib/note-source';
 import { noteTexts, type NoteText } from '$lib/note-text';
 import { isDashboardNote } from '$lib/right-rail';
 import { saveQueue } from '$lib/save-queue';
@@ -370,8 +371,10 @@ notes: () => vaultStore.notes,
 path: () => currentPath,
 taskHashes: () => currentTaskHashes,
 taskGroups: hasNewBoxes ? () => currentTaskGroups : undefined,
-// The open note is not loaded again, so nothing would take the place.
-onNavigate: (path, at) => tabStore.selectNote(path, path === currentPath ? null : at),
+onNavigate: (path, at, link) => {
+	pressed = link;
+	tabStore.selectNote(path, at);
+},
 onTaskToggle: handleTaskToggle,
 onUnresolvedWikilink: (info) => {
 	wikilinkPopup = info;
@@ -382,6 +385,7 @@ livePreviewCompartment.of(
 	tabStore.activeViewMode === 'live-preview' ? createLivePreviewExtension() : []
 ),
 EditorView.updateListener.of((update) => {
+	if (update.docChanged || (!update.startState.selection.eq(update.state.selection) && !isOfPress(update.state))) moved();
 	if (update.selectionSet || update.docChanged) {
 		updateEditorCursorStatus(update.state);
 		updateActiveHeading(update.state.selection.main.head);
@@ -407,7 +411,10 @@ EditorView.updateListener.of((update) => {
 });
 
 view = new EditorView({ state, parent: editorContainer });
+pressed = null;
 view.dom.addEventListener('contextmenu', handleContextMenu);
+for (const event of ['wheel', 'pointerdown']) view.dom.addEventListener(event, moved, { capture: true, passive: true });
+view.dom.addEventListener('keydown', () => (pressed = null), { capture: true });
 activeEditorStore.register(view);
 syncDuplicateH1Title();
 updateEditorWordCount(state);
@@ -494,7 +501,9 @@ if (kept && view) {
 	openNote.keep();
 }
 diskChanges.opened();
-if (at !== null && saved) void goToPlace(vault, path, at, saved);
+// Another one can have come while the note was loaded.
+const last = tabStore.takePlace(path) ?? at;
+if (last !== null && saved) void goToPlace(last, saved);
 } catch (cause) {
 if (activeLoadToken !== token) {
 return;
@@ -515,23 +524,96 @@ activeLoadToken = null;
 }
 
 /**
- * Goes where a link leads to in the note that was just opened, unless the reader has done something by then. `saved` is the text of
- * the file, which the place is counted in. The editor can have a newer one that was kept.
+ * Counts what the reader does: goes to a place, moves the cursor, types or scrolls. A place that the daemon has to find first only
+ * counts if nothing of that came since.
  */
-async function goToPlace(vault: string, path: string, at: string, saved: Text) {
-	const editor = view;
-	const before = editor?.state;
-	const hash = openNote?.hash;
-	if (!editor || !before) return;
+let moves = 0;
+
+function moved() {
+	moves += 1;
+	pressed = null;
+}
+
+/**
+ * The link that was followed last, until the reader does something else. On a touch screen the browser sets the cursor only after the press
+ * that has followed it, whenever that is. That is no new wish.
+ */
+let pressed: { from: number; to: number } | null = null;
+
+/** Whether the cursor is where that press has put it. Next to a bracket of the link counts too, as a browser can prefer the end of a word. */
+function isOfPress({ selection: { ranges } }: EditorState): boolean {
+	const link = pressed;
+	return !!link && ranges.every(({ from, to }) => from >= link.from - 2 && to <= link.to + 2);
+}
+
+/** Goes where a link leads to in the note that was just opened. `file` is its text, and the editor can have a newer one that was kept. */
+async function goToPlace(at: NotePlace, file: Text) {
+	const [note, editor] = [openNote, view];
+	if (!note || !editor) return;
+	const { hash } = note;
+	const move = ++moves;
+	const isLast = () => move === moves && note === openNote && view === editor && editor.scrollDOM.scrollTop === 0;
+	await findPlace(note, at, isLast, () => ({ hash, lines: file.lines }), (line, column) => {
+		const { doc } = editor.state;
+		if (typeof at !== 'string') return followText(file, doc, line, column, at.text);
+		const now = followLine(file, doc, line, at);
+		return now === null ? null : { line: now, from: null };
+	});
+}
+
+/** Goes to a place in the note that is open. It is saved for that, as only the daemon knows the places. */
+async function goToPlaceHere(path: string) {
+	const [note, editor] = [openNote, view];
+	const at = tabStore.takePlace(path);
+	if (!editor || !note || at === null) return;
+	const move = ++moves;
+	const isLast = () => move === moves && note === openNote && view === editor;
 	try {
-		if (!(await daemonHasNewPage())) return;
-		const below = await getLinesBelow(vault, path, at);
-		if (!below || below.hash !== hash) return;
-		const { doc, selection } = editor.state;
-		const isSame = view === editor && doc === before.doc && selection.eq(before.selection) && editor.scrollDOM.scrollTop === 0;
+		await flushSave();
+	} catch {
+		// The editor says why.
+		return;
+	}
+	if (!isLast() || note.isUnsaved()) return;
+	let file = '';
+	const read = async () => {
+		// The daemon adds to a text that it saves, so this is not that of the editor.
+		const saved = await getNote(note.vault, path);
+		file = noteSource(saved);
+		return { hash: saved.hash, lines: linesOf(file) };
+	};
+	await findPlace(note, at, isLast, read, (fileLine, column) => {
+		const { doc } = editor.state;
+		const line = lineBefore(doc.toString(), linesAsHere(file), fileLine);
+		if (line === null) return null;
+		if (typeof at === 'string' || column === null) return { line, from: null };
+		const from = doc.line(line).from + column;
+		return { line, from: doc.sliceString(from, from + at.text.length) === at.text ? from : null };
+	});
+}
+
+const linesAsHere = (text: string) => text.replace(/\r\n?/g, '\n');
+const linesOf = (text: string) => linesAsHere(text).split('\n').length;
+
+/** Asks the daemon, and goes there if that `isLast`. `read` tells of the text of the file, and `follow` where a line of that is now. */
+async function findPlace(
+	note: NoteText,
+	at: NotePlace,
+	isLast: () => boolean,
+	read: () => Promise<{ hash: string; lines: number }> | { hash: string; lines: number },
+	follow: (line: number, column: number | null) => TextPlace | null
+) {
+	try {
+		if (!(await daemonHasNewPage()) || !isLast()) return;
+		const file = await read();
+		if (!isLast()) return;
+		const below = await getLinesBelow(note.vault, note.path, at);
+		if (!below || below.hash !== file.hash || !isLast()) return;
 		// From the end, as the properties can have fewer lines here than in the file.
-		const line = isSame ? followLine(saved, doc, saved.lines - below.lines, at) : null;
-		if (line !== null) scrollTo(doc.line(line).from);
+		const place = follow(file.lines - below.lines, below.column);
+		if (!place || !view) return;
+		if (place.from !== null && typeof at !== 'string') scrollTo(place.from, place.from + at.text.length);
+		else scrollTo(view.state.doc.line(place.line).from);
 	} catch (cause) {
 		console.error('The place of a link could not be found', cause);
 	}
@@ -659,16 +741,26 @@ async function copyText() {
 }
 
 function handleScrollTo(event: CustomEvent<{ from: number }>) {
+	moved();
 	scrollTo(event.detail.from);
 }
 
-function scrollTo(from: number) {
+/** With `to`, it is a text that is selected then. */
+function scrollTo(from: number, to = from) {
 	view?.dispatch({
-		selection: { anchor: from },
+		selection: { anchor: from, head: to },
 		scrollIntoView: true,
-		effects: EditorView.scrollIntoView(from, { y: 'start' })
+		effects: EditorView.scrollIntoView(from, { y: to > from ? 'center' : 'start' })
 	});
 }
+
+$effect(() => {
+	const { place } = tabStore;
+	// `loadNote` takes it for any other note.
+	untrack(() => {
+		if (place && place.path === currentPath && loadingPath === null && openNote?.path === place.path) void goToPlaceHere(place.path);
+	});
+});
 
 $effect(() => {
 const path = tabStore.selectedPath;
@@ -699,9 +791,13 @@ untrack(() => {
 });
 });
 
+let lastMode = tabStore.activeViewMode;
+
 $effect(() => {
 const mode = tabStore.activeViewMode;
 untrack(() => {
+	if (mode !== lastMode) moved();
+	lastMode = mode;
 	if (!view) return;
 	view.dispatch({
 		effects: livePreviewCompartment.reconfigure(
@@ -799,7 +895,7 @@ async function createNoteFromWikilink(target: string) {
 	onNavigate={(path) => {
 		const at = wikilinkPopup?.at;
 		wikilinkPopup = null;
-		tabStore.selectNote(path, path === currentPath ? null : at);
+		tabStore.selectNote(path, at);
 	}}
 	onCreate={() => createNoteFromWikilink(wikilinkPopup?.target ?? '')}
 	onClose={() => (wikilinkPopup = null)}

@@ -176,7 +176,7 @@ async fn a_page_has_its_parts_and_the_places_of_its_tasks() {
 
     let mut names: Vec<_> = page.as_object().unwrap().keys().collect();
     names.sort_unstable();
-    assert_eq!(names, ["hash", "key", "parts", "tasks"]);
+    assert_eq!(names, ["hash", "headings", "key", "parts", "tasks"]);
     let key = page["key"].as_str().unwrap();
     let is_digit = |it: char| matches!(it, '0'..='9' | 'a'..='f');
     assert!(key.len() == 16 && key.chars().all(is_digit), "{key}");
@@ -291,6 +291,88 @@ async fn a_page_has_the_place_that_is_asked_for() {
         let below = page.get("lines_below").map(|it| it.as_u64().unwrap());
         assert_eq!(below, start.map(|(_, below)| below), "{query}");
     }
+}
+
+/// The search says where its text is, and the page finds that again, also if the file has changed since then.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_page_has_the_place_that_a_search_has_found() {
+    let note = "---\ntitle: Moon\n---\n# One\n\ntext\r\n\n> [!note]- T\n> \u{e4}\u{1f600} big Rocket launch **x**\n";
+    let server = Server::start(&[("n.md", note), ("Rocket.md", "nothing\n")]).await;
+    let get = async |path: String| -> Value {
+        let address = format!("{}/api/v/vault/{path}", server.address);
+        let answer = server.client.get(address).send().await.unwrap();
+        assert_eq!(answer.status(), StatusCode::OK, "{path}");
+        answer.json().await.unwrap()
+    };
+    let found = get("search?q=rocket+launch".into()).await;
+    let of = |path: &str| {
+        let mut all = found.as_array().unwrap().iter();
+        all.find(|it| it["path"] == path).unwrap().clone()
+    };
+    let rest = "Rocket launch **x**\n".len();
+    assert_eq!(
+        of("n.md")["hit"],
+        json!({ "rest": rest, "text": "Rocket launch" })
+    );
+    // Only its title has it.
+    assert_eq!(of("Rocket.md").get("hit"), None);
+
+    let ask = async |rest: usize, text: &str| {
+        get(format!("page/n.md?hit_rest={rest}&hit_text={text}")).await
+    };
+    let page = ask(rest, "Rocket%20launch").await;
+    assert_eq!(page["hit"], json!({ "column": 10, "before": 8 }));
+    assert_eq!(page["lines_below"], 1);
+    let mark = format!(" data-ns-at=\"{}\"", page["key"].as_str().unwrap());
+    assert!(html(&page, 0).contains(&format!("<p{mark}")));
+
+    server.put("n.md", format!("{note}\nmore\n"));
+    let page = ask(rest, "Rocket%20launch").await;
+    assert_eq!(page["hit"], json!({ "column": 10, "before": 8 }));
+    assert_eq!(page["lines_below"], 3);
+    // Of several it can be another one, but not if it is where it was.
+    let several = format!("{note}\na Rocket launch\n");
+    server.put("n.md", several.clone());
+    let page = ask(rest, "Rocket%20launch").await;
+    assert_eq!(page["hit"], json!({ "column": null, "before": null }));
+    assert_eq!(page["lines_below"], 1);
+    let page = ask("Rocket launch\n".len(), "Rocket%20launch").await;
+    assert_eq!(page["hit"], json!({ "column": 2, "before": 2 }));
+    // They can overlap. It was the second pair, but nobody knows that.
+    server.put("n.md", "head\nred red red\nend changed\n");
+    let page = ask("red red\nend\n".len(), "red%20red").await;
+    assert_eq!(page["hit"], json!({ "column": null, "before": null }));
+    assert_eq!(page["lines_below"], 2);
+    server.put("n.md", several);
+    // In the properties, gone, and nothing.
+    let page = ask(9_999, "Moon").await;
+    assert_eq!(page["hit"], json!({ "column": 7, "before": 7 }));
+    assert!(!html(&page, 0).contains("data-ns-at"));
+    for (rest, text) in [(rest, "Nowhere"), (9_999, ""), (usize::MAX, "\u{e4}x")] {
+        let page = ask(rest, text).await;
+        assert_eq!(page.get("hit"), None, "{text}");
+        assert_eq!(page.get("lines_below"), None, "{text}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_page_lists_its_headings() {
+    let note = "---\na: b\n---\n# One *two*\n\n> ## Same\n\n## Same\n\n![[e]]\n";
+    let server = Server::start(&[("n.md", note), ("e.md", "# Inner\n")]).await;
+    let page = server.page("n.md").await;
+    assert_eq!(
+        page["headings"],
+        json!([
+            { "mark": 13, "level": 1, "text": "One two" },
+            { "mark": 28, "level": 2, "text": "Same" },
+            { "mark": 37, "level": 2, "text": "Same" },
+        ])
+    );
+    let key = page["key"].as_str().unwrap();
+    for mark in [13, 28, 37] {
+        assert!(html(&page, 0).contains(&format!(" data-ns-heading=\"{key} {mark}\"")));
+    }
+    assert!(html(&page, 1).contains("Inner") && !html(&page, 1).contains("data-ns-heading"));
 }
 
 #[tokio::test(flavor = "multi_thread")]

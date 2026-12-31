@@ -1,5 +1,6 @@
 //! The properties of a note, from `notesmith-ofm`, in the types of the index.
 
+use crate::frontmatter::extract_frontmatter;
 use notesmith_core::{Frontmatter, PropertyLink};
 use notesmith_ofm::metadata::{self, NoProperties, property_tags, wikilinks_in};
 use notesmith_ofm::properties::{Data, Value};
@@ -7,18 +8,28 @@ use notesmith_ofm::{NoFiles, Refusal};
 use std::collections::HashMap;
 use std::ops::Range;
 
-/// What the properties of a note say.
+/// What the properties of a note say. Whoever only reads them asks here, or the [`Note`](notesmith_core::Note) of
+/// [`parse_note`](crate::parse_note), which has the same. So all parts of Notesmith have one answer. What changes them needs their text too, and
+/// reads that with another parser.
 #[derive(Debug, Default)]
-pub(crate) struct Properties {
-    pub(crate) frontmatter: Option<Frontmatter>,
-    pub(crate) links: Vec<PropertyLink>,
+pub struct Properties {
+    pub frontmatter: Option<Frontmatter>,
+    pub links: Vec<PropertyLink>,
     /// Without their `#`.
-    pub(crate) tags: Vec<String>,
+    pub tags: Vec<String>,
     /// Why there are none, although something is there.
-    pub(crate) unknown: Option<String>,
+    pub unknown: Option<String>,
 }
 
 impl Properties {
+    /// Those of this whole note.
+    pub fn of_note(content: &str) -> Self {
+        match extract_frontmatter(content) {
+            (Some(_), body) => Self::of(&content[..content.len() - body.len()]),
+            (None, _) => Self::default(),
+        }
+    }
+
     /// `top` is the note up to the end of its properties. So what is below them has no say in it, not even if it is too large to be read.
     pub(crate) fn of(top: &str) -> Self {
         Self::read(top).unwrap_or_else(|refusal| Self {
@@ -121,24 +132,27 @@ impl Reader<'_> {
     /// Obsidian knows only a text that is a link as a whole. For Notesmith every `[[link]]` in it counts.
     fn find_links(&mut self, text: &str) -> Result<(), Refusal> {
         if let Some((link, shown)) = self.markdown.get(text) {
-            self.links.push(PropertyLink {
+            let link = PropertyLink {
                 target: without_part(link),
                 display_text: Some(shown.clone()),
                 is_markdown: true,
-            });
+            };
+            self.links.extend(Some(link).filter(leads_to_file));
             return Ok(());
         }
-        for link in wikilinks_in(text)? {
-            self.links.push(PropertyLink {
-                target: without_part(&link.link),
-                display_text: link.alias,
-                is_markdown: false,
-            });
-        }
-        // One to the note itself, such as `[[#a]]`, is none to a file.
-        self.links.retain(|it| !it.target.is_empty());
+        let links = wikilinks_in(text)?.into_iter().map(|link| PropertyLink {
+            target: without_part(&link.link),
+            display_text: link.alias,
+            is_markdown: false,
+        });
+        self.links.extend(links.filter(leads_to_file));
         Ok(())
     }
+}
+
+/// One to the note itself, such as `[[#a]]`, does not.
+fn leads_to_file(link: &PropertyLink) -> bool {
+    !link.target.is_empty()
 }
 
 /// JavaScript has only numbers with about 16 digits.
@@ -225,6 +239,42 @@ mod tests {
             let unknown = found.unknown.unwrap();
             assert!(unknown.contains(reason), "{yaml:?}: {unknown}");
         }
+    }
+
+    /// Four times as many take four times as long. It was sixteen times.
+    #[test]
+    fn time_grows_with_the_number_of_links() {
+        let time = |count: usize| {
+            let yaml = format!("a:\n{}", "- '[[b]]'\n".repeat(count));
+            let run = || {
+                let started = std::time::Instant::now();
+                assert_eq!(read(&yaml).links.len(), count);
+                started.elapsed()
+            };
+            (0..3).map(|_| run()).min().unwrap()
+        };
+        let is_quadratic = (0..3).all(|_| time(32_000) > time(8_000) * 9);
+        assert!(!is_quadratic);
+    }
+
+    #[test]
+    fn a_whole_note_has_the_properties_of_its_top() {
+        let found = Properties::of_note("\u{feff}---\nTags: b\n---\n#c");
+        assert_eq!((found.tags, found.unknown), (vec!["b".to_string()], None));
+        // A text below `|` ends with a line ending, also if it is the last.
+        for (text, value) in [
+            ("|\n  b", "b\n"),
+            ("|+\n  b\n\n", "b\n\n"),
+            ("|-\n  b", "b"),
+        ] {
+            for mark in ["", "\u{feff}"] {
+                let note = format!("{mark}---\na: {text}\n---\nc");
+                let fields = Properties::of_note(&note).frontmatter.unwrap().fields;
+                assert_eq!(fields["a"], value, "{note:?}");
+            }
+        }
+        let found = Properties::of_note("a\n---\nTags: b\n---\n");
+        assert!(found.frontmatter.is_none() && found.tags.is_empty());
     }
 
     #[test]

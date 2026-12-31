@@ -2,7 +2,7 @@
 import type { CustomItem, SidebarSection, SidebarView } from '$lib/api';
 import { classifyError } from '$lib/api/error-classify';
 import ErrorBanner from '$lib/components/ErrorBanner.svelte';
-import { executeSql, getSidebarConfig, reindexVault, createNote, searchNotes } from '$lib/api';
+import { executeSql, getSidebarConfig, reindexVault, createNote, searchNotes, type SearchResult } from '$lib/api';
 import { reasonOr } from '$lib/api/core';
 import { createOrOpenFolderNote, folderNotePath } from '$lib/folder-notes';
 import { inputPalette } from '$lib/input-palette.svelte';
@@ -43,8 +43,7 @@ const trimmedFilter = $derived(fileFilter.trim());
 const filteredTree = $derived(trimmedFilter ? filterTree(vaultStore.tree, trimmedFilter) : vaultStore.tree);
 const filterHasMatches = $derived(treeNoteCount(filteredTree) > 0);
 
-type ContentHit = { path: string; title: string; snippet?: string };
-let contentResults = $state<ContentHit[]>([]);
+let contentResults = $state<SearchResult[]>([]);
 let contentSearchTimer: ReturnType<typeof setTimeout> | null = null;
 
 function stripMarkup(text: string): string {
@@ -64,7 +63,7 @@ $effect(() => {
 	}
 	contentSearchTimer = setTimeout(async () => {
 		try {
-			const hits = (await searchNotes(vault, query)) as unknown as ContentHit[];
+			const hits = await searchNotes(vault, query);
 			if (trimmedFilter === query) contentResults = hits;
 		} catch {
 			contentResults = [];
@@ -570,7 +569,7 @@ onkeydown={handleTreeKeydown}
 <div class="content-matches">
 <div class="content-matches-header">Content matches</div>
 {#each contentResults as hit (hit.path)}
-<button class="content-match" type="button" onclick={() => tabStore.selectNote(hit.path)}>
+<button class="content-match" type="button" onclick={() => tabStore.selectNote(hit.path, hit.hit ?? null)}>
 <span class="content-match-title">{hit.title}</span>
 <span class="content-match-path">{hit.path}</span>
 {#if hit.snippet}

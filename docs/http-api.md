@@ -390,20 +390,16 @@ List all notes in a vault from the SQLite cache.
   {
     "path": "Customers/Acme Corp/Acme Corp.md",
     "title": "Acme Corp",
-    "type": "customer",
-    "customer": "Acme Corp",
-    "stream": null,
-    "state": "Active",
-    "status": null,
-    "date": null,
+    "tags": ["customer"],
     "created_at": "2026-01-15",
     "updated_at": "2026-04-01",
-    "archived": false,
     "mtime_unix": 0,
-    "frontmatter": { "..." }
+    "frontmatter": { "type": "customer", "tags": ["customer"], "...": "..." }
   }
 ]
 ```
+
+`tags` are all tags of the note, as in the `tags` table: those in its properties, also if they are called `Tags`, and those in its text. `frontmatter.tags` has the same, and is empty if nothing that the note has there is a tag. It is not there if the note has neither.
 
 ### `GET /api/v/{vault}/notes/{path...}`
 
@@ -414,7 +410,7 @@ Fetch a single note with full metadata (body, links, tags, tasks, inline fields,
 curl http://127.0.0.1:27183/api/v/work/notes/Customers/Acme%20Corp/Acme%20Corp.md
 ```
 
-**Response:** `200 OK` — full `Note` object including `frontmatter`, `body`, `tasks`, `links`, `text_tags`, `inline_fields`, `blocks`, and `hash`. All positions in it count from the start of `body`. Lists and SQL give lines from the start of the file.
+**Response:** `200 OK` — full `Note` object including `frontmatter`, `body`, `tasks`, `links`, `text_tags`, `property_tags`, `inline_fields`, `blocks`, and `hash`. All positions in it count from the start of `body`. Lists and SQL give lines from the start of the file.
 
 - `links`, `text_tags` and `blocks` are [what Obsidian finds](obsidian-differences.md#links-tags-and-inline-fields) in the text. Those in the properties are in `property_tags` and `property_links`, which are there only if there are any; a link has `target`, `display_text` and `is_markdown`.
 - `blocks` has the blocks with an id, `^id`, which a link can lead to.
@@ -452,7 +448,7 @@ HTML in the note is passed through as it is, script included. A client that puts
 
 Get a note as HTML in parts, as Obsidian would show it: the note itself, and each note that is embedded in it. The reading view of the app uses it.
 
-**Query:** `at` — where the reader wants to be: what a link has after its first `#`, such as `Costs`, `Costs#Travel` or `^block-id`. Optional.
+**Query:** `at` — where the reader wants to be: what a link has after its first `#`, such as `Costs`, `Costs#Travel` or `^block-id`. Optional. Or `hit_rest` and `hit_text`: the place of a [search result](#search), its `hit.rest` and `hit.text`.
 
 **Response:** `200 OK`
 ```json
@@ -465,6 +461,9 @@ Get a note as HTML in parts, as Obsidian would show it: the note itself, and eac
   "hash": "ef456...",
   "tasks": [
     { "mark": 120, "hash": "abc123...", "alike": 1, "status_char": "/", "group": "open" }
+  ],
+  "headings": [
+    { "mark": 13, "level": 1, "text": "Plan" }
   ]
 }
 ```
@@ -475,6 +474,8 @@ Get a note as HTML in parts, as Obsidian would show it: the note itself, and eac
 - `hash` is the blake3 hash of the whole file.
 - `tasks` has all tasks of the note itself, also those in quotes and numbered lists. `mark` is the place of the character in the box, in bytes from the start of the file, and the checkbox has `data-ns-mark="{key} {mark}"`. `hash` is that of the line, and `alike` says how many tasks have such a line. `group` goes by [`[task_statuses]`](vault-configuration.md). To change a task, send its place to [`tasks/toggle`](#post-apivvaulttaskstoggle). The list is empty for a note that cannot be changed in that way: one that is a symbolic link, or lies in a folder that is a link out of the vault.
 - With `at`, the element that starts at that heading, block or list item has `data-ns-at="{key}"`. The rules are those for embeds such as `![[Note#Costs]]`. If the note has no such place, no element has it, and the answer is otherwise the same. Before a block that the note has as HTML there is an empty `<span>` with it. `lines_below` says how many lines the file has below the one where the place starts, for an editor; it is there only if the place is.
+- With `hit_rest` and `hit_text`, the element with `data-ns-at` is that of the last block that starts at that text or before it. If the file has changed since the search, the same text that is the nearest counts; if there are several then, `column` and `before` are `null`, as it can be another one. The answer has `lines_below`, and `"hit": { "column": 4, "before": 12 }`: how much its line has before the text, and how much text of the page is between the start of that element and the text, without embedded notes. Both are in UTF-16 code units, and `before` counts the text as a browser shows it: `&#65;` is one, and so is a line ending. If no element has the place, `before` counts from the start of the page. It is `null` if the page does not show the text, and in a table in HTML that has text outside of its cells, because a browser puts that before the table. Without that text in the file there is no `hit`.
+- `headings` has those of the note itself in their order, wherever they are, but not those that are HTML. `mark` is where the heading starts, in bytes from the start of the file, and its element has `data-ns-heading="{key} {mark}"`. `text` is what the page shows of it, up to 1,000 bytes. After 10,000 headings the list ends.
 - Pictures, sounds and films have an address of the [file route](#get-apivvaultfilepathkproof), without a host and with its proof. It is good until the daemon ends, so a page from before a restart has to be asked for again.
 - HTML of the note is on the page only as far as it cannot run a script or change the page around it. A client should not rely on that alone if it does not know the daemon.
 - **An embedded note is only read if it really lies in the vault** and is not hidden. A symbolic link to a note elsewhere is a card with its name. The note that is asked for can be such a link.
@@ -1024,12 +1025,13 @@ curl "http://127.0.0.1:27183/api/v/work/search?q=renewal+customer:Acme&limit=5"
     "title": "Acme Corp",
     "note_type": "customer",
     "score": 4.231,
-    "snippet": "...working on <b>Acme</b> <b>onboarding</b> process..."
+    "snippet": "...working on <b>Acme</b> <b>onboarding</b> process...",
+    "hit": { "rest": 1204, "text": "Acme onboarding" }
   }
 ]
 ```
 
-Title matches are boosted 2× over body matches. Snippets contain HTML `<b>` tags around matched terms.
+Title matches are boosted 2× over body matches. Snippets contain HTML `<b>` tags around matched terms. `hit` says where the first of them is in the note: `text` is what stands there, with further terms if only a space is between them, and `rest` is how many bytes the file has from its start on. It is missing if only the title matches. The [page](#get-apivvaultpagepath) of the note can be asked for with it.
 
 ---
 

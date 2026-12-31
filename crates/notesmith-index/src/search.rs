@@ -15,7 +15,7 @@ use tantivy::{
         Field, IndexRecordOption, STORED, STRING, Schema, SchemaBuilder, TEXT, TantivyDocument,
         Value,
     },
-    snippet::SnippetGenerator,
+    snippet::{Snippet, SnippetGenerator},
 };
 
 use crate::indexer::extract_note_metadata;
@@ -47,6 +47,18 @@ pub struct SearchResult {
     pub note_type: String,
     pub score: f32,
     pub snippet: String,
+    /// Where the marked text of the snippet is in the note. None if only the title has it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hit: Option<Hit>,
+}
+
+/// A place in a note.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Hit {
+    /// How many bytes the note has from there on. From the end, because the properties are not in the index.
+    pub rest: usize,
+    /// The text, as it stands there.
+    pub text: String,
 }
 
 impl SearchIndex {
@@ -273,9 +285,14 @@ impl SearchIndex {
             .into_iter()
             .map(|(score, doc_address)| {
                 let document: TantivyDocument = searcher.doc(doc_address)?;
-                let snippet = snippet_html(&body_snippets, &document);
+                let body = body_snippets.snippet_from_doc(&document);
+                let hit = document
+                    .get_first(self.body_field)
+                    .and_then(|body| body.as_str())
+                    .and_then(|text| hit(&body, text));
+                let snippet = snippet_html(&body);
                 let snippet = if snippet.is_empty() {
-                    snippet_html(&title_snippets, &document)
+                    snippet_html(&title_snippets.snippet_from_doc(&document))
                 } else {
                     snippet
                 };
@@ -287,6 +304,7 @@ impl SearchIndex {
                     note_type: stored_text(&document, self.note_type_field),
                     score,
                     snippet,
+                    hit,
                 })
             })
             .collect()
@@ -327,8 +345,28 @@ fn stored_text(document: &TantivyDocument, field: Field) -> String {
         .to_string()
 }
 
-fn snippet_html(generator: &SnippetGenerator, document: &TantivyDocument) -> String {
-    let html = generator.snippet_from_doc(document).to_html();
+/// The first of its marked texts, with those that follow with only a space between.
+fn hit(snippet: &Snippet, body: &str) -> Option<Hit> {
+    let fragment = snippet.fragment();
+    let mut ranges: Vec<_> = snippet.highlighted().to_vec();
+    ranges.sort_by_key(|it| it.start);
+    let mut ranges = ranges.into_iter();
+    let mut found = ranges.next()?;
+    for next in ranges {
+        if next.start > found.end && fragment.get(found.end..next.start) != Some(" ") {
+            break;
+        }
+        found.end = found.end.max(next.end);
+    }
+    let start = body.find(fragment)? + found.start;
+    Some(Hit {
+        rest: body.len() - start,
+        text: fragment.get(found)?.to_string(),
+    })
+}
+
+fn snippet_html(snippet: &Snippet) -> String {
+    let html = snippet.to_html();
     if strip_html(&html).trim().is_empty() {
         String::new()
     } else {
@@ -358,8 +396,32 @@ mod tests {
 
     use notesmith_core::Note;
 
-    use super::SearchIndex;
+    use super::{Hit, SearchIndex};
     use crate::wait::{InUse, WaitBudget};
+
+    #[test]
+    fn a_result_says_where_its_text_is() {
+        let index = SearchIndex::open_in_memory().unwrap();
+        let long = "word ".repeat(200);
+        let body = format!("{long}\n\n\u{e4} <big> Red   apple Red Apple, end\n");
+        index.reindex("v", &[sample_note("a.md", &body)]).unwrap();
+        for (query, text) in [
+            ("apple", "apple"),
+            ("red apple", "Red"),
+            ("\"red apple\" big", "big"),
+            ("end", "end"),
+        ] {
+            let results = index.search(query, 5).unwrap();
+            let hit = results[0].hit.clone().unwrap();
+            assert_eq!(hit.text, text, "{query}");
+            assert!(body[body.len() - hit.rest..].starts_with(text), "{query}");
+        }
+        let body = "a red apple, red";
+        index.reindex("v", &[sample_note("a.md", body)]).unwrap();
+        let hit = index.search("apple red", 5).unwrap()[0].hit.clone();
+        let text = "red apple".to_string();
+        assert_eq!(hit, Some(Hit { rest: 14, text }));
+    }
 
     #[test]
     fn check_integrity_reports_healthy_index() {

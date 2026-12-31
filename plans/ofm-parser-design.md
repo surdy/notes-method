@@ -965,16 +965,18 @@ The second step of #326, `properties.rs` in `notesmith-vault`:
 
 - **Where they end** is what `notesmith_ofm::frontmatter` says, for the index and for all that writes. It reads the lines up to the last fence and no tree, by the same two functions as the tree. So there is an answer for a note that is refused. The body stays the exact end of the file, on which searching relies.
 - **They are read alone**: the note up to its last fence is a note of its own. So the properties of a note are known even if its text is too large.
-- The values are the library's. `1.0` is `1`. Only a whole number beyond 2^53, which JavaScript rounds, stays as it is written, because the index is searched for it, such as a long id.
+- The values are the library's. `1.0` is `1`. Only a whole number beyond 2^53, which JavaScript rounds, stays as it is written, because the index is searched for it, such as a long id, difference 30.
 - **Tags** by `metadata::property_tags`, from a vault of 94 notes, for which the public API of Obsidian 1.16.2 was asked (`parseFrontMatterTags`, and the list of all tags of the vault). A key `tags` in any case counts and `tag` does not. There is no split at a comma or a space: `a, b` is one text and no tag. The list of all tags has only those that could be one in a text.
 - **Links** that are all of a text are those of `metadata::extract`. For others `metadata::wikilinks_in` finds each `[[link]]` in a text, difference 29. For `[[a]] [[b]]` Obsidian has one link with the name `a]] [[b`; here there are two.
+- **There is one reader.** `Properties::of_note` gives the properties, tags and links of a note, and `parse_note` has the same in the `Note`. The index, lists, filing and the memory tools ask one of them, and a list asks the index. `Frontmatter` has no `tags()` any more, which had its own rules.
+  `crates/notesmith-cli/tests/one_answer.rs` asks all of them for the same notes. Prompts, skills and templates in the folders of the app and of a vault are no notes. They have formats of their own, and stay with `serde_yaml`.
 - What changes text on disk still reads and writes the YAML with `serde_yaml`. Renaming no longer writes the properties anew, but copies their bytes.
 
 #### Where links lead, in the index
 
 The third step of #326, `resolve.rs` in `notesmith-index`:
 
-- **The rules are those of `Files`**, so the index, the reading view and Obsidian agree. A link leads to one note, and no longer counts for all notes with the name. If no file fits, the title counts, difference 30.
+- **The rules are those of `Files`**, so the index, the reading view and Obsidian agree. A link leads to one note, and no longer counts for all notes with the name. If no file fits, the title counts, difference 31.
 - **The answer stands beside each link** (`resolved_path`), because SQL cannot have the rules. It depends on all other notes: a new one can take over the links of another. But a link can only lead to a note whose name, or the end of whose title, is its own last part. So the index keeps
   this part of links, names and titles in one form (`name_key`, `title_key`). After a change it asks again for the links in the changed notes, and for those with the name or title of a note that came, went or got another title. `Files` is only made of the notes with that name, which gives the same answer as all.
   `after_each_change_the_links_are_those_of_a_new_index` compares this with a new index after each of many random changes.
