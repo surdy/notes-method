@@ -30,6 +30,8 @@ The maintainer decided all of these from 2026-12-26 to 2026-12-30. A new one nee
 | 24 | the name of an element of a drawing as a tag outside of `<svg>`, such as `copy <path> to` or `a <text>b</text> c` | drops the element with all that is in it, which can be the rest of the paragraph | drops only the tag; the text stays |
 | 25 | a style on something around a table, such as `<div style="color:#888; margin: 0 auto">` | is written anew by the browser: `color: rgb(136, 136, 136); margin: 0px auto` | stays as the author wrote it |
 | 26 | a `dir` with a value other than `ltr`, `rtl` and `auto`, such as `dir="left"` | stays | goes |
+| 27 | text in columns inside of text in columns, more than two levels deep | in columns on each level | in columns on the outer two levels; further in only `columns` and `column-count` go, and the text is all there |
+| 28 | a comment or a `\` in a style, such as `color: red/* x */` and `color: r\65 d` | stay | are left out, with the same meaning: `color: red` |
 
 Image files with the ending `.svg`, formulas in `$…$` and Mermaid diagrams are not affected by 9.
 
@@ -147,7 +149,7 @@ Of styles that count, these values go:
 | `-webkit-fill-available`, and gradients with such a start, such as `-webkit-linear-gradient` | old spellings, with others that count |
 | what no browser can read, such as `color: #ggg`, `width: 1fr`, or a `"` alone with no readable declaration behind it | it has no effect in Obsidian either |
 
-A declaration with a comment or a `\` in it counts by what a browser reads in it, so `color: r\65 d` is `color: red`. Not decided is what is right for a quote that is not closed and takes a readable declaration with it, as in `";color: red`.
+A declaration with a comment or a `\` in it counts by what a browser reads in it, so `color: r\65 d` is `color: red`, and is written so (28). Not decided is what is right for a quote that is not closed and takes a readable declaration with it, as in `";color: red`.
 
 Gradients count, but at most four in one `background`, and on one page about 200, or 20 that repeat or are laid as tiles: they are painted again and again where they lie over one another, and WebKit then takes seconds.
 
@@ -184,6 +186,8 @@ Notes come from many places: shared vaults, clipped web pages, agents. Notesmith
 24. **Names from drawings.** Words such as `path`, `text`, `line`, `image`, `filter` and `view` in `<…>` are mostly placeholders that somebody wrote in a note. Obsidian drops what follows without a word. Outside of a drawing such a tag does nothing for a browser, so the text can stay without any risk.
 25. **Styles as they were written.** Obsidian does not mean to change them. It lets what is around a table scroll, and with that its browser writes the whole style anew. Both say the same and look the same, and with the author's own words a copied page is what was written.
 26. **Directions that do not exist.** No browser does anything with such a value, so nothing changes for the reader, and an attribute without an effect is not kept elsewhere either, see 23.
+27. **Columns inside of columns.** With each level the browser has to try the layout of all that is inside several times over, so the time multiplies: twelve levels freeze the window for 40 seconds. Further in only the columns go. This is done by the app and not by the library, so the page of the library still has them all.
+28. **Comments and backslashes in styles.** With them a note could try to hide a style that has to go, such as one that loads something. Nobody sees them on the page, and a browser reads the same without them. So the page says plainly what counts, and the note itself keeps them.
 
 **Tasks** follow Obsidian because the page and the lists of tasks must agree. Before, a box could be visible that the lists did not know, and a hidden line could count as a task. With one rule for both, each box that can be clicked is a task, and each task can be seen. Whoever uses a vault in both apps finds the same tasks.
 
