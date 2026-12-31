@@ -41,9 +41,8 @@ function endsHere(value: string): boolean {
 	if (quoted) return COMMENT.test(own.slice(quoted[0].length));
 	if (/^["']/.test(own)) return false;
 	if (!/^[[{]/.test(own)) return true;
-	const bare = own.replace(new RegExp(QUOTED, 'g'), '');
-	const flow = /^([[{].*[\]}])(.*)$/.exec(bare.replace(/[ \t]#.*$/, ''));
-	if (!flow || /["'#]/.test(bare) || !COMMENT.test(flow[2])) return false;
+	const bare = own.replace(new RegExp(QUOTED, 'g'), '').replace(/[ \t]+#.*$/, '').trimEnd();
+	if (!/^[[{].*[\]}]$/.test(bare) || /["'#]/.test(bare)) return false;
 	return bare.split(/[[{]/).length === bare.split(/[\]}]/).length;
 }
 

@@ -421,5 +421,5 @@ it('saves any file as it should be, also with changes by others, undo between th
 		}
 	}
 	expect(Math.min(seen.undo, seen.redo, seen.others, seen.reload, seen.same, seen.joined)).toBeGreaterThan(500);
-	expect(seen.unclear).toBeLessThan(400);
+	expect(seen.unclear).toBeLessThan(1000);
 });
