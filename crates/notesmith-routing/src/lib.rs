@@ -1165,7 +1165,9 @@ tags: [meeting, inbox]
                     |tags: &str| format!("---\ntags:{tags}\nz: 1\n---\nb").replace('\n', end);
                 let brackets = note(&format!(" [old, {item}] # c"));
                 let wanted = note(&format!(" [old, {item}, new] # c"));
-                assert_eq!(changed(&brackets, &["new", "old"], &[]), wanted);
+                assert_eq!(changed(&brackets, &["new", "old", "new"], &[]), wanted);
+                let wanted = note(&format!(" [{item}, old] # c"));
+                assert_eq!(changed(&brackets, &["old"], &["old"]), wanted);
                 let wanted = note(&format!(" [{item}] # c"));
                 assert_eq!(changed(&brackets, &[], &["old"]), wanted);
                 let lines = note(&format!("\n  - old\n  - {item} # c"));

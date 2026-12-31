@@ -682,6 +682,7 @@ fn comments_stay_with_the_items_that_stay() {
             " [\n  a, # of a\n  # of c\n  c, # last\n  new\n]",
         ),
         (" [a, # of a\n gone]", "gone", " [a, # of a\n new]"),
+        (" [a,b,  gone]", "gone", " [a,b,  new]"),
         (" [gone, # of it\n a]", "gone", " [a,\n new]"),
         (" one # c", "", "\n- one\n- new # c"),
         (" 0x10 # c", "", "\n- 0x10\n- new # c"),
@@ -779,6 +780,9 @@ fn of_a_list_that_is_set_only_the_other_items_are_written() {
             "[a, \"x\\n\", c]",
             "\n- 'a' # of a\n- \"x\\n\"\n-  c # of c",
         ),
+        (" ['a' , b]", "[a]", " ['a']"),
+        (" ['a']", "[a, \"x\\ny\", z]", " ['a', \"x\\ny\", z]"),
+        (" [b, 'a' # last\n ]", "[a]", " ['a' # last\n ]"),
         // Nothing of it stays.
         (block, "[x]", "\n- x # of c"),
         (" !t ['a', 1.0]", "[a, 1]", "\n- a\n- 1"),
@@ -833,6 +837,9 @@ fn a_tag_is_found_wherever_it_is() {
             yaml(&format!("k: {new}"))["k"]
         );
     }
+    // An alias does not say what it stands for.
+    let note = "---\nl: &l !t a\nk: *l\n---\nb";
+    assert_eq!(set(note, "k: a").unwrap(), note.replace("*l", "a"));
     for (old, new) in [
         (" ['!t', a]", "['!t', a]"),
         (" [a!t, b]", "[a!t, b]"),
@@ -875,6 +882,22 @@ fn minus_zeros_are_told_where_they_are() {
             "{written}"
         );
     }
+}
+
+#[test]
+fn of_a_long_list_the_items_around_a_change_stay_as_they_are_written() {
+    let count = 2_000;
+    let note = |items: &[String]| format!("---\nk: [{}]\n---\nb", items.join(",  "));
+    let items: Vec<_> = (0..count).map(|it| format!("'{it}'")).collect();
+    let all: Vec<Value> = (0..count).map(|it| it.to_string().into()).collect();
+    let set = |all: &[Value]| {
+        let one = Mapping::from_iter([("k".into(), Value::Sequence(all.to_vec()))]);
+        set_properties(&note(&items), &one).unwrap()
+    };
+    assert!(set(&all[1..]) == note(&items[1..]));
+    assert!(set(&all[..count - 1]) == note(&items[..count - 1]));
+    let without = |at: usize| [&all[..at], &all[at + 1..]].concat();
+    assert!(set(&without(1_000)) == note(&[&items[..1_000], &items[1_001..]].concat()));
 }
 
 /// A list on one line is as long as the line, so to read the line again for each item would take minutes here.

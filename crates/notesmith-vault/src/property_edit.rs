@@ -218,16 +218,14 @@ impl Name {
         let text = key.text().unwrap_or_default();
         // Our own reader says what of it is a number.
         let read = serde_yaml::from_str::<Yaml>(written).ok();
-        let is_plain = !written.starts_with(['\'', '"', '*']);
-        let number = read.filter(|it| is_plain && it.is_number());
-        number
+        read.filter(Yaml::is_number)
             .and_then(|number| Self::told(&number))
             .unwrap_or_else(|| Self::Text(text.to_string()))
     }
 
     fn told(key: &Yaml) -> Option<Self> {
         match key {
-            Yaml::Number(number) => Some(Self::Number((number.as_f64()? + 0.0).to_bits())),
+            Yaml::Number(number) => Some(Self::Number(number.as_f64()?.to_bits())),
             Yaml::Null => Some(Self::Text(String::new())),
             key => name_of(key).map(Self::Text),
         }
@@ -621,7 +619,6 @@ impl Place<'_> {
                     .collect();
                 with_items(note, span, &old, items, style)
             }
-            _ if was_list => None,
             _ => one_with_items(note, start..end, items, style, indent),
         };
         changed.ok_or_else(|| NotChangeable::NoPlace(key.to_string()))

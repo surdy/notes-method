@@ -141,8 +141,7 @@ fn in_lines(
         let line = line_start(note, dash);
         let before = &note[line..dash];
         let is_alike = *indent.get_or_insert(before) == before;
-        let is_line = before.bytes().all(|it| it == b' ') && note[dash..].starts_with('-');
-        if !is_line || !is_alike {
+        if !is_alike || !note[dash..].starts_with('-') {
             return None;
         }
         // Empty lines below belong to nobody.
