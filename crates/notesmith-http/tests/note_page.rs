@@ -121,6 +121,15 @@ impl Server {
         (answer.status().as_u16(), answer.text().await.unwrap())
     }
 
+    /// For the app: the HTML and the Markdown in one answer.
+    async fn whole_copy(&self, path: &str) -> Value {
+        let address = format!("{}/api/v/vault/copy/{path}", self.address);
+        let answer = self.client.get(address).send().await.unwrap();
+        assert_eq!(answer.status(), StatusCode::OK, "{path}");
+        assert_eq!(answer.headers()["cache-control"], "no-store");
+        answer.json().await.unwrap()
+    }
+
     async fn error(&self, path: &str) -> (u16, String) {
         error(self.ask(path).await).await
     }
@@ -589,11 +598,43 @@ async fn a_copy_has_the_embedded_notes_and_no_address_of_the_daemon() {
     ] {
         assert!(!copy.contains(not), "{not} in {copy}");
     }
+    let both = server.whole_copy("n.md").await;
+    assert_eq!(both["html"], copy);
+    let markdown = both["markdown"].as_str().unwrap();
+    assert!(
+        markdown.starts_with("one\ntwo\n\n![[in#Part]]"),
+        "{markdown}"
+    );
     assert_eq!(server.copy("none.md").await.0, 404);
     server.put("long.md", "a ".repeat((16 << 20) / 2 + 1));
     let (status, reason) = server.copy("long.md").await;
     assert_eq!(status, 422);
     assert!(reason.contains("because the note is too long"), "{reason}");
+}
+
+/// Also where Obsidian finds them, and a simpler reader does not.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_copy_has_no_properties() {
+    for note in [
+        "---\npassword: SECRET\n---\nVisible",
+        "\u{feff}---\npassword: SECRET\n---\nVisible",
+        "\u{feff}\u{feff}---\r\npassword: SECRET\r\n---\r\n\r\nVisible",
+        "---\rpassword: SECRET\r---\rVisible",
+        "---\npassword: SECRET\n--- \t\nVisible",
+    ] {
+        let server = Server::start(&[("n.md", note)]).await;
+        let copy = server.whole_copy("n.md").await;
+        assert_eq!(copy["markdown"], "Visible", "{note:?}");
+        let html = copy["html"].as_str().unwrap();
+        assert!(
+            html.contains("Visible") && !html.contains("SECRET"),
+            "{html}"
+        );
+    }
+    // Text, and no properties.
+    let server = Server::start(&[("n.md", "--- \na: b\n---\nVisible")]).await;
+    let copy = server.whole_copy("n.md").await;
+    assert_eq!(copy["markdown"], "--- \na: b\n---\nVisible");
 }
 
 /// With the rules for the page, but nothing from outside of the vault.

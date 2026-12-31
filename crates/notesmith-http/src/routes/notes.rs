@@ -557,7 +557,8 @@ pub async fn render_note_html(
     Query(query): Query<HtmlRenderQuery>,
 ) -> Result<Response, Response> {
     if query.inline_styles {
-        return copied_note(&state, &vault_name, note_path).await;
+        let copy = copied_note(&state, &vault_name, note_path).await?;
+        return Ok(Html(copy.html).into_response());
     }
     let page = old_page(&state, vault_name, note_path).await;
     page.map_err(IntoResponse::into_response)

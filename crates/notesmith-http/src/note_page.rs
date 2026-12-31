@@ -26,7 +26,7 @@ use notesmith_ofm::{
     html::{Asked, At, MOST_HTML, Options, media_type, write_copy, write_parts_for},
     normal_path, parse,
 };
-use notesmith_vault::{extract_frontmatter, syntax::extract};
+use notesmith_vault::syntax::extract;
 use serde::Serialize;
 use uuid::Uuid;
 
@@ -164,8 +164,8 @@ struct Refused {
     refused: String,
 }
 
-/// A note for other programs.
-#[derive(Debug)]
+/// A note for other programs. Both are from one reading of its file.
+#[derive(Debug, Serialize)]
 pub struct CopiedNote {
     /// A whole document, with its styles.
     pub html: String,
@@ -218,9 +218,9 @@ impl NotePage {
         let vault = Embedded::new(self);
         let pictures = |file: &str, most| vault.picture(file, most);
         let html = write_copy(&note, &path, &options, &vault, &pictures).map_err(refused)?;
-        let markdown = match extract_frontmatter(&text) {
-            (Some(_), body) => body.trim_start_matches(['\r', '\n']),
-            (None, body) => body,
+        let markdown = match notesmith_ofm::frontmatter(&text) {
+            Some(fences) => text[fences.body..].trim_start_matches(['\r', '\n']),
+            None => &text,
         };
         Ok(CopiedNote {
             html,

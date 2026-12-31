@@ -4,7 +4,7 @@ use axum::{
     Json,
     extract::{Path, Query, State},
     http::{HeaderValue, StatusCode, header},
-    response::{Html, IntoResponse, Response},
+    response::{IntoResponse, Response},
 };
 use notesmith_core::VaultPath;
 use serde::Deserialize;
@@ -12,7 +12,7 @@ use serde_json::json;
 use tokio::sync::Semaphore;
 
 use crate::{
-    note_page::{Hit, NotCopied, NotePage},
+    note_page::{CopiedNote, Hit, NotCopied, NotePage},
     off_thread::Workers,
     routes::helpers::{note_error, vault},
     server::{SharedAppState, vault_unavailable},
@@ -94,20 +94,28 @@ pub async fn get_note_page(
     Ok((headers, json).into_response())
 }
 
-/// The note as a document for other programs.
+/// `GET /api/v/{vault}/copy/{path}`: the note for other programs, as HTML and as Markdown.
+pub async fn get_note_copy(
+    State(state): State<SharedAppState>,
+    Path((vault_name, path)): Path<(String, String)>,
+) -> Result<Response, Response> {
+    let copy = copied_note(&state, &vault_name, path).await?;
+    let headers = [(header::CACHE_CONTROL, HeaderValue::from_static("no-store"))];
+    Ok((headers, Json(copy)).into_response())
+}
+
 pub(crate) async fn copied_note(
     state: &SharedAppState,
     vault_name: &str,
     path: String,
-) -> Result<Response, Response> {
+) -> Result<CopiedNote, Response> {
     let page = page_of(state, vault_name, path, PageQuery::default()).await?;
     let copy = PAGES.run(vault_name, move |_| page.copy()).await?;
-    let copy = copy.map_err(|error| match error {
+    copy.map_err(|error| match error {
         NotCopied::Unreadable(error) => note_error(error).into_response(),
         NotCopied::Refused(_) => {
             let body = json!({ "error": "note_not_copied", "message": error.to_string() });
             (StatusCode::UNPROCESSABLE_ENTITY, Json(body)).into_response()
         }
-    })?;
-    Ok(Html(copy.html).into_response())
+    })
 }
