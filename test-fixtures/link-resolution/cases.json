@@ -1,0 +1,73 @@
+[
+  {
+    "about": "names, ends of paths and whole paths, in any case",
+    "notes": [["Home.md"], ["work/Plan.md"], ["work/deep/Notes.md"], ["Straße.md"], ["Release 1.2.md"], ["Tides.md.md"], ["far east/Fog.md"]],
+    "links": [
+      ["Home.md", "Plan", "work/Plan.md"],
+      ["Home.md", "plan", "work/Plan.md"],
+      ["Home.md", "Plan.md", "work/Plan.md"],
+      ["Home.md", "WORK/PLAN", "work/Plan.md"],
+      ["Home.md", "deep/Notes", "work/deep/Notes.md"],
+      ["Home.md", "work/Notes", null],
+      ["Home.md", "other/Plan", null],
+      ["Home.md", "Pla", null],
+      ["Home.md", "straße", "Straße.md"],
+      ["Home.md", "Release 1.2", "Release 1.2.md"],
+      ["Home.md", "Tides.md", "Tides.md.md"],
+      ["Home.md", "Tides", null],
+      ["Home.md", "east/Fog", "far east/Fog.md"],
+      ["Home.md", "Home", "Home.md"]
+    ]
+  },
+  {
+    "about": "from the folder of the note, and from the top",
+    "notes": [["Top.md"], ["a/b/From.md"], ["a/b/Near.md"], ["a/Up.md"], ["a/Top.md"]],
+    "links": [
+      ["a/b/From.md", "./Near", "a/b/Near.md"],
+      ["a/b/From.md", "../Up", "a/Up.md"],
+      ["a/b/From.md", "../../Top", "Top.md"],
+      ["a/b/From.md", "../Top", "a/Top.md"],
+      ["a/b/From.md", "../../../../Top", "Top.md"],
+      ["a/b/From.md", "/Top", "Top.md"],
+      ["a/b/From.md", "/Up", null],
+      ["a/b/From.md", "/a/Up", "a/Up.md"]
+    ]
+  },
+  {
+    "about": "several notes with one name: in or below the folder of the note, then the shortest path, then the alphabet",
+    "notes": [["x/README.md"], ["project/README.md"], ["project/deep/README.md"], ["y/README.md"], ["project/deep/er/Note.md"], ["project/Note2.md"], ["Else.md"]],
+    "links": [
+      ["Else.md", "README", "x/README.md"],
+      ["project/Note2.md", "README", "project/README.md"],
+      ["project/deep/er/Note.md", "README", "x/README.md"],
+      ["project/deep/README.md", "README", "project/deep/README.md"],
+      ["Else.md", "y/README", "y/README.md"]
+    ]
+  },
+  {
+    "about": "the title only counts if no file has the name",
+    "notes": [["people/ada.md", "Ada Lovelace"], ["Plan.md"], ["old/2024.md", "Plan"], ["b/first.md", "Twice"], ["second.md", "twice"], ["c/x.md", "Long Way"], ["dd/x.md", "Long Way"], ["slash.md", "either/or"]],
+    "links": [
+      ["Plan.md", "Ada Lovelace", "people/ada.md"],
+      ["Plan.md", "ada lovelace", "people/ada.md"],
+      ["Plan.md", "Ada", "people/ada.md"],
+      ["old/2024.md", "Plan", "Plan.md"],
+      ["Plan.md", "Twice", "b/first.md"],
+      ["Plan.md", "twice", "second.md"],
+      ["Plan.md", "TWICE", "second.md"],
+      ["Plan.md", "Long Way", "c/x.md"],
+      ["Plan.md", "either/or", "slash.md"],
+      ["Plan.md", "people/Ada Lovelace", null],
+      ["Plan.md", "Ada Lovelace.md", null]
+    ]
+  },
+  {
+    "about": "letters that can be written in two ways",
+    "notes": [["Bu\u0308cher.md"], ["Hard\u00a0space.md"], ["n.md", "Cafe\u0301 list"]],
+    "links": [
+      ["n.md", "B\u00fccher", "Bu\u0308cher.md"],
+      ["n.md", "Hard space", "Hard\u00a0space.md"],
+      ["n.md", "Caf\u00e9 list", "n.md"]
+    ]
+  }
+]

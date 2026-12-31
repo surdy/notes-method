@@ -5,6 +5,7 @@ pub mod field_registry;
 pub mod indexer;
 mod memory;
 mod open_lock;
+mod resolve;
 pub mod schema;
 pub mod search;
 mod stop;

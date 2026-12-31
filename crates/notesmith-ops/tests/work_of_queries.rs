@@ -107,16 +107,8 @@ fn a_query_without_an_end_says_that_rows_are_missing() {
 fn vault_stats_finds_the_notes_of_links_once_and_leaves_nothing_behind() {
     let vault = meetings(200);
     let find = "SELECT COUNT(*) FROM (
-        SELECT l.source_path, n.path FROM links l
-        JOIN notes n ON n.vault_name = l.vault_name AND n.title = l.target_path
-        UNION
-        SELECT l.source_path, n.path FROM links l
-        JOIN notes n ON n.vault_name = l.vault_name
-         AND n.path IN (l.target_path, l.target_path || '.md')
-        UNION
-        SELECT l.source_path, s.note_path FROM links l
-        JOIN note_suffixes s ON s.vault_name = l.vault_name
-         AND s.suffix = l.target_path || '.md')";
+        SELECT DISTINCT source_path, resolved_path FROM links
+        WHERE resolved_path IS NOT NULL AND resolved_path <> source_path)";
     let once = work(&vault.cache, || {
         read_all(&vault.cache, find);
     });

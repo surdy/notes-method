@@ -8,6 +8,7 @@ license.workspace = true
 [dependencies]
 notesmith-core = { workspace = true }
 notesmith-config = { workspace = true }
+notesmith-ofm = { workspace = true }
 notesmith-vault = { workspace = true }
 rusqlite = { workspace = true }
 fs4 = { workspace = true }

@@ -701,7 +701,6 @@ impl LocalOps {
         use std::collections::{HashMap, HashSet};
 
         let active_full = path.to_string();
-        let active_stem = stem_of(&active_full);
         let conn = self.cache.connection();
 
         // Candidate universe: every note, plus title and stem lookups.
@@ -732,12 +731,12 @@ impl LocalOps {
             |row| row.get(0),
         )?;
 
-        // Link graph. `target_path` holds the wikilink target (a stem), while
-        // `source_path` is a full note path, so targets are compared by stem.
-        let mut out_stems: HashMap<String, HashSet<String>> = HashMap::new();
+        // Link graph, by the paths of the notes. Notes that link to the same
+        // missing note have that in common too, so its name counts as a target.
+        let mut out_targets: HashMap<String, HashSet<String>> = HashMap::new();
         let mut citers: HashMap<String, Vec<String>> = HashMap::new();
         let mut stmt = conn.prepare(
-            "SELECT source_path, target_path FROM links \
+            "SELECT source_path, coalesce(resolved_path, name_key) FROM links \
              WHERE vault_name = ?1 AND target_path IS NOT NULL",
         )?;
         let link_rows = stmt
@@ -747,16 +746,15 @@ impl LocalOps {
             .collect::<std::result::Result<Vec<_>, _>>()?;
         drop(stmt);
         for (source, target) in link_rows {
-            let target_stem = stem_of(&target);
-            out_stems
+            out_targets
                 .entry(source.clone())
                 .or_default()
-                .insert(target_stem.clone());
-            citers.entry(target_stem).or_default().push(source);
+                .insert(target.clone());
+            citers.entry(target).or_default().push(source);
         }
 
         let empty_out: HashSet<String> = HashSet::new();
-        let active_out = out_stems.get(&active_full).unwrap_or(&empty_out);
+        let active_out = out_targets.get(&active_full).unwrap_or(&empty_out);
 
         // Bibliographic coupling: candidates that link to a target the active
         // note also links to.
@@ -772,16 +770,16 @@ impl LocalOps {
         }
 
         // Co-citation: candidates linked to by a note that also links to the
-        // active note. Keyed by candidate stem (the linked-to targets).
+        // active note.
         let mut cocitation: HashMap<String, u32> = HashMap::new();
-        if let Some(active_citers) = citers.get(&active_stem) {
+        if let Some(active_citers) = citers.get(&active_full) {
             for source in active_citers {
                 if source == &active_full {
                     continue;
                 }
-                if let Some(source_out) = out_stems.get(source) {
+                if let Some(source_out) = out_targets.get(source) {
                     for target in source_out {
-                        if target != &active_stem {
+                        if target != &active_full {
                             *cocitation.entry(target.clone()).or_default() += 1;
                         }
                     }
@@ -791,7 +789,7 @@ impl LocalOps {
 
         // Candidates directly linking *to* the active note.
         let direct_in: HashSet<&String> = citers
-            .get(&active_stem)
+            .get(&active_full)
             .map(|sources| sources.iter().collect())
             .unwrap_or_default();
 
@@ -808,10 +806,9 @@ impl LocalOps {
             if p == &active_full {
                 continue;
             }
-            let candidate_stem = stem_of(p);
-            let directly_linked = active_out.contains(&candidate_stem) || direct_in.contains(p);
+            let directly_linked = active_out.contains(p) || direct_in.contains(p);
             let shared_neighbors = coupling.get(p).copied().unwrap_or(0)
-                + cocitation.get(&candidate_stem).copied().unwrap_or(0);
+                + cocitation.get(p).copied().unwrap_or(0);
             let embedding_similarity = match (&active_vec, &centroids) {
                 (Some(av), Some(map)) => map.get(p).map(|cv| related::cosine_similarity(av, cv)),
                 _ => None,
@@ -827,7 +824,7 @@ impl LocalOps {
                 title: title_by_path
                     .get(p)
                     .cloned()
-                    .unwrap_or_else(|| candidate_stem.clone()),
+                    .unwrap_or_else(|| stem_of(p)),
                 embedding_similarity,
                 directly_linked,
                 shared_neighbors,
@@ -2179,28 +2176,13 @@ impl Ops for LocalOps {
 
         let conn = self.cache.connection();
 
-        // Wikilink targets are stored as raw link text (e.g. "Acme Corp"), not
-        // note paths, so resolve each target to a note by title (which the
-        // indexer defaults to the filename stem) or by an explicit path form.
         // `resolved_links` holds distinct source→target *note* edges, from which
         // backlink counts and orphan detection follow. It is a table and not a part of
         // each query, because finding the edges takes longer than all the rest.
-        // `v_dangling_links` in notesmith-index resolves links in the same four ways.
         const RESOLVE_LINKS: &str = "DROP TABLE IF EXISTS temp.resolved_links; \
              CREATE TEMP TABLE resolved_links AS \
-             SELECT l.source_path AS src, n.path AS dst FROM links l \
-             JOIN notes n ON n.vault_name = l.vault_name AND n.title = l.target_path \
-             WHERE n.path <> l.source_path \
-             UNION \
-             SELECT l.source_path, n.path FROM links l \
-             JOIN notes n ON n.vault_name = l.vault_name \
-                 AND n.path IN (l.target_path, l.target_path || '.md') \
-             WHERE n.path <> l.source_path \
-             UNION \
-             SELECT l.source_path, s.note_path FROM links l \
-             JOIN note_suffixes s ON s.vault_name = l.vault_name \
-                 AND s.suffix = l.target_path || '.md' \
-             WHERE s.note_path <> l.source_path;";
+             SELECT DISTINCT source_path AS src, resolved_path AS dst FROM links \
+             WHERE resolved_path IS NOT NULL AND resolved_path <> source_path;";
         conn.execute_batch(RESOLVE_LINKS)?;
 
         let scalar =

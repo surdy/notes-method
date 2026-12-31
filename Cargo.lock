@@ -3552,6 +3552,7 @@ dependencies = [
  "insta",
  "notesmith-config",
  "notesmith-core",
+ "notesmith-ofm",
  "notesmith-vault",
  "pretty_assertions",
  "rusqlite",
