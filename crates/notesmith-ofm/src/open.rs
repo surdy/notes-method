@@ -369,6 +369,17 @@ impl Elements {
         part.is_some_and(|it| !(it.element.is(PART) && it.element.is(SCOPE)))
     }
 
+    /// Whether a browser moves the element that has just started before a table, so that what the table has comes behind it.
+    pub(crate) fn has_left_table(&self, element: &Element) -> bool {
+        if element.is_void() {
+            return self.is_among_cells();
+        }
+        let mut around = self.open.iter().rev().skip(1).map(|it| it.element);
+        let part = around.find(|it| it.is_part());
+        let is_part = element.is_part() && element.name != "table";
+        !is_part && part.is_some_and(|it| !(it.is(PART) && it.is(SCOPE)))
+    }
+
     /// Where the tag of the first open table is on the page.
     pub(crate) fn outermost_table(&self) -> Option<usize> {
         let table = self.open.iter().find(|it| it.element.name == "table");

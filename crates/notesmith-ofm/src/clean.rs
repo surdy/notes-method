@@ -15,6 +15,7 @@
 use crate::Refusal;
 use crate::chars::is_white_space;
 use crate::entity::{Rules, decoded, is_in_entity, open_end};
+use crate::footnote::Number;
 use crate::html::{
     COPY_BUTTON, Html, is_letter_from_right, is_program, length_shown, move_back, without_blanks,
 };
@@ -479,6 +480,7 @@ pub(crate) fn clean(
 ) -> Result<(String, Option<usize>), Refusal> {
     let mut cleaner = Cleaner::new(page, notes, most, file);
     cleaner.mark = reader.place;
+    cleaner.marks = reader.marks;
     let hit = reader.hit.and_then(|at| page.get(at..));
     cleaner.hit = hit.map(|rest| rest.as_ptr() as usize);
     cleaner.open.is_embedded = place == Place::Embedded;
@@ -511,6 +513,38 @@ pub(crate) struct Reader<'m> {
     pub(crate) place: Option<(usize, &'m str)>,
     /// Where a text of the page is that somebody looks for.
     pub(crate) hit: Option<usize>,
+    /// Attributes for tags of the writer. The page does not have them, so whatever a note has open there, they cannot get into it.
+    pub(crate) marks: &'m [Mark],
+}
+
+/// An attribute by which the app finds a heading, the box of a task or the place of an embedded note, see
+/// [`write_parts`](crate::html::write_parts). It is the same as in the tag of the writer, but for the note it is not there: it gets on the page
+/// only with that tag.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Mark {
+    /// Where it belongs on the page.
+    pub(crate) at: u32,
+    pub(crate) name: &'static str,
+    pub(crate) key: u64,
+    pub(crate) number: u32,
+}
+
+impl Mark {
+    pub(crate) fn each_piece(&self, push: &mut dyn FnMut(&str)) {
+        push(" data-ns-");
+        push(self.name);
+        push("=\"");
+        push(Number::hexadecimal(self.key).text().trim_start_matches('-'));
+        push(" ");
+        push(Number::decimal(self.number).text());
+        push("\"");
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        let mut length = 0;
+        self.each_piece(&mut |piece| length += piece.len());
+        length
+    }
 }
 
 /// Whether a browser has nothing on the page yet after this start of one, such as only a comment or a `<style>` and white space.
@@ -1311,6 +1345,8 @@ struct Cleaner<'p> {
     in_select: Vec<(&'static Element, bool)>,
     /// See [`Reader::place`].
     mark: Option<(usize, &'p str)>,
+    /// See [`Reader::marks`].
+    marks: &'p [Mark],
     /// See [`Reader::hit`]. This is its address in memory.
     hit: Option<usize>,
     /// Where these two are on the new page.
@@ -1468,6 +1504,7 @@ impl<'p> Cleaner<'p> {
             started: 0,
             in_select: Vec::new(),
             mark: None,
+            marks: &[],
             hit: None,
             marked: None,
             found: None,
@@ -1745,7 +1782,9 @@ impl<'p> Cleaner<'p> {
         let from = self.html.text.len();
         // If not, something is before it that a browser moves too, or has started again there.
         let goes = leaves && self.open.can_move_text();
-        if !goes && (leaves || !text.chars().all(is_space)) {
+        // White space stays, but only right in a table.
+        let stays = !leaves && self.open.is_beside_own_cells() && text.chars().all(is_space);
+        if !goes && !stays {
             self.move_text();
         }
         self.push_plain(text);
@@ -1932,8 +1971,10 @@ impl<'p> Cleaner<'p> {
             if let Some(((name, others), mark)) = mark {
                 self.html.push(name);
                 self.push_mark(mark);
+                self.is_moved |= self.open.has_left_table(element);
                 tag = others;
             }
+            tag = self.push_marks(tag);
             if has_direction_by_parent(element.name) {
                 // It is always the last thing in the tag.
                 let tag = tag.trim_end_matches('>');
@@ -1947,6 +1988,26 @@ impl<'p> Cleaner<'p> {
             self.started = self.at;
             self.skip_embed(from);
         }
+    }
+
+    /// The start of this rest of a tag that ends here, with the marks that belong there. Returns what is behind them.
+    fn push_marks(&mut self, tag: &'p str) -> &'p str {
+        let mut start = self.at - tag.len();
+        let first = self.marks.partition_point(|it| (it.at as usize) < start);
+        let mut rest = tag;
+        for mark in self.marks.get(first..).unwrap_or_default() {
+            let at = mark.at as usize;
+            if at >= self.at {
+                break;
+            }
+            let Some((before, after)) = rest.split_at_checked(at - start) else {
+                break;
+            };
+            self.html.push(before);
+            mark.each_piece(&mut |piece| self.html.push(piece));
+            (rest, start) = (after, at);
+        }
+        rest
     }
 
     /// Goes on at the end of the embed whose tag is there in `html`, if it is in code with a language: [`with_what_is_inside`] has only the
@@ -2224,7 +2285,7 @@ impl<'p> Cleaner<'p> {
         first
     }
 
-    /// The value of an attribute, without the directions and the [`MARKS`] of the writer that are in it.
+    /// The value of an attribute, without the directions of the writer that are in it.
     fn without_directions(
         &self,
         value: Range<usize>,
@@ -2234,11 +2295,10 @@ impl<'p> Cleaner<'p> {
         let text = page.get(value.clone()).unwrap_or_default();
         // The same can be in a text, where the author typed it.
         let is_of_writer = |(at, _): &(usize, &str)| tags.are_at(value.start + at);
-        let own = text.match_indices(" d").filter_map(|(at, _)| {
-            let rest = text.get(at..)?;
-            Some((at, rest.get(..length_of_own(rest)?)?))
-        });
-        let mut directions = own.filter(is_of_writer).peekable();
+        let mut directions = text
+            .match_indices(DIRECTION)
+            .filter(is_of_writer)
+            .peekable();
         if directions.peek().is_none() {
             return Ok(Cow::Borrowed(text));
         }
@@ -2663,20 +2723,6 @@ impl<'p> Cleaner<'p> {
 
 const DIRECTION: &str = r#" dir="auto""#;
 
-/// The marks of a page in parts that a heading and the box of a task have, by which the app finds them. For the note they are not there: a page
-/// is the same with and without them, also where a tag of the note goes on into those tags. In both tags another quotation mark comes first,
-/// so a value in `"` has always ended before them, and one in `'` can have them in it.
-const MARKS: [&str; 2] = [" data-ns-heading=", " data-ns-mark="];
-
-/// How long the direction or the mark is that this starts with.
-fn length_of_own(text: &str) -> Option<usize> {
-    if text.starts_with(DIRECTION) {
-        return Some(DIRECTION.len());
-    }
-    let mark = MARKS.iter().find(|it| text.starts_with(**it))?;
-    let start = mark.len() + 1;
-    Some(start + text.get(start..)?.find('"')? + 1)
-}
 /// Of a `p` or an `li` that has it whatever is around it, until [`with_directions_by_parents`] takes the space off.
 const KEPT_DIRECTION: &str = r#" dir="auto" "#;
 /// The `auto` that the note gives to a `p` or an `li`: it stays, but around a lone table that says the direction, as elsewhere.

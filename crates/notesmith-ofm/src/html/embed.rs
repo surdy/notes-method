@@ -363,12 +363,14 @@ impl Writer<'_> {
             self.html.most,
         );
         let (notes, embedded) = (self.html.notes.len(), self.html.embedded.len());
+        let marks = (self.html.marks.len(), self.html.length_of_marks);
+        let whole = self.html.length();
         let before = self.parts.as_ref().map(Parts::state).unwrap_or_default();
         let others = |writer: &Self| writer.parts.as_ref().map_or(0, |it| it.others);
         self.html.most = most.min(self.embeds.most_html.saturating_sub(before.others));
         let written = self.write_note(embed, file);
         let written = self.html.refusal.take().map_or(written, Err);
-        let bytes = (others(self) + self.html.text.len()).saturating_sub(before.others + length);
+        let bytes = (others(self) + self.html.length()).saturating_sub(before.others + whole);
         let paid = self.embeds.take(PER_BYTE * bytes as u64);
         let written = written.and(paid);
         if let Some(parts) = self.parts.as_mut().filter(|_| written.is_err()) {
@@ -390,9 +392,10 @@ impl Writer<'_> {
                 self.html.directions.truncate(directions);
                 self.html.notes.truncate(notes);
                 self.html.embedded.truncate(embedded);
+                self.html.truncate_marks(marks.0, marks.1);
                 if refusal == Refusal::TooMuchHtml {
                     // Or it is tried for each that comes, and fails near the end.
-                    self.embeds.most_html = before.others + length;
+                    self.embeds.most_html = before.others + whole;
                 }
                 false
             }
@@ -407,7 +410,7 @@ impl Writer<'_> {
         if embeds.work == 0 {
             return Err(Refusal::TooMuchWork);
         }
-        if self.html.text.len() >= self.html.most {
+        if self.html.length() >= self.html.most {
             return Err(Refusal::TooMuchHtml);
         }
         if self.parts.as_ref().is_some_and(Parts::is_full) {
