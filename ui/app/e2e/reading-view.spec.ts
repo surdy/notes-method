@@ -81,9 +81,8 @@ test('a note is shown with what is embedded in it', async ({ page }) => {
 });
 
 test('a copy has the page that the daemon makes for other programs, and the Markdown', async ({ page }) => {
-	// As much as the pictures in a copy can be, each 5 MB.
-	const picture = `<img src="data:image/gif;base64,R0lGODlh${'A'.repeat(6_900_000)}" alt="a.gif" style="max-width:100%">`;
-	const body = `<article style="color:#1f2937"><p dir="auto">\u2611 <mark style="background:#fff3a3">done</mark> ${picture.repeat(4)}</p></article>`;
+	const picture = `<img src="data:image/gif;base64,R0lGODlh${'A'.repeat(200_000)}" alt="a.gif" style="max-width:100%">`;
+	const body = `<article style="color:#1f2937"><p dir="auto">\u2611 <mark style="background:#fff3a3">done</mark> ${picture}</p></article>`;
 	await page.addInitScript(() => {
 		const copied: Record<string, string>[] = [];
 		const write = async ([item]: ClipboardItem[]) => {
@@ -95,16 +94,14 @@ test('a copy has the page that the daemon makes for other programs, and the Mark
 	});
 	await open(page, { html: `<!DOCTYPE html>\n<html>\n<head>\n<meta charset="utf-8">\n</head>\n<body>${body}</body>\n</html>`, body: () => '- [x] ==done==' });
 	const asked = page.waitForRequest((request) => request.url().includes('/html/'));
+	const palette = page.getByPlaceholder('Type a command...');
 	await page.keyboard.press('Meta+p');
-	const palette = page.getByRole('dialog').getByRole('textbox');
-	await palette.fill('Copy as HTML');
+	await palette.fill('> Copy as HTML');
 	await palette.press('Enter');
 	expect(new URL((await asked).url()).search).toBe('?inline_styles=true');
 	await expect(page.getByText('Copied note as HTML.')).toBeVisible();
 	const copied = await page.evaluate(() => (window as unknown as { copied: Record<string, string>[] }).copied);
-	expect(copied.map((it) => it.plain)).toEqual(['- [x] ==done==']);
-	// Not with a message that has all of it.
-	expect(copied[0].html.includes(`<body>${body}</body>`)).toBe(true);
+	expect(copied).toEqual([{ html: expect.stringContaining(`<body>${body}`), plain: '- [x] ==done==' }]);
 });
 
 /** Whether a click on the text of this one, or on it if it has none, is a click on it. */

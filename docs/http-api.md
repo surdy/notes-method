@@ -447,6 +447,7 @@ Without `inline_styles`, which is for the previous reading view, HTML in the not
 
 **Errors:**
 - `404` — vault or note not found
+- `422` — with `inline_styles`: the note is too large for a copy (`note_not_copied`)
 
 ### `GET /api/v/{vault}/page/{path...}`
 
