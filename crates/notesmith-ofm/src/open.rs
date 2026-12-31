@@ -14,6 +14,7 @@
 //! MathML, which a page does not have but for the writer's icons, and what a second and later `<body>` or `<html>` adds.
 
 use crate::Refusal;
+use crate::source::offset;
 
 /// What the rules ask about an element.
 #[derive(Debug)]
@@ -250,6 +251,8 @@ pub(crate) enum Tag {
     /// The same as one that is there.
     Copy(u32, u32),
     End(&'static Element),
+    /// No tag, but a text of [`Elements::moved`].
+    Text(u32, u32),
 }
 
 /// A tag at a place that is written already.
@@ -300,6 +303,10 @@ pub(crate) struct Elements {
     /// What comes before the tag that was asked about, or instead of it.
     pub(crate) tags: Vec<Tag>,
     pub(crate) insertions: Vec<Insertion>,
+    /// The texts of insertions, one behind the other.
+    pub(crate) moved: String,
+    /// Where the tags of the tables start in which something is that a browser moves before them. The last one is the innermost.
+    leaving: Vec<u32>,
     copied: usize,
     pub(crate) refusal: Option<Refusal>,
 }
@@ -364,6 +371,12 @@ impl Elements {
 
     pub(crate) fn is_in_button(&self) -> bool {
         self.find("button", |it| it.is(SCOPE)).is_some()
+    }
+
+    /// Where on the page the start tags of those with this name are that are open.
+    pub(crate) fn tags_of(&self, name: &'static str) -> impl Iterator<Item = (u32, u32)> {
+        let all = self.open.iter().filter(move |it| it.element.name == name);
+        all.map(|it| it.tag)
     }
 
     pub(crate) fn last_is(&self, name: &str) -> bool {
@@ -815,6 +828,63 @@ impl Elements {
         last.is_some_and(Element::is_part) && self.places == 0
     }
 
+    /// Whether this place is right in a table, and not in a cell or caption or anything else in it. White space stays there.
+    pub(crate) fn is_beside_own_cells(&self) -> bool {
+        let last = self.open.last().map(|it| it.element);
+        last.is_some_and(|it| it.is_part() && !it.is(SCOPE) || it.name == "table")
+    }
+
+    /// Where the tag of the innermost table starts.
+    fn table(&self) -> Option<u32> {
+        let table = self.open.iter().rev().find(|it| it.element.name == "table");
+        table.map(|it| it.tag.0)
+    }
+
+    /// Something comes in the innermost table that a browser moves before it.
+    pub(crate) fn leaves_table(&mut self) {
+        let Some(table) = self.table() else {
+            return;
+        };
+        // Those that start behind it have ended. It can be there itself.
+        let around = self.leaving.partition_point(|it| *it < table);
+        self.leaving.truncate(around);
+        if self.leaving.try_reserve(1).is_err() {
+            self.refusal = Some(Refusal::OutOfMemory);
+            return;
+        }
+        self.leaving.push(table);
+    }
+
+    /// Whether a text right in a table can be written before it, where a browser would have it. Behind something else that a browser
+    /// moves it cannot, as it would come before that.
+    pub(crate) fn can_move_text(&self) -> bool {
+        self.is_beside_own_cells()
+            && self
+                .table()
+                .is_some_and(|it| self.leaving.binary_search(&it).is_err())
+    }
+
+    /// Writes a text before the innermost table.
+    pub(crate) fn move_text(&mut self, text: &str) {
+        let Some(table) = self.table() else {
+            return;
+        };
+        let start = self.moved.len();
+        if self.moved.try_reserve(text.len()).is_err() {
+            self.refusal = Some(Refusal::OutOfMemory);
+            return;
+        }
+        self.moved.push_str(text);
+        let end = offset(self.moved.len());
+        if let Some(last) = self.insertions.last_mut().filter(|it| it.at == table) {
+            if let Tag::Text(_, last) = &mut last.tag {
+                *last = end;
+                return;
+            }
+        }
+        self.insert(table, false, Tag::Text(offset(start), end));
+    }
+
     /// The innermost element that a table here would be in, if that is in a paragraph, or is one, and where its tag ends on the page.
     pub(crate) fn last_in_paragraph(&self) -> Option<(&'static str, usize)> {
         self.paragraph()?;
@@ -848,10 +918,7 @@ impl Elements {
 
     /// Before text. White space in a table stays where it is.
     pub(crate) fn text(&mut self, is_blank: bool) {
-        let last = self.open.last().map(|it| it.element);
-        let is_in_table =
-            last.is_some_and(|it| it.is_part() && !it.is(SCOPE) || it.name == "table");
-        if self.selects > 0 || (is_blank && is_in_table) {
+        if self.selects > 0 || (is_blank && self.is_beside_own_cells()) {
             return;
         }
         self.close_columns();

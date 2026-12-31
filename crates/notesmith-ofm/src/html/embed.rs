@@ -210,6 +210,8 @@ struct Embed<'t> {
     alt: Option<&'t str>,
     /// The width and the height.
     size: Option<[f64; 2]>,
+    /// Not one with an address.
+    is_link: bool,
     /// The direction of the text that a link in its place would show. An embed with an address has none.
     is_from_right: Option<bool>,
 }
@@ -226,6 +228,7 @@ impl<'t> Embed<'t> {
             link,
             alt: Some(if is_only_size { link } else { text }),
             size,
+            is_link: false,
             is_from_right: None,
         }
     }
@@ -270,6 +273,7 @@ impl Writer<'_> {
             }
         };
         let mut embed = Embed::new(&link.link, &link.shown);
+        embed.is_link = true;
         embed.is_from_right = is_from_right(&link.shown);
         if self.table.is_alone {
             self.embed_in_cell(&link.shown, |writer| writer.file(&embed));
@@ -288,6 +292,7 @@ impl Writer<'_> {
                 link: address,
                 alt: None,
                 size: None,
+                is_link: false,
                 is_from_right: None,
             },
         };
@@ -626,7 +631,8 @@ impl Writer<'_> {
         // Only a cell of the note that the embed is in can ask for it, and only if that has HTML.
         if self.has_html || !self.html.notes.is_empty() {
             self.html.has_marks = true;
-            self.html.push(clean::mark_of_embed(embed.is_from_right));
+            self.html
+                .push(clean::mark_of_embed(embed.is_link, embed.is_from_right));
         }
         self.html.push(r#"class="internal-embed "#);
         self.html.push(classes);
