@@ -1,5 +1,8 @@
 //! Saving a note changes the values of `updated` and `created`, and no other byte.
 
+mod any_note;
+
+use any_note::{AnyNote, Dice};
 use notesmith_vault::{
     NotChangeable, append_text, apply_save_pipeline_with_timestamp, change_properties, note_with,
     set_properties,
@@ -228,6 +231,7 @@ fn a_note_without_properties_gets_some_only_if_one_is_added() {
         ("", "---\na: 1\n---\n"),
         ("b\r\nc", "---\r\na: 1\r\n---\r\nb\r\nc"),
         ("\u{feff}b", "\u{feff}---\na: 1\n---\nb"),
+        ("b\rc\r", "---\na: 1\n---\nb\rc\r"),
         ("---\nb", "---\na: 1\n---\n---\nb"),
     ] {
         assert_eq!(set(note, "a: 1").unwrap(), wanted);
@@ -354,6 +358,133 @@ fn a_value_is_written_so_that_it_is_read_as_the_same() {
     }
 }
 
+/// A value that looks the same to a careless comparison is still another one, and is written.
+#[test]
+fn only_a_value_that_is_the_same_stays_as_it_is_written() {
+    let int = |number: i64| Value::from(number);
+    for (old, new, written) in [
+        (
+            "9007199254740992",
+            int(9007199254740993),
+            "9007199254740993",
+        ),
+        (
+            "9007199254740993",
+            int(9007199254740992),
+            "9007199254740992",
+        ),
+        (
+            "-9007199254740993",
+            int(-9007199254740992),
+            "-9007199254740992",
+        ),
+        (
+            "9007199254740992.0",
+            int(9007199254740993),
+            "9007199254740993",
+        ),
+        (
+            "9.007199254740992e15",
+            int(9007199254740993),
+            "9007199254740993",
+        ),
+        (
+            "9223372036854775807",
+            int(i64::MAX - 1),
+            "9223372036854775806",
+        ),
+        (
+            "9223372036854775807",
+            Value::from(1u64 << 63),
+            "9223372036854775808",
+        ),
+        (
+            "18446744073709551615",
+            Value::from(u64::MAX - 1),
+            "18446744073709551614",
+        ),
+        (
+            "-9223372036854775808",
+            int(i64::MIN + 1),
+            "-9223372036854775807",
+        ),
+        (
+            "0.1",
+            Value::from(0.10000000000000002),
+            "0.10000000000000002",
+        ),
+        ("0", Value::from(-0.0), "-0.0"),
+        ("0.0", Value::from(-0.0), "-0.0"),
+        ("-0.0", int(0), "0"),
+        ("1", Value::from("1"), "'1'"),
+        ("'1'", int(1), "1"),
+        ("true", Value::from("true"), "'true'"),
+        ("'true'", Value::from(true), "true"),
+        ("null", Value::from("null"), "'null'"),
+        ("''", Value::Null, "null"),
+        (
+            "2024-01-01T12:00:00Z",
+            "2024-01-01T13:00:00+01:00".into(),
+            "2024-01-01T13:00:00+01:00",
+        ),
+        ("2024-01-01", "2024-01-01 00:00".into(), "2024-01-01 00:00"),
+        ("caf\u{e9}", "cafe\u{301}".into(), "cafe\u{301}"),
+        ("cafe\u{301}", "caf\u{e9}".into(), "caf\u{e9}"),
+        ("a", "A".into(), "A"),
+    ] {
+        let note = format!("---\na: {old} # c\nl: [{old}]\n---\nb");
+        let wanted = format!("---\na: {written} # c\nl: [{old}]\n---\nb");
+        let one = Mapping::from_iter([("a".into(), new.clone())]);
+        assert_eq!(set_properties(&note, &one), Ok(wanted.clone()));
+        let changed = change_properties(&note, |all| all.extend(one.clone()));
+        assert_eq!(changed, Ok(wanted));
+
+        // In a list too.
+        let one = Mapping::from_iter([("l".into(), Value::Sequence(vec![new.clone()]))]);
+        let found = set_properties(&note, &one).unwrap();
+        assert_eq!(
+            found,
+            change_properties(&note, |all| all.extend(one)).unwrap()
+        );
+        let read = notesmith_vault::extract_frontmatter(&found).0.unwrap();
+        assert_eq!(format!("{:?}", yaml(&read)["l"][0]), format!("{new:?}"));
+    }
+    // The same number, written in another way.
+    for (old, new) in [
+        ("1.0", int(1)),
+        ("1", Value::from(1.0)),
+        ("1e3", int(1000)),
+        ("0x1F", int(31)),
+        (".5", Value::from(0.5)),
+        ("9007199254740992.0", int(9007199254740992)),
+        ("9007199254740993", int(9007199254740993)),
+        ("18446744073709551615", Value::from(u64::MAX)),
+        ("1e300", Value::from(1e300)),
+        (".nan", Value::from(f64::NAN)),
+        ("-.inf", Value::from(f64::NEG_INFINITY)),
+        ("-0.0", Value::from(-0.0)),
+    ] {
+        let note = format!("---\na: {old} # c\n---\nb");
+        let one = Mapping::from_iter([("a".into(), new)]);
+        assert_eq!(set_properties(&note, &one), Ok(note.clone()));
+        assert_eq!(change_properties(&note, |all| all.extend(one)), Ok(note));
+    }
+    // Of a number that has no place in 64 bits, a request has only the first digits.
+    let note = "---\na: 18446744073709551616\n---\n";
+    for (new, wanted) in [
+        (Value::from(18446744073709551616.0), note.to_string()),
+        (Value::from(u64::MAX), note.replace("616", "615")),
+    ] {
+        let one = Mapping::from_iter([("a".into(), new)]);
+        assert_eq!(set_properties(note, &one), Ok(wanted));
+    }
+    // What an alias stands for is not looked up, so that nothing is said to be there that is not.
+    let note = "---\nb: &x 9007199254740993\na: *x\n---\n";
+    let one = Mapping::from_iter([("a".into(), int(9007199254740992))]);
+    let wanted = note.replace("*x", "9007199254740992");
+    assert_eq!(set_properties(note, &one), Ok(wanted));
+}
+
 #[test]
 fn text_is_added_with_the_line_endings_of_the_note() {
     for (note, text, wanted) in [
@@ -366,6 +497,10 @@ fn text_is_added_with_the_line_endings_of_the_note() {
         ("", "b", "b"),
         ("\u{feff}", "b", "\u{feff}b"),
         ("a  ", "b", "a  \nb"),
+        // A CR alone is not written, but one that is there stays.
+        ("a\rb", "c\nd", "a\rb\nc\nd"),
+        ("a\r", "c\r\nd\re", "a\rc\r\nd\re"),
+        ("a\r\nb\r", "c\nd", "a\r\nb\rc\r\nd"),
     ] {
         assert_eq!(append_text(note, text), wanted);
     }
@@ -377,129 +512,19 @@ fn a_new_note_has_its_text_as_it_was_given() {
     for (body, wanted) in [
         ("t  \n\n\n", "---\nb: 1\na:\n- x\n---\nt  \n\n\n"),
         ("t\r\nu", "---\r\nb: 1\r\na:\r\n- x\r\n---\r\nt\r\nu"),
+        ("t\ru\r", "---\nb: 1\na:\n- x\n---\nt\ru\r"),
+        ("t\r\nu\r", "---\r\nb: 1\r\na:\r\n- x\r\n---\r\nt\r\nu\r"),
     ] {
         assert_eq!(note_with(&some, body).unwrap(), wanted);
     }
     assert_eq!(note_with(&Mapping::new(), "t").unwrap(), "---\n---\nt");
 }
 
-/// The same numbers each time.
-struct Dice(u64);
-
-impl Dice {
-    fn roll(&mut self, sides: usize) -> usize {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        (self.0 % sides as u64) as usize
-    }
-
-    fn one<'a>(&mut self, of: &[&'a str]) -> &'a str {
-        of[self.roll(of.len())]
-    }
-
-    /// With any line ending instead of each `\n`.
-    fn ends(&mut self, text: &str) -> String {
-        let parts = text.split_inclusive('\n').map(|line| match self.roll(2) {
-            0 => line.replace('\n', "\r\n"),
-            _ => line.to_string(),
-        });
-        parts.collect()
-    }
-}
-
 #[test]
 fn whatever_a_note_has_only_the_two_dates_change() {
-    let entries = [
-        "# comment\n",
-        "\n",
-        "   \n",
-        "# updated: no\n",
-        "KEY: 1\n",
-        "KEY:   'a'  \n",
-        "KEY: \"a # b\" # c\n",
-        "KEY:\n",
-        "KEY: [a,\n  b]\n",
-        "KEY:\n  - a\n  -   b # c\n",
-        "KEY:\n- updated: 1\n",
-        "KEY: |\n  updated: 2\n\n    x  \n",
-        "KEY: >+\n  a\n\n\n",
-        "KEY:\n  updated: 1\n  b: {c: d}\n",
-        "KEY: a\n  b\n",
-        "KEY: 'a\n\n  b'\n",
-        "'KEY': 😀 ü\t\n",
-        "KEY : 2024-01-01\n",
-        "KEY: &KEY x\n",
-        "KEY: !t x\n",
-    ];
-    let bodies = [
-        "text\n",
-        "hard  \nbreak\\\n",
-        "\t- [ ] tab\t\n",
-        "\n\n\n",
-        "```\ncode   \n\n```\n",
-        "---\n",
-        "updated: 1\n",
-        "\u{a0} \n",
-        "> q  \n",
-        "%%c%%",
-        "x",
-    ];
-    let spaces = ["", "", " ", "  # c", "\t"];
     let mut dice = Dice(0x5eed);
-    let (mut dated, mut kept) = (0, 0);
     for _ in 0..20_000 {
-        let mark = dice.one(&["", "", "", "\u{feff}"]);
-        let has_updated = dice.roll(3) > 0;
-        let has_created = dice.roll(2) > 0;
-        let (count, at) = (dice.roll(6), dice.roll(6));
-        let mut note = mark.to_string() + &dice.ends("---\n");
-        let mut saved = note.clone();
-        for index in 0..=count {
-            let entry = dice.one(&entries).replace("KEY", &format!("k{index}"));
-            let entry = dice.ends(&entry);
-            note += &entry;
-            saved += &entry;
-            if index == at.min(count) && has_updated {
-                let quote = dice.one(&["", "'", "\""]);
-                let value = dice.one(&["2024-01-02", "2024-01-02 10:00", "x", "12"]);
-                let rest = dice.one(&spaces).to_string() + &dice.ends("\n");
-                note += &format!("updated: {quote}{value}{quote}{rest}");
-                saved += &format!("updated: {quote}{NOW}{quote}{rest}");
-            }
-            if index == at.min(count) && has_created {
-                let created = dice.one(&[
-                    "created: 2020-01-01  # c\n",
-                    "created: [a]\n",
-                    "created:\n  a: 1\n",
-                ]);
-                let created = dice.ends(created);
-                note += &created;
-                saved += &created;
-            }
-        }
-        let end = if note.ends_with("\r\n") { "\r\n" } else { "\n" };
-        if !has_created {
-            saved += &format!("created: {NOW}{end}");
-        }
-        if !has_updated {
-            saved += &format!("updated: {NOW}{end}");
-        }
-        let mut below = dice.ends("---\n");
-        for _ in 0..dice.roll(5) {
-            let part = dice.one(&bodies);
-            below += &dice.ends(part);
-        }
-        note += &below;
-        saved += &below;
-        let found = save(&note);
-        if found == note {
-            kept += 1;
-        } else {
-            assert_eq!(found, saved, "{note:?}");
-            dated += 1;
-        }
+        let note = AnyNote::new(&mut dice, &[], "");
+        assert_eq!(save(&note.text()), note.saved(NOW), "{:?}", note.text());
     }
-    // Hardly any of these is written in a way that is left alone.
-    assert!(dated > 19_000, "{dated} dated, {kept} kept");
 }

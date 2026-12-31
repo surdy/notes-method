@@ -794,6 +794,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_text_of_a_document_is_saved_as_it_came() {
+        let dir = tempfile::tempdir().unwrap();
+        let worker = IngestWorker::new(dir.path(), "raw", "notes");
+        for (text, end) in [
+            ("a  \r\n\tb\u{a0} \r\n\r\n\r\n", ""),
+            ("---\nupdated: x\n---\n\n\n", ""),
+            ("a\rb\r", ""),
+            ("```\ncode   \n```", "\n"),
+        ] {
+            let note = worker.render_note("T", "pdf", "raw/t", "h", None, "s", None, None, text);
+            let saved = apply_save_pipeline(&note);
+            let (_, body) = saved.split_once("\n# T\n\n").unwrap();
+            assert_eq!(body, format!("{text}{end}"));
+        }
+    }
+
+    #[test]
     fn folders_outside_the_vault_are_refused() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("vault");

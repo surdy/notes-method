@@ -621,7 +621,7 @@ Delete a note.
 
 ### `POST /api/v/{vault}/notes-append/{path...}`
 
-Append content to an existing note, and set its [dates](#save-pipeline). The content starts on a new line and gets the line endings of the note. It ends as it was sent.
+Append content to an existing note, and set its [dates](#save-pipeline). The content starts on a new line and gets the line endings of the note, LF or CR LF. It ends as it was sent. In a note whose lines end only with CR, the content keeps its own line endings; if a line break is needed before it, that is LF.
 
 **Request body:**
 ```json
@@ -819,7 +819,7 @@ What the daemon adds to a note when it saves it. All writes of notes do it, also
 - `updated` gets the time of the save, in every save, as `2026-05-09 14:30`.
 - `created` gets it too if it is missing. A value that is there stays, also an empty one.
 
-**Nothing else changes, not one byte.** Comments, the order of the properties, quotes, spaces at the ends of lines, blank lines, line endings, a byte order mark and the end of the file stay as they were sent. How the two dates are written follows the note: the quotes around the old value and a comment behind it stay. A new line goes to the end of the properties and ends like the line above it.
+**Nothing else changes, not one byte.** Comments, the order of the properties, quotes, spaces at the ends of lines, blank lines, line endings, a byte order mark and the end of the file stay as they were sent. How the two dates are written follows the note: the quotes around the old value and a comment behind it stay. A new line goes to the end of the properties and ends like the line above it. The daemon writes LF or CR LF, never a CR alone.
 
 A note is saved as it is, **without dates**, if
 
@@ -830,6 +830,8 @@ A note is saved as it is, **without dates**, if
 The `hash` in an answer is always that of the file as it was saved.
 
 Changing properties, with `PATCH`, routing rules, archiving or the memory tools, follows the same rule: only the lines of the properties that get another value are written. Lists in both ways of writing, texts in quotes or over several lines and empty values can all be changed, added and taken away. In rare cases that is not possible without changing something else, for example if another property refers to the value with an alias, or if all properties are in `{…}`. Then nothing is saved, and the answer says so.
+
+A value that is there already stays as it is written. For numbers that means the same number: `1.0` stays if 1 is asked for, and `1e3` for 1000. Whole numbers are compared by all their digits if they have 64 bits or less. Of larger ones JSON clients and the daemon keep only about 16 digits, so send them as text if all digits count.
 
 **The editor of the app** still changes more: a note with Windows line endings (CR LF) gets LF in all lines when it is saved there, and blank lines at the end of the properties are lost.
 

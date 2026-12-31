@@ -7,7 +7,7 @@
 use notesmith_ofm::NoFiles;
 use notesmith_ofm::metadata;
 use notesmith_ofm::properties::{Data, Properties, Value};
-use serde_yaml::{Mapping, Value as Yaml};
+use serde_yaml::{Mapping, Number, Value as Yaml};
 use std::collections::HashMap;
 use std::ops::Range;
 
@@ -56,7 +56,11 @@ pub fn change_properties(
     let removed = removed.map(|key| (key, Wanted::Gone));
     let set = after
         .iter()
-        .filter(|(key, value)| before.get(key) != Some(value))
+        // For `==`, -0 is 0. What is the same after all is found again later.
+        .filter(|(key, value)| {
+            let old = before.get(key);
+            old != Some(value) || format!("{old:?}") != format!("{:?}", Some(value))
+        })
         .map(|(key, value)| (key, Wanted::Is(value.clone())));
     let changes = removed.chain(set);
     let changes = changes.map(|(key, wanted)| Ok((name(key)?, wanted)));
@@ -102,10 +106,10 @@ pub fn ends_with_line(text: &str) -> bool {
     text.trim_start_matches(BOM).is_empty() || text.ends_with(['\n', '\r'])
 }
 
-/// How the last line that has an end ends. None if there is no such line.
+/// How the last line that has an end ends. None if there is no such line. A CR alone is never written, as other programs and our
+/// own reading of properties do not take it for the end of a line. So it does not count here.
 pub fn line_ending(text: &str) -> Option<&'static str> {
-    let last = text.rfind(['\n', '\r'])?;
-    Some(break_before(text, last + 1))
+    text.rfind('\n').map(|last| ending_at(text, last))
 }
 
 const BOM: char = '\u{feff}';
@@ -148,12 +152,12 @@ fn apply_with(
 
     let mut splices: Vec<(Range<usize>, String)> = Vec::new();
     let mut added = String::new();
-    let end = break_before(note, yaml.end);
+    let end = line_ending(&note[..yaml.end]).unwrap_or("\n");
     for (key, wanted) in changes {
         let place = places.of.get(key.as_str());
         match (place, wanted) {
             (None, Wanted::Gone) | (Some(_), Wanted::AtLeast(_)) => {}
-            (Some(place), Wanted::Is(value)) if is(place.value, value) => {}
+            (Some(place), Wanted::Is(value)) if is(place.value, value, note) => {}
             (None, Wanted::Is(value) | Wanted::AtLeast(value) | Wanted::OnItsLine(value)) => {
                 added.push_str(places.indent);
                 added.push_str(&line_of(key, value, style, end, places.indent)?);
@@ -240,7 +244,7 @@ fn check(
                 Wanted::Is(value) | Wanted::AtLeast(value) | Wanted::OnItsLine(value),
                 _,
                 Some(new),
-            ) => is(new, value),
+            ) => is(new, value, changed),
             _ => false,
         };
         if !is_right {
@@ -387,8 +391,8 @@ impl Place<'_> {
         if only_on_its_line {
             return Err(error());
         }
-        let line_end = note[start..].find(['\n', '\r']).map(|at| start + at);
-        let line_end = line_end.map_or("\n", |at| break_after(note, at));
+        let line_end = note[start..].find('\n');
+        let line_end = line_end.map_or("\n", |at| ending_at(note, start + at));
         let value = value_of(new, style).ok_or_else(error)?;
         let value = value.replace('\n', &format!("{line_end}{indent}"));
         Ok((start..self.end(note, start), value))
@@ -525,12 +529,11 @@ fn break_after(text: &str, at: usize) -> &'static str {
     }
 }
 
-/// The line ending that ends here.
-fn break_before(text: &str, at: usize) -> &'static str {
-    match &text.as_bytes()[..at] {
-        [.., b'\r', b'\n'] => "\r\n",
-        [.., b'\r'] => "\r",
-        _ => "\n",
+/// The kind of the line ending with this `\n`.
+fn ending_at(text: &str, line_feed: usize) -> &'static str {
+    match text[..line_feed].ends_with('\r') {
+        true => "\r\n",
+        false => "\n",
     }
 }
 
@@ -554,17 +557,18 @@ fn is_same(one: Value, other: Value) -> bool {
     }
 }
 
-/// Whether this is what was to be written.
-fn is(found: Value, wanted: &Yaml) -> bool {
+/// Whether this value of the note is the wanted one.
+fn is(found: Value, wanted: &Yaml, note: &str) -> bool {
     match (found.data(), wanted) {
         (Data::Null, Yaml::Null) => true,
         (Data::Bool(found), Yaml::Bool(wanted)) => found == *wanted,
-        (Data::Number(found), Yaml::Number(wanted)) => wanted
-            .as_f64()
-            .is_some_and(|wanted| found == wanted || (found.is_nan() && wanted.is_nan())),
+        (Data::Number(number), Yaml::Number(wanted)) => {
+            let written = note.get(found.span()).unwrap_or_default();
+            is_number(number, written, wanted)
+        }
         (Data::Text(found), Yaml::String(wanted)) => found == wanted,
         (Data::List(found), Yaml::Sequence(wanted)) => {
-            found.len() == wanted.len() && found.zip(wanted).all(|(found, it)| is(found, it))
+            found.len() == wanted.len() && found.zip(wanted).all(|(found, it)| is(found, it, note))
         }
         (Data::Mapping(mut found), Yaml::Mapping(wanted)) => {
             let names: Option<HashMap<_, _>> = wanted
@@ -575,11 +579,40 @@ fn is(found: Value, wanted: &Yaml) -> bool {
             found.len() == names.len()
                 && found.all(|(key, value)| {
                     let wanted = names.get(key.text().unwrap_or_default());
-                    wanted.is_some_and(|wanted| is(value, wanted))
+                    wanted.is_some_and(|wanted| is(value, wanted, note))
                 })
         }
         _ => false,
     }
+}
+
+/// Whether they are the same number, however it is written: `1e3` is 1000 and `1.0` is 1. But -0 is not 0, and large whole numbers
+/// are compared by all their digits. `found` has only the first 15 or so, as in Obsidian.
+fn is_number(found: f64, written: &str, wanted: &Number) -> bool {
+    let is_same =
+        |one: f64, other: f64| one.to_bits() == other.to_bits() || (one.is_nan() && other.is_nan());
+    if !wanted.as_f64().is_some_and(|wanted| is_same(found, wanted)) {
+        return false;
+    }
+    // Below this every whole number has its own `f64`.
+    if found.is_nan() || found.abs() < 9_007_199_254_740_992.0 {
+        return true;
+    }
+    match serde_yaml::from_str(written) {
+        Ok(Yaml::Number(written)) => match (whole(&written), whole(wanted)) {
+            (Some(written), Some(wanted)) => written == wanted,
+            // Of neither is more known than the `f64`.
+            (None, None) => true,
+            (Some(whole), None) | (None, Some(whole)) => found as i128 == whole,
+        },
+        // More than 64 bits, and so more than any whole number of a request, or not a number by itself, such as an alias.
+        _ => whole(wanted).is_none() && !written.starts_with('*'),
+    }
+}
+
+fn whole(number: &Number) -> Option<i128> {
+    let signed = number.as_i64().map(i128::from);
+    signed.or(number.as_u64().map(i128::from))
 }
 
 fn name_of(key: &Yaml) -> Option<String> {

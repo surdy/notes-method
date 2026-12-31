@@ -4,6 +4,10 @@
 //! a text PDF and a hand-assembled zip builds a minimal valid EPUB, mirroring
 //! `notesmith-document`'s own fixtures.
 
+#[path = "../../notesmith-vault/tests/any_note/mod.rs"]
+mod any_note;
+
+use any_note::{AnyNote, Dice};
 use std::fs;
 use std::io::Write;
 use std::path::Path;
@@ -556,6 +560,56 @@ fn a_note_keeps_what_the_user_added_when_its_document_is_renamed() {
     assert_eq!(others(&found), others(&mine));
     assert!(found.contains("\nsource_path: raw/again.pdf\n"));
     assert!(found.contains("\nsource_type: "));
+}
+
+#[test]
+fn whatever_a_note_has_only_the_lines_about_its_document_change() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write_raw(root, "raw/old.pdf", &sample_pdf(&["portable content"]));
+    worker(root).run().unwrap();
+    let (old, new) = (root.join("ingested/old.md"), root.join("ingested/new.md"));
+    let made = fs::read_to_string(&old).unwrap();
+    let line = |name: &str| {
+        let mut lines = made.lines();
+        format!("{}\n", lines.find(|line| line.starts_with(name)).unwrap())
+    };
+    let (hash, read_at) = (line("source_hash:"), line("ingested_at:"));
+    let own = [
+        "source_path: raw/old.pdf # where\n",
+        "title: Mine\n",
+        "ingested_at: before\n",
+        &line("source_mtime:"),
+        &hash,
+    ];
+    let now = || chrono::Local::now().format("%Y-%m-%d %H:%M").to_string();
+    let mut dice = Dice(0x1465);
+    let mut done = 0;
+    for _ in 0..300 {
+        let note = AnyNote::new(&mut dice, &own, "");
+        fs::write(&old, note.text()).unwrap();
+        fs::rename(root.join("raw/old.pdf"), root.join("raw/new.pdf")).unwrap();
+        let before = now();
+        let report = worker(root).run().unwrap();
+        let found = fs::read_to_string(&new).unwrap();
+        if report.renamed() == 1 {
+            assert!(!old.exists());
+            let is_right = [before, now()].iter().any(|time| {
+                let saved = note.saved(time);
+                let saved = saved.replacen("raw/old.pdf", "raw/new.pdf", 1);
+                let read_at = read_at.trim_end();
+                found == saved.replacen("ingested_at: before", read_at, 1)
+            });
+            assert!(is_right, "{:?}\n{found:?}", note.text());
+            done += 1;
+        } else {
+            assert!(!note.is_read_by_all(), "{:?}", note.text());
+            assert_eq!(fs::read_to_string(&old).unwrap(), note.text());
+        }
+        fs::remove_file(&new).unwrap();
+        fs::rename(root.join("raw/new.pdf"), root.join("raw/old.pdf")).unwrap();
+    }
+    assert!(done > 150, "{done}");
 }
 
 #[test]
