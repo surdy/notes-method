@@ -1,7 +1,7 @@
 //! A page in parts: each is as safe as a page of its own, and they go together as the app does it, in the tree.
 
 use super::{Notes, PIECES, check_safe, random};
-use notesmith_ofm::html::{Options, Page, Part, write, write_copy, write_parts};
+use notesmith_ofm::html::{Options, Page, Part, write_copy, write_parts};
 use notesmith_ofm::{Files, Resolver, parse};
 use notesmith_ofm_browser::{Node, tree};
 use std::borrow::Cow;
@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 const KEY: &str = "00000000000000ab";
 
-fn parts(source: &str, path: &str, notes: &[String]) -> Page {
+pub fn parts(source: &str, path: &str, notes: &[String]) -> Page {
     let note = parse(source).unwrap();
     write_parts(&note, path, &Options::default(), 0xAB, &Notes(notes)).unwrap()
 }
@@ -113,7 +113,7 @@ fn check_card(part: &Part) {
     );
 }
 
-fn check_parts(page: &Page) {
+pub fn check_parts(page: &Page) {
     for (number, part) in page.parts.iter().enumerate() {
         check_safe(&part.html);
         let marks = tree(&part.html);
@@ -139,7 +139,7 @@ fn check_parts(page: &Page) {
 }
 
 /// Without what is another one for each page: the ends of the ids of footnotes, and the numbers of parts and tasks.
-fn same(part: &Part) -> String {
+pub fn same(part: &Part) -> String {
     let mut text = String::new();
     for (at, piece) in part.html.split(" data-ns-").enumerate() {
         // In a `textarea` that does not end, the tag is text.
@@ -310,20 +310,6 @@ fn parts_do_not_change_one_another() {
                 let number: usize = part.file[1..2].parse().unwrap();
                 let alone = parts(&notes[number], &part.file, &notes);
                 assert_eq!(same(part), same(&alone.parts[0]));
-            }
-            // In one text, the name of a note stays in a `select`.
-            if !source.contains("![[") {
-                let html = write(
-                    &parse(&source).unwrap(),
-                    "a.md",
-                    &Options::default(),
-                    &Notes(&notes),
-                );
-                let html = Part {
-                    html: html.unwrap(),
-                    ..Part::default()
-                };
-                assert_eq!(same(&page.parts[0]), same(&html));
             }
         });
         assert!(checked.is_ok(), "{source:?} {notes:?}");

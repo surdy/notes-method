@@ -1,6 +1,10 @@
 //! Block ids, on the page and in the metadata.
 
-use notesmith_ofm::html::{Options, write};
+#[path = "common/joined.rs"]
+mod joined;
+
+use joined::write;
+use notesmith_ofm::html::Options;
 use notesmith_ofm::metadata::{Named, extract};
 use notesmith_ofm::{Kind, NoFiles, parse};
 

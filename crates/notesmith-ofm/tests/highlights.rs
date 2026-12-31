@@ -1,7 +1,11 @@
 //! Highlights, on the page and in the metadata. Names in comments are cases of the parity corpus. The others are
 //! captured too, but not in the corpus yet, unless it says that they are a guess.
 
-use notesmith_ofm::html::{Options, write};
+#[path = "common/joined.rs"]
+mod joined;
+
+use joined::write;
+use notesmith_ofm::html::Options;
 use notesmith_ofm::metadata::extract;
 use notesmith_ofm::{NoFiles, parse};
 

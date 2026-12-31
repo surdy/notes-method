@@ -1,6 +1,10 @@
 //! Files of the vault in a page. Names in comments are cases of `links` in the parity corpus.
 
-use notesmith_ofm::html::{Options, encoded, media_type, write};
+#[path = "common/joined.rs"]
+mod joined;
+
+use joined::write;
+use notesmith_ofm::html::{Options, encoded, media_type};
 use notesmith_ofm::metadata::extract;
 use notesmith_ofm::{Files, NoFiles, Refusal, Resolver, parse};
 use std::cell::RefCell;
