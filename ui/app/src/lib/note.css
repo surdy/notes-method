@@ -23,6 +23,19 @@
 	text-decoration: underline 2px var(--accent);
 }
 
+/* The parts of a very long paragraph, see `long-lines.ts`. Only its first line has the indentation, and only its last one is the last. */
+.note-page .line-rest {
+	unicode-bidi: inherit;
+}
+
+.note-page .line-rest:not(.line-indented) {
+	text-indent: 0;
+}
+
+.note-page .line-open {
+	text-align-last: auto;
+}
+
 .note-page p {
 	margin: 0 0 var(--paragraph-spacing);
 }

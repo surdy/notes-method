@@ -19,7 +19,7 @@ describe('long lines', () => {
 		const [long, usual] = [ARABIC.repeat(20_000), 'Some words. '.repeat(90_000)];
 		const element = await part(`<p>${long}</p><p>${usual}</p>`);
 		const [first, second] = element.children;
-		expect(first.children.length).toBeGreaterThan(5);
+		expect(first.children.length).toBeGreaterThan(4);
 		expect([...first.children].every((it) => it.localName === 'div' && it.textContent!.endsWith(' '))).toBe(true);
 		expect(second.children).toHaveLength(0);
 	});
@@ -28,22 +28,26 @@ describe('long lines', () => {
 		const long = ARABIC.repeat(20_000);
 		const element = await part(`<p>a <b class="x">${long}</b> z<br>next</p>`);
 		expect(element.querySelectorAll('p > b')).toHaveLength(1);
-		expect(element.querySelectorAll('b > div').length).toBeGreaterThan(5);
+		expect(element.querySelectorAll('b > div').length).toBeGreaterThan(4);
 		expect(element.querySelector('p')!.lastElementChild!.innerHTML).toBe(' z<br>next');
 		expect((await part(long)).children.length).toBeGreaterThan(5);
 		const many = await part(`<ul><li>${`<i>${ARABIC}</i>`.repeat(20_000)}<ul><li>x</li></ul></li></ul>`);
 		expect(many.querySelectorAll('i')).toHaveLength(20_000);
-		expect(many.querySelectorAll('li > div > i')).toHaveLength(20_000);
+		expect(many.querySelectorAll('li > div > i').length).toBeGreaterThan(10_000);
+		expect(many.querySelector('li')!.firstElementChild!.localName).toBe('i');
 		expect(many.querySelector('li')!.lastElementChild!.localName).toBe('ul');
 	});
 
 	it('keep each line as one line if they are parted at `<br>`', async () => {
 		const text = Array.from({ length: 5000 }, (_, at) => `line ${at}`).join('<br>');
 		const element = await part(`<p>${text}</p>`);
-		const blocks = [...element.firstElementChild!.children];
+		const line = element.firstElementChild!;
+		const blocks = [...line.children].filter((it) => it.localName === 'div');
 		expect(blocks.length).toBeGreaterThan(2);
-		expect(blocks.every((it) => it.localName === 'div')).toBe(true);
-		expect(blocks.map((it) => it.innerHTML).join('') === text).toBe(true);
+		// The start stays as it is, and the rest is in blocks.
+		const start = line.innerHTML.slice(0, line.innerHTML.indexOf('<div'));
+		expect(start).toMatch(/^line 0<br>[^]*<br>$/);
+		expect(start + blocks.map((it) => it.innerHTML).join('') === text).toBe(true);
 		// A break at the end of a block is no line of its own, but one at its start is.
 		for (const block of blocks.slice(0, -1)) expect(block.lastChild!.nodeName).toBe('BR');
 		for (const block of blocks) expect(block.firstChild!.nodeName).toBe('#text');
@@ -89,8 +93,11 @@ describe('long lines', () => {
 		const blocks = [...element.querySelector('li')!.children].map((it) => it.localName);
 		const at = blocks.indexOf('ul');
 		expect(blocks.lastIndexOf('ul')).toBe(at);
-		expect(at).toBeGreaterThan(5);
-		expect(blocks.length - at).toBeGreaterThan(5);
+		// Neither the text before it nor the one after it starts with a block.
+		expect(element.querySelector('li')!.firstChild!.nodeName).toBe('#text');
+		expect(element.querySelector('ul ul')!.nextSibling!.nodeName).toBe('#text');
+		expect(at).toBeGreaterThan(4);
+		expect(blocks.length - at).toBeGreaterThan(4);
 	});
 
 	it('have no empty line where one starts with a space', async () => {
@@ -112,17 +119,19 @@ describe('long lines', () => {
 		const line: Line = { isOpen: false, last: null };
 		for (const piece of pieces) await partLongLines(piece, async () => {}, line);
 		expect(pieces[0].childElementCount).toBeGreaterThan(5);
-		expect(pieces[1].innerHTML).toBe('<div>and <i>more</i><br></div>');
+		expect(pieces[1].innerHTML).toBe('<div class="line-rest">and <i>more</i><br></div>');
 		// The line ended before it.
-		expect(pieces.slice(2).map((it) => it.innerHTML)).toEqual(['<div>end</div>', '<p>a</p>\n', 'b']);
+		expect(pieces.slice(2).map((it) => it.innerHTML)).toEqual(['<div class="line-rest">end</div>', '<p>a</p>\n', 'b']);
 	});
 
 	it('are parted if there is very much in them', async () => {
 		const few = await part(`<p>${'<b>x</b> '.repeat(1900)}</p>`);
 		expect(few.querySelectorAll('div')).toHaveLength(0);
 		const many = await part(`<p>${'<b>x</b> '.repeat(5000)}</p>`);
-		expect(many.querySelectorAll('p > div')).toHaveLength(5);
-		expect(many.querySelectorAll('p > div > b')).toHaveLength(5000);
+		// As much as fits into a block stays at the start.
+		expect(many.querySelectorAll('p > div')).toHaveLength(4);
+		expect(many.querySelectorAll('p > b')).toHaveLength(1000);
+		expect(many.querySelectorAll('p > div > b')).toHaveLength(4000);
 	});
 
 	it('are like what is right in a `details` with very much in it', async () => {
@@ -136,6 +145,48 @@ describe('long lines', () => {
 			expect(element.firstElementChild!.childElementCount).toBeLessThan(10);
 		}
 	});
+
+	it('have their first and last line only once', async () => {
+		const classes = (element: Element) => [...element.querySelectorAll('p div, details > div')].map((it) => it.className);
+		const only = async (style: string, text = ARABIC.repeat(20_000)) => new Set(classes(await part(`<p style="${style}">${text}</p>`)));
+		expect(await only('text-indent: 2em')).toEqual(new Set(['line-rest']));
+		const start = await part(`<p><br><br>${ARABIC.repeat(20_000)}</p>`);
+		expect([...start.querySelector('p')!.childNodes].slice(0, 3).map((it) => it.nodeName)).toEqual(['BR', 'BR', '#text']);
+		const last = classes(await part(`<p style="text-align-last: right">${ARABIC.repeat(20_000)}</p>`));
+		expect([last[0], last.at(-1)]).toEqual(['line-open', 'line-rest']);
+		expect(new Set(last.slice(1, -1))).toEqual(new Set(['line-rest line-open']));
+		// In an embedded note, the blocks are parted and do not come into others.
+		const inner = await part(`<ul><li>a <span>${`<p>${ARABIC}</p>`.repeat(3)}<i>${ARABIC.repeat(20_000)}</i></span></li></ul>`);
+		expect(inner.querySelectorAll('span > p')).toHaveLength(3);
+		expect(inner.querySelectorAll('i > .line-rest').length).toBeGreaterThan(4);
+		const after = await part(`<ul><li>${ARABIC.repeat(20_000)}<span>a<p>b</p></span></li></ul>`);
+		expect(after.querySelectorAll('.line-rest').length).toBeGreaterThan(4);
+		expect(after.querySelector('.line-rest p')).toBe(null);
+		const details = await part(`<details><summary>s</summary>${'<p>x</p>'.repeat(2000)}a <b>b</b>${'<p>x</p>'.repeat(10)}</details>`);
+		expect(details.querySelector('.line-rest')!.innerHTML).toBe('a <b>b</b>');
+		expect(details.querySelectorAll('.line-rest')).toHaveLength(1);
+	});
+
+	it('are not parted at each element where the letters are slow', async () => {
+		const count = async (text: string) => {
+			const element = await part(`<div style="columns: 4"><p style="columns: 4; font-variant: small-caps">${text}</p></div>`);
+			return element.querySelectorAll('p > .line-rest').length;
+		};
+		const words = 'Some words of a paragraph. ';
+		const [whole, apart] = [await count(words.repeat(1000)), await count(`${words.repeat(4)}<i>and</i> `.repeat(250))];
+		expect(whole).toBeGreaterThan(20);
+		expect(apart).toBeLessThan(2 * whole);
+	});
+
+	it('do not end in a word, however little is left where the first one is parted', async () => {
+		for (let count = 100; count < 400; count += 1) {
+			const text = `${'<b>x</b> '.repeat(count)}${'somewhat longer words '.repeat(300)}`;
+			const element = await part(`<div style="columns: 4"><p style="columns: 4; font-variant: small-caps">${text}</p></div>`);
+			const block = element.querySelector('.line-rest')!;
+			expect(block.parentElement!.localName).toBe('p');
+			expect(block.previousSibling!.textContent, `${count}`).toMatch(/ $/);
+		}
+	}, 60_000);
 
 	it('end at a space, a line break, or at least at a whole letter', () => {
 		const parts = (text: string, most: number) => {

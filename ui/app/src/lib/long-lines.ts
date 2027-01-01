@@ -1,7 +1,7 @@
 /**
- * A paragraph that is so long that a browser would stop for seconds, or for minutes: see `LineCost`. It is parted into
- * blocks, each of which is laid out for itself. All of the text stays, and only its lines end at other places. The same for
- * `details` with very much in it.
+ * A paragraph that is so long that a browser would stop for seconds, or for minutes: see `LineCost`. Its start stays as it
+ * is, and the rest is parted into blocks, each of which is laid out for itself. All of the text stays, and only the last line
+ * of each part can end earlier. The same for `details` with very much in it.
  */
 import { BLOCKS, hasColumns, IN_COLUMNS, LayoutCost, LETTERS, LineCost, LINES, lookOf, NARROW, narrowness, WHOLE, type Lines, type Look } from './layout-cost';
 
@@ -22,6 +22,29 @@ const goesOn = new WeakSet<Element>();
 
 /** Where a line is while it is parted: whether it goes on, and the block that is its last one, if there is one. */
 export type Line = { isOpen: boolean; last: Element | null };
+
+/** What is the same for all blocks that a paragraph is parted into. */
+type Parting = {
+	works: Map<Node, number>;
+	pause: () => Promise<void>;
+	/** The work of each block. */
+	most: number;
+	line: Line;
+	/** Whether the start of a line stays as it is: with its indentation, and next to its bullet. */
+	keeps: boolean;
+	/** How much work and how many nodes still can stay there. */
+	left: number;
+	room: number;
+	/** What comes is the first line of the element. */
+	isFirst: boolean;
+	indent: Indent;
+	/** Whether its style says something about the last line. */
+	hasLastLine: boolean;
+	/** Of the letters in the block that is open. */
+	cost: LineCost;
+	/** What is around the texts in an element. */
+	rooms: Map<Node, Around>;
+};
 
 /**
  * Parts all long lines in `root`. A page comes in several calls, and a line that is in no element can go on in the next one:
@@ -49,7 +72,7 @@ export async function partLongLines(root: ParentNode & Node, pause: () => Promis
 	const first = [...root.childNodes].find((node) => !isSpace(node));
 	if (first && endsLine(first)) [line.isOpen, line.last] = [false, null];
 	else if (first && line.last) parents.add(root);
-	for (const parent of parents) await partLine(parent, works, pause, stretchIn(parent), parent === root ? line : { isOpen: false, last: null });
+	for (const parent of parents) await partLine(parent, partingOf(parent, parent === root ? line : null, works, pause));
 	if (parents.has(root)) return;
 	const last = [...root.childNodes].findLast((node) => !isSpace(node));
 	if (last) line.isOpen = !endsLine(last) && !endsWithBreak(last);
@@ -61,8 +84,69 @@ function stretchIn(parent: Node): number {
 	return STRETCH / IN_COLUMNS.line[Math.min(levels, 2)];
 }
 
+type Indent = { isHanging: boolean; isEachLine: boolean; size: string };
+
+/** What the style of an element, or of one around it, says. Nothing if the browser does not know the value. */
+function styleAt(parent: Node, name: string): string {
+	for (let node: Node | null = parent; node; node = node.parentNode) {
+		const value = node instanceof HTMLElement ? node.style.getPropertyValue(name) : '';
+		if (value && !/^(?:inherit|unset)$/.test(value)) return value;
+	}
+	return '';
+}
+
+function indentOf(parent: Node): Indent {
+	const words = styleAt(parent, 'text-indent').split(/\s+/);
+	const size = words.find((it) => /^[\d.]/.test(it)) ?? '0';
+	return { isHanging: words.includes('hanging'), isEachLine: words.includes('each-line'), size };
+}
+
+/** `line` is that of a page which comes in several calls. */
+function partingOf(parent: Node, line: Line | null, works: Map<Node, number>, pause: () => Promise<void>): Parting {
+	const most = stretchIn(parent);
+	const hasLastLine = !/^(?:|auto|initial|revert|revert-layer)$/.test(styleAt(parent, 'text-align-last'));
+	const indent = indentOf(parent);
+	// In an item with blocks, Chromium leaves out the indentation of a text that is in none.
+	const isInside = /inside/.test(styleAt(parent, 'list-style-position') || styleAt(parent, 'list-style'));
+	const needsBlock = nameOf(parent) === 'li' && parseFloat(indent.size) > 0 && !isInside && ![...parent.childNodes].some(endsLine);
+	// What is in no block cannot have a last line that is unlike that of the paragraph.
+	const keeps = !line && !hasLastLine && !needsBlock;
+	const state = { left: keeps ? most : 0, room: MOST_NODES, isFirst: !line };
+	return { works, pause, most, line: line ?? { isOpen: false, last: null }, keeps, ...state, indent, hasLastLine, cost: new LineCost(), rooms: new Map() };
+}
+
+/** The line ends with an element that is a block itself. */
+function endLine(it: Parting) {
+	[it.line.isOpen, it.line.last, it.isFirst] = [false, null, false];
+	[it.left, it.room, it.cost] = [it.keeps ? it.most : 0, MOST_NODES, new LineCost()];
+}
+
+/** A block goes on with the line before it, unless that ends with a break. */
+function goOn(it: Parting, block: Element) {
+	const { line, indent } = it;
+	if (!it.isFirst) asRest(block, indent, line.isOpen);
+	it.isFirst = false;
+	if (!line.isOpen) return;
+	goesOn.add(block);
+	// The last line of a block is not the last one of the paragraph. Lines that end with a break are like that one.
+	if (it.hasLastLine && !line.last?.querySelector('br')) line.last?.classList.add('line-open');
+}
+
+/** Its first line is not the first one of the paragraph. */
+function asRest(block: HTMLElement | Element, { isHanging, isEachLine, size }: Indent, isOpen: boolean) {
+	block.classList.add('line-rest');
+	if (isEachLine && !isOpen) block.classList.add('line-indented');
+	else if (isHanging) (block as HTMLElement).style.cssText = `text-indent: 0px; margin-inline-start: ${size}`;
+}
+
+/** In an inline element, as an embedded note is. */
+const hasBlocks = (node: Node) =>
+	node instanceof Element && !WHOLE.has(nameOf(node)) && nameOf(node) !== 'button' && node.querySelector(ALL_BLOCKS) !== null;
+const ALL_BLOCKS = [...BLOCKS].join();
+
 /** Each stretch of what is in `parent` and does not end a line comes into a block. */
-async function partLine(parent: Node, works: Map<Node, number>, pause: () => Promise<void>, most: number, line: Line) {
+async function partLine(parent: Node, it: Parting) {
+	const { pause, most, line } = it;
 	let group: Node[] = [];
 	let sum = 0;
 	const flush = () => {
@@ -72,19 +156,25 @@ async function partLine(parent: Node, works: Map<Node, number>, pause: () => Pro
 		} else {
 			const isEnd = endsWithBreak(group.at(-1)!);
 			const block = wrap(group);
-			if (line.isOpen) goesOn.add(block);
+			goOn(it, block);
 			[line.isOpen, line.last] = [!isEnd, isEnd ? null : block];
 		}
-		[group, sum] = [[], 0];
+		[group, sum, it.cost] = [[], 0, new LineCost()];
 	};
 	for (const node of [...parent.childNodes]) {
 		await pause();
 		if (endsLine(node)) {
 			flush();
-			[line.isOpen, line.last] = [false, null];
+			endLine(it);
 			continue;
 		}
 		if (nameOf(node) === 'br') {
+			if (it.left > 0) {
+				[line.isOpen, it.isFirst] = [false, false];
+				it.left = it.left > most / 2 && it.room > MOST_NODES / 2 ? it.left - 1 : 0;
+				it.room -= 1;
+				continue;
+			}
 			// It ends the line that it is in. In the next block it would be an empty one, also after a space.
 			if (line.isOpen && group.every(isSpace)) {
 				line.last?.append(...group, node);
@@ -93,17 +183,35 @@ async function partLine(parent: Node, works: Map<Node, number>, pause: () => Pro
 			}
 			group.push(node);
 			sum += 1;
-			if (sum > most / 2 || group.length > MOST_NODES / 2) flush();
+			if (sum > most / 2 || group.length > MOST_NODES / 2 || it.indent.isEachLine) flush();
 			continue;
 		}
-		const work = workOf(node, works);
-		if (work > most && !WHOLE.has(nameOf(node))) {
+		const before = Object.assign(new LineCost(), it.cost);
+		let work = workOf(node, it);
+		const isWhole = WHOLE.has(nameOf(node));
+		if ((work > most && !isWhole) || hasBlocks(node)) {
 			flush();
-			if (node instanceof Text) await partText(node, pause, most, line);
-			else await partLine(node, works, pause, most, line);
+			// What is in it is counted one by one.
+			if (it.left > 0) it.cost = before;
+			if (node instanceof Text) await partText(node, it);
+			else await partLine(node, it);
 			continue;
 		}
-		if (sum + work > most || group.length === MOST_NODES) flush();
+		if (it.left > 0) {
+			if ((work <= it.left && it.room > 0) || it.left === most) {
+				it.left -= work;
+				it.room -= 1;
+				if (!isSpace(node)) [line.isOpen, it.isFirst] = [!endsWithBreak(node), false];
+				continue;
+			}
+			// A block starts with this.
+			[it.left, it.cost] = [0, new LineCost()];
+			work = workOf(node, it);
+		}
+		if (sum + work > most || group.length === MOST_NODES) {
+			flush();
+			work = workOf(node, it);
+		}
 		group.push(node);
 		sum += work;
 	}
@@ -115,11 +223,19 @@ function partDetails(details: Element) {
 	if (details.childNodes.length <= MOST_NODES) return;
 	const nodes = [...details.childNodes];
 	const title = nodes.findIndex((node) => nameOf(node) === 'summary');
+	const indent = indentOf(details);
 	for (const part of [nodes.slice(0, Math.max(title, 0)), nodes.slice(title + 1)]) {
 		for (let at = 0; at < part.length; at += MOST_NODES) {
-			const isLine = at > 0 && !endsLine(part[at - 1]) && !endsLine(part[at]) && !endsWithBreak(part[at - 1]);
-			const block = wrap(part.slice(at, at + MOST_NODES));
-			if (isLine) goesOn.add(block);
+			const all = part.slice(at, at + MOST_NODES);
+			const end = all.findIndex((node) => endsLine(node) || hasBlocks(node));
+			const start = at > 0 ? all.splice(0, end < 0 ? all.length : end) : [];
+			if (!start.every(isSpace)) {
+				const isOpen = !endsLine(part[at - 1]) && !endsWithBreak(part[at - 1]);
+				const block = wrap(start);
+				asRest(block, indent, isOpen);
+				if (isOpen) goesOn.add(block);
+			}
+			if (all.length > 0) wrap(all);
 		}
 	}
 }
@@ -132,37 +248,66 @@ function wrap(nodes: Node[]): Element {
 	return block;
 }
 
+type Around = { look: Look; isNarrow: boolean };
+
 /** What the styles around a text do to its letters, and whether there is little room for them. */
-function around(text: Node): { look: Look; isNarrow: boolean } {
+function around(text: Node): Around {
 	let look: Look = 'usual';
 	let narrow = 0;
+	let isInColumns = false;
 	for (let node = text.parentNode; node instanceof Element; node = node.parentNode) {
 		const own = lookOf(node);
-		if (own === 'slow' || look === 'usual') look = own;
+		if (own === 'slow' || look === 'usual' || (own === 'unsure' && look === 'other')) look = own;
+		isInColumns ||= hasColumns(node);
 		narrow += narrowness(node);
 	}
+	if (look === 'unsure' && isInColumns) look = 'slow';
 	return { look, isNarrow: narrow >= NARROW };
 }
 
-async function partText(text: Text, pause: () => Promise<void>, most: number, line: Line) {
-	const parts: Element[] = [];
+/** Whether each line places all letters before it again. */
+const isAnew = (look: Look, text: string) => look === 'slow' || (look === 'unsure' && /[^\0-\u024f]/.test(text));
+
+async function partText(text: Text, it: Parting) {
+	const { line } = it;
 	const { look, isNarrow } = around(text);
 	// The work of these goes up by the third power of the length, so with half of it only a quarter is left for the whole text.
-	if (look === 'slow') most /= 8;
-	for (const [from, to] of stretches(text.data, 0, text.data.length, most, isNarrow ? 'narrow' : 'wide', look)) {
-		await pause();
+	const { data } = text;
+	const share = isAnew(look, data) ? 8 : 1;
+	const part = (from: number, most: number) => stretches(data, from, data.length, most / share, isNarrow ? 'narrow' : 'wide', look);
+	let from = 0;
+	if (it.left > 0) {
+		// With very little left, that would be in the middle of a word.
+		from = part(0, Math.max(it.left, it.most / 2)).next().value![1];
+		[it.left, it.isFirst, line.isOpen, line.last] = [0, false, true, null];
+	}
+	const parts: Element[] = [];
+	for (const [start, end] of part(from, it.most)) {
+		await it.pause();
 		const block = document.createElement('div');
-		block.textContent = text.data.slice(from, to);
+		block.textContent = data.slice(start, end);
 		blocks.add(block);
 		parts.push(block);
-		if (line.isOpen) goesOn.add(block);
+		goOn(it, block);
 		[line.isOpen, line.last] = [true, block];
 	}
-	text.replaceWith(...parts);
+	it.cost = new LineCost();
+	text.after(...parts);
+	if (from === 0) text.remove();
+	else if (from < data.length) text.data = data.slice(0, from);
 }
 
-function workOf(node: Node, works: Map<Node, number>): number {
-	const own = (it: Node) => works.get(it) ?? 1 + (it instanceof Text ? it.length / LETTERS : 0);
+/** What it is in the block that is open. In the whole paragraph, letters that are placed again for each line are more work the later they come. */
+function workOf(node: Node, { works, cost, rooms }: Parting): number {
+	const own = (it: Node) => {
+		const work = works.get(it) ?? 1 + (it instanceof Text ? it.length / LETTERS : 0);
+		const parent = it.parentNode;
+		if (!(it instanceof Text) || !parent) return work;
+		const room = rooms.get(parent) ?? around(it);
+		rooms.set(parent, room);
+		if (!isAnew(room.look, it.data)) return work;
+		return Math.min(work, 1 + cost.add(it.data, 0, it.length, work, room.isNarrow ? 'narrow' : 'wide', room.look).work);
+	};
 	let work = own(node);
 	const walker = document.createTreeWalker(node, NodeFilter.SHOW_ALL);
 	while (walker.nextNode()) work += own(walker.currentNode);

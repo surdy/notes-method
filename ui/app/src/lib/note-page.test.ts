@@ -709,11 +709,22 @@ describe('limits', () => {
 			const { element } = await shown(answer(`<div style="columns: 4"><div style="columns: 4">${html}</div></div>`));
 			expect(element.querySelectorAll('p div, bdo div').length, html.slice(0, 40)).toBeGreaterThan(2);
 		}
+		// In no columns only small capitals take longer, and for other scripts all that is unsure.
+		for (const style of ['direction: ltr; text-indent: 2em', 'hyphens: auto', 'white-space: pre-wrap', 'unicode-bidi: bidi-override']) {
+			const inNone = async (text: string) => {
+				const { element } = await shown(answer(`<p style="${style}">${text}</p>`));
+				// Not refused.
+				expect(element.textContent === text, style).toBe(true);
+				return element.querySelectorAll('p div').length;
+			};
+			expect(await inNone('Some ordinary words of a paragraph. '.repeat(8000)), style).toBe(0);
+			expect(await inNone('\u0628\u0639\u0636 '.repeat(12_000)), style).toBeGreaterThan(2);
+		}
 		// In little room, but in no columns, it is parted more often, and nothing is refused.
 		for (const box of ['max-width: 65px', 'color: red']) {
 			const { element } = await shown(answer(`<div style="${box}"><p style="font-variant: small-caps">${text.repeat(17)}</p></div>`));
 			expect(element.textContent, box).toBe(text.repeat(17));
-			expect(element.querySelectorAll('p div').length, box).toBeGreaterThan(box.startsWith('max') ? 9 : 3);
+			expect(element.querySelectorAll('p div').length, box).toBeGreaterThan(box.startsWith('max') ? 8 : 2);
 		}
 		const { element } = await shown(answer(`<table><tbody><tr><td style="font-variant: small-caps">${text.repeat(17)}</td></tr></tbody></table>`));
 		expect(element.textContent).toBe(text.repeat(17));

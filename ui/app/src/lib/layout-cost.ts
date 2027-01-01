@@ -66,22 +66,29 @@ function kindOf(code: number): number {
 const APART = new Set(
 	Array.from(' \t\n\r\f\u00a0abcdeghilmnopqsuBCDEGHIMNOQRSUZ023456789абвеийлмнопрсшыьяαεηικμνοπσςω', (it) => it.charCodeAt(0))
 );
+/** After the Latin ones. */
+const isOfOthers = (code: number) => code > 0x24f;
 const isApart = (code: number) => APART.has(code) || (code >= 0x590 && !(code >= 0x1e00 && code < 0x2070));
 
 /**
  * What a style does to the letters. With `usual` they are as in any text, so it is known which ones are moved nearer. With `other`,
- * any could be, and without kerning none is. With `slow`, the browser also places them again for each line without kerning.
+ * any could be, and without kerning none is. With `slow`, the browser also places them again for each line without kerning. What is
+ * `unsure` counts as that in columns, and elsewhere only for other scripts: no style but small capitals was slow for Latin letters there,
+ * with up to 300 KB in one paragraph, and `white-space: pre-wrap` for Arabic.
  */
-export type Look = 'usual' | 'other' | 'slow';
+export type Look = 'usual' | 'other' | 'unsure' | 'slow';
 
 /**
  * All that a note can say was measured with letters, digits, signs, Arabic and long words in narrow columns, in both browsers
- * (2026-12-31). What is in neither list counts as slow, also if it is new.
+ * (2026-12-31). What is in neither list is unsure, also if it is new.
  */
 const USUAL_STYLES =
 	/^(?:accent-color|background(?:-color|-image)?|border(?:-[a-z-]+)?|box-sizing|color|column(?:s|-count|-gap)|display|font-size|(?:row-)?gap|(?:min-|max-)?(?:width|height|inline-size|block-size)|line-(?:break|height)|list-style(?:-[a-z]+)?|(?:margin|padding)(?:-[a-z-]+)?|object-fit|opacity|overflow-(?:wrap|x)|tab-size|text-(?:align|decoration|indent|justify|underline|wrap)(?:-[a-z-]+)?|vertical-align|word-(?:break|wrap))$/;
 /** These choose other letters, other fonts, or other places for them. */
 const OTHER_STYLES = /^(?:font(?:-(?:family|kerning|stretch|style|weight))?|(?:letter|word)-spacing|text-transform)$/;
+
+/** Each letter is another one in another size. */
+const CAPITALS = /(?:small|petite)-caps|unicase/;
 
 const looks = new Map<string, Look>();
 
@@ -89,7 +96,7 @@ const looks = new Map<string, Look>();
 export function lookOf(element: Element): Look {
 	const style = element.getAttribute('style');
 	// It sets the direction of each letter.
-	if (element.localName === 'bdo') return 'slow';
+	if (element.localName === 'bdo') return 'unsure';
 	if (!style) return 'usual';
 	const known = looks.get(style);
 	if (known) return known;
@@ -100,7 +107,8 @@ export function lookOf(element: Element): Look {
 		if (name === 'white-space' && /^\s*(?:normal|nowrap)\b/.test(value)) continue;
 		// By itself, Chromium looks for places in a long word again and again.
 		if (name === 'hyphens' && !/auto/.test(value)) continue;
-		if (!OTHER_STYLES.test(name) || (name === 'font' && /caps/.test(value))) look = 'slow';
+		if (/^font(?:-variant(?:-caps)?)?$/.test(name) && CAPITALS.test(value)) look = 'slow';
+		else if (!OTHER_STYLES.test(name)) look = look === 'slow' ? look : 'unsure';
 		else if (look === 'usual') look = 'other';
 	}
 	// Most elements with a style share it with others.
@@ -228,7 +236,7 @@ export class LineCost {
 			end += code > 0xffff ? 2 : 1;
 			this.allLetters += 1;
 			if (isWrapped) this.link(look === 'usual' && isApart(code), width);
-			if (isWrapped && look === 'slow') work += ANEW + (AGAIN / width) * (this.slow += 1) ** 2;
+			if (isWrapped && (look === 'slow' || (look === 'unsure' && isOfOthers(code)))) work += ANEW + (AGAIN / width) * (this.slow += 1) ** 2;
 			work += again * this.fonts;
 			if (kind === MARK || kind === ACCENT) {
 				this.marks += 1;
@@ -430,6 +438,7 @@ export class LayoutCost {
 	/** Elements whose letters are other ones, and those where each line is slow. */
 	private others = 0;
 	private anew = 0;
+	private unsure = 0;
 	/** In how many elements the text is that can make it narrow. */
 	private narrow = 0;
 	private readonly line = new LineCost();
@@ -520,9 +529,10 @@ export class LayoutCost {
 		const start = this.line.startText(lines) + (isMore ? 1 : 0);
 		const slow = this.slow > 0 ? SLOW * data.length : 0;
 		const before = this.line.kerning;
-		const look = this.anew > 0 ? 'slow' : this.others > 0 ? 'other' : 'usual';
-		const work = start + slow + this.line.add(data, 0, data.length, this.most, lines, look).work;
 		const levels = this.columns.level;
+		const isAnew = this.anew > 0 || (this.unsure > 0 && levels > 0);
+		const look = isAnew ? 'slow' : this.unsure > 0 ? 'unsure' : this.others > 0 ? 'other' : 'usual';
+		const work = start + slow + this.line.add(data, 0, data.length, this.most, lines, look).work;
 		this.kerning += (this.line.kerning - before) * IN_COLUMNS.kerning[levels];
 		this.lineStart ??= text;
 		this.levels = Math.max(this.levels, levels);
@@ -568,6 +578,7 @@ export class LayoutCost {
 	private look(element: Element, by: 1 | -1) {
 		const look = lookOf(element);
 		if (look === 'slow') this.anew += by;
+		else if (look === 'unsure') this.unsure += by;
 		else if (look === 'other') this.others += by;
 	}
 
