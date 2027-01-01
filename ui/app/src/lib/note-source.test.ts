@@ -225,3 +225,36 @@ describe('lineBefore', () => {
 		expect(lineBefore(file, file, 9)).toBeNull();
 	});
 });
+
+describe('a long text', () => {
+	const NOW = '2026-01-01 10:00';
+	const two = (number: number) => String(number).padStart(2, '0');
+	const times = Array.from({ length: 40_000 }, (_, at) => `${2000 + Math.floor(at / 1440)}-01-01 ${two(Math.floor(at / 60) % 24)}:${two(at % 60)}`);
+	const many = (part: string) => part.repeat(40_000);
+
+	it.each([
+		['many times', times.map((time) => `# ${time}`).join('\n')],
+		['many dates of others', times.map((time, at) => `d${at}: ${time}`).join('\n')],
+		['spaces before a name', `a${many('  ')}b: 1`],
+		['spaces in a value', `a: b${many('  ')}c # d${many('  ')}`],
+		['spaces in brackets', `a: [b${many('  ')}c]`],
+		['quotes that are not closed', `a: ["${many('\\"')}`],
+		['single quotes', `a: ['${many("''")}`],
+		['names on one line', `a: ${many('b: ')}`],
+		['dashes', `a:\n${many('- ')}`],
+		['marks', `a: ${many('!b &c ')}`],
+		['brackets', `a: ${many('[')}`]
+	])('with %s is compared at once', (_, lines) => {
+		const file = (updated: string, word: string) => ({ before_body: `---\n${lines}\ncreated: x\nupdated: ${updated}\n---\n`, body: word });
+		const start = performance.now();
+		expect(isSavedAs(noteSource(file(`x${many('  ')}y`, 'here mine')), file(NOW, 'theirs'))).toBe(false);
+		isSavedAs(noteSource(file(`x${many('  ')}y`, 'here mine')), file(NOW, 'here mine'));
+		expect(performance.now() - start).toBeLessThan(1000);
+	});
+
+	it('is known again with many times in it', () => {
+		const text = `---\n${times.map((time) => `# ${time}`).join('\n')}\ncreated: x\nupdated: old\n---\nhere`;
+		const file = text.replace('updated: old', `updated: ${NOW}`);
+		expect(isSavedAs(text, { before_body: file.slice(0, -4), body: 'here' })).toBe(true);
+	});
+});

@@ -27,11 +27,15 @@ function asWritten(text: string, isCreatedAdded: boolean): string {
 }
 
 const IN_FILE = /^\uFEFF*---\r*\n(?:[^]*?\n)??---\r*(?:\n|$)/;
-const TIME = /\d{4}-\d\d-\d\d \d\d:\d\d/g;
+const TIME = /^\d{4}-\d\d-\d\d \d\d:\d\d$/;
 
 const QUOTED = /"(?:[^"\\]|\\.)*"|'(?:[^']|'')*'/.source;
 /** A name and its colon. One in quotes with a `\` in it can be another name than it looks like. */
-const NAME = /^(?:"([^"\\]*)"|'([^']*)'|([^\s\-?:,[\]{}#&*!|>'"%@`](?:[^:#]|:(?=\S)|(?<=\S)#)*?))[ \t]*:(?=[ \t]|$)/;
+const NAME = /^(?:(?:"([^"\\]*)"|'([^']*)')[ \t]*|([^\s\-?:,[\]{}#&*!|>'"%@`](?:[^:#]|:(?=\S)|(?<=\S)#)*)):(?=[ \t]|$)/;
+/** A comment with the spaces before it. It is only looked for where these start, so that many of them take no time. */
+const COMMENT_BEHIND = /(?<![ \t])[ \t]+#.*$/;
+/** All texts in quotes. What is not closed goes up to the end. */
+const ALL_QUOTED = /"(?:[^"\\]|\\.)*("?)|'(?:[^']|'')*('?)/g;
 const COMMENT = /^(?:[ \t]+#.*|[ \t]*)$/;
 
 /** Whether a value, or a part of one, ends on its line for sure. What starts with a quote or a bracket can go on, also at the start of a line. */
@@ -41,7 +45,8 @@ function endsHere(value: string): boolean {
 	if (quoted) return COMMENT.test(own.slice(quoted[0].length));
 	if (/^["']/.test(own)) return false;
 	if (!/^[[{]/.test(own)) return true;
-	const bare = own.replace(new RegExp(QUOTED, 'g'), '').replace(/[ \t]+#.*$/, '').trimEnd();
+	const unquoted = own.replace(ALL_QUOTED, (_, double, single) => (double || single ? '' : '"'));
+	const bare = unquoted.replace(COMMENT_BEHIND, '').trimEnd();
 	if (!/^[[{].*[\]}]$/.test(bare) || /["'#]/.test(bare)) return false;
 	return bare.split(/[[{]/).length === bare.split(/[\]}]/).length;
 }
@@ -64,7 +69,7 @@ function namesOf(lines: string[]): { names: Map<string, number>; indent: string 
 		let column = spaces.length;
 		if (spaces === indent && !/^-(?:[ \t]|$)/.test(rest)) {
 			const name = NAME.exec(rest);
-			const text = name?.[1] ?? name?.[2] ?? name?.[3];
+			const text = name?.[1] ?? name?.[2] ?? name?.[3]?.trimEnd();
 			if (text === undefined || text === '<<' || names.has(text)) return null;
 			names.set(text, number);
 		} else if (names.size === 0) {
@@ -90,22 +95,22 @@ function namesOf(lines: string[]): { names: Map<string, number>; indent: string 
 	return { names, indent: indent ?? '' };
 }
 
-/** The line of a date with another one, as the daemon writes it. Null if it leaves such a line alone, or if that is not sure. */
-function withTime(line: string, time: string): string | null {
+/** What is before and behind the time in the line of a date, as the daemon writes it. Null if it leaves such a line alone, or if that is not sure. */
+function aroundTime(line: string): [string, string] | null {
 	const [, name, space, value] = /^(.*?:)([ \t]*)(.*)$/.exec(line)!;
-	if (value === '' || value.startsWith('#')) return `${name} ${time}${space}${value}`;
+	if (value === '' || value.startsWith('#')) return [`${name} `, space + value];
 	const quoted = new RegExp(`^(?:${QUOTED})`).exec(value)?.[0];
-	if (quoted) return name + space + quoted[0] + time + quoted[0] + value.slice(quoted.length);
+	if (quoted) return [name + space + quoted[0], quoted[0] + value.slice(quoted.length)];
 	if (/^[*|>&![{"'%@`]/.test(value)) return null;
-	const plain = /^.*?(?=[ \t]+#|[ \t]*$)/.exec(value)![0];
-	return name + space + time + value.slice(plain.length);
+	const plain = value.replace(COMMENT_BEHIND, '').replace(/(?<![ \t])[ \t]+$/, '');
+	return [name + space, value.slice(plain.length)];
 }
 
 /**
- * What the daemon makes of a text at this time: it sets `updated`, and adds what is missing to the end of the properties. Null if that is
- * not sure, as with a name that could also be a line of a longer text. The app cannot read all YAML.
+ * What the daemon makes of a text, in parts between which it writes the time: it sets `updated`, and adds what is missing to the end of
+ * the properties. Null if that is not sure, as with a name that could also be a line of a longer text. The app cannot read all YAML.
  */
-function withDates(text: string, time: string): string | null {
+function aroundDates(text: string): string[] | null {
 	const above = IN_FILE.exec(text)?.[0];
 	if (above === undefined) return null;
 	const lines = above.match(/[^\n]*\n|[^\n]+$/g)!;
@@ -115,25 +120,36 @@ function withDates(text: string, time: string): string | null {
 	if (!found) return null;
 	const { names, indent } = found;
 	const updated = names.get('updated');
-	const own = split.map(([line, end]) => line + end);
-	if (updated !== undefined) {
+	const written = (from: number, to?: number) => lines.slice(1, -1).slice(from, to).join('');
+	const parts = [lines[0]];
+	if (updated === undefined) {
+		parts[0] += written(0);
+	} else {
 		const next = split.slice(updated + 1).find(([line]) => !/^[ \t]*(?:#.*)?$/.test(line))?.[0];
 		// Its value goes on, or is a list.
 		if (next !== undefined && (/^ */.exec(next)![0].length > indent.length || /^ *-(?:[ \t]|$)/.test(next))) return null;
-		const line = withTime(split[updated][0], time);
-		if (line === null) return null;
-		own[updated] = line + split[updated][1];
+		const around = aroundTime(split[updated][0]);
+		if (around === null) return null;
+		parts[0] += written(0, updated) + around[0];
+		parts.push(around[1] + split[updated][1] + written(updated + 1));
 	}
 	const end = lines.at(-2)!.endsWith('\r\n') ? '\r\n' : '\n';
-	const added = ['created', 'updated'].filter((name) => !names.has(name)).map((name) => `${indent}${name}: ${time}${end}`);
-	return [lines[0], ...own, ...added, lines.at(-1), text.slice(above.length)].join('');
+	for (const name of ['created', 'updated']) {
+		if (names.has(name)) continue;
+		parts[parts.length - 1] += `${indent}${name}: `;
+		parts.push(end);
+	}
+	parts[parts.length - 1] += lines.at(-1) + text.slice(above.length);
+	return parts;
 }
 
 /** Whether a file is this text, or this text with its dates. */
 function isDated(text: string, file: string): boolean {
 	if (text === file) return true;
-	const times = new Set(IN_FILE.exec(file)?.[0].match(TIME) ?? []);
-	return [...times].some((time) => withDates(text, time) === file);
+	const parts = aroundDates(text);
+	if (!parts) return false;
+	const time = file.slice(parts[0].length).slice(0, '2026-01-01 10:00'.length);
+	return TIME.test(time) && parts.join(time) === file;
 }
 
 /**
