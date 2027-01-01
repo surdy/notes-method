@@ -478,7 +478,7 @@ test('a change on the disk is shown, and the reader stays where they are', async
 	expect(loadsOf(asked)).toBe(loads);
 
 	// Loaded, but nothing is new.
-	await tell(page, 'note.updated', 'Other.md', { hash: 'x' });
+	await tell(page, 'note.updated', 'in/Other.md', { hash: 'x' });
 	await expect.poll(() => loadsOf(asked)).toBe(loads + 1);
 	await page.waitForTimeout(300);
 	expect(await isOld()).toBe(true);
