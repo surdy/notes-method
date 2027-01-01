@@ -18,10 +18,12 @@
 
 #[cfg(test)]
 mod ends;
+mod lock;
 mod update;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use chrono::{DateTime, SecondsFormat, Utc};
 use notesmith_core::{NotesmithError, VaultEngine, VaultPath, WriteResult};
@@ -62,6 +64,9 @@ pub enum IngestError {
     /// A generated sidecar note could not be written.
     #[error("failed to write note {path}: {reason}")]
     Write { path: String, reason: String },
+    /// Another pass has the lock of the vault.
+    #[error("another ingest is at work on this vault; nothing was done, try again later")]
+    Busy,
     /// A raw file could not be read.
     #[error("failed to read {path}: {reason}")]
     Read { path: String, reason: String },
@@ -96,8 +101,9 @@ pub enum ItemOutcome {
 pub struct IngestItem {
     /// Vault-relative path of the raw file.
     pub source_path: String,
-    /// Vault-relative path of the generated sidecar note.
-    pub note_path: String,
+    /// Vault-relative path of the sidecar note, or `None` if the document has none because it
+    /// failed.
+    pub note_path: Option<String>,
     /// Content hash of the raw file (`sha256:…`), or empty when the file could
     /// not be read. Surfaced in the ingestion ledger (#264).
     pub source_hash: String,
@@ -178,7 +184,8 @@ struct SecondNote {
 /// What became of the note of a renamed document.
 enum Followed {
     To(String),
-    /// Its properties cannot be changed, or it is gone. The raw file gets a note of its own.
+    /// Its properties cannot be changed, or they name another file now. The raw file gets a note
+    /// of its own.
     No,
 }
 
@@ -203,6 +210,7 @@ struct Done {
 /// How often to try a change of a note that is saved by others each time.
 const MAX_TRIES: usize = 5;
 const SAVED_ALL_THE_TIME: &str = "somebody saves it all the time; the next pass tries again";
+const GONE: &str = "it is gone; the next pass tries again";
 
 /// One raw file found in the drop folder.
 struct RawFile {
@@ -220,6 +228,8 @@ pub struct IngestWorker {
     raw_dir: String,
     notes_dir: String,
     now: DateTime<Utc>,
+    /// Where the lock is, and how long to wait for it.
+    lock: Option<(PathBuf, Duration)>,
     /// Called before a note is replaced or deleted, as something else can change it just then.
     #[cfg(test)]
     meanwhile: Option<Box<dyn Fn(&VaultPath)>>,
@@ -233,6 +243,7 @@ impl IngestWorker {
             raw_dir: normalize_dir(raw_dir),
             notes_dir: normalize_dir(notes_dir),
             now: Utc::now(),
+            lock: lock::default_folder().map(|folder| (folder, lock::PATIENCE)),
             #[cfg(test)]
             meanwhile: None,
         }
@@ -244,6 +255,33 @@ impl IngestWorker {
         self
     }
 
+    /// Keep the lock in another folder than that of the user, and wait for it as long as this.
+    pub fn with_lock(mut self, folder: impl Into<PathBuf>, patience: Duration) -> Self {
+        self.lock = Some((folder.into(), patience));
+        self
+    }
+
+    /// Wait until no other pass is at work on this vault. Without a lock, for example in a
+    /// read-only folder, the pass goes on alone: it loses nothing of the user then either.
+    fn take_lock(&self) -> Result<Option<lock::Lock>, IngestError> {
+        let Some((folder, patience)) = &self.lock else {
+            return Ok(None);
+        };
+        let lock = lock::file_for(folder, &self.vault_root);
+        match lock.and_then(|path| lock::take(&path, *patience)) {
+            Ok(lock::Lock::Busy) => Err(IngestError::Busy),
+            Ok(taken) => Ok(Some(taken)),
+            Err(error) => {
+                tracing::warn!(
+                    stage = "lock",
+                    reason = %error,
+                    "there is no lock here; going on without it"
+                );
+                Ok(None)
+            }
+        }
+    }
+
     /// Run one incremental ingest pass. Never panics on bad input; per-item
     /// failures are recorded in the report rather than aborting the batch.
     pub fn run(&self) -> Result<IngestReport, IngestError> {
@@ -252,6 +290,7 @@ impl IngestWorker {
                 .resolve(&self.vault_root)
                 .map_err(IngestError::Folder)?;
         }
+        let _lock = self.take_lock()?;
         let engine = NativeVaultEngine;
         let (sidecars, seconds) = self.scan_sidecars(&engine)?;
         let by_source_path: HashMap<&str, &Sidecar> = sidecars
@@ -290,29 +329,31 @@ impl IngestWorker {
                 )
             });
             // One document that fails must not hold up the others.
-            let done = done.unwrap_or_else(|error| {
-                let sidecar = by_source_path.get(raw.rel_path.as_str());
-                let known = sidecar.map(|sidecar| sidecar.note_path.clone());
-                Done {
-                    note_path: known.unwrap_or_else(|| self.note_path_for(&raw.rel_path)),
-                    outcome: ItemOutcome::Failed(error.to_string()),
-                    new_text_path: None,
+            let (note_path, outcome, new_text_path) = match done {
+                Ok(done) => (Some(done.note_path), done.outcome, done.new_text_path),
+                Err(error) => {
+                    let sidecar = by_source_path.get(raw.rel_path.as_str());
+                    // A renamed file whose note is still that of the old name.
+                    let old = by_hash.get(source_hash.as_str());
+                    let old = old.filter(|old| !raw_set.contains(old.source_path.as_str()));
+                    let note_path = self.note_after(&error, raw, sidecar.or(old).copied());
+                    (note_path, ItemOutcome::Failed(error.to_string()), None)
                 }
-            });
-            if let ItemOutcome::Failed(reason) = &done.outcome {
+            };
+            if let ItemOutcome::Failed(reason) = &outcome {
                 tracing::warn!(
                     item = %raw.rel_path,
-                    note = %done.note_path,
+                    note = note_path.as_deref().unwrap_or("none"),
                     reason,
                     "the document failed; the next pass tries again"
                 );
             }
             report.items.push(IngestItem {
                 source_path: raw.rel_path.clone(),
-                note_path: done.note_path,
+                note_path,
                 source_hash,
-                outcome: done.outcome,
-                new_text_path: done.new_text_path,
+                outcome,
+                new_text_path,
             });
         }
 
@@ -332,6 +373,30 @@ impl IngestWorker {
         self.append_ledger(&report);
 
         Ok(report)
+    }
+
+    /// The note that a document has after it failed, if there is one.
+    fn note_after(
+        &self,
+        error: &IngestError,
+        raw: &RawFile,
+        sidecar: Option<&Sidecar>,
+    ) -> Option<String> {
+        let is_about = |note: &str, source_path: &str| {
+            self.is_about(&NativeVaultEngine, &VaultPath::new(note), source_path)
+        };
+        if let Some(sidecar) = sidecar {
+            if is_about(&sidecar.note_path, &sidecar.source_path) {
+                return Some(sidecar.note_path.clone());
+            }
+        }
+        // One that the scan did not see.
+        let tried = match error {
+            IngestError::Write { path, .. } => Some(path.clone()),
+            _ => None,
+        };
+        let mut others = tried.into_iter().chain([self.note_path_for(&raw.rel_path)]);
+        others.find(|note| is_about(note, &raw.rel_path))
     }
 
     /// Vault-relative path of the ingestion ledger, e.g. `raw/log.md`.
@@ -376,7 +441,11 @@ impl IngestWorker {
                 reason = self.ledger_reason(error);
                 fields.push(("reason", reason.as_str()));
             }
-            lines.push_str(&ledger_line(&ts, &item.note_path, &fields));
+            lines.push_str(&ledger_line(
+                &ts,
+                item.note_path.as_ref().unwrap_or(&item.source_path),
+                &fields,
+            ));
         }
         if lines.is_empty() {
             return;
@@ -479,8 +548,7 @@ impl IngestWorker {
         let (path, created) = self.create_note(engine, &expected_note, &raw.rel_path, &content)?;
         let (outcome, new_text) = match created {
             Some(_) => (document.outcome.clone(), None),
-            // Another pass made it just now, or it is in a linked folder, which the scan does not
-            // enter. It can have additions as well.
+            // It is in a linked folder, which the scan does not enter. It can have additions as well.
             None => self.update(engine, path.as_str(), &document, seconds)?,
         };
         done(path.to_string(), outcome, new_text)
@@ -574,16 +642,31 @@ impl IngestWorker {
             }
         };
         let mut written_beside = None;
-        for _ in 0..MAX_TRIES {
+        let mut reason = SAVED_ALL_THE_TIME.to_string();
+        let mut scanned;
+        let mut seconds = seconds;
+        for number in 0..MAX_TRIES {
+            if number > 0 {
+                // The user can have given them other names, or can have changed them.
+                scanned = self.scan_sidecars(engine)?.1;
+                seconds = &scanned;
+            }
             let old = match engine.read(&self.vault_root, &path) {
                 Ok(old) => old,
                 Err(NotesmithError::NoteNotFound { .. }) => {
-                    let reason = "it is gone; the next pass tries again";
-                    return Err(failed(reason, written_beside.as_ref()));
+                    return Err(failed(GONE, written_beside.as_ref()));
                 }
                 Err(error) => return Err(write_error(&path, error)),
             };
             let before = properties_of(&old);
+            // The user can have changed that since the scan or since the last try.
+            if !is_note_of(&before, &document.source_path) {
+                let reason = format!(
+                    "it is not the note of {} any more; the next pass makes another one",
+                    document.source_path
+                );
+                return Err(failed(&reason, written_beside.as_ref()));
+            }
             if said(&before, "source_hash") == Some(&document.source_hash)
                 && said(&before, "status") != Some(STATUS_FAILED)
             {
@@ -624,7 +707,13 @@ impl IngestWorker {
             }
             // First of all, as the note says then that this version of the document is done.
             let second = match keeps_text {
-                true => Some(self.put_beside(engine, note_path, document, seconds)?),
+                true => match self.put_beside(engine, note_path, document, seconds)? {
+                    Some(second) => Some(second),
+                    None => {
+                        reason = format!("as for the one with its new text, {SAVED_ALL_THE_TIME}");
+                        continue;
+                    }
+                },
                 false => None,
             };
             let is_written = match &note {
@@ -649,39 +738,20 @@ impl IngestWorker {
                 });
             }
             written_beside = second;
+            reason = SAVED_ALL_THE_TIME.to_string();
         }
-        Err(failed(SAVED_ALL_THE_TIME, written_beside.as_ref()))
+        Err(failed(&reason, written_beside.as_ref()))
     }
 
     /// Put the new text of a document into a note beside the one at `note_path`. Returns where it is, and
     /// whether it was not there already.
     ///
     /// A second note that the user has not changed gets the new text. If there is none, a further
-    /// one is made. But one that was saved meanwhile can have this text by now, from a pass at the
-    /// same time, or it can have another name. So all of them are looked at again then.
+    /// one is made.
+    ///
+    /// Returns None if the user has just saved or moved one of them. All of them must be looked at
+    /// again then, or the same text could be in two notes.
     fn put_beside(
-        &self,
-        engine: &NativeVaultEngine,
-        note_path: &str,
-        document: &Document,
-        seconds: &[SecondNote],
-    ) -> Result<(String, bool), IngestError> {
-        let mut found = self.try_beside(engine, note_path, document, seconds)?;
-        for _ in 1..MAX_TRIES {
-            if found.is_some() {
-                break;
-            }
-            let (_, seconds) = self.scan_sidecars(engine)?;
-            found = self.try_beside(engine, note_path, document, &seconds)?;
-        }
-        found.ok_or_else(|| IngestError::Write {
-            path: note_path.to_string(),
-            reason: format!("as for the one with its new text, {SAVED_ALL_THE_TIME}"),
-        })
-    }
-
-    /// [`Self::put_beside`], or None if `seconds` is not true any more.
-    fn try_beside(
         &self,
         engine: &NativeVaultEngine,
         note_path: &str,
@@ -803,10 +873,17 @@ impl IngestWorker {
             // Read again, because the user can have saved it since the scan.
             let old = match engine.read(&self.vault_root, &old_path) {
                 Ok(old) => old,
-                // Another pass can have moved it.
-                Err(NotesmithError::NoteNotFound { .. }) => return Ok(Followed::No),
+                Err(NotesmithError::NoteNotFound { .. }) => {
+                    return Err(IngestError::Write {
+                        path: old_path.to_string(),
+                        reason: GONE.to_string(),
+                    });
+                }
                 Err(error) => return Err(write_error(&old_path, error)),
             };
+            if !is_note_of(&properties_of(&old), &sidecar.source_path) {
+                return Ok(Followed::No);
+            }
             let changed = change_properties(&old, |properties| {
                 // Another title is that of the document, or of the user.
                 match properties.get("title").and_then(|title| title.as_str()) {
@@ -845,7 +922,7 @@ impl IngestWorker {
             let (path, created) = self.create_note(engine, new_note_path, &raw.rel_path, &note)?;
             let Some(created) = created else {
                 // There is a note about this file already, which can have additions as well. So
-                // both stay. If another pass has just made it, that pass deletes the old one.
+                // both stay.
                 return Ok(Followed::To(path.to_string()));
             };
             self.meanwhile(&old_path);
@@ -889,6 +966,9 @@ impl IngestWorker {
             let path = VaultPath::new(second.note_path.as_str());
             let to_text = |error: NotesmithError| error.to_string();
             let changed = change_note(engine, &self.vault_root, &path, to_text, |old| {
+                if said(&properties_of(old), "new_text_from") != Some(&sidecar.source_path) {
+                    return Err("it is about something else now".to_string());
+                }
                 let changed = change_properties(old, |properties| {
                     properties.set("belongs_to", link_to(note_path));
                     properties.set("new_text_from", raw.rel_path.as_str());
@@ -942,11 +1022,9 @@ impl IngestWorker {
     }
 
     fn is_about(&self, engine: &NativeVaultEngine, note: &VaultPath, source_path: &str) -> bool {
-        engine.read(&self.vault_root, note).is_ok_and(|content| {
-            let properties = properties_of(&content);
-            said(&properties, "source_path") == Some(source_path)
-                && !properties.contains_key("new_text_from")
-        })
+        engine
+            .read(&self.vault_root, note)
+            .is_ok_and(|content| is_note_of(&properties_of(&content), source_path))
     }
 
     /// What a test does to a note at the worst moment.
@@ -1109,6 +1187,12 @@ impl IngestWorker {
 fn seconds_of(document: &Document, seconds: &[SecondNote]) -> impl Iterator<Item = VaultPath> {
     let of_document = seconds.iter().filter(|s| s.from == document.source_path);
     of_document.map(|second| VaultPath::new(second.note_path.as_str()))
+}
+
+/// Whether a note with these properties is the one of a document, and not a second one.
+fn is_note_of(properties: &serde_yaml::Mapping, source_path: &str) -> bool {
+    said(properties, "source_path") == Some(source_path)
+        && !properties.contains_key("new_text_from")
 }
 
 fn write_error(path: &VaultPath, error: NotesmithError) -> IngestError {

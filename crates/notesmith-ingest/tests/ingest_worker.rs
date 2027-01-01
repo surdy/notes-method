@@ -69,6 +69,7 @@ fn write_raw(root: &Path, rel: &str, bytes: &[u8]) {
 fn worker(root: &Path) -> IngestWorker {
     IngestWorker::new(root, "raw", "ingested")
         .with_now(Utc.with_ymd_and_hms(2026, 7, 15, 12, 0, 0).unwrap())
+        .with_lock(root.join(".locks"), std::time::Duration::from_secs(60))
 }
 
 #[test]
@@ -411,7 +412,7 @@ fn each_document_has_a_note_of_its_own() {
     assert_eq!(report.ingested(), 2);
     assert_eq!(note(root, "report.md"), "My own note\n");
     for item in &report.items {
-        let content = fs::read_to_string(root.join(&item.note_path)).unwrap();
+        let content = fs::read_to_string(root.join(item.note_path.as_ref().unwrap())).unwrap();
         assert!(
             content.contains(&format!("source_path: {}\n", item.source_path)),
             "{item:?}"
@@ -430,7 +431,7 @@ fn each_document_has_a_note_of_its_own() {
         .iter()
         .find(|item| item.outcome == ItemOutcome::Reingested)
         .unwrap();
-    let content = fs::read_to_string(root.join(&item.note_path)).unwrap();
+    let content = fs::read_to_string(root.join(item.note_path.as_ref().unwrap())).unwrap();
     assert!(content.contains("The second version"), "{content}");
     assert_eq!(notes(root), all);
     assert_eq!(note(root, "report.md"), "My own note\n");
@@ -448,7 +449,10 @@ fn a_renamed_document_does_not_replace_a_note() {
     fs::rename(root.join("raw/draft.pdf"), root.join("raw/final.pdf")).unwrap();
     let report = worker(root).run().unwrap();
     assert_eq!(report.renamed(), 1);
-    assert_eq!(report.items[0].note_path, "ingested/final (1).md");
+    assert_eq!(
+        report.items[0].note_path.as_deref(),
+        Some("ingested/final (1).md")
+    );
     assert_eq!(notes(root), ["final (1).md", "final.md"]);
     assert_eq!(note(root, "final.md"), "My own note\n");
     assert!(note(root, "final (1).md").contains("The text"));
@@ -725,7 +729,7 @@ fn a_text_of_the_user_stays_and_the_new_one_goes_beside_it() {
     let report = new_version(root, "version two");
     assert_eq!((report.kept(), report.reingested()), (1, 0));
     let item = &report.items[0];
-    assert_eq!(item.note_path, "ingested/talk.md");
+    assert_eq!(item.note_path.as_deref(), Some("ingested/talk.md"));
     let second = Some("ingested/talk (new text).md");
     assert_eq!(item.new_text_path.as_deref(), second);
     assert_eq!(own_lines(&note(root, "talk.md")), own_lines(&mine));
@@ -863,7 +867,10 @@ fn a_note_that_does_not_name_its_document_any_more_is_not_touched() {
         });
         let report = new_version(root, "version two");
         assert_eq!((report.ingested(), report.kept()), (1, 0));
-        assert_eq!(report.items[0].note_path, "ingested/talk (1).md");
+        assert_eq!(
+            report.items[0].note_path.as_deref(),
+            Some("ingested/talk (1).md")
+        );
         assert_eq!(note(root, "talk.md"), mine);
         assert_eq!(worker(root).run().unwrap().unchanged(), 1);
     }
@@ -1037,7 +1044,7 @@ fn a_note_in_a_linked_folder_keeps_its_additions() {
 #[test]
 fn passes_at_the_same_time_make_one_second_note() {
     // The second time, there is one already, with a name that nobody can guess.
-    for round in 0..40 {
+    for round in 0..60 {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         new_version(root, "version one");
@@ -1051,15 +1058,30 @@ fn passes_at_the_same_time_make_one_second_note() {
         }
         write_raw(root, "raw/talk.pdf", &sample_pdf(&["version three"]));
         let start = std::sync::Barrier::new(4);
+        let done = std::sync::atomic::AtomicUsize::new(0);
+        let is_moved = round % 4 == 2;
         std::thread::scope(|scope| {
+            // The user gives it another name as soon as it is there.
+            if is_moved {
+                scope.spawn(|| {
+                    let path = |name| root.join("ingested").join(name);
+                    while done.load(std::sync::atomic::Ordering::Relaxed) < 4 {
+                        let _ = fs::rename(path("talk (new text).md"), path("other.md"));
+                    }
+                });
+            }
             for _ in 0..4 {
                 scope.spawn(|| {
                     start.wait();
                     let report = worker(root).run().unwrap();
+                    done.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     assert_eq!(report.failed(), 0, "{report:?}");
                 });
             }
         });
+        if is_moved && notes(root).contains(&"other.md".to_string()) {
+            second = "other.md";
+        }
         let mut wanted = [second, "talk.md"];
         wanted.sort();
         assert_eq!(notes(root), wanted);

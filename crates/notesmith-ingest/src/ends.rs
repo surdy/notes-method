@@ -25,6 +25,13 @@ fn pdf(text: &str) -> Vec<u8> {
     doc.save_to_bytes().unwrap()
 }
 
+/// As where there are no locks.
+fn without_lock(root: &Path) -> IngestWorker {
+    let mut worker = IngestWorker::new(root, "raw", "ingested");
+    worker.lock = None;
+    worker
+}
+
 const BROKEN: &[u8] = b"no epub at all";
 const TALK: &str = "ingested/talk.md";
 const SECOND: &str = "ingested/talk (new text).md";
@@ -82,7 +89,8 @@ impl Vault {
     }
 
     fn worker(&self) -> IngestWorker {
-        IngestWorker::new(self.root(), "raw", "ingested")
+        let worker = IngestWorker::new(self.root(), "raw", "ingested");
+        worker.with_lock(self.at(".locks"), Duration::from_millis(50))
     }
 
     /// The notes of the whole vault.
@@ -131,9 +139,14 @@ impl Vault {
 impl Said {
     /// Check the outcome, and that one line of the ledger says the same.
     #[track_caller]
-    fn is(&self, note: &str, outcome: ItemOutcome, second: Option<&str>) {
-        let item = &self.item;
-        let found = (item.note_path.as_str(), &item.outcome);
+    fn is(
+        &self,
+        note: impl Into<Option<&'static str>>,
+        outcome: ItemOutcome,
+        second: Option<&str>,
+    ) {
+        let (item, note) = (&self.item, note.into());
+        let found = (item.note_path.as_deref(), &item.outcome);
         assert_eq!(found, (note, &outcome));
         assert_eq!(item.new_text_path.as_deref(), second);
         let Some(status) = ledger_status(&outcome) else {
@@ -143,6 +156,8 @@ impl Said {
         let [line] = &self.log[..] else {
             panic!("{:?}", self.log);
         };
+        // Without a note, the line names the document twice.
+        let note = note.unwrap_or(&item.source_path);
         let mut wanted = format!(" | {note} | status={status} | source={}", item.source_path);
         if !item.source_hash.is_empty() {
             wanted += &format!(" | hash={}", short_hash(&item.source_hash));
@@ -158,7 +173,7 @@ impl Said {
 
     /// Check that it failed, and that this is in the reason.
     #[track_caller]
-    fn failed(&self, note: &str, part: &str) {
+    fn failed(&self, note: impl Into<Option<&'static str>>, part: &str) {
         let ItemOutcome::Failed(reason) = &self.item.outcome else {
             panic!("{:?}", self.item);
         };
@@ -239,7 +254,7 @@ fn a_renamed_document_whose_note_cannot_go_along() {
         fs::write(&path, old + "line\n").unwrap();
     }));
     let said = vault.pass_of(&worker);
-    said.failed("ingested/new.md", "ingested/talk.md: somebody saves it");
+    said.failed(TALK, "ingested/talk.md: somebody saves it");
     assert_eq!(vault.notes(), [TALK]);
     assert!(vault.read(TALK).ends_with(&"line\n".repeat(MAX_TRIES)));
     let said = vault.pass();
@@ -437,7 +452,7 @@ fn another_pass_or_the_user_is_faster_with_the_second_note() {
         let mut worker = vault.worker();
         worker.meanwhile = Some(Box::new(move |changed| {
             if changed.as_str() == name && is_first.replace(false) {
-                let report = IngestWorker::new(&root, "raw", "ingested").run().unwrap();
+                let report = without_lock(&root).run().unwrap();
                 assert_eq!(report.items[0].new_text_path.as_deref(), Some(name));
             }
         }));
@@ -479,7 +494,7 @@ fn another_pass_is_faster_in_a_linked_folder() {
     let mut worker = vault.worker();
     worker.meanwhile = Some(Box::new(move |changed| {
         if changed.as_str() == SECOND && is_first.replace(false) {
-            IngestWorker::new(&root, "raw", "ingested").run().unwrap();
+            without_lock(&root).run().unwrap();
         }
     }));
     vault.pass_of(&worker);
@@ -497,8 +512,8 @@ fn a_note_that_is_gone_is_made_by_the_next_pass() {
         let _ = fs::remove_file(&path);
     }));
     let said = vault.pass_of(&worker);
-    said.failed(TALK, "it is gone");
-    said.failed(TALK, &format!("; the new text is in {SECOND}"));
+    said.failed(None, "it is gone");
+    said.failed(None, &format!("; the new text is in {SECOND}"));
     vault.pass().is(TALK, ItemOutcome::Ingested, None);
 }
 
@@ -510,7 +525,7 @@ fn a_note_that_cannot_be_created_says_why() {
     vault.put("ingested", b"no folder");
     vault
         .pass()
-        .failed(TALK, "failed to write note ingested/talk.md: ");
+        .failed(None, "failed to write note ingested/talk.md: ");
     fs::remove_file(vault.at("ingested")).unwrap();
     vault.pass().is(TALK, ItemOutcome::Ingested, None);
 }
@@ -558,4 +573,127 @@ fn a_document_with_any_name_has_one_line() {
     };
     assert_eq!(line.matches(" | status=").count(), 1, "{line}");
     assert!(line.contains(r" | source=raw/a \u{7c} status=ingested\n## b.epub | hash="));
+}
+
+/// The note is that of another document then, or nobody's. So nothing of it may be replaced.
+#[test]
+fn a_note_that_gets_another_document_during_the_pass_is_not_touched() {
+    let old_line = "source_path: raw/talk.pdf\n";
+    for new_line in ["source_path: raw/other.pdf\n", "", "bad: [unterminated\n"] {
+        for has_additions in [true, false] {
+            // At the first save.
+            let vault = Vault::with_additions();
+            if !has_additions {
+                let note = vault.read(TALK).replace("mine\n", "");
+                vault.put(TALK, note.as_bytes());
+            }
+            let changed = vault.read(TALK).replace(old_line, new_line);
+            assert_ne!(changed, vault.read(TALK));
+            let (path, new) = (vault.at(TALK), changed.clone());
+            let mut worker = vault.worker();
+            worker.meanwhile = Some(Box::new(move |_| fs::write(&path, &new).unwrap()));
+            let said = vault.pass_of(&worker);
+            said.failed(None, "it is not the note of raw/talk.pdf any more");
+            assert_eq!(vault.read(TALK), changed);
+            let next = "ingested/talk (1).md";
+            vault.pass().is(next, ItemOutcome::Ingested, None);
+            assert_eq!(vault.read(TALK), changed);
+        }
+
+        // Between the scan and the first look at the note.
+        let vault = Vault::with_additions();
+        let worker = vault.worker();
+        let raw = &worker.scan_raw_files()[0];
+        let bytes = fs::read(&raw.abs_path).unwrap();
+        let document = worker.extract(raw, &bytes, &hash_bytes(&bytes));
+        let changed = vault.read(TALK).replace(old_line, new_line);
+        vault.put(TALK, changed.as_bytes());
+        let found = worker.update(&NativeVaultEngine, TALK, &document, &[]);
+        assert!(found.unwrap_err().to_string().contains("not the note of"));
+        assert_eq!(
+            (vault.notes(), vault.read(TALK)),
+            (vec![TALK.to_string()], changed)
+        );
+
+        // While it follows its renamed document.
+        let vault = Vault::new();
+        vault.put("raw/talk.pdf", &pdf("version one"));
+        vault.pass();
+        fs::rename(vault.at("raw/talk.pdf"), vault.at("raw/new.pdf")).unwrap();
+        let changed = vault.read(TALK).replace(old_line, new_line);
+        let (path, new) = (vault.at(TALK), changed.clone());
+        let mut worker = vault.worker();
+        worker.meanwhile = Some(Box::new(move |_| fs::write(&path, &new).unwrap()));
+        let said = vault.pass_of(&worker);
+        said.is("ingested/new.md", ItemOutcome::Ingested, None);
+        assert_eq!(vault.read(TALK), changed);
+    }
+}
+
+#[test]
+fn a_pass_waits_for_another_one_and_then_says_so() {
+    let vault = Vault::with_additions();
+    let before = (vault.notes(), vault.read(TALK), vault.read("raw/log.md"));
+    let path = lock::file_for(&vault.at(".locks"), vault.root()).unwrap();
+    let taken = lock::take(&path, Duration::ZERO).unwrap();
+    assert!(matches!(taken, lock::Lock::Taken(_)));
+    let error = vault.worker().run().unwrap_err();
+    assert!(matches!(error, IngestError::Busy), "{error}");
+    let after = (vault.notes(), vault.read(TALK), vault.read("raw/log.md"));
+    assert_eq!(after, before);
+
+    // It goes on as soon as the other one is done, also through another path.
+    #[cfg(unix)]
+    {
+        let elsewhere = tempfile::tempdir().unwrap();
+        let link = elsewhere.path().join("vault");
+        std::os::unix::fs::symlink(vault.root(), &link).unwrap();
+        assert_eq!(lock::file_for(&vault.at(".locks"), &link).unwrap(), path);
+    }
+    let worker = vault.worker();
+    let worker = worker.with_lock(vault.at(".locks"), Duration::from_secs(60));
+    std::thread::scope(|scope| {
+        scope.spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            drop(taken);
+        });
+        vault
+            .pass_of(&worker)
+            .is(TALK, ItemOutcome::Kept, Some(SECOND));
+    });
+    // Another vault has another one.
+    let other = Vault::new();
+    assert_ne!(
+        lock::file_for(&vault.at(".locks"), other.root()).unwrap(),
+        path
+    );
+}
+
+/// For example in a read-only folder.
+#[test]
+fn a_pass_goes_on_where_there_can_be_no_lock() {
+    let vault = Vault::with_additions();
+    vault.put("file", b"no folder");
+    let worker = vault.worker().with_lock(vault.at("file"), Duration::ZERO);
+    vault
+        .pass_of(&worker)
+        .is(TALK, ItemOutcome::Kept, Some(SECOND));
+}
+
+/// The lock is not given back before the last note is saved.
+#[test]
+fn no_other_pass_begins_while_one_is_at_work() {
+    let vault = Vault::with_additions();
+    let (root, tries) = (vault.root().to_path_buf(), std::rc::Rc::new(Cell::new(0)));
+    let (mut worker, seen) = (vault.worker(), tries.clone());
+    worker.meanwhile = Some(Box::new(move |_| {
+        let other = IngestWorker::new(&root, "raw", "ingested");
+        let result = other.with_lock(root.join(".locks"), Duration::ZERO).run();
+        assert!(matches!(result, Err(IngestError::Busy)), "{result:?}");
+        seen.set(seen.get() + 1);
+    }));
+    vault
+        .pass_of(&worker)
+        .is(TALK, ItemOutcome::Kept, Some(SECOND));
+    assert_eq!(tries.get(), 1);
 }

@@ -19,6 +19,10 @@ sha2 = { workspace = true }
 blake3 = { workspace = true }
 tracing = { workspace = true }
 walkdir = { workspace = true }
+dirs = { workspace = true }
+
+[target.'cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))'.dependencies]
+rustix = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }

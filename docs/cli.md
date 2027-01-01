@@ -495,7 +495,8 @@ changes or is renamed, nothing of it is lost:
   `title` or the `status`, yours stays. The same goes for a `page_count` or
   `chapter_count` that is not a number, and for a `reason` that you wrote. What
   has a comment on its line is not taken away. One that you have taken away does
-  not come back. `source_path`, `source_hash`,
+  not come back, except for `status` and `reason` when the document cannot be read any
+  more. `source_path`, `source_hash`,
   `source_mtime`, `ingested_at`, `text_hash` and `reason_hash` always get the new value, as the
   next pass needs them to know the document again.
 - **The text** is replaced only if it is still the one that the ingestion wrote.
@@ -522,10 +523,15 @@ A note is only replaced or deleted if nobody has saved it since it was read. If
 somebody saves it all the time, the document counts as failed, and the next pass
 tries again. So does one whose note cannot be saved, for example because it is
 read-only: nothing is written for it then, and the other documents go on. If only
-its second note was saved, the reason says where that is. A note
+its second note was saved, the reason says where that is. If you change `source_path`
+during the pass, the note stays as it is too. A note
 whose properties cannot be changed safely, for example because all of them are in
 `{…}`, stays as it is except for its `source_hash`, and the new text goes into a
 second note. A name that is too long for ` (new text)` is cut for the second note.
+
+Only one pass is at work on a vault at a time. If you run `notesmith ingest` while the
+daemon does, it waits up to 10 seconds. Then it ends with an error that says so; the
+other vaults are done all the same, and no document counts as failed.
 
 Each pass also appends one greppable line per **state-changing** action to a
 per-vault append-only ledger at `raw/log.md` (#264):
@@ -538,7 +544,8 @@ Status tokens are `ingested | reingest | kept | renamed | failed | unsupported`.
 entry with `kept` ends with ` | new_text=` and the path of the second note, and one with
 `failed` ends with ` | reason=` and the error. In names and reasons, a `|` is written as
 `\u{7c}`, a line break as `\n`, other control characters in the same way, and `\` as
-`\\`, so that each entry is one line, and ` | ` is only between its fields.
+`\\`, so that each entry is one line, and ` | ` is only between its fields. If a failed
+document has no note, the entry names the document in its place.
 
 The JSON output lists the notes with their second ones in `new_texts`, and all failed
 documents with the reason in `errors`. The text output has a line for each.

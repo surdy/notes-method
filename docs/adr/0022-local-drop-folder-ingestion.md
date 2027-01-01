@@ -127,13 +127,23 @@ The note is also the user's. A changed document does not write its note anew:
 - Each write and each deletion first checks that the note is the one that was read,
   and whether it may be written, before a second note is made. A note that cannot be
   saved counts as failed, and the other documents go on.
-- Passes at the same time (the one of the daemon, and one by hand) need no lock. If a
-  second note was saved, or is gone, since it was read, all second notes are looked at
-  again: one can have the new text by now. A further one is made only if none has it
-  and none can take it.
+- Only one pass is at work on a vault at a time, from the scan to the last write. It has
+  a lock of the system on an empty file in the state folder of the user
+  (`$XDG_STATE_HOME/notesmith/locks`, by default `~/.local/state/notesmith/locks`, on macOS
+  `~/Library/Application Support/notesmith/locks`), not in the vault, where it would be
+  synchronized. The lock goes away with its process. Another pass waits up to 10
+  seconds and then ends with a message, without counting any document as failed. Where
+  there are no locks, the pass goes on without.
+- The user can change notes during a pass. A note that was saved since it was read is
+  read again, and it is left alone if it does not name its document any more. All
+  second notes are looked up again then as well.
+- `status` and `reason` come back when a document cannot be read any more, also if the
+  user has removed them, as nobody would see otherwise why the text is missing.
 
 Known limits:
 
+- Passes of other users or on other computers do not see the lock. They can make a
+  second note too many then, but nothing is lost.
 - What another program saves in the instant between that last check and the replacing
   or deleting of the file is lost, as with all notes that Notesmith saves.
 - If the user changes or removes `source_path`, or if the properties cannot be read,
@@ -178,6 +188,7 @@ append-only ledger at `raw/log.md`:
 - **Status tokens:** `ingested | reingest | kept | renamed | failed | unsupported`.
   `kept` (§4a) ends with ` | new_text=` and the path of the second note. `failed`
   ends with ` | reason=` and the error. Nothing counts as failed without a reason.
+- **The first field** is the note. If a document failed and has none, it is the document.
 - **One entry is one line.** All values are escaped in one place: `|` is `\u{7c}`, a
   line break `\n`, another control character `\u{…}`, and `\` is `\\`. All other names
   are written as they are, as in older entries. If the last entry was cut off, the next

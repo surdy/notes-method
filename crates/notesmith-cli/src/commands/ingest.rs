@@ -8,7 +8,7 @@
 //! runs one incremental pass and is fully runnable by hand, like `embed`.
 
 use notesmith_config::{GlobalConfig, VaultConfig};
-use notesmith_ingest::{IngestReport, IngestWorker, one_line};
+use notesmith_ingest::{IngestError, IngestReport, IngestWorker, one_line};
 
 use crate::commands::vault::OutputFormat;
 
@@ -24,6 +24,7 @@ impl IngestCommand {
     ) -> anyhow::Result<()> {
         let vault_names = resolve_vault_names(global_config, explicit_vault)?;
         let mut reports = Vec::new();
+        let mut busy = Vec::new();
 
         for vault_name in vault_names {
             let registration = global_config
@@ -34,8 +35,12 @@ impl IngestCommand {
             let ingest = &vault_config.ingest;
 
             let worker = IngestWorker::new(&root, &ingest.raw_dir, &ingest.notes_dir);
-            let report = worker.run()?;
-            reports.push((vault_name, report));
+            match worker.run() {
+                Ok(report) => reports.push((vault_name, report)),
+                // The other vaults go on.
+                Err(error @ IngestError::Busy) => busy.push(format!("{vault_name}: {error}")),
+                Err(error) => return Err(error.into()),
+            }
         }
 
         match format {
@@ -71,6 +76,9 @@ impl IngestCommand {
             }
         }
 
+        if !busy.is_empty() {
+            anyhow::bail!("{}", busy.join("\n"));
+        }
         Ok(())
     }
 }
@@ -99,7 +107,7 @@ fn ingest_json(vault: &str, r: &IngestReport) -> serde_json::Value {
 fn new_texts(r: &IngestReport) -> impl Iterator<Item = (&str, &str)> {
     r.items
         .iter()
-        .filter_map(|item| Some((item.note_path.as_str(), item.new_text_path.as_deref()?)))
+        .filter_map(|item| Some((item.note_path.as_deref()?, item.new_text_path.as_deref()?)))
 }
 
 fn resolve_vault_names(
@@ -130,7 +138,7 @@ mod tests {
     fn the_report_says_where_the_new_text_is() {
         let item = |outcome, new_text_path: Option<&str>| IngestItem {
             source_path: "raw/talk.pdf".to_string(),
-            note_path: "ingested/talk.md".to_string(),
+            note_path: Some("ingested/talk.md".to_string()),
             source_hash: String::new(),
             outcome,
             new_text_path: new_text_path.map(str::to_string),
