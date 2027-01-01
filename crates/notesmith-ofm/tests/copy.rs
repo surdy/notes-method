@@ -1240,9 +1240,18 @@ fn a_padding_can_be_that_of_what_is_around() {
         }
     }
     // And around code.
+    let many = "<b>TEXT</b>".repeat(200);
+    let code_behind = format!("{many}<code>x</code>");
     for (inside, is_seen) in [
         ("TEXT", true),
         ("<b>TEXT</b>", true),
+        // The app puts a box only around a `pre` that has it directly.
+        ("<b><code>TEXT</code></b>", true),
+        ("<b><br><code>x</code></b>TEXT", true),
+        (&many, true),
+        (&code_behind, false),
+        ("TEXT<br><code>x</code>", false),
+        ("<slot><code>TEXT</code></slot>", false),
         ("<code>TEXT</code>", false),
         ("TEXT <b>x</b><code>x</code>", false),
     ] {

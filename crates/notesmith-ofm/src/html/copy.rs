@@ -221,7 +221,7 @@ impl Files<'_> {
 
 fn copy_of(page: &Page, most: usize, files: &Files) -> Result<String, Refusal> {
     let length = page.parts.iter().map(|it| it.html.len()).sum();
-    let with_blocks = with_blocks(page)?;
+    let noted = noted(page)?;
     let mut copy = Copy {
         html: Html::new(length, most),
         page,
@@ -230,7 +230,7 @@ fn copy_of(page: &Page, most: usize, files: &Files) -> Result<String, Refusal> {
         skipped: 0,
         links: 0,
         pre: 0,
-        with_blocks,
+        noted,
         files,
         bytes_left: MOST_PICTURES,
         no_pictures: HashSet::new(),
@@ -259,9 +259,11 @@ fn copy_of(page: &Page, most: usize, files: &Files) -> Result<String, Refusal> {
     copy.html.finish()
 }
 
-/// The paragraphs of the page that have an embedded note in them, by where the names of their tags are in memory. That note has blocks, and as HTML
-/// in one text they would end the paragraph.
-fn with_blocks(page: &Page) -> Result<HashSet<usize>, Refusal> {
+/// What has to be known of an element before its content is read, by where the names of their tags are in memory:
+///
+/// - The paragraphs that have an embedded note in them. That note has blocks, and as HTML in one text they would end the paragraph.
+/// - Each `pre` with a `code` directly in it. Only around such a one `note-dress.ts` puts a box.
+fn noted(page: &Page) -> Result<HashSet<usize>, Refusal> {
     let mut found = HashSet::new();
     for part in &page.parts {
         let mut open: Vec<&str> = Vec::new();
@@ -272,6 +274,14 @@ fn with_blocks(page: &Page) -> Result<HashSet<usize>, Refusal> {
                     open.pop();
                 }
                 continue;
+            }
+            // `note-page.ts` keeps of a `slot` only what is in it.
+            let mut around = open.iter().rev().filter(|it| **it != "slot");
+            let is_code = tag.name == "code";
+            if let Some(name) = around.next().filter(|it| is_code && **it == "pre") {
+                let memory = found.try_reserve(1);
+                memory.map_err(|_| Refusal::OutOfMemory)?;
+                found.insert(place_of(name));
             }
             if tag.is_embedded_note() {
                 for name in open.iter().rev().filter(|name| **name == "p") {
@@ -315,7 +325,8 @@ struct Copy<'p> {
     skipped: usize,
     links: usize,
     pre: usize,
-    with_blocks: HashSet<usize>,
+    /// By [`noted`].
+    noted: HashSet<usize>,
     files: &'p Files<'p>,
     /// Of [`MOST_PICTURES`].
     bytes_left: usize,
@@ -369,23 +380,10 @@ impl<'p> Copy<'p> {
     fn look_at(&mut self, tag: &Tag) {
         let around = self.look_around();
         self.own = own_look(tag, &around);
-        self.own.frame.is_boxed |= tag.name == "pre" && self.has_code();
+        self.own.frame.is_boxed |= tag.name == "pre" && self.noted.contains(&place_of(tag.name));
         let style = tag.value("style").map(meaning).unwrap_or_default();
         self.look = around.inside(&self.own, &style);
         self.look_in_copy = self.look_around_in_copy();
-    }
-
-    /// Whether a `code` can be in the `pre` that begins here. No more than its start is read, and without an end there it can.
-    fn has_code(&self) -> bool {
-        let rest = self.texts.last().map_or("", |text| text.pieces.0);
-        for piece in Pieces(rest).take(100) {
-            match piece {
-                Piece::Tag(tag) if tag.name == "code" => return true,
-                Piece::Tag(tag) if tag.is_end && tag.name == "pre" => return false,
-                _ => {}
-            }
-        }
-        true
     }
 
     /// The style of the element in the copy: ours, and then that of the note, which counts more. `own` is what a browser has for it.
@@ -546,7 +544,7 @@ impl<'p> Copy<'p> {
                 }
                 Ok(())
             }
-            "p" if self.with_blocks.contains(&place_of(tag.name)) => {
+            "p" if self.noted.contains(&place_of(tag.name)) => {
                 self.element(tag, "div", PARAGRAPH);
                 self.push_open(tag, "</div>", false)
             }
