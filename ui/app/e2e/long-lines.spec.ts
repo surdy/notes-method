@@ -36,9 +36,12 @@ const linesOf = (page: Page, html: string): Promise<Lines> =>
 			return { found, starts };
 		};
 		note.innerHTML = html;
+		// Browsers part a text of more than 64 Ki letters, in the middle of a line.
+		note.normalize();
 		const whole = lines().found;
 		note.innerHTML = '';
 		const nodes = document.createRange().createContextualFragment(html);
+		nodes.normalize();
 		await partLongLines(nodes, async () => {});
 		note.append(nodes);
 		const { found: parted, starts: seams } = lines();
@@ -154,6 +157,56 @@ for (const [name, html] of Object.entries(TURNED)) {
 		expect(await page.locator('.note-html div').count()).toBe(0);
 		expect(whole.length).toBeGreaterThan(50);
 		expect(parted).toEqual(whole);
+	});
+}
+
+const LINE = `${HEBREW.repeat(5)}\n`;
+/** Each line of code has the direction of its first letter, if the code has none. */
+const CODE: Record<string, string> = {
+	'an English start': `<pre dir="auto"><code>An English heading.\n${LINE.repeat(1500)}</code></pre>`,
+	'a Hebrew start': `<pre dir="auto"><code>${LINE}${`An English line.\n${LINE}`.repeat(1400)}</code></pre>`,
+	'elements in it': `<pre dir="auto"><code><span>An English heading.\n</span>${`<span>${LINE.repeat(40)}</span>`.repeat(40)}</code></pre>`,
+	'no such element': `<pre dir="auto">An English heading.\n${LINE.repeat(1500)}</pre>`,
+	'one direction': `<pre dir="ltr"><code>An English heading.\n${LINE.repeat(1500)}</code></pre>`
+};
+
+for (const [name, html] of Object.entries(CODE)) {
+	test(`each line of code is at the side where it would be in one piece: ${name}`, async ({ page }) => {
+		await open(page);
+		const { whole, parted, parts } = await linesOf(page, html);
+		expect(parts).toBeGreaterThan(1);
+		expect(parted.length).toBe(whole.length);
+		const sides = new Set(whole.map(({ left }) => Math.round(left)));
+		expect(sides.size > 1).toBe(name !== 'one direction');
+		const isAway = (it: LineAt, at: number) => Math.abs(it.left - whole[at].left) > 1.5 || Math.abs(it.right - whole[at].right) > 1.5;
+		expect(parted.findIndex(isAway)).toBe(-1);
+	});
+}
+
+/** All that says something about directions, on a `pre` and on one around it. */
+const AROUND = { 'nothing': '', 'auto': 'dir="auto"', 'rtl': 'dir="rtl"', 'ltr': 'dir="ltr"', 'a style': 'dir="auto" style="unicode-bidi: bidi-override; direction: rtl"' };
+const DIRS = ['', 'dir="auto"', 'dir="ltr"', 'dir="rtl"'];
+const ORDERS = ['', 'normal', 'normal !important', 'embed', 'isolate', 'bidi-override', 'isolate-override', 'plaintext', 'inherit', 'initial', 'unset'];
+
+for (const [name, around] of Object.entries(AROUND)) {
+	test(`each line of code has the direction that browsers give it, with this around it: ${name}`, async ({ page }) => {
+		await open(page);
+		test.setTimeout(400_000);
+		const code = `An English heading.\n${LINE.repeat(3)}12 (34)\n${`Some English.\n${LINE.repeat(5)}`.repeat(300)}`;
+		const wrong: string[] = [];
+		for (const dir of DIRS) {
+			for (const order of around ? ORDERS.filter((it) => /^(?:|normal|bidi-override|plaintext|inherit)$/.test(it)) : ORDERS) {
+				for (const direction of ['', 'rtl']) {
+					const style = `${order && `unicode-bidi: ${order};`}${direction && `direction: ${direction}`}`;
+					const pre = `<pre ${dir}${style && ` style="${style}"`}><code>${code}</code></pre>`;
+					const { whole, parted, parts } = await linesOf(page, around ? `<pre ${around}>Title\n${pre}${LINE}</pre>` : pre);
+					const isAway = (it: LineAt, at: number) => Math.abs(it.left - whole[at]?.left) > 1.5 || Math.abs(it.right - whole[at]?.right) > 1.5;
+					const at = parted.findIndex(isAway);
+					if (parts === 0 || parted.length !== whole.length || at >= 0) wrong.push(`${dir} ${style}: ${parts} parts, ${parted.length}/${whole.length} lines, ${at}`);
+				}
+			}
+		}
+		expect(wrong).toEqual([]);
 	});
 }
 

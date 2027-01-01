@@ -33,6 +33,8 @@ type Parting = {
 	keeps: boolean;
 	/** Something says in which order its letters are. Then it is only parted for what it would be with other letters. */
 	isTurned: boolean;
+	/** In a `pre`: the `unicode-bidi` of its own style, or nothing. In none, `null`. */
+	code: string | null;
 	/** How much work and how many nodes still can stay there. */
 	left: number;
 	room: number;
@@ -112,10 +114,11 @@ function partingOf(parent: Node, line: Line | null, works: Map<Node, number>, pa
 	const isInside = /inside/.test(styleAt(parent, 'list-style-position') || styleAt(parent, 'list-style'));
 	const needsBlock = nameOf(parent) === 'li' && parseFloat(indent.size) > 0 && !isInside && ![...parent.childNodes].some(endsLine);
 	// What is in no block cannot have a last line that is unlike that of the paragraph.
-	// Each line of code has its own direction, and the blocks have one.
-	const keeps = !line && !hasLastLine && !needsBlock && !isTurned && nameOf(parent) !== 'pre';
+	// Each line of code can have its own direction, and what is in no block has one.
+	const code = nameOf(parent) === 'pre' ? bidiOf(parent as Element) : null;
+	const keeps = !line && !hasLastLine && !needsBlock && !isTurned && code === null;
 	const state = { left: keeps ? most : 0, room: MOST_NODES, isFirst: !line };
-	return { works, pause, most, line: line ?? { isOpen: false, last: null }, keeps, isTurned, ...state, indent, hasLastLine, cost: new LineCost(), rooms: new Map() };
+	return { works, pause, most, line: line ?? { isOpen: false, last: null }, keeps, isTurned, code, ...state, indent, hasLastLine, cost: new LineCost(), rooms: new Map() };
 }
 
 /** The line ends with an element that is a block itself. */
@@ -124,9 +127,25 @@ function endLine(it: Parting) {
 	[it.left, it.room, it.cost] = [it.keeps ? it.most : 0, MOST_NODES, new LineCost()];
 }
 
+/** The `unicode-bidi` that its style says, or nothing. */
+function bidiOf(element: Element): string {
+	const own = (element as HTMLElement).style.getPropertyValue('unicode-bidi');
+	// Browsers do not agree about `revert` and `dir="auto"`. This is what WebKit does.
+	if (own !== 'inherit') return own;
+	const around = element.parentElement;
+	// It can have `dir="auto"`, see `note.css`. Elements of other names with that are as without it.
+	const inherited = around && bidiOf(around);
+	if (inherited || around?.localName !== 'pre') return inherited || 'normal';
+	(element as HTMLElement).style.setProperty('--line-bidi', 'inherit');
+	return '';
+}
+
 /** A block goes on with the line before it, unless that ends with a break. */
 function goOn(it: Parting, block: Element) {
 	const { line, indent } = it;
+	// It is not inherited, and blocks in a `pre` need those that change what is in a line. For `dir="auto"` see `note.css`.
+	if (it.code === '') block.classList.add('line-code');
+	else if (it.code && /plaintext|override/.test(it.code)) (block as HTMLElement).style.unicodeBidi = it.code;
 	if (!it.isFirst) asRest(block, indent, line.isOpen);
 	it.isFirst = false;
 	if (!line.isOpen) return;
@@ -139,7 +158,7 @@ function goOn(it: Parting, block: Element) {
 function asRest(block: HTMLElement | Element, { isHanging, isEachLine, size }: Indent, isOpen: boolean) {
 	block.classList.add('line-rest');
 	if (isEachLine && !isOpen) block.classList.add('line-indented');
-	else if (isHanging) (block as HTMLElement).style.cssText = `text-indent: 0px; margin-inline-start: ${size}`;
+	else if (isHanging) (block as HTMLElement).style.cssText += `; text-indent: 0px; margin-inline-start: ${size}`;
 }
 
 /** In an inline element, as an embedded note is. */

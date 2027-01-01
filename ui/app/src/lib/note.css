@@ -32,6 +32,19 @@
 	text-align-last: auto;
 }
 
+/* With `dir="auto"`, browsers give each line of a `pre` the direction of its first letter, but not in blocks in it. The nearest `pre` decides. */
+.note-page pre {
+	--line-bidi: isolate;
+}
+
+.note-page pre[dir='auto'] {
+	--line-bidi: plaintext;
+}
+
+.note-page .line-code {
+	unicode-bidi: var(--line-bidi);
+}
+
 .note-page p {
 	margin: 0 0 var(--paragraph-spacing);
 }
