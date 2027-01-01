@@ -725,7 +725,6 @@ mod tests {
     }
 
     #[cfg(unix)]
-    #[cfg(unix)]
     #[test]
     fn all_names_of_a_place_are_the_same_place() {
         let root = tempfile::tempdir().unwrap();
@@ -751,6 +750,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn the_list_has_what_a_note_can_show_and_the_notes_that_are_hidden() {
         use std::os::unix::{ffi::OsStrExt, fs::symlink};

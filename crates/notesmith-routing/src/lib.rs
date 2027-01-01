@@ -322,6 +322,10 @@ impl RoutingEngine {
                 path: path.to_string(),
             };
             let wanted = plan.destination;
+            // Another number would not help.
+            if places.is_below_a_note(&place(&wanted)?) {
+                return Err(taken(&wanted));
+            }
             let to = if wanted == *path || is_free(&wanted)? {
                 wanted.clone()
             } else {
@@ -544,7 +548,11 @@ struct Places {
 impl Places {
     /// Whether one of the notes will be here, or this is in a note or a folder of one.
     fn is_taken(&self, place: &Path) -> bool {
-        self.folders.contains(place) || place.ancestors().any(|it| self.taken.contains(it))
+        self.folders.contains(place) || self.taken.contains(place) || self.is_below_a_note(place)
+    }
+
+    fn is_below_a_note(&self, place: &Path) -> bool {
+        place.ancestors().skip(1).any(|it| self.taken.contains(it))
     }
 
     fn move_note(&mut self, from: PathBuf, to: PathBuf) {
@@ -925,6 +933,9 @@ fn next_available_destination(
     next_free_destination(destination, |path| Ok(!file_exists(vault_root, path)?))
 }
 
+/// The highest number that a name gets. The search for a free one has to end.
+const MAX_NUMBER: usize = 100_000;
+
 /// The same name with the first number that is free.
 fn next_free_destination(
     destination: &str,
@@ -942,7 +953,7 @@ fn next_free_destination(
         .unwrap_or_default();
     let parent = destination_path.parent().unwrap_or_else(|| Path::new(""));
 
-    for index in 1usize.. {
+    for index in 1..=MAX_NUMBER {
         let candidate_name = format!("{stem} ({index}){extension}");
         let candidate = if parent.as_os_str().is_empty() {
             PathBuf::from(&candidate_name)
@@ -1332,6 +1343,31 @@ tags: [meeting, inbox]
             let changed = format!("---\nkind: after\n{wanted}\n---\ntext");
             assert_eq!(plan.updated_content, changed);
         }
+    }
+
+    #[test]
+    fn each_filed_note_is_told_at_once() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = ["a.md", "b.md"].map(String::from);
+        for path in &paths {
+            std::fs::write(tmp.path().join(path), "---\ntype: note\n---\n").unwrap();
+        }
+        let mut told = Vec::new();
+        let filed = |result: &RouteResult| {
+            assert!(tmp.path().join(&result.to).exists());
+            told.push(result.to.clone());
+        };
+        let engine = notesmith_vault::NativeVaultEngine;
+        let results = filing().apply_all(tmp.path(), &paths, &engine, filed);
+        let results: Vec<_> = results.unwrap().into_iter().map(|it| it.to).collect();
+        assert_eq!(results, ["General/a.md", "General/b.md"]);
+        assert_eq!(told, results);
+    }
+
+    #[test]
+    fn the_search_for_a_free_name_ends() {
+        let result = next_free_destination("n.md", |_| Ok(false));
+        assert!(matches!(result, Err(RoutingError::RenderError(_))));
     }
 
     /// What the others of the request get rests on the plan.
