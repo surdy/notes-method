@@ -710,10 +710,12 @@ async fn a_copy_takes_along_only_pictures_of_the_vault_itself() {
         "gone",
     ];
     let note: String = names.map(|it| format!("![[{it}.png]]\n\n")).concat();
-    let secret = "GIF89a SECRET";
+    // The smallest one that is whole.
+    const GIF: &str = "GIF89a\x01\0\x01\0\0\0\0,\0\0\0\0\x01\0\x01\0\0\x02\0;";
+    let secret = GIF;
     let server = Server::start(&[
         ("n.md", &note),
-        ("deep/real.png", "GIF89a"),
+        ("deep/real.png", GIF),
         (".hidden/n.png", secret),
         (".dot.png", secret),
         (".obsidian/n.png", secret),
@@ -739,7 +741,7 @@ async fn a_copy_takes_along_only_pictures_of_the_vault_itself() {
         .status();
     assert!(pipe.unwrap().success());
     // It has no bytes on the disk, and nobody is to read them.
-    fs::write(root.join("huge.png"), "GIF89a").unwrap();
+    fs::write(root.join("huge.png"), GIF).unwrap();
     let huge = fs::File::options().write(true).open(root.join("huge.png"));
     huge.unwrap().set_len(1 << 40).unwrap();
     server.state.read().await.vaults["vault"].files.mark_old();
@@ -747,7 +749,7 @@ async fn a_copy_takes_along_only_pictures_of_the_vault_itself() {
     let copy = server.copy("n.md").await.1;
     let picture = |name: &str| {
         format!(
-            "<img src=\"data:image/gif;base64,R0lGODlh\" alt=\"{name}.png\" style=\"max-width:100%\">"
+            "<img src=\"data:image/gif;base64,R0lGODlhAQABAAAAACwAAAAAAQABAAACADs=\" alt=\"{name}.png\" style=\"max-width:100%\">"
         )
     };
     for name in ["real", "near"] {

@@ -457,42 +457,67 @@ fn html_of_a_note() {
     assert!(copy("<div class=\"callout-icon\">a</div>").contains('a'));
 }
 
+/// The smallest one that is whole.
+const GIF: &str = "GIF89a\x01\0\x01\0\0\0\0,\0\0\0\0\x01\0\x01\0\0\x02\0;";
+const GIF_IN_BASE64: &str = "R0lGODlhAQABAAAAACwAAAAAAQABAAACADs=";
+
+/// One of so many bytes, most of them an `A`.
+fn gif(length: usize) -> Vec<u8> {
+    let (start, end) = GIF.as_bytes().split_at(GIF.len() - 2);
+    let more = length - GIF.len();
+    let mut gif = [start, "A".repeat(more / 66 * 66).as_bytes()].concat();
+    if let Some(rest) = (more % 66).checked_sub(1) {
+        assert!(rest > 0, "a block has a byte for its length");
+        gif.push(rest as u8);
+        gif.extend(vec![b'A'; rest]);
+    }
+    gif.extend(end);
+    gif
+}
+
 /// Those of a note are looked at like files, whatever they are said to be, and count like them.
 #[test]
 fn pictures_in_the_note_itself() {
     let image = |address: &str| format!("a <img src=\"{address}\" alt=\"A cat\"> b");
-    let in_text = |bytes: &str| {
-        let hexadecimal = bytes.bytes().map(|it| format!("%{it:02x}"));
-        hexadecimal.collect::<String>()
+    let in_text = |bytes: &[u8]| {
+        let mut text = String::with_capacity(bytes.len());
+        for it in bytes {
+            match it {
+                b'A' => text.push('A'),
+                _ => text.push_str(&format!("%{it:02x}")),
+            }
+        }
+        text
     };
-    let gif = "src=\"data:image/gif;base64,R0lGODlh\" alt=\"A cat\"";
+    let there = format!("src=\"data:image/gif;base64,{GIF_IN_BASE64}\" alt=\"A cat\"");
+    let (start, end) = GIF_IN_BASE64.split_at(8);
     for address in [
-        "data:image/gif;base64,R0lGODlh",
-        "data:image/svg+xml;charset=x;BASE64,R0lG\nODlh#x",
-        "data:image/png,GIF89a",
-        " data:image/png,%47IF89a",
+        format!("data:image/gif;base64,{GIF_IN_BASE64}"),
+        format!("data:image/svg+xml;charset=x;BASE64,{start}\n{end}#x"),
+        format!("data:image/png,{}", in_text(GIF.as_bytes())),
+        format!(" data:image/png,GIF89a{}", in_text(&GIF.as_bytes()[6..])),
     ] {
-        let html = copy(&image(address));
-        assert!(html.contains(gif), "{address}: {html}");
+        let html = copy(&image(&address));
+        assert!(html.contains(&there), "{address}: {html}");
     }
     let drawing = |inside: &str| format!("<svg xmlns='http://www.w3.org/2000/svg'>{inside}</svg>");
     let html = copy(&image(&format!(
         "data:image/svg+xml,{}",
-        in_text(&drawing("<rect/>"))
+        in_text(drawing("<rect/>").as_bytes())
     )));
     assert!(html.contains("src=\"data:image/svg+xml;base64,"), "{html}");
     let moves = drawing("<rect><animate attributeName='fill' values='red;blue'/></rect>");
     let loads = drawing("<image href='https://a.example/x.png'/>");
     for address in [
-        format!("data:image/svg+xml,{}", in_text(&moves)),
-        format!("data:image/png,{}", in_text(&moves)),
-        format!("data:image/svg+xml,{}", in_text(&loads)),
+        format!("data:image/svg+xml,{}", in_text(moves.as_bytes())),
+        format!("data:image/png,{}", in_text(moves.as_bytes())),
+        format!("data:image/svg+xml,{}", in_text(loads.as_bytes())),
         "data:image/png;base64,AAAA".to_string(),
-        "data:image/gif;base64,R0lGODlh*".to_string(),
+        format!("data:image/gif;base64,{GIF_IN_BASE64}*"),
         "data:text/html,x".to_string(),
-        "data:,GIF89a".to_string(),
+        format!("data:;base64,{GIF_IN_BASE64}"),
         // The page does not have these either.
-        "DATA:image/gif,GIF89a".to_string(),
+        format!("DATA:image/gif;base64,{GIF_IN_BASE64}"),
     ] {
         let html = copy(&image(&address));
         assert!(
@@ -501,17 +526,10 @@ fn pictures_in_the_note_itself() {
         );
     }
     // As many as fit, together with those of the vault.
-    let large = |length: usize| {
-        let content = "A".repeat(length - 6);
-        image(&format!("data:image/gif,GIF89a{content}"))
-    };
+    let large = |length| image(&format!("data:image/gif,{}", in_text(&gif(length))));
     let count = |source: &str| {
         let note = parse(source).unwrap();
-        let bytes = |_: &str, _: usize| {
-            let mut bytes = b"GIF89a".to_vec();
-            bytes.resize(MOST_PICTURE, b' ');
-            Some(bytes)
-        };
+        let bytes = |_: &str, _: usize| Some(gif(MOST_PICTURE));
         let options = Options {
             most_html: MOST_PICTURES * 2,
             ..Options::default()
@@ -526,7 +544,7 @@ fn pictures_in_the_note_itself() {
         count(&format!(
             "{four}\n\n{}\n\n{}",
             large(MOST_PICTURE),
-            large(6)
+            large(GIF.len())
         )),
         4
     );
@@ -564,7 +582,7 @@ fn markup_that_is_shown_as_text_has_no_folder() {
         footnotes: 7,
         ..Options::default()
     };
-    let bytes = |_: &str, _: usize| Some(b"GIF89a".to_vec());
+    let bytes = |_: &str, _: usize| Some(GIF.as_bytes().to_vec());
     let note = parse(source).unwrap();
     let html = write_copy(&note, "a.md", &options, &Vault::new(&FILES), &bytes).unwrap();
     assert_eq!(html.matches("<img").count(), 1, "{html}");
@@ -1222,9 +1240,18 @@ fn a_padding_can_be_that_of_what_is_around() {
         }
     }
     // And around code.
+    let many = "<b>TEXT</b>".repeat(200);
+    let code_behind = format!("{many}<code>x</code>");
     for (inside, is_seen) in [
         ("TEXT", true),
         ("<b>TEXT</b>", true),
+        // The app puts a box only around a `pre` that has it directly.
+        ("<b><code>TEXT</code></b>", true),
+        ("<b><br><code>x</code></b>TEXT", true),
+        (&many, true),
+        (&code_behind, false),
+        ("TEXT<br><code>x</code>", false),
+        ("<slot><code>TEXT</code></slot>", false),
         ("<code>TEXT</code>", false),
         ("TEXT <b>x</b><code>x</code>", false),
     ] {
@@ -1506,14 +1533,12 @@ fn a_copy_that_is_too_long_is_refused() {
     assert_eq!(length_of(0), Err(Refusal::TooMuchHtml));
 }
 
-/// The copy of a note that has pictures of so many bytes, and which were asked for.
-fn with_pictures(source: &str, start: &'static [u8], length: usize) -> (String, Vec<String>) {
+/// The copy of a note whose pictures all have these bytes, and which were asked for.
+fn with_pictures(source: &str, bytes: &[u8]) -> (String, Vec<String>) {
     let asked = std::cell::RefCell::new(Vec::new());
     let pictures = |file: &str, most: usize| {
         asked.borrow_mut().push(file.to_string());
-        let mut bytes = start.to_vec();
-        bytes.resize(length.max(start.len()), b' ');
-        (bytes.len() <= most).then_some(bytes)
+        (bytes.len() <= most).then(|| bytes.to_vec())
     };
     let note = parse(source).unwrap();
     let options = Options {
@@ -1529,8 +1554,8 @@ fn with_pictures(source: &str, start: &'static [u8], length: usize) -> (String, 
 fn pictures_of_the_vault_are_in_the_copy() {
     let source = "![[secret/pictures/a.png|A cat|100x50]] ![[secret/pictures/a.png]] ![x](../secret/pictures/a.png)\n\n\
                   <img src=\"../secret/pictures/a.png\" class=\"k\">";
-    let (html, asked) = with_pictures(source, b"GIF89a", 0);
-    let start = "<img src=\"data:image/gif;base64,R0lGODlh\"";
+    let (html, asked) = with_pictures(source, GIF.as_bytes());
+    let start = format!("<img src=\"data:image/gif;base64,{GIF_IN_BASE64}\"");
     let end = "style=\"max-width:100%\">";
     let first = format!("{start} alt=\"A cat\" width=\"100\" height=\"50\" {end}");
     let others = format!("{start} alt=\"a.png\" {end} {start} alt=\"x\" {end}</p>");
@@ -1545,25 +1570,46 @@ fn what_is_no_picture_is_there_by_its_name_and_read_once() {
     for start in [
         b"<html>".as_slice(),
         b"<svg xmlns=\"http://www.w3.org/2000/svg\"><script/></svg>",
+        b"GIF89a",
     ] {
-        let (html, asked) = with_pictures("![[a.png]] ![[a.png|A cat]] ![[m.mp3]]", start, 0);
+        let (html, asked) = with_pictures("![[a.png]] ![[a.png|A cat]] ![[m.mp3]]", start);
         let names = [name("a.png"), name("A cat"), name("m.mp3")].join(" ");
         assert!(html.contains(&names) && !html.contains("<img"), "{html}");
         assert_eq!(asked, ["secret/pictures/a.png"]);
     }
 }
 
+/// Such as where a photo was taken.
+#[test]
+fn pictures_have_nothing_that_nobody_sees() {
+    let (start, end) = GIF.as_bytes().split_at(13);
+    let photo = [start, b"\x21\xfe\x06SECRET\0", end, b"SECRET"].concat();
+    let drawing = "<svg xmlns='http://www.w3.org/2000/svg'><title>SECRET</title></svg>";
+    for (bytes, expected) in [
+        (photo, format!("gif;base64,{GIF_IN_BASE64}")),
+        (drawing.into(), "svg+xml;base64,PHN2ZyB4bWxucz0naHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmcnPjx0aXRsZT48L3RpdGxlPjwvc3ZnPg==".to_string()),
+    ] {
+        let expected = format!("<img src=\"data:image/{expected}\"");
+        let (html, _) = with_pictures("![[a.png]]", &bytes);
+        assert!(html.contains(&expected), "{html}");
+        let in_text: String = bytes.iter().map(|it| format!("%{it:02x}")).collect();
+        let html = copy(&format!("<img src=\"data:image/png,{in_text}\">"));
+        assert!(html.contains(&expected), "{html}");
+    }
+}
+
 #[test]
 fn pictures_have_bounds() {
-    let count = |note: &str, length| {
-        with_pictures(note, b"GIF89a", length)
-            .0
-            .matches("<img")
-            .count()
-    };
+    let count = |note: &str, length| with_pictures(note, &gif(length)).0.matches("<img").count();
     assert_eq!(count("![[a.png]]", MOST_PICTURE), 1);
     assert_eq!(count("![[a.png]]", MOST_PICTURE + 1), 0);
     // The same one counts each time.
     let most = MOST_PICTURES / MOST_PICTURE;
-    assert_eq!(count(&"![[a.png]] ".repeat(most + 2), MOST_PICTURE), most);
+    let many = "![[a.png]] ".repeat(most + 2);
+    assert_eq!(count(&many, MOST_PICTURE), most);
+    // And as it is in the vault, also if most of it is left out.
+    let mut long = GIF.as_bytes().to_vec();
+    long.resize(MOST_PICTURE, b' ');
+    let (html, _) = with_pictures(&many, &long);
+    assert_eq!(html.matches("<img").count(), most);
 }
