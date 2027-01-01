@@ -26,11 +26,11 @@ use notesmith_core::{NotesmithError, VaultEngine, VaultPath, WriteResult};
 use notesmith_document::{ChunkOptions, DocumentError, DocumentKind, parse_document};
 use notesmith_vault::{
     CreatedNote, NativeVaultEngine, apply_save_pipeline, change_note, change_properties,
-    create_note_at, delete_unchanged, numbered,
+    check_move, create_note_at, delete_unchanged, numbered,
 };
 use sha2::{Digest, Sha256};
 
-use update::{Changed, Document, link_to, properties_of, said, text_of, update_note};
+use update::{Changed, Document, link_to, note_as_done, properties_of, said, text_of, update_note};
 
 /// Frontmatter `status` for a successfully extracted document.
 pub const STATUS_INGESTED: &str = "ingested";
@@ -38,6 +38,9 @@ pub const STATUS_INGESTED: &str = "ingested";
 pub const STATUS_FAILED: &str = "failed";
 /// Frontmatter `status` for a document that cannot be extracted at all.
 pub const STATUS_UNSUPPORTED: &str = "unsupported";
+
+/// The `reason` of a file with an extension that we do not know.
+const UNSUPPORTED_TYPE: &str = "unsupported file type";
 
 /// Filename of the per-vault append-only ingestion ledger, written inside the
 /// raw drop folder (#264). Purely derived observability: deleting it never
@@ -97,6 +100,8 @@ pub struct IngestItem {
     pub outcome: ItemOutcome,
     /// The note with the new text, if the outcome is [`ItemOutcome::Kept`].
     pub new_text_path: Option<String>,
+    /// Why the note could not be saved, if that is why the outcome is [`ItemOutcome::Failed`].
+    pub error: Option<String>,
 }
 
 /// The result of one ingest pass over a vault.
@@ -243,9 +248,24 @@ impl IngestWorker {
                 &mut followed,
                 &mut report,
             );
-            match outcome {
-                Ok(()) => {}
-                Err(error) => return Err(error),
+            // One note that cannot be saved must not hold up the other documents.
+            if let Err(error) = outcome {
+                tracing::warn!(
+                    item = %raw.rel_path,
+                    stage = "save",
+                    reason = %error,
+                    "the next pass tries again"
+                );
+                let sidecar = by_source_path.get(raw.rel_path.as_str());
+                let known = sidecar.map(|sidecar| sidecar.note_path.clone());
+                report.items.push(IngestItem {
+                    source_path: raw.rel_path.clone(),
+                    note_path: known.unwrap_or_else(|| self.note_path_for(&raw.rel_path)),
+                    source_hash: String::new(),
+                    outcome: ItemOutcome::Failed,
+                    new_text_path: None,
+                    error: Some(error.to_string()),
+                });
             }
         }
 
@@ -352,6 +372,7 @@ impl IngestWorker {
                 source_hash: source_hash.to_string(),
                 outcome,
                 new_text_path,
+                error: None,
             });
         };
         let bytes = match std::fs::read(&raw.abs_path) {
@@ -443,7 +464,7 @@ impl IngestWorker {
 
         let Some(kind) = raw.kind else {
             // Unsupported extension: record once so it is not retried forever.
-            let reason = "unsupported file type";
+            let reason = UNSUPPORTED_TYPE;
             tracing::warn!(
                 item = %raw.rel_path,
                 stage = "detect",
@@ -506,7 +527,7 @@ impl IngestWorker {
                 stage = "update",
                 reason,
                 note = %path,
-                "the note stays as it is"
+                "the note could not be updated"
             );
         };
         for _ in 0..MAX_TRIES {
@@ -521,28 +542,48 @@ impl IngestWorker {
             {
                 return Ok((ItemOutcome::Unchanged, None));
             }
-            let changed = update_note(&old, document);
-            let keeps_text = match &changed {
-                Ok(changed) => changed.keeps_text,
-                Err(_) => document.outcome == ItemOutcome::Ingested,
+            let (note, keeps_text) = match update_note(&old, document) {
+                Ok(Changed {
+                    note, keeps_text, ..
+                }) => (Some(note), keeps_text),
+                Err(reason) => {
+                    warn(&reason.to_string());
+                    let is_read = document.outcome == ItemOutcome::Ingested;
+                    let done = is_read.then(|| note_as_done(&old, document));
+                    (done.flatten(), is_read)
+                }
             };
+            if note.as_ref().is_some_and(|note| *note != old) {
+                // Nothing may be written beside a note that must stay as it is.
+                let hash = blake3_of(&old);
+                match check_move(&self.vault_root, &path, &path, &hash, false) {
+                    Ok(None) => {}
+                    Ok(Some(_)) => continue,
+                    Err(error) => return Err(write_error(&path, error)),
+                }
+            }
             // First of all, as the note says then that this version of the document is done.
             let second = match keeps_text {
                 true => Some(self.put_beside(engine, note_path, document, seconds)?),
                 false => None,
             };
-            let is_written = match &changed {
-                Ok(Changed { note, .. }) => {
-                    *note == old || self.write_unchanged(engine, &path, &old, note)?
+            let is_written = match &note {
+                Some(note) if *note == old => true,
+                Some(note) => {
+                    let written = self.write_unchanged(engine, &path, &old, note);
+                    written.map_err(|error| match (error, &second) {
+                        (IngestError::Write { path, reason }, Some((second, _))) => {
+                            let reason = format!("{reason}; the new text is in {second}");
+                            IngestError::Write { path, reason }
+                        }
+                        (error, _) => error,
+                    })?
                 }
-                Err(reason) => {
-                    warn(&reason.to_string());
-                    // All that can say so is the second note.
-                    if matches!(second, Some((_, false))) {
-                        return Ok((ItemOutcome::Unchanged, None));
-                    }
-                    true
+                // All that can say that it is done is the second note.
+                None if matches!(second, Some((_, false))) => {
+                    return Ok((ItemOutcome::Unchanged, None));
                 }
+                None => true,
             };
             if is_written {
                 return Ok(match second {
@@ -580,8 +621,9 @@ impl IngestWorker {
             }
         }
         let content = apply_save_pipeline(&self.render_note(document, Some(note_path)));
-        let stem = note_path.strip_suffix(".md").unwrap_or(note_path);
-        let wanted = VaultPath::new(format!("{stem} (new text).md"));
+        const WHAT: &str = " (new text)";
+        let stem = stem_with_room(note_path, WHAT.len() + ROOM_FOR_NUMBER);
+        let wanted = VaultPath::new(format!("{stem}{WHAT}.md"));
         let mut path = wanted.clone();
         for number in 1.. {
             match create_note_at(&self.vault_root, &path, &content) {
@@ -628,6 +670,11 @@ impl IngestWorker {
             return Ok(false);
         };
         if said(&properties_of(&old), "new_text_from") != Some(&document.source_path) {
+            return Ok(false);
+        }
+        // The user has marked it as read-only. So it stays, as one with another text does.
+        let may_write = check_move(&self.vault_root, path, path, &blake3_of(&old), false);
+        if matches!(may_write, Err(NotesmithError::ReadOnly { .. })) {
             return Ok(false);
         }
         let changed = update_note(&old, document).ok();
@@ -775,8 +822,9 @@ impl IngestWorker {
         content: &str,
     ) -> Result<(VaultPath, Option<CreatedNote>), IngestError> {
         let content = apply_save_pipeline(content);
+        let mut path = VaultPath::new(format!("{}.md", stem_with_room(wanted, 0)));
+        let wanted = format!("{}.md", stem_with_room(wanted, ROOM_FOR_NUMBER));
         let wanted = VaultPath::new(wanted);
-        let mut path = wanted.clone();
         for number in 1.. {
             match create_note_at(&self.vault_root, &path, &content) {
                 Ok(created) => return Ok((path, Some(created))),
@@ -1035,6 +1083,25 @@ fn file_extension(rel: &str) -> String {
         .unwrap_or_else(|| "unknown".to_string())
 }
 
+/// For a number behind the name of a note, such as ` (12345)`.
+const ROOM_FOR_NUMBER: usize = 8;
+
+/// The path of a note without `.md`, with the name cut if it would be too long with `more` bytes behind it.
+fn stem_with_room(note_path: &str, more: usize) -> String {
+    /// What nearly all file systems allow, in bytes.
+    const MAX_NAME: usize = 255;
+
+    let stem = note_path.strip_suffix(".md").unwrap_or(note_path);
+    let name = file_name(stem);
+    let max = MAX_NAME - ".md".len() - more;
+    if name.len() <= max {
+        return stem.to_string();
+    }
+    let end = (0..=max).rev().find(|end| name.is_char_boundary(*end));
+    let cut = name[..end.unwrap_or(0)].trim_end_matches([' ', '.']);
+    format!("{}{cut}", &stem[..stem.len() - name.len()])
+}
+
 fn normalize_dir(dir: &str) -> String {
     dir.trim_matches('/').to_string()
 }
@@ -1088,6 +1155,17 @@ mod tests {
         let worker = IngestWorker::new("/vault", "raw", "ingested");
         assert_eq!(worker.note_path_for("raw/talk.pdf"), "ingested/talk.md");
         assert_eq!(worker.note_path_for("raw/sub/a.epub"), "ingested/sub/a.md");
+    }
+
+    #[test]
+    fn a_long_name_is_cut_between_letters() {
+        assert_eq!(stem_with_room("a/b. .md", 20), "a/b. ");
+        let long = format!("a/{}.md", "ä".repeat(126));
+        assert_eq!(stem_with_room(&long, 0), long.trim_end_matches(".md"));
+        for more in 1..20 {
+            let cut = stem_with_room(&long, more);
+            assert_eq!(cut, format!("a/{}", "ä".repeat((252 - more) / 2)));
+        }
     }
 
     #[test]

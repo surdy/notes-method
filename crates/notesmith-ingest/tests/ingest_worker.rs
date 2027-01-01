@@ -829,11 +829,98 @@ fn a_note_whose_properties_cannot_be_changed_stays_as_it_is() {
     write_raw(root, "ingested/talk.md", mine.as_bytes());
     let report = new_version(root, "version two");
     assert_eq!(report.kept(), 1);
+    // It only says which version is done, so the second note can go.
+    let hash = format!("source_hash: {}", report.items[0].source_hash);
+    assert_eq!(
+        note(root, "talk.md"),
+        mine.replace("source_hash: old", &hash)
+    );
+    let second = root.join("ingested/talk (new text).md");
+    assert!(fs::read_to_string(&second).unwrap().contains("version two"));
+    fs::remove_file(&second).unwrap();
+    assert_eq!(worker(root).run().unwrap().unchanged(), 1);
+    assert_eq!(notes(root), ["talk.md"]);
+
+    // Here not even that can be written, as it would change another property.
+    let mine = "---\nsource_path: raw/talk.pdf\nsource_hash: &h old\nb: *h\n---\nmine";
+    edit(root, "talk.md", |_| mine.to_string());
+    assert_eq!(new_version(root, "version three").kept(), 1);
     assert_eq!(note(root, "talk.md"), mine);
-    assert!(note(root, "talk (new text).md").contains("version two"));
-    let report = worker(root).run().unwrap();
-    assert_eq!(report.unchanged(), 1);
+    assert_eq!(worker(root).run().unwrap().unchanged(), 1);
     assert_eq!(notes(root).len(), 2);
+}
+
+/// Nobody can say then whose note it is.
+#[test]
+fn a_note_that_does_not_name_its_document_any_more_is_not_touched() {
+    for change in ["source_path: raw/other.pdf\n", "", "bad: [unterminated\n"] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        new_version(root, "version one");
+        let line = "source_path: raw/talk.pdf\n";
+        let mine = edit(root, "talk.md", |note| {
+            assert!(note.contains(line));
+            note.replace(line, change) + "mine\n"
+        });
+        let report = new_version(root, "version two");
+        assert_eq!((report.ingested(), report.kept()), (1, 0));
+        assert_eq!(report.items[0].note_path, "ingested/talk (1).md");
+        assert_eq!(note(root, "talk.md"), mine);
+        assert_eq!(worker(root).run().unwrap().unchanged(), 1);
+    }
+}
+
+#[test]
+fn a_long_name_has_room_for_a_second_note() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    for name in ["a".repeat(245), "ä".repeat(125), "b".repeat(251)] {
+        let raw = format!("raw/{name}.pdf");
+        write_raw(root, &raw, &sample_pdf(&["version one"]));
+        assert_eq!(worker(root).run().unwrap().ingested(), 1);
+        let own = format!("{name}.md");
+        edit(root, &own, |note| note + "mine\n");
+        write_raw(root, &raw, &sample_pdf(&["version two"]));
+        let report = worker(root).run().unwrap();
+        assert_eq!(report.kept(), 1, "{report:?}");
+        let second = report.items.iter().find_map(|it| it.new_text_path.clone());
+        let second = second.unwrap();
+        assert!(second.ends_with(" (new text).md"), "{second}");
+        let text = fs::read_to_string(root.join(second)).unwrap();
+        assert!(text.contains("version two"));
+        assert!(note(root, &own).ends_with("mine\n"));
+    }
+}
+
+#[test]
+fn a_note_that_cannot_be_saved_holds_up_no_other_and_nothing_is_written() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    new_version(root, "version one");
+    let mine = edit(root, "talk.md", |note| note + "mine\n");
+    let path = root.join("ingested/talk.md");
+    let set_read_only = |path: &Path, is_read_only| {
+        let mut rights = fs::metadata(path).unwrap().permissions();
+        rights.set_readonly(is_read_only);
+        fs::set_permissions(path, rights).unwrap();
+    };
+    set_read_only(&path, true);
+    write_raw(root, "raw/z.pdf", &sample_pdf(&["another"]));
+    let report = new_version(root, "version two");
+    assert_eq!((report.failed(), report.ingested()), (1, 1));
+    let error = report.items[0].error.as_deref().unwrap();
+    assert!(error.contains("ingested/talk.md is read-only"), "{error}");
+    assert_eq!(note(root, "talk.md"), mine);
+    assert_eq!(notes(root), ["talk.md", "z.md"]);
+
+    set_read_only(&path, false);
+    assert_eq!(worker(root).run().unwrap().kept(), 1);
+    // A second note that is read-only stays, and a further one is made.
+    let second = note(root, "talk (new text).md");
+    set_read_only(&root.join("ingested/talk (new text).md"), true);
+    assert_eq!(new_version(root, "version three").kept(), 1);
+    assert_eq!(note(root, "talk (new text).md"), second);
+    assert!(note(root, "talk (new text) (1).md").contains("version three"));
 }
 
 #[test]
@@ -897,7 +984,7 @@ fn a_note_in_a_linked_folder_keeps_its_additions() {
     }
 
     // If the note cannot say that this version is done, the second one does.
-    let fixed = "---\n{source_path: raw/talk.pdf, source_hash: old}\n---\nmine";
+    let fixed = "---\nsource_path: raw/talk.pdf\nsource_hash: &h old\nb: *h\n---\nmine";
     edit(&root, "talk.md", |_| fixed.to_string());
     for _ in 0..2 {
         assert_eq!(worker(&root).run().unwrap().unchanged(), 1);

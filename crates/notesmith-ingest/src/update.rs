@@ -4,10 +4,11 @@
 //! - Ours that say which document it is and when it was read always get the new value: `source_path`, `source_hash`, `source_mtime`,
 //!   `ingested_at` and `text_hash`. Without them, the next pass would not know the document again.
 //! - Each other one only if it looks like one of ours: a `title` that is also the heading of our text or the name of the file, a `status`
-//!   that we use, a count that is a number, and a `reason` beside a status of ours that needs one. A property that the user has taken
-//!   away does not come back. `source_type` never changes, as it goes with the name of the file.
+//!   that we use, a count that is a number, and the `reason` that `reason_hash` tells. A property that the user has taken
+//!   away does not come back. What goes away leaves its line if that has a comment. `source_type` never changes, as it goes with the name of the file.
 //! - The text, if it is still the one that we wrote. `text_hash` says which one that was.
 
+use notesmith_document::DocumentError;
 use notesmith_vault::{
     NotChangeable, change_properties, ends_with_line, extract_frontmatter, line_ending,
     parse_frontmatter_mapping,
@@ -15,7 +16,8 @@ use notesmith_vault::{
 use serde_yaml::{Mapping, Value};
 
 use crate::{
-    ItemOutcome, STATUS_FAILED, STATUS_INGESTED, STATUS_UNSUPPORTED, file_name, hash_bytes, stem,
+    ItemOutcome, STATUS_FAILED, STATUS_INGESTED, STATUS_UNSUPPORTED, UNSUPPORTED_TYPE, file_name,
+    hash_bytes, stem,
 };
 
 /// What a pass found out about a raw file.
@@ -68,6 +70,7 @@ pub(crate) fn update_note(old: &str, document: &Document) -> Result<Changed, Not
     let new_hash = hash_text(&new_text);
     let old_hash = said(&before, "text_hash");
     let is_ours = is_our_text(text, &before);
+    let has_own_reason = before.contains_key("reason") && !is_our_reason(top, &before);
     // Without a status that says why, nobody would know where the text went.
     let has_new_text = is_ours && (is_read || !has_own_status);
     // The hash can be that of the new text: if only the file is another one, or if the user took this text over.
@@ -101,18 +104,26 @@ pub(crate) fn update_note(old: &str, document: &Document) -> Result<Changed, Not
                 }
             } else if has_new_text {
                 for name in ["page_count", "chapter_count"] {
-                    if matches!(before.get(name), Some(Value::Number(_))) {
+                    if matches!(before.get(name), Some(Value::Number(_))) && !has_comment(top, name)
+                    {
                         properties.remove(name);
                     }
                 }
             }
             match &document.reason {
-                Some(_) if has_own_status => {}
-                Some(reason) if is_error(status) || !before.contains_key("reason") => {
+                Some(_) if has_own_status || has_own_reason => {}
+                // The user has taken it away.
+                Some(_) if is_error(status) && !before.contains_key("reason") => {}
+                Some(reason) => {
                     properties.set("reason", reason.as_str());
+                    properties.set("reason_hash", hash_text(reason));
                 }
-                None if is_error(status) => properties.remove("reason"),
-                _ => {}
+                None => {
+                    if !has_own_reason && !has_comment(top, "reason") {
+                        properties.remove("reason");
+                    }
+                    properties.remove("reason_hash");
+                }
             }
             if has_new_text || is_read {
                 properties.set("text_hash", new_hash.as_str());
@@ -184,6 +195,69 @@ fn is_our_text(text: &str, properties: &Mapping) -> bool {
     [name, stem(name)]
         .iter()
         .any(|title| !title.is_empty() && plain(text) == plain(&format!("\n# {title}")))
+}
+
+/// Whether nobody has changed the reason that we wrote.
+fn is_our_reason(top: &str, properties: &Mapping) -> bool {
+    let Some(reason) = said(properties, "reason") else {
+        return false;
+    };
+    match said(properties, "reason_hash") {
+        Some(hash) => hash_text(reason) == hash,
+        // A note of an older version. These are all that were always the same, and a user would not write them.
+        None => {
+            let fixed = [DocumentError::Empty, DocumentError::Encrypted].map(|it| it.to_string());
+            let is_fixed = reason == UNSUPPORTED_TYPE || fixed.iter().any(|it| it == reason);
+            is_fixed && !has_comment(top, "reason")
+        }
+    }
+}
+
+/// Whether the line of a property has a comment, which would go away with it. Also if that is not sure.
+fn has_comment(top: &str, name: &str) -> bool {
+    let Ok(other) = change_properties(top, |properties| properties.set(name, "x")) else {
+        return true;
+    };
+    !other.lines().any(|line| {
+        let value = line.strip_prefix(name).and_then(|it| it.strip_prefix(':'));
+        value.is_some_and(|value| matches!(value.trim(), "x" | "'x'" | "\"x\""))
+    })
+}
+
+/// The note, which says that this version of the document is done, if nothing else can be changed in its properties. For example if all of
+/// them are in `{…}`. Only the value is another one, which is checked by reading the properties again.
+pub(crate) fn note_as_done(old: &str, document: &Document) -> Option<String> {
+    let (_, text) = extract_frontmatter(old);
+    let top = &old[..old.len() - text.len()];
+    let mut top = with_value(top, "source_hash", &document.source_hash)?;
+    if said(&properties_of(&top), "status") == Some(STATUS_FAILED) {
+        top = with_value(&top, "status", document.status)?;
+    }
+    Some(top + text)
+}
+
+fn with_value(top: &str, name: &str, value: &str) -> Option<String> {
+    /// Each try reads the properties. The value is not far behind the name.
+    const MAX_TRIES: usize = 20;
+
+    let before = properties_of(top);
+    let mut wanted = before.clone();
+    wanted.insert(name.into(), value.into());
+    let is_right = |changed: &String| properties_of(changed) == wanted;
+    if !before.contains_key(name) {
+        let end = top.rfind('}')?;
+        let with = |comma| format!("{}{comma} {name}: \"{value}\"{}", &top[..end], &top[end..]);
+        return [with(","), with("")].into_iter().find(is_right);
+    }
+    let old = said(&before, name).filter(|old| !old.is_empty())?;
+    let start = top.find(name)?;
+    let places = top[start..].match_indices(old).take(MAX_TRIES);
+    places
+        .map(|(at, _)| {
+            let at = start + at;
+            format!("{}{value}{}", &top[..at], &top[at + old.len()..])
+        })
+        .find(is_right)
 }
 
 pub(crate) fn properties_of(note: &str) -> Mapping {
@@ -336,7 +410,7 @@ pub(crate) mod tests {
     fn a_note_without_a_hash_counts_as_changed_unless_it_is_empty() {
         let old = |text: &str| {
             format!(
-                "---\nsource_path: raw/talk.pdf\nsource_hash: old\nstatus: failed\nreason: x\n---\n{text}"
+                "---\nsource_path: raw/talk.pdf\nsource_hash: old\nstatus: failed\nreason: unsupported file type\n---\n{text}"
             )
         };
         for text in ["\n# talk\n", "\n# talk.pdf\n", "\r\n# talk"] {
@@ -380,6 +454,93 @@ pub(crate) mod tests {
         let found = updated(&own, &unsupported).note;
         assert!(found.contains("status: reading\nsource_hash: sha256:new\n"));
         assert!(found.ends_with("\n# Old\n\none\n"), "{found}");
+    }
+
+    #[test]
+    fn a_reason_of_the_user_stays() {
+        let failed = broken(ItemOutcome::Failed, STATUS_FAILED);
+        let ours = updated(&note("status: ingested\n"), &failed).note;
+        assert!(
+            ours.contains("reason: it is broken\nreason_hash: "),
+            "{ours}"
+        );
+        let read = document("New", "two");
+        assert!(!updated(&ours, &read).note.contains("reason"));
+
+        let line = "reason: it is broken\n";
+        for own in [
+            "reason: 'My explanation' # user\n",
+            "reason: it is broken, ask them\n",
+            "reason: it is broken # since May\n",
+            "reason:\n",
+            "reason: [a]\n",
+        ] {
+            let mine = ours.replace(line, own);
+            let found = updated(&mine, &read).note;
+            assert!(found.contains(own), "{found}");
+            assert!(!found.contains("reason_hash"), "{found}");
+            assert!(found.contains("status: ingested\n"));
+            // Nor does another error replace it.
+            let other = Document {
+                reason: Some("other".to_string()),
+                source_hash: "sha256:other".to_string(),
+                ..broken(ItemOutcome::Failed, STATUS_FAILED)
+            };
+            let found = updated(&mine, &other).note;
+            let comment = own.split_once('#').map_or(own, |(_, comment)| comment);
+            assert!(found.contains(comment), "{found}");
+            assert_eq!(found.contains("other #"), own.contains("# since"));
+        }
+        let gone = ours.replace(line, "");
+        assert!(!updated(&gone, &failed).note.contains("reason: "));
+
+        // An older version wrote no hash.
+        let old = |reason: &str| note(&format!("status: unsupported\nreason: {reason}\n"));
+        for (reason, stays) in [
+            ("unsupported file type", false),
+            ("document contained no extractable text", false),
+            ("unsupported file type # mine", true),
+            ("'failed to parse epub document: x'", true),
+            ("mine", true),
+        ] {
+            let found = updated(&old(reason), &read).note;
+            assert_eq!(found.contains(reason), stays, "{found}");
+        }
+    }
+
+    #[test]
+    fn a_count_with_a_comment_does_not_go_away() {
+        let failed = broken(ItemOutcome::Failed, STATUS_FAILED);
+        let own = "page_count: 1 # not the cover\n";
+        let found = updated(&note(&format!("status: ingested\n{own}")), &failed);
+        assert!(
+            found.has_new_text && found.note.contains(own),
+            "{}",
+            found.note
+        );
+    }
+
+    #[test]
+    fn a_note_can_say_that_a_version_is_done_whatever_its_properties_are() {
+        let done = |note: &str| note_as_done(note, &document("New", "two"));
+        for (own, wanted) in [
+            (
+                "{source_path: raw/old, source_hash: old} # old",
+                "{source_path: raw/old, source_hash: sha256:new} # old",
+            ),
+            (
+                "{source_hash: 'failed', status: failed, a: failed}",
+                "{source_hash: 'sha256:new', status: ingested, a: failed}",
+            ),
+            ("{a: 1} # }", "{a: 1} # }"),
+            ("{a: 1}", "{a: 1, source_hash: \"sha256:new\"}"),
+            ("{a: 1,}", "{a: 1, source_hash: \"sha256:new\"}"),
+            ("source_hash: &h old\nb: *h", "source_hash: &h old\nb: *h"),
+        ] {
+            let [own, wanted] = [own, wanted].map(|it| format!("---\n{it}\n---\nold"));
+            let found = done(&own).unwrap_or(own);
+            assert_eq!(found, wanted);
+        }
     }
 
     #[test]

@@ -492,9 +492,10 @@ changes or is renamed, nothing of it is lost:
 - **Properties that you add** stay as they are written.
 - **Properties of the ingestion** get the new values. If you have changed the
   `title` or the `status`, yours stays. The same goes for a `page_count` or
-  `chapter_count` that is not a number, and for a `reason` that you wrote. One
-  that you have taken away does not come back. `source_path`, `source_hash`,
-  `source_mtime`, `ingested_at` and `text_hash` always get the new value, as the
+  `chapter_count` that is not a number, and for a `reason` that you wrote. What
+  has a comment on its line is not taken away. One that you have taken away does
+  not come back. `source_path`, `source_hash`,
+  `source_mtime`, `ingested_at`, `text_hash` and `reason_hash` always get the new value, as the
   next pass needs them to know the document again.
 - **The text** is replaced only if it is still the one that the ingestion wrote.
   `text_hash` says which one that was. Other line endings, and empty lines at the
@@ -507,6 +508,9 @@ changes or is renamed, nothing of it is lost:
   text too. If you change it, it stays, and a further one is made.
 - A note from before `text_hash` was written counts as changed, because nobody can
   say whether it was. So the next version of its document makes a second note.
+- If you change or remove `source_path`, or if the properties cannot be read any
+  more, nobody knows which document the note is about. It stays as it is, and the
+  document gets a new note.
 - If a changed document cannot be read, your text stays. A text of the ingestion
   is replaced by the heading and the `reason`. If you have given the note a
   `status` of your own, the text stays in both cases.
@@ -515,8 +519,11 @@ changes or is renamed, nothing of it is lost:
 
 A note is only replaced or deleted if nobody has saved it since it was read. If
 somebody saves it all the time, the document counts as failed, and the next pass
-tries again. A note whose properties cannot be changed safely, for example because
-all of them are in `{…}`, stays as it is, and the new text goes into a second note.
+tries again. So does one whose note cannot be saved, for example because it is
+read-only: nothing is written for it then, and the other documents go on. A note
+whose properties cannot be changed safely, for example because all of them are in
+`{…}`, stays as it is except for its `source_hash`, and the new text goes into a
+second note. A name that is too long for ` (new text)` is cut for the second note.
 
 Each pass also appends one greppable line per **state-changing** action to a
 per-vault append-only ledger at `raw/log.md` (#264):
@@ -527,7 +534,7 @@ per-vault append-only ledger at `raw/log.md` (#264):
 
 Status tokens are `ingested | reingest | kept | renamed | failed | unsupported`. An
 entry with `kept` ends with ` | new_text=` and the path of the second note. The JSON
-output lists these pairs in `new_texts`, and the text output has a line for each.
+output lists these pairs in `new_texts`, and the text output has a line for each. Notes that could not be saved are in `errors`, with the reason.
 Steady-state no-ops (unchanged files) are intentionally **not** logged, so the
 ledger stays a meaningful audit trail rather than a per-tick heartbeat. The
 ledger is purely derived observability — deleting `log.md` is always safe (it

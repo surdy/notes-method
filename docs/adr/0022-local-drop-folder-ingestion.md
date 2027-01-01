@@ -109,9 +109,11 @@ The note is also the user's. A changed document does not write its note anew:
 
 - Only the worker's own properties change, each on its own line. One that the user
   has changed keeps their value, except for those that identify the document
-  (`source_path`, `source_hash`, `source_mtime`, `ingested_at`, `text_hash`). The
+  (`source_path`, `source_hash`, `source_mtime`, `ingested_at`, `text_hash`, `reason_hash`). The
   worker takes a value for its own if it looks like one: a `title` that is also the
-  heading or the file name, one of the three `status` values, a number as a count.
+  heading or the file name, one of the three `status` values, a number as a count, a `reason` with the hash
+  `reason_hash`. A line with a comment is never removed. A `reason` of an older
+  version has no hash, so one that names the error of a parser stays.
 - The text is replaced only if its hash is still `text_hash`. The hash is taken
   without regard to line endings and empty lines at the end, which editors change.
 - Otherwise the new text goes into a second note, `<name> (new text).md`, with
@@ -120,7 +122,23 @@ The note is also the user's. A changed document does not write its note anew:
   the new `source_hash`, which says that this version is done, and the `text_hash`
   of the new text, so a user who takes that text over gets updates in place again.
 - A note without `text_hash` counts as changed, unless it has nothing but the heading.
-- Each write and each deletion first checks that the note is the one that was read.
+- If nothing else can be changed in the properties, such as `{…}` on one line, only
+  the value of `source_hash` is replaced, so the note still says which version is done.
+- Each write and each deletion first checks that the note is the one that was read,
+  and whether it may be written, before a second note is made. A note that cannot be
+  saved counts as failed, and the other documents go on.
+
+Known limits:
+
+- What another program saves in the instant between that last check and the replacing
+  or deleting of the file is lost, as with all notes that Notesmith saves.
+- If the user changes or removes `source_path`, or if the properties cannot be read,
+  nobody knows whose note it is: it stays untouched, and the document gets a new note,
+  which the report counts as `ingested`.
+- In a linked folder, which the scan does not enter, a second note is found by its name
+  only. After the user has renamed it, the next version makes one more; nothing is lost.
+- No link can lead to a note with `#`, `^`, `|`, `[` or `]` in its path, in Obsidian
+  neither, so `belongs_to` is its path as text then.
 
 Rejected: merging both texts (there is no common ancestor to merge from, as the old
 document is gone), and adding `text_hash` to all old notes in one pass (it would
