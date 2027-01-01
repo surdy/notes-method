@@ -107,7 +107,10 @@
 		const parts = page && 'parts' in page.answer ? page.answer.parts : [];
 		const files = new Set([path!, ...parts.map(({ file }) => file)]);
 		const isMissingSome = !!noteElement?.querySelector('.internal-embed.mod-empty');
-		return isAffected({ path: path!, hash: page?.hash ?? '', files, isMissingSome }, change);
+		const embeds = noteElement?.querySelectorAll('.internal-embed:not(.markdown-embed):not(.mod-empty)') ?? [];
+		const others = Array.from(embeds, (it) => it.getAttribute('src') ?? '');
+		const titleOf = (changed: string) => vaultStore.notes.find((it) => it.path === changed)?.title;
+		return isAffected({ path: path!, hash: page?.hash ?? '', files, isMissingSome, others }, change, titleOf);
 	}
 
 	async function reload() {

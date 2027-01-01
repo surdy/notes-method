@@ -65,6 +65,11 @@ pub fn link_changes(
     let cache = VaultCache::open_in_memory()?;
     cache.set_other_files(VAULT, other_files, &[])?;
     cache.reindex(VAULT, notes)?;
+    changes_in(&cache)
+}
+
+/// `cache` has only this vault.
+fn changes_in(cache: &VaultCache) -> anyhow::Result<(usize, Vec<LinkChange>)> {
     let conn = cache.connection();
     let mut select = conn.prepare("SELECT path, title FROM notes")?;
     let rows = select.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
@@ -170,6 +175,36 @@ impl Before {
 mod tests {
     use super::*;
     use notesmith_core::{VaultName, VaultPath};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    /// Not by the time, which says more about the computer.
+    #[test]
+    fn the_work_grows_with_the_links() {
+        let work = |count: usize| {
+            let notes: Vec<_> = (0..count)
+                .map(|i| {
+                    let path = VaultPath::new(format!("a{i}/README.md"));
+                    let text = "[[README]] [x](README.md) [x](gone.md) [[gone]]";
+                    notesmith_vault::parse_note(&VaultName::new("v"), &path, text)
+                })
+                .collect();
+            let cache = VaultCache::open_in_memory().unwrap();
+            cache.reindex("v", &notes).unwrap();
+            let steps = Arc::new(AtomicU64::new(0));
+            let counter = Arc::clone(&steps);
+            let count_it = move || {
+                counter.fetch_add(1, Ordering::Relaxed);
+                false
+            };
+            cache.connection().progress_handler(10, Some(count_it));
+            let (links, changes) = changes_in(&cache).unwrap();
+            assert_eq!((links, changes.len()), (4 * count, 3 * count));
+            steps.load(Ordering::Relaxed)
+        };
+        let (few, many) = (work(1000), work(4000));
+        assert!(few > 0 && many < 5 * few, "{few}, {many}");
+    }
 
     #[test]
     fn each_link_that_leads_elsewhere_has_its_reason() {

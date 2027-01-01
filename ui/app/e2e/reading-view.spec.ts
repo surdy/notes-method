@@ -685,6 +685,19 @@ test('a key or a button that was pressed on the page before does not count for t
 	await expect.poll(() => sent).toHaveLength(1);
 });
 
+test('a page with a picture is loaded again when the daemon tells of a note with the name of the picture', async ({ page }) => {
+	const picture = '<p><span class="internal-embed image-embed is-loaded" src="in/Chart 1.png"><img src="in/Chart 1.png"></span></p>';
+	const asked = await open(page, {
+		page: (route) => route.fulfill({ json: { ...PAGE, parts: [{ file: 'Note.md', frame: '', html: picture }], tasks: [] } })
+	});
+	const loads = loadsOf(asked);
+	await tell(page, 'note.updated', 'in/Chart 2.png.md', { hash: 'x' });
+	await page.waitForTimeout(700);
+	expect(loadsOf(asked)).toBe(loads);
+	await tell(page, 'note.updated', 'in/Chart 1.png.md', { hash: 'x' });
+	await expect.poll(() => loadsOf(asked)).toBe(loads + 1);
+});
+
 test('a change of an embedded note counts also while the page is loaded after a click', async ({ page }) => {
 	let [other, release] = ['version one', () => {}];
 	const isReleased = new Promise<void>((done) => (release = done));

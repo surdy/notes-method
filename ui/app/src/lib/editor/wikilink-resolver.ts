@@ -46,6 +46,11 @@ function keyOf(text: string): string {
 	return normal(text).toLowerCase();
 }
 
+/** The name of the file in a link or a path, for comparing. */
+export function nameKey(link: string): string {
+	return keyOf(stripAnchor(link)).split('/').pop() ?? '';
+}
+
 /**
  * The shortest first, then by the alphabet. Only the disk tells some apart, and then the one that is written as the library does comes
  * first. `resolve.rs` in `notesmith-index` has the same order.

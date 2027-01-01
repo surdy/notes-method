@@ -206,6 +206,18 @@ fn other_files_come_and_go() {
 }
 
 #[test]
+fn the_list_has_each_other_file_once() {
+    let like = |count: usize| (0..count).map(move |i| format!("{i:02}/c.png"));
+    let notes: Vec<_> = like(20).map(|path| note(&(path + ".md"), "")).collect();
+    let cache = cache(&notes);
+    let files: Vec<_> = like(30).collect();
+    cache.set_other_files(VAULT, &files, &[]).unwrap();
+    let found = cache.files_like_notes(VAULT).unwrap();
+    assert_eq!(found.len(), 1);
+    assert!(found["00/c.png.md"].iter().eq(&files));
+}
+
+#[test]
 fn other_files_that_could_not_be_looked_at_stay() {
     let cache = cache(&[]);
     let set = |files: &[&str], unreadable: &[&str]| {

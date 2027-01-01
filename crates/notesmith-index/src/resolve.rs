@@ -8,7 +8,7 @@
 //! Files that are no notes count as well: `[[chart.png]]` leads to the picture, and only without it to a note `chart.png.md`. So the
 //! cache has their paths, and no link leads to a note as long as one of them fits.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use notesmith_ofm::{Files, Resolver, normal_path};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -205,8 +205,8 @@ fn for_each_like_a_file(
     Ok(())
 }
 
-/// The other files with the name of a note or its title, by the path of the note. Whoever resolves links on his own has to know them,
-/// and needs no others.
+/// The other files with the name of a note or its title, by the path of the first such note. Whoever resolves links on his own has to
+/// know them, and needs no others. Each is there once, as thousands of notes and files can have one name.
 pub(crate) fn files_like_notes(
     conn: &Connection,
     vault_name: &str,
@@ -214,7 +214,11 @@ pub(crate) fn files_like_notes(
     let mut all: HashMap<String, BTreeSet<String>> = HashMap::new();
     let mut select = conn
         .prepare_cached("SELECT path FROM other_files WHERE vault_name = ?1 AND name_key = ?2")?;
+    let mut known = HashSet::new();
     for_each_like_a_file(conn, vault_name, |note, _, key| {
+        if !known.insert(key.to_string()) {
+            return Ok(());
+        }
         for file in select.query_map([vault_name, key], |row| row.get(0))? {
             all.entry(note.to_string()).or_default().insert(file?);
         }

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { isAffected, Reloads, type VaultChange } from './note-reload';
 
 describe('isAffected', () => {
-	const page = { path: 'a.md', hash: 'one', files: new Set(['a.md', 'in/b.md']), isMissingSome: false };
+	const page = { path: 'a.md', hash: 'one', files: new Set(['a.md', 'in/b.md']), isMissingSome: false, others: [] };
 	const change = (path: string, more: Partial<Exclude<VaultChange, 'any'>> = {}) => ({ paths: [path], hasNewNames: false, ...more });
 
 	it.each([
@@ -22,6 +22,13 @@ describe('isAffected', () => {
 		const missing = { ...page, isMissingSome: true };
 		expect(isAffected(missing, change('c.md', { hasNewNames: true }))).toBe(true);
 		expect(isAffected(missing, change('c.md'))).toBe(false);
+	});
+
+	it('looks at a note with the name of a picture that is shown', () => {
+		const shown = { ...page, others: ['../in/Chart 1.png', 'x.pdf#page=2'] };
+		const titleOf = (path: string) => (path === 't.md' ? 'X.pdf' : 'other');
+		const isIt = (path: string) => isAffected(shown, change(path, { hash: 'one' }), titleOf);
+		expect(['c/chart 1.png.md', 't.md', 'chart 1.md', 'u.md', 'chart.png.md'].map(isIt)).toEqual([true, true, false, false, false]);
 	});
 });
 

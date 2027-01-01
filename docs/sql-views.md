@@ -188,7 +188,9 @@ Each link leads to one note at most, by these rules, which are those of Obsidian
 4. If no file fits, a note with this `title`. Of several, one with the same capitals comes first, then the shortest path.
 
 Files that are no notes count in 2 and 3 as well: `[[chart.png]]` leads to the picture `chart.png`, and only without it to a note `chart.png.md`. `resolved_path`
-is NULL then, as it is always a note.
+is NULL then, as it is always a note. Hidden files and files without an ending, such as `Makefile`, do not count, as in Obsidian.
+The index follows these files when they come and go. Only if such a file is a symbolic link, and not the link but the file behind it goes,
+it can take about five minutes until the index knows.
 
 Links in Markdown, `[a](b.md)`, follow the same rules. The app opens the same note when a link is clicked.
 

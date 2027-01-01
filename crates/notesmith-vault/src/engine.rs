@@ -656,8 +656,9 @@ fn other_file(root: &Path, entry: &DirEntry) -> Option<String> {
 
 /// Whether a file at this path of the vault is no note, and links can lead to it.
 pub fn can_be_other_file(path: &str) -> bool {
-    let is_kept_out = |name: &str| name.starts_with('.') || is_reserved_folder(name);
-    !path.split('/').any(is_kept_out) && !is_markdown_file_name(Path::new(path))
+    notesmith_ofm::is_seen_file(path)
+        && !path.split('/').any(is_reserved_folder)
+        && !is_markdown_file_name(Path::new(path))
 }
 
 fn read_notes(root: &Path, start: &Path) -> InFolder<Note> {
@@ -1226,6 +1227,8 @@ mod tests {
             "b.png",
             "f/c d.PDF",
             "f/Makefile",
+            "f.d/Makefile",
+            "f/no end.",
             "f.png/e.MD",
             ".hidden/g.png",
             "f/.h.png",
@@ -1238,14 +1241,14 @@ mod tests {
             others.sort();
             others
         };
-        assert_eq!(others("f"), ["f/Makefile", "f/c d.PDF"]);
+        assert_eq!(others("f"), ["f/c d.PDF"]);
         #[cfg(unix)]
         {
             use std::os::unix::fs::symlink;
             symlink(root.path().join("b.png"), root.path().join("link.png")).unwrap();
             symlink(root.path().join("f"), root.path().join("link.f")).unwrap();
             symlink("nowhere", root.path().join("gone.png")).unwrap();
-            assert_eq!(others(""), ["b.png", "f/Makefile", "f/c d.PDF", "link.png"]);
+            assert_eq!(others(""), ["b.png", "f/c d.PDF", "link.png"]);
         }
     }
 

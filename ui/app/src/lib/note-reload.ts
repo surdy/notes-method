@@ -1,3 +1,5 @@
+import { nameKey } from './editor/wikilink-resolver';
+
 /** When the page of a note is loaded again after changes in the vault. */
 
 /** What is new in a vault. `'any'`: nobody knows, or the daemon has started again. */
@@ -11,13 +13,27 @@ export interface PageFiles {
 	files: ReadonlySet<string>;
 	/** Whether something is embedded that is not there. */
 	isMissingSome: boolean;
+	/** The links of the embeds that show a picture or another file that is no note. */
+	others: readonly string[];
 }
 
-export function isAffected({ path, hash, files, isMissingSome }: PageFiles, change: VaultChange): boolean {
+/**
+ * `titleOf` gives the title of a note. The daemon tells of a note `chart.png.md`, or one with the title `chart.png`, if a file `chart.png`
+ * comes or goes: `![[chart.png]]` shows the note only without the file.
+ */
+export function isAffected(
+	{ path, hash, files, isMissingSome, others }: PageFiles,
+	change: VaultChange,
+	titleOf: (path: string) => string | undefined = () => undefined
+): boolean {
 	if (change === 'any') return true;
 	// Such as after a click on a task: the page has it already.
 	const isKnown = (changed: string) => changed === path && change.hash !== undefined && change.hash === hash;
-	return (change.hasNewNames && isMissingSome) || change.paths.some((changed) => files.has(changed) && !isKnown(changed));
+	if (change.hasNewNames && isMissingSome) return true;
+	const shown = new Set(others.map(nameKey));
+	const isLikeOther = (changed: string) =>
+		shown.size > 0 && [changed.replace(/\.md$/i, ''), titleOf(changed) ?? ''].some((name) => shown.has(nameKey(name)));
+	return change.paths.some((changed) => (files.has(changed) && !isKnown(changed)) || isLikeOther(changed));
 }
 
 /** Programs write a file in several steps, and one change can be told in several events. */

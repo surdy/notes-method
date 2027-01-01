@@ -40,7 +40,8 @@ pub struct NoteSummary {
     pub updated_at: Option<String>,
     pub mtime_unix: i64,
     pub frontmatter: Value,
-    /// The files that are no notes and have the name of this one, without its `.md`, or its title. A link leads to them first.
+    /// The files that are no notes and have the name of this one, without its `.md`, or its title. A link leads to them first. If more
+    /// notes are like them, only the first has them.
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     pub other_files: BTreeSet<String>,
 }

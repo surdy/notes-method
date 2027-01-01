@@ -87,15 +87,11 @@ struct Node {
 }
 
 impl Files {
-    /// Of all paths, with `/` between their parts. Obsidian does not see what starts with a dot, nor a file whose name has no
-    /// ending, such as `Makefile`. A path is found in the form that Obsidian has, see [`Resolver::text`].
+    /// Of all paths, with `/` between their parts. Only those count that [`is_seen`] says. A path is found in the form that Obsidian
+    /// has, see [`Resolver::text`].
     pub fn new<'p>(paths: impl IntoIterator<Item = &'p str>) -> Self {
-        let is_seen = |path: &&str| {
-            let is_hidden = path.split('/').any(|part| part.starts_with('.'));
-            let (_, ending) = path.rsplit_once('.').unwrap_or_default();
-            !is_hidden && !ending.is_empty() && !ending.contains('/')
-        };
-        let mut paths: Vec<_> = paths.into_iter().filter(is_seen).map(normal).collect();
+        let paths = paths.into_iter().filter(|path| is_seen(path));
+        let mut paths: Vec<_> = paths.map(normal).collect();
         paths.sort_by_cached_key(|path| (path.encode_utf16().count(), path.clone()));
         let keys = Texts::new(paths.iter().map(|path| path.to_lowercase()));
         let paths = Texts::new(paths.into_iter());
@@ -327,6 +323,14 @@ impl Files {
             .or_else(|| self.find(&(link + ".md"), &folder, is_whole, steps))
             .map(str::to_string)
     }
+}
+
+/// Whether a link can lead to a file at this path. Obsidian does not see what starts with a dot, nor a file whose name has no ending,
+/// such as `Makefile`.
+pub fn is_seen(path: &str) -> bool {
+    let is_hidden = path.split('/').any(|part| part.starts_with('.'));
+    let (_, ending) = path.rsplit_once('.').unwrap_or_default();
+    !is_hidden && !ending.is_empty() && !ending.contains('/')
 }
 
 /// How [`Files`] writes a path: in Unicode's form C, and with a space for each U+00A0. Whoever has the files needs it to find the
