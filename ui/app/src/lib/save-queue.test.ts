@@ -299,7 +299,7 @@ describe('what the queue sends', () => {
 		await offlineQueue.enqueue({ ...save, path: 'b.md', content: 'mine too' });
 		await offlineQueue.enqueue({ ...save, path: 'c.md', content: 'of an older app' });
 		// The page that is gone wrote this one down as well.
-		keptTexts.put({ id: 'known', vault: 'v', path: 'b.md', text: 'mine too', hash: 'v0' });
+		keptTexts.put({ vault: 'v', path: 'b.md', text: 'mine too', hash: 'v0' });
 		await queue.flushOnReconnect();
 		const kept = keptTexts.all().map(({ path, text, hash, failed }) => [path, text, hash, failed]);
 		const failed = { kind: 'other', message: 'a.md is read-only' };
