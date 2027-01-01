@@ -497,6 +497,11 @@ impl Elements {
         }
     }
 
+    /// A field that nobody sees, in a table and in no cell of it. A browser leaves it there, and nothing starts again for it.
+    pub(crate) fn start_hidden(&mut self) {
+        self.close_columns();
+    }
+
     /// A start tag. It has to go if it does not count.
     pub(crate) fn start(&mut self, element: &'static Element, is_of_note: bool) -> bool {
         if is_of_note && self.selects > 0 {

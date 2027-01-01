@@ -572,7 +572,7 @@ fn is_own_class(name: &str) -> bool {
 
 /// Where the value of this attribute is in a tag that the cleaner wrote: a space is before each name, and each value is in double
 /// quotes, with none in it. One after the other, because a value can end with ` dir=` too.
-fn value_of(tag: &str, name: &str) -> Option<(usize, usize)> {
+pub(crate) fn value_of(tag: &str, name: &str) -> Option<(usize, usize)> {
     let mut at = tag.find(' ')?;
     loop {
         let rest = tag.get(at..)?.strip_prefix(' ')?;
@@ -1930,9 +1930,26 @@ impl<'p> Cleaner<'p> {
         }
     }
 
+    /// Whether the tag that is read is that of a field that nobody sees.
+    fn is_hidden(&self, element: &Element) -> bool {
+        let value = self.attributes.find(self.page, "type");
+        element.name == "input"
+            && value
+                .and_then(|it| decoded(it, Rules::Attribute).ok())
+                .is_some_and(|it| it.eq_ignore_ascii_case("hidden"))
+    }
+
     /// Says whether a start tag stays.
     fn start(&mut self, element: &'static Element, is_of_note: bool) -> bool {
         self.is_in_head = false;
+        // Also if it is in something that moves out of the table: how a browser reads a tag is by the table then.
+        let is_by_table = is_of_note && self.open.is_among_cells() && !self.open.is_in_select();
+        if is_by_table && self.is_hidden(element) {
+            self.open.start_hidden();
+            self.write_tags();
+            self.end_gone(false);
+            return true;
+        }
         self.others += usize::from(self.open.is_before_cells() && !element.is_part());
         self.before_start(element);
         let is_table = is_of_note && element.name == "table";
@@ -2433,6 +2450,7 @@ impl<'p> Cleaner<'p> {
         let Some(kind) = allowed(element.name, name) else {
             return false;
         };
+        let as_written = value;
         let value = if name == "value" {
             value
         } else {
@@ -2472,6 +2490,12 @@ impl<'p> Cleaner<'p> {
                 let value = values.find(|it| it.eq_ignore_ascii_case(value));
                 if name == "dir" {
                     self.own_direction = value.copied();
+                    return false;
+                }
+                // For a browser that reads the note it is none that stays in a table, so it is not for `moved.rs` either. On the
+                // page it is the same.
+                if value == Some(&"hidden") && !as_written.eq_ignore_ascii_case("hidden") {
+                    self.html.push(" type=\"hidde&#110;\"");
                     return false;
                 }
                 value.is_some()

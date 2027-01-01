@@ -191,7 +191,7 @@ fn check_balance(page: &str) {
     check_tables(page);
 }
 
-/// Right in a table there are only its parts and white space, and nothing for a browser to move. But an element stays there that would end
+/// Right in a table there are only its parts, white space and hidden fields, and nothing for a browser to move. But an element stays there that would end
 /// something around the table if it were before it, and all behind that.
 fn check_tables(page: &str) {
     let is_beside = |name: &str| {
@@ -215,6 +215,8 @@ fn check_tables(page: &str) {
         } else {
             let is_part = is_beside(name) || matches!(name, "td" | "th" | "caption" | "col");
             let is_right_in = open.last().is_some_and(|it| is_beside(it));
+            // A browser leaves it there.
+            let is_hidden = name == "input" && tag.to_lowercase().contains(" type=\"hidden\"");
             // What is open around it without the tables that it is in, but in no cell of them.
             let mut around: Vec<&str> = Vec::new();
             let mut is_out = false;
@@ -233,7 +235,7 @@ fn check_tables(page: &str) {
             }
             if name == "table" {
                 tables.push((None, None));
-            } else if is_right_in && !is_part {
+            } else if is_right_in && !is_part && !is_hidden {
                 tables.last_mut().unwrap().0 = Some(tag);
             }
             if !matches!(
@@ -1192,6 +1194,45 @@ impl Resolver for Notes<'_> {
 
 fn page_with_notes(source: &str, notes: &[String]) -> Page {
     parts::parts(source, "a.md", notes)
+}
+
+/// The only thing that a note can have right in a table, and that a browser leaves there.
+#[test]
+fn hidden_fields_stay_in_a_table() {
+    for (field, stays) in [
+        ("<input type=hidden value=x>", true),
+        ("<INPUT value=\" type=text\" TYPE=Hidden>", true),
+        ("<input type=\"hid&#100;en\">", true),
+        ("<input type=hidden type=text>", true),
+        ("<input type=text type=hidden>", false),
+        ("<input type=\"hidden \">", false),
+        ("<input value=\" type=hidden\">", false),
+        ("<input>", false),
+        ("<hr type=hidden>", false),
+    ] {
+        for source in [
+            format!("<table>{field}<tr><td>a</td></tr></table><wbr>"),
+            format!("<table><tr>{field}<td>a</td></tr></table><wbr>"),
+            format!("<table><tbody>b{field}c <tr><td>a</td></tr></table><wbr>"),
+            format!("<table><colgroup><col>{field}<tr><td>a</td></tr></table><wbr>"),
+            format!("<p><b>a</p><table> {field} <tr><td>a</td></tr></table><wbr>"),
+            format!("<table><td><table><i>a</i>{field}</table></td></table><wbr>"),
+        ] {
+            let page = page(&source).replace(BUTTON, "");
+            check_balance(&page);
+            assert_eq!(shape(&page), shape(&source), "{source}\n{page}");
+            let field = page.find("<input").or(page.find("<hr")).unwrap();
+            let table = page[..field].rfind("<table");
+            let is_in = table.is_some_and(|at| !page[at..field].contains("</table"));
+            // The one in a cell is in the table around it in any case.
+            if !source.starts_with("<table><td>") {
+                assert_eq!(is_in, stays, "{source}\n{page}");
+            }
+        }
+    }
+    // A table with one is still alone, and its cells have directions.
+    assert!(page("<table><input type=hidden><td>a</table>").contains("<td dir"));
+    assert!(!page("<table><input><td>a</table>").contains("<td dir"));
 }
 
 /// What would end an item around a table stays in the innermost one, and what is around that leaves the outer one.

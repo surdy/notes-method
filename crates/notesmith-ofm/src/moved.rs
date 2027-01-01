@@ -4,10 +4,14 @@
 //! This reads a page as the cleaner writes it: each end tag belongs to the last start tag that has none yet, and in texts and values `<` and
 //! `>` are escaped. A text that moves is between [`START`] and [`END`], because only the cleaner knows that of white space. These stay on the page.
 //!
+//! What a browser leaves in the table too is a hidden field. The standard has more of that, and no page of a note has it: `style`, `script`,
+//! `template`, `form` and comments.
+//!
 //! **Some of it stays in the table**, and a browser moves it: what would end something around the table if it were before it. No page can say
 //! `<h1><h1>`, but a browser has that of `<h1><table><h1>`. All behind it in the same table stays too, or it would come before it.
 
 use crate::Refusal;
+use crate::clean::value_of;
 use crate::html::Html;
 use crate::open::{Element, stops_items};
 use crate::source::offset;
@@ -207,6 +211,10 @@ impl Moves {
                 self.end(offset(at))?;
                 continue;
             }
+            let is_beside = self.open.last().is_some_and(Level::is_beside_cells);
+            if is_beside && name == "input" && is_hidden(tag) {
+                continue;
+            }
             self.start(element, offset(start))?;
             if is_icon || element.is_some_and(Element::is_void) {
                 self.end(offset(at))?;
@@ -214,6 +222,11 @@ impl Moves {
         }
         Ok(())
     }
+}
+
+fn is_hidden(tag: &str) -> bool {
+    let value = value_of(tag, "type").and_then(|(from, to)| tag.get(from..to));
+    value.is_some_and(|it| it.eq_ignore_ascii_case("hidden"))
 }
 
 /// A part of the page that is written.
