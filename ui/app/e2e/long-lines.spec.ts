@@ -51,24 +51,7 @@ const long = WORDS.repeat(1100);
 const broken = `${WORDS.repeat(5)}<br>`.repeat(220);
 
 const HEBREW = '\u05db\u05de\u05d4 \u05de\u05d9\u05dc\u05d9\u05dd \u05db\u05d0\u05df ';
-const own = (inner: string, more = '') => `<p style="${CAPS}; unicode-bidi: plaintext${more}">${inner}</p>`;
-const [english, hebrew] = [WORDS.repeat(700), HEBREW.repeat(2500)];
-
-/** Each line has the direction of its first letter, and so have all lines that go on with it. */
-const DIRECTIONS: Record<string, string> = {
-	'own direction, English first': own(`An English start. ${hebrew} English end.`),
-	'own direction, Hebrew first': own(`${HEBREW}${english}${HEBREW}`),
-	'own direction, digits first': own(`${'12 (34), '.repeat(5)}${hebrew}${english}`),
-	'own direction, with breaks': own(`An English start. ${hebrew}<br>${HEBREW}${english}<br>12 ${hebrew}<br>12 ${english}`),
-	'own direction, breaks in the text': own(`An English start. ${hebrew}\n${HEBREW}${english}\n12 ${hebrew}\n12 ${english}`, '; white-space: pre-wrap'),
-	'own direction, in elements': own(`An <b>English</b> start. <i>${hebrew}</i> <b>${HEBREW}</b>${hebrew}<br><bdi>abc</bdi> <i>${hebrew}</i>${english}`),
-	'own direction, indented': own(`An English start. ${hebrew}`, '; text-indent: 2em'),
-	'own direction, Hebrew first, indented': own(`${HEBREW}${english}`, '; text-indent: 2em'),
-	'direction by itself, English first': `<p dir="auto" style="${CAPS}">An English start. ${hebrew}<br>${hebrew}</p>`,
-	'direction by itself, Hebrew first': `<p dir="auto" style="${CAPS}">${HEBREW}${english}<br>${english}</p>`,
-	'direction by itself, around it': `<blockquote dir="auto" style="${CAPS}"><p>12 ${hebrew}<br>${english}</p></blockquote>`,
-	'direction by itself, in code': `<pre dir="auto" style="${CAPS}; white-space: pre-wrap">An English start. ${hebrew}\n${hebrew}\n${english}</pre>`
-};
+const [english, hebrew] = [WORDS.repeat(1100), HEBREW.repeat(2500)];
 
 /** Each has small capitals, which are parted in no columns too. */
 const CASES: Record<string, string> = {
@@ -85,7 +68,7 @@ const CASES: Record<string, string> = {
 	justified: `<p style="${CAPS}; text-align: justify; text-indent: 1em">${long}</p>`,
 	'last line at the right': `<p style="${CAPS}; text-align-last: right">${long}</p>`,
 	'from right to left': `<p dir="rtl" style="${CAPS}; text-indent: 2em">${long}</p>`,
-	'letters from right to left': `<p style="${CAPS}; text-indent: 2em; direction: rtl; unicode-bidi: bidi-override">${long}</p>`,
+	'in Hebrew': `<p dir="rtl" style="${CAPS}; text-indent: 2em">${hebrew}</p>`,
 	'in an item': `<ul><li style="${CAPS}; text-indent: 1em">${long}</li></ul>`,
 	'in an item with its bullet inside': `<ul style="list-style-position: inside"><li style="${CAPS}">${long}</li></ul>`,
 	'in an item with its bullet inside, indented': `<ul style="list-style-position: inside"><li style="${CAPS}; text-indent: 1em">${long}</li></ul>`,
@@ -149,23 +132,30 @@ test('a paragraph is whole where a browser has it in no time', async ({ page }) 
 	expect(parted).toEqual(whole);
 });
 
-test('letters that a style puts from right to left are so in each part', async ({ page }) => {
-	await open(page);
-	const { parts } = await linesOf(page, CASES['letters from right to left']);
-	expect(parts).toBeGreaterThan(1);
-	const areTurned = await page.locator('.line-rest').evaluateAll((all) =>
-		all.map((part) => {
-			const [first, second] = [0, 1].map((at) => {
-				const range = document.createRange();
-				range.setStart(part.firstChild!, at);
-				range.setEnd(part.firstChild!, at + 1);
-				return range.getBoundingClientRect().left;
-			});
-			return first > second;
-		})
-	);
-	expect(new Set(areTurned)).toEqual(new Set([true]));
-});
+/** Something says in which order the letters are, so that a part could have another order than the whole. */
+const TURNED: Record<string, string> = {
+	'an English start': `<p style="${CAPS}; unicode-bidi: plaintext">An English start. ${hebrew}</p>`,
+	'a Hebrew start': `<p style="${CAPS}; unicode-bidi: plaintext; text-indent: 2em">${HEBREW}${english}</p>`,
+	'digits first, and a break': `<p style="${CAPS}; unicode-bidi: plaintext">12 (34) ${hebrew}<br>12 ${english}</p>`,
+	'an element with its own direction': `<p style="${CAPS}; unicode-bidi: plaintext"><bdi dir="rtl">abc</bdi> ${hebrew}</p>`,
+	'only such an element': `<p style="${CAPS}">${english}<b dir="rtl">abc ${hebrew}</b></p>`,
+	'a style that is inherited': `<p style="${CAPS}; direction: rtl; unicode-bidi: bidi-override"><i style="unicode-bidi: inherit">${english}</i></p>`,
+	'line breaks that stay': `<p style="${CAPS}; unicode-bidi: plaintext; white-space-collapse: preserve">An English start. ${HEBREW.repeat(600)}\n${hebrew}</p>`,
+	'letters from right to left': `<p style="${CAPS}; text-indent: 2em; direction: rtl; unicode-bidi: bidi-override">${english}</p>`,
+	'bdo': `<p style="${CAPS}"><bdo dir="rtl">${english}</bdo></p>`,
+	'a style around it': `<blockquote style="${CAPS}; unicode-bidi: bidi-override"><ul><li>${english}</li></ul></blockquote>`
+};
+
+for (const [name, html] of Object.entries(TURNED)) {
+	test(`a paragraph whose letters have an order of their own is whole: ${name}`, async ({ page }) => {
+		await open(page);
+		const { whole, parted, parts } = await linesOf(page, html);
+		expect(parts).toBe(0);
+		expect(await page.locator('.note-html div').count()).toBe(0);
+		expect(whole.length).toBeGreaterThan(50);
+		expect(parted).toEqual(whole);
+	});
+}
 
 test('each line before a break is the last one of its text, also in the parts', async ({ page }) => {
 	await open(page);
@@ -178,76 +168,4 @@ test('each line before a break is the last one of its text, also in the parts', 
 	const atEdge = (all: LineAt[]) => all.filter(({ right }) => edge - right < 1.5).length;
 	expect(atEdge(whole)).toBeGreaterThanOrEqual(220);
 	expect(atEdge(parted)).toBeGreaterThanOrEqual(atEdge(whole) - 2 * parts);
-});
-
-type Side = 'left' | 'right' | 'full' | 'neither' | 'none';
-
-/** At which side the line of every hundredth letter is, in the note as it is written and as it is shown. */
-const sidesOf = (page: Page, html: string): Promise<{ whole: Side[]; parted: Side[]; parts: number }> =>
-	page.evaluate(async (html) => {
-		const { partLongLines } = await import(/* @vite-ignore */ '/app/src/lib/long-lines.ts' as string);
-		const note = document.querySelector('.note-html')!;
-		const sides = () => {
-			const element = note.querySelector('p, pre')!;
-			const [outer, style] = [element.getBoundingClientRect(), getComputedStyle(element)];
-			const box = { left: outer.left + parseFloat(style.paddingLeft) + parseFloat(style.borderLeftWidth), right: outer.right - parseFloat(style.paddingRight) - parseFloat(style.borderRightWidth) };
-			const rows = new Map<number, { left: number; right: number }>();
-			const places: number[] = [];
-			const range = document.createRange();
-			const texts = document.createTreeWalker(note, NodeFilter.SHOW_TEXT);
-			let count = 0;
-			for (let text = texts.nextNode() as Text | null; text; text = texts.nextNode() as Text | null) {
-				range.selectNodeContents(text);
-				for (const { left, right, bottom, width } of range.getClientRects()) {
-					if (width < 1) continue;
-					const row = rows.get(Math.round(bottom)) ?? { left, right };
-					rows.set(Math.round(bottom), { left: Math.min(left, row.left), right: Math.max(right, row.right) });
-				}
-				for (let at = (100 - (count % 100)) % 100; at < text.length; at += 100) {
-					range.setStart(text, at);
-					range.setEnd(text, at + 1);
-					const rect = [...range.getClientRects()].at(-1);
-					places.push(rect && rect.width > 0 ? Math.round(rect.bottom) : NaN);
-				}
-				count += text.length;
-			}
-			return places.map((place) => {
-				const row = [place, place - 1, place + 1].map((it) => rows.get(it)).find((it) => it);
-				if (!row) return 'none';
-				const [before, after] = [row.left - box.left > 2, box.right - row.right > 2];
-				return before && after ? 'neither' : before ? 'right' : after ? 'left' : 'full';
-			});
-		};
-		note.innerHTML = html;
-		const whole = sides();
-		note.innerHTML = '';
-		const nodes = document.createRange().createContextualFragment(html);
-		await partLongLines(nodes, async () => {});
-		note.append(nodes);
-		return { whole, parted: sides(), parts: note.querySelectorAll('.line-rest').length };
-	}, html) as Promise<{ whole: Side[]; parted: Side[]; parts: number }>;
-
-for (const [name, html] of Object.entries(DIRECTIONS)) {
-	test(`the parts of a paragraph have its direction: ${name}`, async ({ page }) => {
-		await open(page);
-		const { whole, parted, parts } = await sidesOf(page, html);
-		expect(parts).toBeGreaterThan(1);
-		expect(parted).toHaveLength(whole.length);
-		const isSide = (side: Side) => side === 'left' || side === 'right';
-		const both = whole.map((side, at) => [side, parted[at], `${at}`]).filter(([one, other]) => isSide(one as Side) && isSide(other as Side));
-		expect(both.length).toBeGreaterThan(100);
-		const others = both.filter(([one, other]) => one !== other);
-		expect(others.length, `${others.length} of ${both.length}: ${others.slice(0, 3).join(' ')} … ${others.at(-1)}`).toBe(0);
-		// Only the first line is indented.
-		const neither = (sides: Side[]) => sides.filter((side) => side === 'neither').length;
-		expect(neither(parted)).toBeLessThanOrEqual(neither(whole) + 1);
-	});
-}
-
-test('the parts of a paragraph in columns have its direction', async ({ page }) => {
-	await open(page);
-	const html = `<div style="columns: 3"><div style="columns: 2"><p style="unicode-bidi: plaintext">An English start. ${HEBREW.repeat(250)}</p></div></div>`;
-	expect((await linesOf(page, html)).parts).toBeGreaterThan(1);
-	const classes = await page.locator('.line-rest').evaluateAll((all) => all.map((it) => it.className));
-	expect(new Set(classes)).toEqual(new Set(['line-rest line-own line-ltr']));
 });

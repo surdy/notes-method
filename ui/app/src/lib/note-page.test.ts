@@ -343,15 +343,6 @@ it('knows where the reader wants to be', async () => {
 	expect(list!.childElementCount).toBe(5000);
 });
 
-it('keeps the direction of each line of code, also in parts', async () => {
-	const line = `a ${'\u05d0\u05d1\u05d2 '.repeat(30_000)}`;
-	const { element } = await shown(answer(`<pre dir="auto"><code>${line}\n${line.slice(2)}</code></pre>`));
-	const classes = [...element.querySelectorAll('pre div')].map((it) => it.className);
-	expect(classes[1]).toBe('line-rest line-own line-ltr');
-	expect(classes.at(-1)).toBe('line-rest line-own');
-	expect(element.querySelector('pre')!.dir).toBe('auto');
-}, 60_000);
-
 it('says the direction of a long text itself', async () => {
 	const long = '<p dir="auto">abc</p>'.repeat(101);
 	const page = async (start: string) => (await shown(answer(`<div dir="auto">${start}${long}</div>`))).element;
@@ -692,6 +683,52 @@ describe('limits', () => {
 		expect(element.hasAttribute('data-slow-letters')).toBe(false);
 	});
 
+	it('leave a paragraph whole where something says in which order its letters are', async () => {
+		const text = 'a '.repeat(10_000);
+		const cases = [
+			(inner: string) => `<p style="font-variant: small-caps; unicode-bidi: plaintext">${inner}</p>`,
+			(inner: string) => `<p><bdo dir="rtl">${inner}</bdo></p>`,
+			(inner: string) => `<p style="font-variant: small-caps">${inner}<bdi>x</bdi></p>`,
+			(inner: string) => `<div style="unicode-bidi: isolate"><p style="font-variant: small-caps">${inner}</p></div>`,
+			(inner: string) => `<span style="font-variant: small-caps">${inner}</span><bdi>x</bdi>`,
+			(inner: string) => `<bdi><p style="font-variant: small-caps">${inner}</p></bdi>`
+		];
+		for (const [at, html] of cases.entries()) {
+			const show = async (inner: string) => {
+				const { element } = await shown(answer(html(inner)));
+				// Not refused, however long it is.
+				expect(element.textContent!.replace(/x$/, '') === inner, `${at}`).toBe(true);
+				expect(element.querySelector('p div, span div'), `${at}`).toBe(null);
+			};
+			await show(text);
+			// Text in no element comes in several calls, and the first one does not know of a `<bdi>` in the next.
+			if (at !== 4) await show(text.repeat(10));
+			// In columns it would be slow, so those go.
+			const columns = async (inner: string) => {
+				const { element } = await shown(answer(`<div style="columns: 4"><div style="columns: 4">${html(inner)}</div></div>`));
+				expect(element.querySelector('p div, span div'), `${at}`).toBe(null);
+				return element.querySelectorAll('[style*="columns"]').length;
+			};
+			expect(await columns(text), `${at}`).toBe(0);
+			expect(await columns(text.slice(0, 2000)), `${at}`).toBe(2);
+		}
+		// Each paragraph is slow for itself, so as many letters in short ones cost little.
+		const short = await shown(answer(`<div style="columns: 4"><div style="columns: 4">${cases[0](text.slice(0, 500)).repeat(40)}</div></div>`));
+		expect(short.element.querySelectorAll('[style*="columns"]').length).toBe(2);
+		// Much Arabic is parted for its letters. That the small capitals are slow does not count for the blocks either.
+		const arabic = '\u0628\u0639\u0636 '.repeat(60_000);
+		const { element: parted } = await shown(answer(cases[2](arabic)));
+		expect(parted.textContent === `${arabic}x`).toBe(true);
+		const usual = await shown(answer(`<p>${arabic}<bdi>x</bdi></p>`));
+		const blocks = usual.element.querySelectorAll('p div').length;
+		expect(blocks).toBeGreaterThan(2);
+		expect(parted.querySelectorAll('p div').length).toBe(blocks);
+		// Others on the page are parted.
+		const others = ['unicode-bidi: normal', 'direction: rtl'].map((style) => `<p style="font-variant: small-caps; ${style}">${text.repeat(2)}</p>`);
+		const { element } = await shown(answer(cases[2](text) + others.join('')));
+		expect([...element.querySelectorAll('p')].map((it) => it.querySelector('div') !== null)).toEqual([false, true, true]);
+	}, 60_000);
+
 	it('take letters of a style that is not known to be harmless for slow ones', async () => {
 		const page = async (style: string, text: string) => (await shown(answer(`<div style="columns: 4"><p style="columns: 4; ${style}">${text}</p></div>`))).element;
 		const text = 'a '.repeat(3000);
@@ -706,7 +743,7 @@ describe('limits', () => {
 			// Without kerning, they are as fast as others, but for spacing in WebKit.
 			if (!style.includes('spacing')) expect(element.querySelector('p div'), style).toBe(null);
 		}
-		for (const style of ['font-variant: small-caps', 'font-variant: small-caps; font-family: serif', 'font: small-caps 16px serif', 'font-variant-caps: unicase', 'hyphens: auto', 'text-shadow: 1px 1px red', 'unicode-bidi: bidi-override', 'white-space: pre-wrap']) {
+		for (const style of ['font-variant: small-caps', 'font-variant: small-caps; font-family: serif', 'font: small-caps 16px serif', 'font-variant-caps: unicase', 'hyphens: auto', 'text-shadow: 1px 1px red', 'direction: rtl', 'white-space: pre-wrap']) {
 			const element = await page(style, text);
 			// Parted, and still in both levels of columns.
 			expect(element.querySelectorAll('p div').length, style).toBeGreaterThan(2);
@@ -714,12 +751,10 @@ describe('limits', () => {
 			expect(element.textContent, style).toBe(text);
 		}
 		// Also what is around it, and what is in it.
-		for (const html of [`<div style="font-variant: small-caps"><p>${text}</p></div>`, `<p><bdo dir="rtl">${text}</bdo></p>`]) {
-			const { element } = await shown(answer(`<div style="columns: 4"><div style="columns: 4">${html}</div></div>`));
-			expect(element.querySelectorAll('p div, bdo div').length, html.slice(0, 40)).toBeGreaterThan(2);
-		}
+		const inCapitals = `<div style="columns: 4"><div style="columns: 4"><div style="font-variant: small-caps"><p>${text}</p></div></div></div>`;
+		expect((await shown(answer(inCapitals))).element.querySelectorAll('p div').length).toBeGreaterThan(2);
 		// In no columns only small capitals take longer, and for other scripts all that is unsure.
-		for (const style of ['direction: ltr; text-indent: 2em', 'hyphens: auto', 'white-space: pre-wrap', 'unicode-bidi: bidi-override']) {
+		for (const style of ['direction: ltr; text-indent: 2em', 'hyphens: auto', 'white-space: pre-wrap']) {
 			const inNone = async (text: string) => {
 				const { element } = await shown(answer(`<p style="${style}">${text}</p>`));
 				// Not refused.

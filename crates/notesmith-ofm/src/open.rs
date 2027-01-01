@@ -283,8 +283,6 @@ pub(crate) enum End {
 
 #[derive(Default)]
 pub(crate) struct Elements {
-    /// The page goes into another one, in a `div`.
-    pub(crate) is_embedded: bool,
     open: Vec<Open>,
     formats: Vec<Format>,
     /// Numbers for [`Format`].
@@ -365,10 +363,6 @@ impl Elements {
         let part = self.find_any(Element::is_part, |_| false);
         let part = part.and_then(|at| self.open.get(at));
         part.is_some_and(|it| !(it.element.is(PART) && it.element.is(SCOPE)))
-    }
-
-    pub(crate) fn is_in_button(&self) -> bool {
-        self.find("button", |it| it.is(SCOPE)).is_some()
     }
 
     /// Where on the page the start tags of those with this name are that are open.
@@ -526,14 +520,7 @@ impl Elements {
                 return false;
             }
         }
-        // An item ends one that is around it, also around a `div`. In an embedded note it needs a list, or that would be one of
-        // the page that this is in.
-        if self.is_embedded
-            && matches!(element.name, "li" | "dd" | "dt")
-            && self.find_any(stops_items, |_| false).is_none()
-        {
-            return false;
-        }
+        // An item ends one that is around it, also around a `div`.
         self.close_columns();
         match element.name {
             "table" => {
@@ -560,8 +547,7 @@ impl Elements {
                     self.close(at);
                 }
             }
-            // What an embedded note is in can be a `ruby`.
-            "rp" | "rt" if self.is_embedded || self.find("ruby", |it| it.is(SCOPE)).is_some() => {
+            "rp" | "rt" if self.find("ruby", |it| it.is(SCOPE)).is_some() => {
                 self.close_implied(&["rp", "rt", "p", "li", "dd", "dt", "option", "optgroup"]);
             }
             "button" => {

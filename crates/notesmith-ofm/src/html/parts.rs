@@ -73,7 +73,18 @@ pub struct Part {
     /// The title and the boxes around the content, which goes into the empty `.markdown-preview-view`. All of it is of the writer.
     /// Empty for the first. A card is all here, and has no such element.
     pub frame: String,
-    /// The content, as safe as the page of [`write`](super::write) is.
+    /// The content, which can begin with an `<li>` that is in no list, as in Obsidian. **So put it into the tree of an element, by `innerHTML` or
+    /// as a fragment. As text of a longer page it goes only into an element that stops a browser from looking for an item further out: a
+    /// `section` or an `article` with nothing else in it.** In a `div`, a browser would end the item around the `div` there, and what follows
+    /// would be out of its place. The `section` can be in an item, a cell, a quote or beside paragraphs. It must not be in a `p`, a
+    /// link, a button or a `select`, which the content can end too. Then it ends nothing around it, and nothing of it is open behind it.
+    ///
+    /// **Do not write a document that has it in it as HTML and read that again.** A browser puts what is in a table but in no
+    /// cell before the table, so `<div><h1><table><h1>x` becomes a heading in a heading. No HTML gives that tree, and
+    /// read again it is another one. Use this text each time.
+    ///
+    /// The HTML of the note is there only as far as it is allowed, by the lists in `open.rs`, `clean.rs` and
+    /// `style.rs`. All of its text is escaped, and no address runs a script.
     pub html: String,
 }
 
@@ -88,9 +99,12 @@ pub struct Part {
 /// `key` is another one for each page, and in the attributes it has 16 digits, `{key:016x}`. A note can have neither attribute, whatever its HTML says, and
 /// with the key the reader can be sure of that. Where a value or a `textarea` of the note goes on into a tag that has one, it is left out.
 ///
-/// `path`, `options` and `resolver` are as for [`write`](super::write). All parts together, with the names of their files, may be as long as
-/// one page there, and what embedded notes may take is the same. There are at most [`MOST_PARTS`]. What does not fit is a card, which is on the page itself. Without
-/// embedded notes and tasks there is one part, and its HTML is what `write` returns.
+/// `path`, that of the note, and `resolver` are for embeds. A link does not say on the page whether its file is there.
+///
+/// Goes over the tree once. Fails if all parts together, with the names of their files, are longer than [`Options::most_html`], or if there
+/// is no memory. Notes are embedded up to five in one another. All of them together have a budget of time, of memory and of
+/// half of the page. Whatever goes beyond it or beyond [`MOST_PARTS`], or cannot be read, is a card with the name of its file, and the page
+/// is never refused for an embedded note.
 pub fn write_parts(
     note: &Document,
     path: &str,
@@ -134,7 +148,7 @@ pub fn write_parts_for(
         Wanted::Node(id) => note.span(id).start,
         Wanted::Byte { byte, .. } => byte,
     });
-    let (html, parts) = write_with(note, path, options, resolver, Some(parts))?;
+    let (html, parts) = write_with(note, path, options, resolver, parts)?;
     page_of(html, parts, at)
 }
 
@@ -157,10 +171,13 @@ fn parts_for(note: &Document, path: &str, key: u64, asked: Asked) -> Result<Part
 
 /// And what is after it.
 #[inline(never)]
-fn page_of(html: String, parts: Option<Parts>, at: Option<usize>) -> Result<Page, Refusal> {
-    let (mut parts, mut headings, before) = parts
-        .map(|it| (it.all, it.headings, it.before))
-        .unwrap_or_default();
+pub(super) fn page_of(html: String, parts: Parts, at: Option<usize>) -> Result<Page, Refusal> {
+    let Parts {
+        all: mut parts,
+        mut headings,
+        before,
+        ..
+    } = parts;
     if let Some(first) = parts.first_mut() {
         first.html = html;
     }
@@ -187,7 +204,8 @@ pub(super) enum Wanted {
     },
 }
 
-/// What is there beside the page that is written now. All embedded notes hand it on.
+/// What is there beside the page that is written now. All embedded notes hand it on, and leave an empty one until they have it back.
+#[derive(Default)]
 pub(super) struct Parts {
     pub(super) key: u64,
     /// Where the reader wants to be, in the first part.

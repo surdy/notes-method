@@ -2,7 +2,7 @@ import {
 	capture,
 	createNote,
 	ensureDaily,
-	getNoteHtmlInline,
+	getNoteCopy,
 	instantiateTemplate,
 	listTemplates,
 	routeApply,
@@ -23,7 +23,7 @@ import {
 } from './agent/inline-commands';
 import { inputPalette } from './input-palette.svelte';
 import { noteTexts } from './note-text';
-import { NotSavedError, renameWhenSaved } from './open-editor';
+import { isSavedNow, NotSavedError, renameWhenSaved } from './open-editor';
 import { noteDocument } from './safe-html';
 import { tabStore } from './tab-store.svelte';
 import { toastStore } from './toast-store.svelte';
@@ -264,16 +264,18 @@ execute: async () => {
 	}
 
 	try {
-		const html = noteDocument(
-			await getNoteHtmlInline(currentVault, tabStore.selectedPath)
-		);
+		const path = tabStore.selectedPath;
+		const isSaved = await isSavedNow(path, () => noteTexts.hasUnsaved(currentVault, (it) => it === path));
+		const copy = await getNoteCopy(currentVault, path);
+		const html = noteDocument(copy.html);
 		await navigator.clipboard.write([
 			new ClipboardItem({
 				'text/html': new Blob([html], { type: 'text/html' }),
-				'text/plain': new Blob([html], { type: 'text/plain' })
+				'text/plain': new Blob([copy.markdown], { type: 'text/plain' })
 			})
 		]);
-		toastStore.add('Copied note as HTML.', 'success');
+		if (isSaved) toastStore.add('Copied note as HTML.', 'success');
+		else toastStore.add('Copied the last saved text of the note. It has changes that could not be saved.', 'warning');
 	} catch (cause) {
 		notifyError('Failed to copy as HTML.', cause);
 	}

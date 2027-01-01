@@ -23,7 +23,7 @@ and what users will see in [`docs/obsidian-differences.md`](../docs/obsidian-dif
 
 ### The interface
 
-`write` stays as it is, with the joined text, for the judge's present cases and for copying. Beside it:
+`write` stays as it is, with the joined text, for the judge's present cases and for copying (it went on 2026-12-31, when neither needed it any more, see `copy-as-html.md`). Beside it:
 
 ```rust
 pub fn write_parts(note: &Document, path: &str, options: &Options, key: u64, resolver: &dyn Resolver) -> Result<Page, Refusal>;

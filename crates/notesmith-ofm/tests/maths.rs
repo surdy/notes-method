@@ -1,7 +1,11 @@
 //! Maths, on the page and in the metadata. Which there is is in `blocks.rs`. Names in comments are cases of the parity
 //! corpus. What Obsidian draws is compared there by its LaTeX.
 
-use notesmith_ofm::html::{Options, write};
+#[path = "common/joined.rs"]
+mod joined;
+
+use joined::write;
+use notesmith_ofm::html::Options;
 use notesmith_ofm::metadata::{Metadata, extract};
 use notesmith_ofm::{NoFiles, parse};
 

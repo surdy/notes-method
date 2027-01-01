@@ -72,6 +72,7 @@ pub use tree::{
 
 use inline::Inlines;
 use source::{Steps, offset};
+use std::ops::Range;
 use tree::Builder;
 
 /// The licences of what this crate is based on. Whatever ships the crate has to show them.
@@ -130,6 +131,39 @@ pub fn count_all(source: &str) -> Result<u64, Refusal> {
     let mut steps = Steps::default();
     parse_within(source, budget, &mut steps)?;
     Ok(steps.count())
+}
+
+/// Where the frontmatter of a note is, for whoever needs no more than that. It is the same as in the tree, but nothing behind it is
+/// read, so this has an answer for a note that [`parse`] refuses, unless it is too long for any answer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Fences {
+    /// The lines in between, without the line ending of the last one, as in [`metadata::Frontmatter::yaml`].
+    pub yaml: Range<usize>,
+    /// Where the line after the last fence starts, or the end of the note.
+    pub body: usize,
+}
+
+/// See [`Fences`].
+pub fn frontmatter(source: &str) -> Option<Fences> {
+    if source.len() > BUDGET.bytes {
+        return None;
+    }
+    let mut lines = source::pieces_from(source, source::byte_order_marks(source));
+    let first = lines
+        .next()
+        .filter(|it| block::is_first_fence(source, it))?;
+    let start = first.end as usize;
+    let mut end = start;
+    for line in lines {
+        if block::is_last_fence(source, &line) {
+            return Some(Fences {
+                yaml: start..end,
+                body: line.end as usize,
+            });
+        }
+        end = line.text_end as usize;
+    }
+    None
 }
 
 fn parse_within<'s>(

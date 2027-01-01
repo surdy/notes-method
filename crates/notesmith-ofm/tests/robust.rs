@@ -1,12 +1,16 @@
 //! What has to hold for every text.
 
+#[path = "common/joined.rs"]
+mod joined;
+
+use joined::write;
 mod common;
 #[path = "common/slow.rs"]
 mod slow;
 #[path = "common/time.rs"]
 mod time;
 
-use notesmith_ofm::html::{Options, write};
+use notesmith_ofm::html::Options;
 use notesmith_ofm::metadata::extract;
 use notesmith_ofm::{Document, Kind, NoFiles, NodeId, Refusal, count_all, parse, parse_counting};
 

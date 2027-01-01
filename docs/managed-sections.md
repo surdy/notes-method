@@ -72,8 +72,7 @@ stripped trailing spaces from human text, and the save pipeline restamped
 ### No automatic `updated:` on managed-section writes
 
 Managed-section writes are the one write path that does **not** run the save
-pipeline. Every other write stamps `updated:`, sorts frontmatter keys, and
-trims trailing whitespace; this one does none of that. "Outside the markers is
+pipeline. Every other write stamps `updated:`; this one does not. "Outside the markers is
 inviolable" includes the YAML frontmatter — a machine refreshing its own
 region is not a human editing the note, so it must not claim the note was
 modified, and it must not reformat human bytes on the way past. A caller that

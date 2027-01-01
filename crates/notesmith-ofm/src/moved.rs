@@ -8,7 +8,6 @@
 //! `<h1><h1>`, but a browser has that of `<h1><table><h1>`. All behind it in the same table stays too, or it would come before it.
 
 use crate::Refusal;
-use crate::clean::is_space;
 use crate::html::Html;
 use crate::open::{Element, stops_items};
 use crate::source::offset;
@@ -60,7 +59,6 @@ struct Moves {
     all: Vec<Move>,
     /// Where a table starts that something moves out of, and the first of that.
     tables: Vec<(u32, u32)>,
-    is_embedded: bool,
     /// Something stays in a table that a browser moves.
     is_held: bool,
 }
@@ -120,8 +118,7 @@ impl Moves {
                 return None;
             }
         }
-        // What an embedded note is in can be an item or a `ruby`.
-        table.filter(|_| self.is_embedded && (is_item || is_of_ruby && !is_first))
+        None
     }
 
     /// Something starts there.
@@ -192,13 +189,6 @@ impl Moves {
         let mut at = 0;
         while let Some(length) = page.get(at..).and_then(|rest| rest.find('<')) {
             let start = at + length;
-            // Of an embedded note, behind something that stayed there. What is around it can let that go.
-            let text = page.get(at..start).unwrap_or_default();
-            let is_beside = self.open.last().is_some_and(Level::is_beside_cells);
-            if is_beside && !text.trim_matches(is_space).is_empty() {
-                self.start(None, offset(at))?;
-                self.end(offset(start))?;
-            }
             let rest = page.get(start..).unwrap_or_default();
             let is_icon = rest.starts_with("<svg");
             let end = if is_icon { "</svg>" } else { ">" };
@@ -236,19 +226,12 @@ struct Part {
     next: u32,
 }
 
-/// The page with all of that before its table, and whether something of it stays there. `is_embedded` if it goes into another one.
-pub(crate) fn before_tables(
-    page: String,
-    most: usize,
-    is_embedded: bool,
-) -> Result<(String, bool), Refusal> {
+/// The page with all of that before its table, and whether something of it stays there.
+pub(crate) fn before_tables(page: String, most: usize) -> Result<(String, bool), Refusal> {
     if !page.contains("<table") {
         return Ok((page, false));
     }
-    let mut moves = Moves {
-        is_embedded,
-        ..Moves::default()
-    };
+    let mut moves = Moves::default();
     moves.read(&page)?;
     let Moves {
         mut all,

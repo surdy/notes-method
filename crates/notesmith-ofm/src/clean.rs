@@ -122,8 +122,8 @@ const DATA: [&str; 17] = [
     "theme-switching",
     "tone",
 ];
-/// And how no name after `data-` can start in a page that comes in parts. By these the viewer finds the parts and the tasks, see
-/// [`write_parts`](crate::html::write_parts). A page in one text has none of them, so there a note can.
+/// And how no name after `data-` can start. By these the viewer finds the parts and the tasks, see
+/// [`write_parts`](crate::html::write_parts).
 const DATA_START: &str = "ns-";
 /// And how an `id` or a `name` cannot start. The first two are of footnotes. A browser makes each `id` a property of `window`, if that has
 /// none with the name. There the app looks for `__TAURI__` and `notesmithCaptures`, and CodeMirror for `requestIdleCallback`. All others that Obsidian
@@ -453,29 +453,14 @@ impl Attributes {
     }
 }
 
-/// Where a text goes that is cleaned.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Place {
-    /// It is the page.
-    Page,
-    /// Into another page, as the content of an embedded note.
-    Embedded,
-    /// Nowhere: it is a part of a page, which can have names of the writer that no note can have. See [`DATA_START`].
-    Part,
-}
-
 /// The page that a browser would make of this one, without what is not allowed. `notes` says where it has HTML of the
 /// note. All else is of the writer: its tags are whole, and in its text and its values `<` and `>` are escaped.
-///
-/// `embedded` says where the content of an embedded note is, which was read before and is good in any `div`.
 ///
 /// Also gives how much text is between the place of the reader and the text that is looked for, see [`Page::before`](crate::html::Page::before).
 pub(crate) fn clean(
     page: &str,
     notes: &[(u32, u32)],
-    embedded: &[(u32, u32)],
     most: usize,
-    place: Place,
     reader: Reader,
     file: FindFile,
 ) -> Result<(String, Option<usize>), Refusal> {
@@ -484,10 +469,8 @@ pub(crate) fn clean(
     cleaner.marks = reader.marks;
     let hit = reader.hit.and_then(|at| page.get(at..));
     cleaner.hit = hit.map(|rest| rest.as_ptr() as usize);
-    cleaner.open.is_embedded = place == Place::Embedded;
-    cleaner.is_part = place == Place::Part;
-    let (cleaned, all) = cleaner.clean(embedded)?;
-    let (moved, is_held) = moved::before_tables(cleaned, most, place == Place::Embedded)?;
+    let (cleaned, all) = cleaner.clean()?;
+    let (moved, is_held) = moved::before_tables(cleaned, most)?;
     let mut page = with_directions_by_parents(with_what_is_inside(moved, most, all)?)?;
     let marked = reader.place.and_then(|_| page.find(MARKED));
     if let Some(marked) = marked {
@@ -757,11 +740,6 @@ impl Change {
     fn write(&self, tag: &str, direction: Option<&'static str>, html: &mut Html) {
         let name = tag.trim_start_matches('<').split(' ').next();
         let is_by_parent = name.is_some_and(has_direction_by_parent);
-        // The content of an embedded note can have all of it from the writer.
-        if self.is_around && tag.ends_with(SCROLLS) {
-            html.push(tag);
-            return;
-        }
         let written = |it: &str| tag.strip_suffix(it).map(|before| (before, it.len()));
         let own = || {
             let all = [
@@ -866,12 +844,6 @@ fn letter(
     }
 }
 
-/// What an embed has in it. In a paragraph a browser takes these `div`s out of the `span`, which ends before them. No note can have the
-/// classes of the first two, and the third is right behind the first.
-const TITLE_OF_EMBED: &str = r#"<div class="embed-title"#;
-const CARD_OF_EMBED: &str = r#"<div class="file-embed-title""#;
-const CONTENT_OF_EMBED: &str = r#"<div class="markdown-embed-content">"#;
-
 /// How the writer starts a formula in a line. No note can have this class.
 const MATHS: &str = r#"<span class="math math-inline is-loaded">"#;
 const MATHS_BLOCK: &str = r#"<span class="math math-block is-loaded">"#;
@@ -909,8 +881,6 @@ fn with_what_is_inside(page: String, most: usize, all: All) -> Result<String, Re
     let mut embeds: Vec<(usize, usize)> = Vec::new();
     // Which of these is the first that is in the same embed as this place.
     let mut in_embed = 0;
-    // Behind the last embed, or the title of one.
-    let mut title_end = usize::MAX;
     // How many are open, also of the code with a language.
     let (mut buttons, mut codes) = (0, 0);
     // How long the buttons are that this adds.
@@ -967,13 +937,12 @@ fn with_what_is_inside(page: String, most: usize, all: All) -> Result<String, Re
                 ends.truncate(embed.ends);
                 changes.truncate(embed.changes);
                 copies = embed.copies;
-                title_end = at;
                 if codes > 0
                     && page
                         .get(last.tag.0 + 1..last.tag.1)
                         .is_some_and(|it| self::embed(it).is_some())
                 {
-                    // None is in another one: an embedded note has lost the marks of its own before.
+                    // None is in another one: an embedded note is a part of its own.
                     embeds.try_reserve(1).map_err(|_| Refusal::OutOfMemory)?;
                     embeds.push((last.tag.0, at));
                 }
@@ -1066,23 +1035,18 @@ fn with_what_is_inside(page: String, most: usize, all: All) -> Result<String, Re
                 lone: 0,
             });
         }
-        let is_part_of_embed = rest.starts_with(TITLE_OF_EMBED)
-            || rest.starts_with(CARD_OF_EMBED)
-            || start == title_end && rest.starts_with(CONTENT_OF_EMBED);
         let direction = rest.get(1..).and_then(embed);
-        let embed = direction
-            .or(is_part_of_embed.then_some(None))
-            .map(|direction| {
-                letter(direction, in_embed, &mut waiting, &mut cells);
-                let embed = InEmbed {
-                    in_embed,
-                    ends: ends.len(),
-                    changes: changes.len(),
-                    copies,
-                };
-                in_embed = waiting.len();
-                embed
-            });
+        let embed = direction.map(|direction| {
+            letter(direction, in_embed, &mut waiting, &mut cells);
+            let embed = InEmbed {
+                in_embed,
+                ends: ends.len(),
+                changes: changes.len(),
+                copies,
+            };
+            in_embed = waiting.len();
+            embed
+        });
         if matches!(rest.get(..=length), Some(MATHS | MATHS_BLOCK)) {
             // In a formula there is only text, of which the letters count that are drawn.
             let latex = page.get(at..).unwrap_or_default();
@@ -1335,14 +1299,10 @@ fn with_tags(page: &str, mut insertions: Vec<Insertion>, most: usize) -> Result<
 struct Cleaner<'p> {
     /// Where the page has HTML of the note, in order.
     all_notes: &'p [(u32, u32)],
-    /// Without what is behind an embedded note while that is not read yet.
     page: &'p str,
-    all_of_page: &'p str,
     file: FindFile<'p>,
     /// Where the rest starts.
     at: usize,
-    /// Where the last tag of the writer ends that started something.
-    started: usize,
     /// Elements of the writer that are open, from the first one in a `select` on, and whether they are on the page.
     in_select: Vec<(&'static Element, bool)>,
     /// See [`Reader::place`].
@@ -1362,7 +1322,6 @@ struct Cleaner<'p> {
     attributes: Attributes,
     /// Nothing so far that is in the body.
     is_in_head: bool,
-    is_part: bool,
     /// What the note says for the tag that is written now.
     own_direction: Option<&'static str>,
     /// How many tables of the note, how many of the writer, and how much else is in nothing.
@@ -1495,10 +1454,8 @@ impl<'p> Cleaner<'p> {
         Self {
             all_notes,
             page,
-            all_of_page: page,
             file,
             at: 0,
-            started: 0,
             in_select: Vec::new(),
             mark: None,
             marks: &[],
@@ -1511,7 +1468,6 @@ impl<'p> Cleaner<'p> {
             open: Elements::default(),
             attributes: Attributes::default(),
             is_in_head: true,
-            is_part: false,
             own_direction: None,
             tables: 0,
             own_tables: 0,
@@ -1523,7 +1479,7 @@ impl<'p> Cleaner<'p> {
         }
     }
 
-    fn clean(mut self, embedded: &[(u32, u32)]) -> Result<(String, All), Refusal> {
+    fn clean(mut self) -> Result<(String, All), Refusal> {
         let page = self.page;
         // It stays, though a browser drops it: `html-blocks/1c68e2513c`.
         let start = page.len() - page.trim_start_matches(is_space).len();
@@ -1531,18 +1487,6 @@ impl<'p> Cleaner<'p> {
         self.others += usize::from(start > 0);
         self.at = start;
         self.mark = self.mark.map(|(at, mark)| (at.max(start), mark));
-        for (start, end) in embedded {
-            let (start, end) = (*start as usize, *end as usize);
-            // For what is before it, the page ends there. So no tag and no comment goes on in it.
-            self.page = page.get(..start).unwrap_or_default();
-            self.read();
-            if self.at == start {
-                self.embedded(page.get(start..end).unwrap_or_default());
-            }
-            // It can be in an embed that has only text, see [`Cleaner::skip_embed`].
-            self.at = self.at.max(end);
-        }
-        self.page = page;
         self.read();
         while !self.in_paragraph.is_empty() {
             self.lone_in_paragraph(true);
@@ -1625,41 +1569,6 @@ impl<'p> Cleaner<'p> {
         } else if (is_table || !element.is_part()) && self.is_beside_table() {
             self.lone_in_paragraph(false);
         }
-    }
-
-    /// The content of an embedded note, in the `div` that the writer has for it. It ends all that it starts, and does not end
-    /// what is around it, but for a few elements that cannot be in one another. There its own go.
-    fn embedded(&mut self, content: &str) {
-        // If something of this note has taken the `div`, such as a `textarea` without an end, it goes too. So it does in a
-        // `select`, which has no elements for some browsers.
-        if self.started != self.at || self.open.is_in_select() {
-            return;
-        }
-        let in_link = self.open.is_in_link();
-        // Without the element that cannot be there, what is in it could end something. So all of them go.
-        let is_text = self.open.is_in_button() && content.contains("<button")
-            || self.open.is_among_cells() && content.contains("<table");
-        if !in_link && !is_text {
-            self.html.push(content);
-            return;
-        }
-        let mut rest = content;
-        while let Some(start) = rest.find('<') {
-            let (text, tag) = rest.split_at(start);
-            self.html.push(text);
-            let (tag, after) = tag.split_at(tag.find('>').map_or(tag.len(), |it| it + 1));
-            let name = tag.trim_start_matches(['<', '/']);
-            let name = name.split([' ', '>']).next().unwrap_or_default();
-            // With nothing instead, a heading in the link could be right in one around it, which ends that.
-            match name {
-                _ if is_text => {}
-                "a" if tag.starts_with("</") => self.html.push("</span>"),
-                "a" => self.html.push("<span>"),
-                _ => self.html.push(tag),
-            }
-            rest = after;
-        }
-        self.html.push(rest);
     }
 
     /// If the mark belongs before the tag that comes now. There can be white space of the note between them, which starts at `from`.
@@ -1940,7 +1849,6 @@ impl<'p> Cleaner<'p> {
                 self.html.push(tag);
             }
             self.started(element, from);
-            self.started = self.at;
             self.skip_embed(from);
         }
     }
@@ -1976,7 +1884,7 @@ impl<'p> Cleaner<'p> {
         if !is_embed || !is_text() || !self.open.tags_of("code").any(is_coloured) {
             return;
         }
-        let rest = self.all_of_page.get(self.at..).unwrap_or_default();
+        let rest = self.page.get(self.at..).unwrap_or_default();
         // The writer ends all that it starts there, and in texts and values no `<` stays.
         let mut open = 1_usize;
         for (at, _) in rest.match_indices("span") {
@@ -2509,7 +2417,7 @@ impl<'p> Cleaner<'p> {
                 |it: char| it.is_ascii_alphanumeric() || matches!(it, '-' | '_' | '.' | ':');
             let start = rest.get(..DATA_START.len()).unwrap_or_default();
             let is_own = DATA.iter().any(|it| it.eq_ignore_ascii_case(rest))
-                || (self.is_part && start.eq_ignore_ascii_case(DATA_START));
+                || start.eq_ignore_ascii_case(DATA_START);
             if !rest.is_empty() && rest.chars().all(is_part) && !is_own {
                 self.html.push(" data-");
                 rest.chars().for_each(|it| self.html.push_lower_case(it));

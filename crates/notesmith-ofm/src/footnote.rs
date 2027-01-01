@@ -339,7 +339,7 @@ pub(crate) fn name_of_inline(number: u32) -> Result<String, Refusal> {
 }
 
 /// Its digits, without memory of their own.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Number {
     bytes: [u8; 17],
     start: usize,

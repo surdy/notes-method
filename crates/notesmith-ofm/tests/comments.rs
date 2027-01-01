@@ -1,7 +1,11 @@
 //! Comments, on the page and in the metadata. Which ones there are is in `blocks.rs`. Names in comments are cases of the
 //! parity corpus.
 
-use notesmith_ofm::html::{Options, write};
+#[path = "common/joined.rs"]
+mod joined;
+
+use joined::write;
+use notesmith_ofm::html::Options;
 use notesmith_ofm::metadata::{Metadata, Position, extract};
 use notesmith_ofm::{NoFiles, parse};
 

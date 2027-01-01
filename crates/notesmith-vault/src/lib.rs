@@ -2,13 +2,16 @@
 
 mod change_file;
 mod change_note;
+mod comment_check;
 pub mod engine;
 mod frontmatter;
 pub mod index_changes;
+mod list_edit;
 pub mod managed_section;
 mod new_folder;
 mod new_note;
 pub mod parser;
+mod property_edit;
 mod rename;
 pub mod save_pipeline;
 pub mod syntax;
@@ -29,10 +32,13 @@ pub use managed_section::{
 };
 pub use new_note::{CreatedNote, create_note, create_note_at, numbered};
 pub use parser::{parse_note, parse_note_with};
+pub use property_edit::{
+    Changes, NotChangeable, append_text, change_properties, ends_with_line, keep_negative_zeros,
+    line_ending, note_with, set_properties, set_told_properties,
+};
 pub use rename::{rename_new, same_entry};
 pub use save_pipeline::{
     apply_save_pipeline, apply_save_pipeline_with_timestamp, parse_frontmatter_mapping,
-    serialize_frontmatter, sort_mapping,
 };
 pub use toggle::{NotToggled, TaskPlace, replace_mark, toggle_at};
 pub use wikilink_rewrite::{WikilinkRewriteResult, rewrite_wikilinks};

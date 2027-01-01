@@ -1,8 +1,12 @@
 //! Pages, as in the captures. Names in comments are cases of the parity corpus.
 
+#[path = "common/joined.rs"]
+mod joined;
+
+use joined::write;
 mod common;
 
-use notesmith_ofm::html::{Options, write};
+use notesmith_ofm::html::Options;
 use notesmith_ofm::metadata::extract;
 use notesmith_ofm::{Document, Kind, NoFiles, NodeId, Refusal, parse};
 
