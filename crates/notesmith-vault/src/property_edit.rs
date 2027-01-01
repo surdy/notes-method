@@ -1523,6 +1523,11 @@ mod tests {
             ("old # K", "new # K", true),
             ("old", "other", false),
             ("# A\nk: old", "# A \nk: new", false),
+            (
+                "a: 'b' # A\nk: old # K\nc",
+                " a: 'b' # A\n k: new # K\n c",
+                false,
+            ),
             ("# A\nk: old", "#  A\nk: new", false),
             ("old # K\nc: [1,  2]", "new # K\nc: [1,  2] ", false),
             ("old # K", "new", false),
