@@ -40,6 +40,7 @@ mod case;
 mod chars;
 mod clean;
 mod container;
+mod declarations;
 mod definition;
 mod entities;
 mod entity;
