@@ -56,7 +56,9 @@ impl Key {
         // The two readers have entries in another order. Items have no name, and stay as they are.
         parts.sort_by(|(one, _), (other, _)| one.cmp(other));
         let all = |text: fn(&Self) -> &str| {
-            let texts = parts.iter().map(|(name, key)| format!("{name}{}", text(key)));
+            let texts = parts
+                .iter()
+                .map(|(name, key)| format!("{name}{}", text(key)));
             format!("[{}]", texts.collect::<Vec<_>>().join(","))
         };
         Some(Self {

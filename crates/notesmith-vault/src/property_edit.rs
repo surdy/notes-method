@@ -297,7 +297,7 @@ pub(crate) enum Style {
 #[derive(Clone, Copy, PartialEq)]
 enum Lists {
     InPlace,
-    /// In place, but its last item is written anew: at the end of the properties, a text below `|+` has no empty lines.
+    /// In place, but a text below `|+` or `>+` is written anew if it was the last item or is it now, see `new_ends`.
     NewEnd,
     Whole,
 }
@@ -374,12 +374,7 @@ fn apply_with(
             (Some(place), Wanted::Items { items, was_list }) => {
                 let whole = match lists {
                     Lists::InPlace => None,
-                    Lists::NewEnd => {
-                        let (last, others) = items.split_last().unwrap_or((&Item::Old(0), &[]));
-                        let last = std::slice::from_ref(last);
-                        let last = place.whole_list(note, key, last, *was_list)?;
-                        Some([others, &last].concat())
-                    }
+                    Lists::NewEnd => Some(place.new_ends(note, key, items, *was_list)?),
                     Lists::Whole => Some(place.whole_list(note, key, items, *was_list)?),
                 };
                 let items = whole.as_deref().unwrap_or(items);
@@ -693,9 +688,7 @@ impl Place<'_> {
         self.has_clear_comments(note, start)?;
         let written = &note[start..end];
         if was_list {
-            let old = self
-                .places_of_items(note)
-                .filter(|_| lists != Lists::Whole);
+            let old = self.places_of_items(note).filter(|_| lists != Lists::Whole);
             if let Some(old) = old.filter(|old| !old.is_empty() || has_comment(written)) {
                 // Who sets a list does not ask for its tag.
                 let above = without_tag(&note[start..span.start]);
@@ -763,6 +756,39 @@ impl Place<'_> {
             true => Err(NotChangeable::Unreadable),
             false => Ok(()),
         }
+    }
+
+    /// A text below `|+` or `>+` is read with fewer empty lines at the end of the properties. So it is another text at any other place, and
+    /// is written in another way there.
+    fn new_ends(
+        &self,
+        note: &str,
+        key: &str,
+        items: &[Item],
+        was_list: bool,
+    ) -> Result<Vec<Item>, NotChangeable> {
+        let old = self.old_items(note, was_list);
+        let is_end = |(to, item): (usize, &Item)| match item {
+            Item::Old(at) => {
+                let written = old.get(*at).and_then(|(_, value)| note.get(value.span()));
+                let first = written.unwrap_or_default().split('\n').next();
+                // A comment on its first line would get lost.
+                let is_below = first.is_some_and(|it| {
+                    it.starts_with(['|', '>']) && it.contains('+') && !it.contains('#')
+                });
+                is_below && (at + 1 == old.len() || to + 1 == items.len())
+            }
+            Item::New(_) => false,
+        };
+        let mut items = items.to_vec();
+        for to in 0..items.len() {
+            if is_end((to, &items[to])) {
+                items[to] = self
+                    .whole_list(note, key, &items[to..=to], was_list)?
+                    .remove(0);
+            }
+        }
+        Ok(items)
     }
 
     /// The items as values. Only plain texts are sure to be the same then.
@@ -1169,12 +1195,16 @@ fn wanted_key(wanted: &Yaml) -> Option<Key> {
             })
         }
         Yaml::String(text) => Some(Key::of(format!("{text:?}"))),
-        Yaml::Sequence(items) => {
-            Key::of_all(items.iter().map(|it| Some((String::new(), wanted_key(it)?))))
-        }
-        Yaml::Mapping(entries) => Key::of_all(entries.iter().map(|(key, value)| {
-            Some((format!("{:?}:", name_of(key)?), wanted_key(value)?))
-        })),
+        Yaml::Sequence(items) => Key::of_all(
+            items
+                .iter()
+                .map(|it| Some((String::new(), wanted_key(it)?))),
+        ),
+        Yaml::Mapping(entries) => Key::of_all(
+            entries
+                .iter()
+                .map(|(key, value)| Some((format!("{:?}:", name_of(key)?), wanted_key(value)?))),
+        ),
         Yaml::Tagged(_) => None,
     }
 }

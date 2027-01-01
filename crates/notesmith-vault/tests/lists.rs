@@ -58,9 +58,21 @@ fn comments_go_where_their_items_go() {
             "\n- 'b'\n- |+\n  t\n",
         ),
         // An indented list between brackets.
-        ("\n  ['a',\n  # own\n  'b']", "[a, x]", "\n  ['a',\n  # own\n  x]"),
-        ("\n  ['a',\n  # own\n  'b']", "[x, b]", "\n  [x,\n  # own\n  'b']"),
-        ("\n  [ # K\n  # own\n  'b']", "[x]", "\n  [ # K\n  # own\n  x]"),
+        (
+            "\n  ['a',\n  # own\n  'b']",
+            "[a, x]",
+            "\n  ['a',\n  # own\n  x]",
+        ),
+        (
+            "\n  ['a',\n  # own\n  'b']",
+            "[x, b]",
+            "\n  [x,\n  # own\n  'b']",
+        ),
+        (
+            "\n  [ # K\n  # own\n  'b']",
+            "[x]",
+            "\n  [ # K\n  # own\n  x]",
+        ),
         ("\n- 'a'\n\n- 'b'", "[b, a]", "\n- 'b'\n\n- 'a'"),
         // Between brackets.
         // Who sets a list does not ask for its tag.
@@ -148,6 +160,7 @@ fn a_list_that_a_rule_empties_leaves_the_comments_on_their_own_lines() {
         ),
         (" # K\n  # own\n  a # A", "\n  # own"),
         (" # K\n  # own\n  [a, a]", "\n  # own"),
+        (" &l\n  # own\n  - a", "\n  # own"),
         (" &l\n  # own\n- a", "\n  # own"),
         (" # K\n  &l\n  # own\n  [a]", "\n  # own"),
         (" [\n  a,\n\n  # own\n  a\n]", "\n  # own"),
@@ -671,18 +684,45 @@ fn where_a_comment_may_end_at_a_cr_alone_nothing_is_changed() {
     }
 }
 
-/// The one reader of properties does not see empty lines at their end, so there such a text needs quotes to stay the same.
+/// At the end of the properties not all of the empty lines are read, so there such a text needs quotes to stay the same.
 #[test]
 fn a_text_with_empty_lines_below_it_is_the_same_wherever_it_goes() {
     let note = |list: &str| format!("---\na: 1\nk:{list}\n---\ntext");
     let block = "\n- |+\n  t\n\n- 'b' # B\n- 1.0";
     for (old, new, wanted) in [
-        (block, "[b, \"t\\n\\n\", 1]", "\n- 'b' # B\n- |+\n  t\n\n- 1.0"),
-        (block, "[b, 1, \"t\\n\\n\"]", "\n- 'b' # B\n- 1.0\n- \"t\\n\\n\""),
+        (
+            block,
+            "[b, \"t\\n\\n\", 1]",
+            "\n- 'b' # B\n- |+\n  t\n\n- 1.0",
+        ),
+        (
+            block,
+            "[b, 1, \"t\\n\\n\"]",
+            "\n- 'b' # B\n- 1.0\n- \"t\\n\\n\"",
+        ),
         (block, "[\"t\\n\\n\"]", "\n- \"t\\n\\n\""),
-        // Nobody has read the empty lines, so they do not move either.
-        ("\n- 'b' # B\n- |+\n  t\n\n", "[\"t\\n\", b]", "\n- |+\n  t\n- 'b' # B\n\n"),
-        ("\n- 'b' # B\n- |+\n  t\n\n", "[b, \"t\\n\", c]", "\n- 'b' # B\n- |+\n  t\n- c\n\n"),
+        (
+            "\n- |\n  t\n- 'b' # B",
+            "[b, \"t\\n\"]",
+            "\n- 'b' # B\n- |\n  t",
+        ),
+        // The last line ending belongs to the fence. All others stay where they are, and the text is the same.
+        (
+            "\n- 'b' # B\n- |+\n  t\n",
+            "[\"t\\n\", b]",
+            "\n- |+\n  t\n- 'b' # B\n",
+        ),
+        (
+            "\n- 'b' # B\n- |+\n  t\n",
+            "[b, \"t\\n\", c]",
+            "\n- 'b' # B\n- |+\n  t\n- c\n",
+        ),
+        (
+            "\n- 'b' # B\n- |+\n  t\n\n",
+            "[\"t\\n\\n\", b]",
+            "\n- \"t\\n\\n\"\n- 'b' # B\n\n",
+        ),
+        ("\n- 'b' # B\n- |\n  t", "[\"t\\n\", c]", "\n- |\n  t\n- c"),
     ] {
         for end in ["\n", "\r\n"] {
             let of = |list: &str| note(list).replace('\n', end);
@@ -696,11 +736,27 @@ fn a_text_with_empty_lines_below_it_is_the_same_wherever_it_goes() {
 #[test]
 fn numbers_that_were_rounded_are_found_too() {
     for (old, new, wanted) in [
-        ("[18446744073709551615, a]", "[a, 1.8446744073709552e19]", "[a, 18446744073709551615]"),
-        ("[0.1000000000000000055, a]", "[a, 0.1]", "[a, 0.1000000000000000055]"),
-        ("[[9007199254740993.0, 1], a]", "[a, [9007199254740992.0, 1]]", "[a, [9007199254740993.0, 1]]"),
+        (
+            "[18446744073709551615, a]",
+            "[a, 1.8446744073709552e19]",
+            "[a, 18446744073709551615]",
+        ),
+        (
+            "[0.1000000000000000055, a]",
+            "[a, 0.1]",
+            "[a, 0.1000000000000000055]",
+        ),
+        (
+            "[[9007199254740993.0, 1], a]",
+            "[a, [9007199254740992.0, 1]]",
+            "[a, [9007199254740993.0, 1]]",
+        ),
         // All digits of a whole number count.
-        ("[9007199254740993, a]", "[a, 9007199254740992]", "[a, 9007199254740992]"),
+        (
+            "[9007199254740993, a]",
+            "[a, 9007199254740992]",
+            "[a, 9007199254740992]",
+        ),
     ] {
         let new = yaml(new).as_sequence().unwrap().clone();
         let changed = set_properties(&note(&format!(" {old}")), &list_of(&new));
@@ -724,4 +780,37 @@ fn shifted_back(note: &str, shift: &str) -> String {
         _ => line.strip_prefix(shift).expect(note),
     });
     note.replacen(yaml, &lines.collect::<String>(), 1)
+}
+
+#[test]
+fn a_rule_can_add_to_a_list_that_ends_with_a_text_below_a_mark() {
+    let added = |note: &str| {
+        change_properties(note, |all| {
+            all.change_items("k", |_| false, vec!["new".into()]);
+        })
+    };
+    let changed = added("---\nk:\n- 'a' # A\n- |\n  t\n---\nb");
+    assert_eq!(
+        changed.unwrap(),
+        "---\nk:\n- 'a' # A\n- |\n  t\n- new\n---\nb"
+    );
+    // The comment would get lost.
+    let changed = added("---\nk:\n- 'a'\n- |+ # why\n  t\n\n\n---\nb");
+    assert_eq!(changed, Err(NotChangeable::NoPlace("k".to_string())));
+}
+
+/// The anchor goes with the value, and the comment is neither about the name nor on a line of its own.
+#[test]
+fn a_comment_between_an_anchor_and_a_single_value_is_not_lost() {
+    for old in [" &l\n  # own\n  a", " &l # K\n  a"] {
+        for new in ["[x]", "[a, x]", "[]"] {
+            let new = yaml(new).as_sequence().unwrap().clone();
+            let refused = Err(NotChangeable::NoPlace("k".to_string()));
+            assert_eq!(
+                set_properties(&note(old), &list_of(&new)),
+                refused,
+                "{old:?}"
+            );
+        }
+    }
 }
