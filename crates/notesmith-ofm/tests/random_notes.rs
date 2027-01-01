@@ -1,7 +1,11 @@
 //! What random notes brought to light. Obsidian 1.16.2 gave each page and what is found in it here, by captures of just these
 //! texts that are not in the corpus yet.
 
-use notesmith_ofm::html::{Options, write};
+#[path = "common/joined.rs"]
+mod joined;
+
+use joined::write;
+use notesmith_ofm::html::Options;
 use notesmith_ofm::metadata::{Link, Named, Position, extract};
 use notesmith_ofm::{Kind, NoFiles, parse};
 

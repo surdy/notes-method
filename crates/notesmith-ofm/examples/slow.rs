@@ -13,7 +13,7 @@
 #[path = "../tests/common/slow.rs"]
 mod slow;
 
-use notesmith_ofm::html::{Options, write};
+use notesmith_ofm::html::{Options, write_parts};
 use notesmith_ofm::metadata::{NoProperties, count_for_yaml, extract};
 use notesmith_ofm::{NoFiles, count_all, parse};
 use std::hint::black_box;
@@ -134,7 +134,7 @@ fn measure(text: slow::Text) -> Found {
         stop(0);
         is_refused = note.is_err();
         let Ok(note) = note else { continue };
-        black_box(write(&note, "a.md", &Options::default(), &NoFiles)).ok();
+        black_box(write_parts(&note, "a.md", &Options::default(), 1, &NoFiles)).ok();
         stop(1);
         black_box(extract(&note, "a.md", &NoFiles)).ok();
         stop(2);

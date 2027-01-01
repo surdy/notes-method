@@ -26,7 +26,7 @@ const PAGE = {
 	tasks: [task(6), task(20, 'done')]
 };
 
-type Answers = { html?: string; body?: (path: string) => string; page?: (route: Route, count: number) => Promise<void>; toggle?: (route: Route) => Promise<void> };
+type Answers = { html?: string; copy?: object; body?: (path: string) => string; page?: (route: Route, count: number) => Promise<void>; toggle?: (route: Route) => Promise<void> };
 
 /** The app with an answer for each question, as the daemon gives it (`plans/viewer-switch.md`). */
 async function open(page: Page, { notePage = 1, isNew = true, isShown = true, ...answers }: Answers & { notePage?: number; isNew?: boolean; isShown?: boolean } = {}) {
@@ -46,6 +46,7 @@ async function open(page: Page, { notePage = 1, isNew = true, isShown = true, ..
 			const count = asked.filter((it) => it === path).length;
 			return answers.page?.(route, count) ?? route.fulfill({ json: PAGE });
 		}
+		if (path.includes('/copy/')) return route.fulfill({ json: answers.copy ?? {} });
 		if (path.includes('/html/')) {
 			const body = answers.html ?? `<ul><li><input data-toggle-task="key one done" type="checkbox" disabled=""> Old</li></ul>`;
 			return route.fulfill({ contentType: 'text/html', headers: { 'X-Notesmith-Task-Key': 'key' }, body });
@@ -78,6 +79,31 @@ test('a note is shown with what is embedded in it', async ({ page }) => {
 	await expect(page.locator('.note-html input:enabled')).toHaveCount(2);
 	await place.getByText('other').click();
 	await expect.poll(() => asked.some((path) => path.endsWith('/notes/Third.md'))).toBe(true);
+});
+
+test('a copy has the page that the daemon makes for other programs, and the Markdown', async ({ page }) => {
+	const picture = `<img src="data:image/gif;base64,R0lGODlh${'A'.repeat(200_000)}" alt="a.gif" style="max-width:100%">`;
+	const body = `<article style="color:#1f2937"><p dir="auto">\u2611 <mark style="background:#fff3a3">done</mark> ${picture}</p></article>`;
+	await page.addInitScript(() => {
+		const copied: Record<string, string>[] = [];
+		const write = async ([item]: ClipboardItem[]) => {
+			const text = async (type: string) => (await item.getType(type)).text();
+			copied.push({ html: await text('text/html'), plain: await text('text/plain') });
+		};
+		Object.assign(window, { copied });
+		Object.defineProperty(navigator, 'clipboard', { value: { write } });
+	});
+	const html = `<!DOCTYPE html>\n<html>\n<head>\n<meta charset="utf-8">\n</head>\n<body>${body}</body>\n</html>`;
+	const asked = await open(page, { copy: { html, markdown: '- [x] ==done==' }, body: () => 'another text' });
+	const palette = page.getByPlaceholder('Type a command...');
+	await page.keyboard.press('Meta+p');
+	await palette.fill('> Copy as HTML');
+	await palette.press('Enter');
+	await expect(page.getByText('Copied note as HTML.')).toBeVisible();
+	const copied = await page.evaluate(() => (window as unknown as { copied: Record<string, string>[] }).copied);
+	expect(copied).toEqual([{ html: expect.stringContaining(`<body>${body}`), plain: '- [x] ==done==' }]);
+	expect(asked.filter((path) => path.includes('/copy/'))).toEqual(['/api/v/made-up/copy/Note.md']);
+	expect(asked.filter((path) => path.includes('/html/'))).toEqual([]);
 });
 
 /** Whether a click on the text of this one, or on it if it has none, is a click on it. */

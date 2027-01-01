@@ -2,7 +2,7 @@
 //!
 //! `cargo run --release -p notesmith-ofm --example vault`
 
-use notesmith_ofm::html::{Options, write, write_parts};
+use notesmith_ofm::html::{Options, write_parts};
 use notesmith_ofm::{Files, Resolver, parse};
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -48,30 +48,26 @@ impl Resolver for Vault {
 
 fn report(name: &str, note: &str, vault: &Vault) -> Result<(), Box<dyn Error>> {
     let start = Instant::now();
-    let page = write(&parse(note)?, "a.md", &Options::default(), vault);
-    let time = start.elapsed().as_secs_f64() * 1000.0;
-    let (length, notes, cards) = page.map_or((0, 0, 0), |page| {
-        let notes = page.matches("markdown-embed-content").count();
-        let cards = page.matches("mod-generic").count();
-        (page.len(), notes, cards)
-    });
-    let mib = |length: usize| length as f64 / f64::from(1 << 20);
-    let start = Instant::now();
     let page = write_parts(&parse(note)?, "a.md", &Options::default(), 1, vault);
-    let time_of_parts = start.elapsed().as_secs_f64() * 1000.0;
+    let time = start.elapsed().as_secs_f64() * 1000.0;
     let parts = page.map_or(Vec::new(), |page| page.parts);
-    let of_parts = parts.iter().map(|it| it.frame.len() + it.html.len()).sum();
+    let count = |name: &str| -> usize {
+        let texts = parts.iter().flat_map(|it| [&it.frame, &it.html]);
+        texts.map(|it| it.matches(name).count()).sum()
+    };
+    let length: usize = parts.iter().map(|it| it.frame.len() + it.html.len()).sum();
     println!(
-        "{time:9.1} ms {:7.1} MiB {notes:8} {cards:8} | {time_of_parts:9.1} ms {:7.1} MiB {:8}  {name}",
-        mib(length),
-        mib(of_parts),
+        "{time:9.1} ms {:7.1} MiB {:8} {:8} {:8}  {name}",
+        length as f64 / f64::from(1 << 20),
+        count("markdown-embed-content"),
+        count("mod-generic"),
         parts.len()
     );
     Ok(())
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
-    println!("time, length of the page, embedded notes, cards | in parts: time, length, how many");
+    println!("time, length of the page, embedded notes, cards, parts");
     let embeds = |count: usize| "![[b]]\n".repeat(count);
     let mib = |text: &str| text.repeat((1 << 20) / text.len());
     let big = [

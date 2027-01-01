@@ -23,7 +23,7 @@ use notesmith_core::{
 };
 use notesmith_ofm::{
     Files, Resolver,
-    html::{Asked, At, MOST_HTML, Options, media_type, write_parts_for},
+    html::{Asked, At, MOST_HTML, Options, media_type, write_copy, write_parts_for},
     normal_path, parse,
 };
 use notesmith_vault::syntax::extract;
@@ -32,7 +32,7 @@ use uuid::Uuid;
 
 use crate::{
     opened_file::{self, Opened},
-    routes::files::file_address,
+    routes::files::{file_address, may_be_sent},
     vault_files::FileList,
 };
 
@@ -164,7 +164,70 @@ struct Refused {
     refused: String,
 }
 
+/// A note for other programs. Both are from one reading of its file.
+#[derive(Debug, Serialize)]
+pub struct CopiedNote {
+    /// A whole document, with its styles.
+    pub html: String,
+    /// The note as it is, without its properties.
+    pub markdown: String,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum NotCopied {
+    #[error(transparent)]
+    Unreadable(#[from] NotesmithError),
+    #[error("this note cannot be copied as HTML, because {0}")]
+    Refused(String),
+}
+
+/// Makes the copy without a daemon, from the files that are in the vault now. It waits for the disk.
+pub fn copy_note(
+    root: &Path,
+    path: VaultPath,
+    strict_line_breaks: bool,
+) -> Result<CopiedNote, NotCopied> {
+    let page = NotePage {
+        vault: String::new(),
+        root: root.to_path_buf(),
+        path,
+        files: Arc::new(FileList::read(root).map_err(NotesmithError::from)?),
+        statuses: Arc::default(),
+        strict_line_breaks,
+        at: None,
+        hit: None,
+    };
+    page.copy()
+}
+
 impl NotePage {
+    /// For other programs. What it embeds is read by the same rules as for the page.
+    pub fn copy(&self) -> Result<CopiedNote, NotCopied> {
+        let refused = |refusal: notesmith_ofm::Refusal| NotCopied::Refused(refusal.to_string());
+        let on_disk = self.path.resolve_file(&self.root)?;
+        let opened = open(&self.root, &on_disk).map_err(|error| note_error(error, &self.path))?;
+        let text = read(&opened, MOST_NOTE).map_err(|error| note_error(error, &self.path))?;
+        let text = text.ok_or_else(|| NotCopied::Refused("the note is too long".to_string()))?;
+        let path = path_in_vault(&opened, &on_disk).unwrap_or_else(|| self.path.to_string());
+        let options = Options {
+            strict_line_breaks: self.strict_line_breaks,
+            most_html: MOST_PAGE,
+            footnotes: random(),
+        };
+        let note = parse(&text).map_err(refused)?;
+        let vault = Embedded::new(self);
+        let pictures = |file: &str, most| vault.picture(file, most);
+        let html = write_copy(&note, &path, &options, &vault, &pictures).map_err(refused)?;
+        let markdown = match notesmith_ofm::frontmatter(&text) {
+            Some(fences) => text[fences.body..].trim_start_matches(['\r', '\n']),
+            None => &text,
+        };
+        Ok(CopiedNote {
+            html,
+            markdown: markdown.to_string(),
+        })
+    }
+
     /// The answer as JSON.
     pub fn make(&self) -> Result<Vec<u8>, NotesmithError> {
         let on_disk = self.path.resolve_file(&self.root)?;
@@ -315,16 +378,20 @@ fn path_in_vault(opened: &Opened, on_disk: &Path) -> Option<String> {
 
 /// None if it is longer than `most` bytes.
 fn read(opened: &Opened, most: u64) -> io::Result<Option<String>> {
-    let mut text = Vec::new();
-    // It can grow meanwhile.
-    (&opened.file).take(most + 1).read_to_end(&mut text)?;
-    // Before it is read as text, because the end can be in the middle of a character.
-    if text.len() as u64 > most {
+    // Whether it is too long comes before it is read as text, because the end can be in the middle of a character.
+    let Some(text) = read_bytes(opened, most)? else {
         return Ok(None);
-    }
+    };
     let text = String::from_utf8(text);
     text.map(Some)
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
+}
+
+fn read_bytes(opened: &Opened, most: u64) -> io::Result<Option<Vec<u8>>> {
+    let mut bytes = Vec::new();
+    // It can grow meanwhile.
+    (&opened.file).take(most + 1).read_to_end(&mut bytes)?;
+    Ok((bytes.len() as u64 <= most).then_some(bytes))
 }
 
 fn note_error(error: io::Error, path: &VaultPath) -> NotesmithError {
@@ -494,6 +561,29 @@ impl<'a> Embedded<'a> {
             }
             _ => Found::Nothing,
         }
+    }
+}
+
+impl Embedded<'_> {
+    /// The bytes of a picture that a copy may take along. The same files as on a page, by [`may_be_sent`], **but none outside of the vault, also if the
+    /// user has made a link to it**: a copy goes to others, and the vault with the link can come from anybody.
+    fn picture(&self, file: &str, most: usize) -> Option<Vec<u8>> {
+        if Instant::now() > self.until {
+            return None;
+        }
+        let path = VaultPath::new(self.links.on_disk(file));
+        let on_disk = path.resolve_file(self.root).ok()?;
+        let opened = open(self.root, &on_disk).ok()?;
+        let may_be_sent = may_be_sent(&opened.root, &opened.folder, &opened.path);
+        if !may_be_sent || !opened.path.starts_with(&opened.root) {
+            return None;
+        }
+        let most = most as u64;
+        // Without reading any of a long one.
+        if opened.file.metadata().ok()?.len() > most {
+            return None;
+        }
+        read_bytes(&opened, most).ok()?
     }
 }
 

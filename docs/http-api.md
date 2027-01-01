@@ -430,7 +430,7 @@ Render a single note body to HTML using the daemon's markdown renderer. YAML fro
 
 | Parameter | Description | Default |
 |-----------|-------------|---------|
-| `inline_styles` | When `true`, returns a complete HTML document with embedded CSS and plain `href` links for portable clipboard/email pasting. | `false` |
+| `inline_styles` | When `true`, returns the note as a complete HTML document for other programs, with embedded notes and with its styles in each element. [What is in it](view-modes.md#copy-as-html), and why. | `false` |
 
 **Example:**
 ```bash
@@ -442,10 +442,29 @@ curl "http://127.0.0.1:27183/api/v/work/html/Customers/Acme%20Corp/Acme%20Corp.m
 
 **Response:** `200 OK` — HTML markup as `text/html`
 
-HTML in the note is passed through as it is, script included. A client that puts the answer into a page of its own must filter it first, as the app does.
+Without `inline_styles`, which is for the previous reading view, HTML in the note is passed through as it is, script included. A client that puts the answer into a page of its own must filter it first, as the app does.
 
 **Errors:**
 - `404` — vault or note not found
+- `422` — with `inline_styles`: the note is too large for a copy (`note_not_copied`)
+
+### `GET /api/v/{vault}/copy/{path...}`
+
+Get a note for other programs, as **Copy as HTML** of the app puts it on the clipboard. [What is in it](view-modes.md#copy-as-html), and why. Both texts are from one reading of the file.
+
+**Response:** `200 OK`
+```json
+{ "html": "<!DOCTYPE html>…", "markdown": "# Plan\n…" }
+```
+
+`html` is the same as that of `html/{path...}?inline_styles=true`, and `markdown` the note without its properties.
+
+As for the [page](#get-apivvaultpagepath), the note that is asked for can be a symbolic link that somebody put into the vault, also to one elsewhere. What it embeds has to lie in the vault.
+
+**Errors:**
+- `404` — vault or note not found
+- `422` — the note is too large for a copy (`note_not_copied`)
+- `503` — too many notes are being read, or this one takes too long; try again later
 
 ### `GET /api/v/{vault}/page/{path...}`
 
@@ -840,7 +859,7 @@ A value that is there already stays as it is written, for example `1.0` if 1 is 
 
 In a list, the same goes for each item: one that is there already, or that comes back as `GET` told it, stays as it is written, also at another place, and only the others are written. A list stays in brackets or on lines, as it was. A routing rule changes only the tags that it names. If it adds one to a single value, such as `tags: one`, that becomes a list.
 
-A comment on the line of an item, or behind a single value, belongs to that item: it moves with it, and goes away only with it. A comment on a line of its own always stays, at its place among the lines, also if all items go. Where a comment would have no place, or would become a part of a text, nothing is saved, and the answer says so.
+A comment on the line of an item, or behind a single value, belongs to that item: it moves with it, and goes away only with it. A comment on a line of its own always stays, at its place among the lines, also if all items go. Where a comment would have no place, or would become a part of a text, nothing is saved, and the answer says so. The same is true if single entries change in a value like `{a: 1}` that has comments in it. After each change, the daemon looks for all comments of the note again, and saves nothing if one that should have stayed is missing or says something else.
 
 The memory tools write only the properties that a request names. All others of the fact stay as they are, and none is added.
 

@@ -2,6 +2,7 @@
 
 mod change_file;
 mod change_note;
+mod comment_check;
 pub mod engine;
 mod frontmatter;
 pub mod index_changes;

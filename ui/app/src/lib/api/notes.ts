@@ -167,12 +167,18 @@ function pause(ms: number, signal?: AbortSignal): Promise<void> {
 	});
 }
 
-export async function getNoteHtmlInline(vault: string, path: string): Promise<string> {
-	const res = await apiFetch(
-		`${API_BASE}/api/v/${encodeURIComponent(vault)}/html/${encodePath(path)}?inline_styles=true`
-	);
-	if (!res.ok) throw new Error(`Failed to render note HTML: ${res.status}`);
-	return res.text();
+/** A note for other programs. Both are of the same text of its file. */
+export interface NoteCopy {
+	/** A whole document. */
+	html: string;
+	/** Without the properties. */
+	markdown: string;
+}
+
+export async function getNoteCopy(vault: string, path: string): Promise<NoteCopy> {
+	const res = await apiFetch(`${API_BASE}/api/v/${encodeURIComponent(vault)}/copy/${encodePath(path)}`);
+	if (!res.ok) throw await refusal(res, 'Failed to render note HTML');
+	return res.json();
 }
 
 export interface SearchResult {

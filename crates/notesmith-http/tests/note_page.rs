@@ -112,6 +112,24 @@ impl Server {
         response.json().await.unwrap()
     }
 
+    async fn copy(&self, path: &str) -> (u16, String) {
+        let address = format!(
+            "{}/api/v/vault/html/{path}?inline_styles=true",
+            self.address
+        );
+        let answer = self.client.get(address).send().await.unwrap();
+        (answer.status().as_u16(), answer.text().await.unwrap())
+    }
+
+    /// For the app: the HTML and the Markdown in one answer.
+    async fn whole_copy(&self, path: &str) -> Value {
+        let address = format!("{}/api/v/vault/copy/{path}", self.address);
+        let answer = self.client.get(address).send().await.unwrap();
+        assert_eq!(answer.status(), StatusCode::OK, "{path}");
+        assert_eq!(answer.headers()["cache-control"], "no-store");
+        answer.json().await.unwrap()
+    }
+
     async fn error(&self, path: &str) -> (u16, String) {
         error(self.ask(path).await).await
     }
@@ -468,6 +486,12 @@ async fn nothing_from_outside_of_the_vault_is_embedded() {
     let page = server.page("n.md").await;
     let text = page.to_string();
     assert!(!text.contains(SECRET), "{text}");
+    // A copy goes to others.
+    let copy = server.copy("n.md").await.1;
+    assert!(
+        copy.contains(">far</span>") && !copy.contains(SECRET),
+        "{copy}"
+    );
     assert_eq!(text.contains("CLOSED"), is_readable);
     let files = files(&page);
     for name in [
@@ -528,6 +552,214 @@ async fn a_page_over_the_limits_is_refused_with_a_reason() {
         ("tasks.md", "the note has too many tasks"),
     ] {
         assert_eq!(server.page(path).await, json!({ "refused": reason }));
+    }
+}
+
+/// It leaves the computer, so it says nothing of that.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_copy_has_the_embedded_notes_and_no_address_of_the_daemon() {
+    let config = "name = \"vault\"\n[editor]\nstrict_line_breaks = true\n";
+    let server = Server::start(&[
+        (".notesmith/vault.toml", config),
+        (
+            "n.md",
+            "---\nk: v\n---\none\ntwo\n\n![[in#Part]]\n\n![[a.png]] ![[s.mp3]] <img src=\"sub/a.png\">",
+        ),
+        ("sub/in.md", "before\n\n# Part\n\n- [x] done [[n]]"),
+        ("sub/a.png", "PNG"),
+        ("sub/real.png", "GIF89a"),
+        ("sub/s.mp3", "MP3"),
+    ])
+    .await;
+    let (status, copy) = server.copy("n.md").await;
+    assert_eq!(status, 200);
+    assert!(copy.starts_with("<!DOCTYPE html>"), "{copy}");
+    for there in [
+        "one\ntwo</p>",
+        ">Part</h1>",
+        "\u{2611} done n</li>",
+        ">a.png</span>",
+        ">s.mp3</span>",
+    ] {
+        assert!(copy.contains(there), "{there} in {copy}");
+    }
+    let folder = server.root.to_str().unwrap();
+    for not in [
+        "before",
+        "k: v",
+        "/api/",
+        "?k=",
+        "sub/",
+        "127.0.0.1",
+        "class=",
+        "data-",
+        "<img",
+        folder,
+    ] {
+        assert!(!copy.contains(not), "{not} in {copy}");
+    }
+    let both = server.whole_copy("n.md").await;
+    assert_eq!(both["html"], copy);
+    let markdown = both["markdown"].as_str().unwrap();
+    assert!(
+        markdown.starts_with("one\ntwo\n\n![[in#Part]]"),
+        "{markdown}"
+    );
+    assert_eq!(server.copy("none.md").await.0, 404);
+    server.put("long.md", "a ".repeat((16 << 20) / 2 + 1));
+    let (status, reason) = server.copy("long.md").await;
+    assert_eq!(status, 422);
+    assert!(reason.contains("because the note is too long"), "{reason}");
+}
+
+/// Also where Obsidian finds them, and a simpler reader does not.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_copy_has_no_properties() {
+    for note in [
+        "---\npassword: SECRET\n---\nVisible",
+        "\u{feff}---\npassword: SECRET\n---\nVisible",
+        "\u{feff}\u{feff}---\r\npassword: SECRET\r\n---\r\n\r\nVisible",
+        "---\rpassword: SECRET\r---\rVisible",
+        "---\npassword: SECRET\n--- \t\nVisible",
+    ] {
+        let server = Server::start(&[("n.md", note)]).await;
+        let copy = server.whole_copy("n.md").await;
+        assert_eq!(copy["markdown"], "Visible", "{note:?}");
+        let html = copy["html"].as_str().unwrap();
+        assert!(
+            html.contains("Visible") && !html.contains("SECRET"),
+            "{html}"
+        );
+    }
+    // Text, and no properties.
+    let server = Server::start(&[("n.md", "--- \na: b\n---\nVisible")]).await;
+    let copy = server.whole_copy("n.md").await;
+    assert_eq!(copy["markdown"], "--- \na: b\n---\nVisible");
+}
+
+/// The note that is asked for can be a link that somebody put into the vault. What it embeds can not.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_note_that_is_a_link_is_the_same_for_the_page_and_the_copy() {
+    let server = Server::start(&[
+        ("deep/real.md", "WORDS"),
+        (".notesmith/kept.md", "WORDS"),
+        (".hidden/n.md", "WORDS"),
+        (
+            "all.md",
+            "![[near]] ![[far]] ![[kept]] ![[hidden]] ![[gone]]",
+        ),
+    ])
+    .await;
+    put(&server.outside().join("far.md"), "WORDS ![[near]]");
+    let links = [
+        ("deep/real.md", "near.md"),
+        ("../outside/far.md", "far.md"),
+        ("../outside", "folder"),
+        (".notesmith/kept.md", "kept.md"),
+        (".hidden/n.md", "hidden.md"),
+        ("nowhere.md", "gone.md"),
+    ];
+    for (target, name) in links {
+        symlink(target, server.root.join(name)).unwrap();
+    }
+    server.state.read().await.vaults["vault"].files.mark_old();
+
+    for path in ["near.md", "far.md", "folder/far.md", "kept.md", "hidden.md"] {
+        let page = server.page(path).await["parts"].to_string();
+        let copy = server.whole_copy(path).await;
+        assert!(page.contains("WORDS"), "{path}: {page}");
+        for kind in ["html", "markdown"] {
+            let copy = copy[kind].as_str().unwrap();
+            assert!(copy.contains("WORDS"), "{path}: {copy}");
+        }
+        assert!(server.copy(path).await.1.contains("WORDS"), "{path}");
+    }
+    for path in ["gone.md", ".notesmith/kept.md", "../outside/far.md"] {
+        let path: String = path.bytes().map(|byte| format!("%{byte:02X}")).collect();
+        let ask = async |route: &str| {
+            let address = format!("{}/api/v/vault/{route}/{path}", server.address);
+            let answer = server.client.get(address).send().await.unwrap();
+            answer.status().as_u16()
+        };
+        let status = ask("page").await;
+        assert!(matches!(status, 400 | 404), "{path}: {status}");
+        assert_eq!(ask("copy").await, status, "{path}");
+    }
+
+    let words = |text: &str| text.matches("WORDS").count();
+    let page = server.page("all.md").await["parts"].to_string();
+    let copy = server.whole_copy("all.md").await;
+    let copy = copy["html"].as_str().unwrap();
+    assert_eq!((words(&page), words(copy)), (1, 1), "{page} {copy}");
+}
+
+/// With the rules for the page, but nothing from outside of the vault.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_copy_takes_along_only_pictures_of_the_vault_itself() {
+    let names = [
+        "real",
+        "near",
+        "far",
+        "folder/far",
+        "hidden",
+        "dot",
+        "settings",
+        "text",
+        "pipe",
+        "huge",
+        "gone",
+    ];
+    let note: String = names.map(|it| format!("![[{it}.png]]\n\n")).concat();
+    let secret = "GIF89a SECRET";
+    let server = Server::start(&[
+        ("n.md", &note),
+        ("deep/real.png", "GIF89a"),
+        (".hidden/n.png", secret),
+        (".dot.png", secret),
+        (".obsidian/n.png", secret),
+        ("text.txt", secret),
+    ])
+    .await;
+    let root = &server.root;
+    put(&server.outside().join("far.png"), secret);
+    for (target, name) in [
+        ("deep/real.png", "near.png"),
+        ("../outside/far.png", "far.png"),
+        ("../outside", "folder"),
+        (".hidden/n.png", "hidden.png"),
+        (".dot.png", "dot.png"),
+        (".obsidian/n.png", "settings.png"),
+        ("text.txt", "text.png"),
+        ("nowhere.png", "gone.png"),
+    ] {
+        symlink(target, root.join(name)).unwrap();
+    }
+    let pipe = std::process::Command::new("mkfifo")
+        .arg(root.join("pipe.png"))
+        .status();
+    assert!(pipe.unwrap().success());
+    // It has no bytes on the disk, and nobody is to read them.
+    fs::write(root.join("huge.png"), "GIF89a").unwrap();
+    let huge = fs::File::options().write(true).open(root.join("huge.png"));
+    huge.unwrap().set_len(1 << 40).unwrap();
+    server.state.read().await.vaults["vault"].files.mark_old();
+
+    let copy = server.copy("n.md").await.1;
+    let picture = |name: &str| {
+        format!(
+            "<img src=\"data:image/gif;base64,R0lGODlh\" alt=\"{name}.png\" style=\"max-width:100%\">"
+        )
+    };
+    for name in ["real", "near"] {
+        assert!(copy.contains(&picture(name)), "{name} in {copy}");
+    }
+    assert_eq!(copy.matches("<img").count(), 2, "{copy}");
+    for name in &names[2..] {
+        let name = name.rsplit('/').next().unwrap();
+        assert!(
+            copy.contains(&format!(">{name}.png</span>")),
+            "{name} in {copy}"
+        );
     }
 }
 

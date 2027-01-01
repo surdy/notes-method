@@ -50,6 +50,16 @@ pub enum NoList {
 }
 
 impl FileList {
+    /// The files that are there now. It waits for the disk.
+    pub(crate) fn read(root: &Path) -> io::Result<Self> {
+        let started = Instant::now();
+        Ok(Self {
+            paths: notesmith_vault::file_paths(root)?.found,
+            changes: 0,
+            started,
+        })
+    }
+
     /// Whether there is a file with exactly this path, letter by letter.
     pub fn contains(&self, path: &str) -> bool {
         let is_there = self

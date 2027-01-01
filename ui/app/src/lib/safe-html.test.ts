@@ -322,6 +322,20 @@ describe('noteDocument', () => {
 		expect(html).toContain('<body><h1>T</h1><p>a</p></body>');
 	});
 
+	it('keeps a copy as the daemon makes it', () => {
+		const body = [
+			'<article style="color:#1f2937;font-family:-apple-system,\'Segoe UI\',sans-serif">',
+			'<h1 dir="auto">A</h1>\n<ul>\n<li dir="auto" style="list-style-type:none">\u2611 b</li>\n</ul>\n',
+			'<div style="margin:1em 0">x <div style="border-left:3px solid #d0d7de"><mark style="background:#fff3a3">c</mark></div></div>',
+			'<sup id="fnref-1-0a"><a href="#fn-1-0a" style="color:#2563eb">[1]</a></sup>',
+			'<img src="https://site.example/a.png" alt="d" style="max-width:100%">',
+			'<img src="data:image/gif;base64,R0lGODlh" alt="e" width="9" style="max-width:100%">',
+			'<img src="data:image/svg+xml;base64,PHN2Zy8+" alt="f" style="max-width:100%">',
+			'<section style="font-size:0.9em"><ol>\n<li id="fn-1-0a" dir="auto">e</li>\n</ol></section></article>'
+		].join('');
+		expect(noteDocument(wrap(body, ''))).toContain(`<body>${body}</body>`);
+	});
+
 	it('leaves out frames and style sheets that load something', () => {
 		const html = noteDocument(
 			wrap('<iframe src="https://video.example/"></iframe>', '@import "https://site.example/x"')
