@@ -3,10 +3,13 @@
 //! What a file is, its name does not say for sure, so this goes by the content alone.
 
 use super::Html;
+use super::details::without_details;
+use std::borrow::Cow;
+use std::collections::HashSet;
 use std::ops::Range;
 
 /// The type of a picture that every program shows in the same way: without a script, and without loading anything. None for all else.
-pub(super) fn kind(bytes: &[u8]) -> Option<&'static str> {
+fn kind(bytes: &[u8]) -> Option<&'static str> {
     let has =
         |place: Range<usize>, all: &[&[u8]]| bytes.get(place).is_some_and(|it| all.contains(&it));
     if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
@@ -23,8 +26,20 @@ pub(super) fn kind(bytes: &[u8]) -> Option<&'static str> {
         Some("image/bmp")
     } else {
         let text = std::str::from_utf8(bytes).ok()?;
-        is_plain_drawing(text).then_some("image/svg+xml")
+        plain_drawing(text).map(|_| "image/svg+xml")
     }
+}
+
+/// The picture as it may go to others, with its type: it looks the same, but has nothing in it that nobody sees, such as where a photo was taken.
+///
+/// None if it is no picture, or if that cannot be told for sure.
+pub(super) fn for_others(bytes: &[u8]) -> Option<(&'static str, Vec<u8>)> {
+    let kind = kind(bytes)?;
+    let bytes = match std::str::from_utf8(bytes) {
+        Ok(text) if kind == "image/svg+xml" => plain_drawing(text)?.into_bytes(),
+        _ => without_details(kind, bytes)?,
+    };
+    Some((kind, bytes))
 }
 
 /// The bytes in an address with `data:`, if it says that they are a picture. They go through [`kind`] too, as nobody has to say the truth there.
@@ -128,96 +143,320 @@ const ELEMENTS: [&str; 20] = [
     "tspan",
 ];
 
+/// Those of them that nobody sees. A drawing for others has only empty ones.
+const UNSEEN: [&str; 3] = ["desc", "metadata", "title"];
+
+/// What an element can say of how it looks. In order. A drawing for others has no other attributes, as nobody would know what they say.
+const ATTRIBUTES: [&str; 101] = [
+    "alignment-baseline",
+    "baseline-shift",
+    "clip",
+    "clip-path",
+    "clip-rule",
+    "clipPathUnits",
+    "color",
+    "color-interpolation",
+    "color-rendering",
+    "cx",
+    "cy",
+    "d",
+    "direction",
+    "display",
+    "dominant-baseline",
+    "dx",
+    "dy",
+    "fill",
+    "fill-opacity",
+    "fill-rule",
+    "filter",
+    "font",
+    "font-family",
+    "font-size",
+    "font-size-adjust",
+    "font-stretch",
+    "font-style",
+    "font-variant",
+    "font-weight",
+    "fr",
+    "fx",
+    "fy",
+    "glyph-orientation-horizontal",
+    "glyph-orientation-vertical",
+    "gradientTransform",
+    "gradientUnits",
+    "height",
+    "href",
+    "image-rendering",
+    "kerning",
+    "lang",
+    "lengthAdjust",
+    "letter-spacing",
+    "media",
+    "offset",
+    "opacity",
+    "overflow",
+    "paint-order",
+    "pathLength",
+    "pointer-events",
+    "points",
+    "preserveAspectRatio",
+    "r",
+    "requiredExtensions",
+    "requiredFeatures",
+    "rotate",
+    "rx",
+    "ry",
+    "shape-rendering",
+    "spreadMethod",
+    "stop-color",
+    "stop-opacity",
+    "stroke",
+    "stroke-dasharray",
+    "stroke-dashoffset",
+    "stroke-linecap",
+    "stroke-linejoin",
+    "stroke-miterlimit",
+    "stroke-opacity",
+    "stroke-width",
+    "style",
+    "systemLanguage",
+    "text-anchor",
+    "text-decoration",
+    "text-overflow",
+    "text-rendering",
+    "textLength",
+    "transform",
+    "transform-origin",
+    "type",
+    "unicode-bidi",
+    "vector-effect",
+    "version",
+    "viewBox",
+    "visibility",
+    "white-space",
+    "width",
+    "word-spacing",
+    "writing-mode",
+    "x",
+    "x1",
+    "x2",
+    "xlink:href",
+    "xml:lang",
+    "xml:space",
+    "xmlns",
+    "xmlns:xlink",
+    "y",
+    "y1",
+    "y2",
+    "zoomAndPan",
+];
+
 /// How deep they may be in each other. Drawings have a few.
 const MOST_DEPTH: usize = 100;
 
 const NAMESPACE: &str = "http://www.w3.org/2000/svg";
 
-/// Whether this is an SVG with nothing in it that runs, moves, or leads or loads from outside of it.
+/// If this is an SVG with nothing in it that runs, moves, or leads or loads from outside of it: the same without what nobody sees, such as names of authors
+/// and layers, and comments.
 ///
 /// Whatever is not known makes it none, also if it does no harm, so nothing has to be understood here that is not on the list.
 /// It is not checked whether the elements end where they should: a program that reads this either sees these same elements or an error.
-fn is_plain_drawing(text: &str) -> bool {
+fn plain_drawing(text: &str) -> Option<String> {
+    // Only what is left can use a name: no comment, and nothing else that is gone.
+    let left = drawing_with(text, None)?;
+    drawing_with(text, Some(&Names::in_drawing(&left)))
+}
+
+/// With only the names that are needed, or all.
+fn drawing_with(text: &str, names: Option<&Names>) -> Option<String> {
     let mut rest = text.strip_prefix('\u{feff}').unwrap_or(text);
-    let mut is_first = true;
+    let mut drawing = String::with_capacity(rest.len());
     if let Some(inside) = rest.strip_prefix("<?xml ") {
-        let Some((declaration, behind)) = inside.split_once("?>") else {
-            return false;
-        };
+        let (declaration, behind) = inside.split_once("?>")?;
         // In another encoding it would be another text.
         let declaration = declaration.to_ascii_lowercase();
         if declaration.contains("encoding") && !declaration.contains("utf-8") {
-            return false;
+            return None;
         }
         rest = behind;
     }
-    let mut style = false;
-    let mut depth = 0_usize;
+    let mut is_first = true;
+    let mut open: Vec<&str> = Vec::new();
     let mut in_clip = false;
+    // Whether something is left out that a style could look for, and whether one does.
+    let (mut is_other, mut is_looked_for) = (false, false);
     while let Some((before, behind)) = rest.split_once('<') {
+        let around = open.last().copied().unwrap_or_default();
+        let is_style = around == "style";
         // An address there could be for something in a clip.
-        if style && (!is_plain_style(before) || before.to_ascii_lowercase().contains("url(")) {
-            return false;
+        if is_style && (!is_plain_style(before) || before.to_ascii_lowercase().contains("url(")) {
+            return None;
         }
         // Text is only in the drawing, and an entity could only come from a document type, which is none of the known.
         if is_first && !before.trim().is_empty() {
-            return false;
+            return None;
+        }
+        is_looked_for |=
+            is_style && (before.contains(":empty") || looked_for(before).any(|it| !is_name(it)));
+        if matches!(around, "style" | "text" | "tspan") || before.trim_matches(is_space).is_empty()
+        {
+            drawing.push_str(before);
+        } else {
+            is_other = true;
         }
         if let Some(comment) = behind.strip_prefix("!--") {
             // Within a style, what is on both sides of it is read as one.
-            let Some((_, behind)) = comment.split_once("-->").filter(|_| !style) else {
-                return false;
-            };
+            let (_, behind) = comment.split_once("-->").filter(|_| !is_style)?;
             rest = behind;
             continue;
         }
-        let Some((tag, behind)) = tag(behind) else {
-            return false;
-        };
+        let (tag, behind) = tag(behind)?;
         rest = behind;
         // The text of a style goes on behind an element in it.
-        if style && tag.trim_end() != "/style" {
-            return false;
+        if is_style && tag.trim_end() != "/style" {
+            return None;
         }
-        style = false;
         if let Some(name) = tag.strip_prefix('/') {
             let name = name.trim_end();
             if ELEMENTS.binary_search(&name).is_err() {
-                return false;
+                return None;
             }
             in_clip &= name != "clipPath";
-            depth = depth.saturating_sub(1);
+            open.pop();
+            drawing.push_str("</");
+            drawing.push_str(name);
+            drawing.push('>');
             continue;
+        }
+        // It could be a style for all of the drawing, or a colour that others use.
+        if UNSEEN.contains(&around) {
+            return None;
         }
         let is_empty = tag.ends_with('/');
         let tag = tag.strip_suffix('/').unwrap_or(tag);
         let end = tag.find(is_space).unwrap_or(tag.len());
         let (name, attributes) = tag.split_at_checked(end).unwrap_or_default();
         if ELEMENTS.binary_search(&name).is_err() || (is_first && name != "svg") {
-            return false;
+            return None;
         }
-        let Some(is_drawing) = has_plain_attributes(attributes) else {
-            return false;
-        };
+        let attributes = plain_attributes(attributes)?;
+        let is_drawing = attributes.iter().any(|(name, _, _)| *name == "xmlns");
         // One that is clipped by others, which are clipped by others, is as bad as those that repeat.
         if in_clip || name == "clipPath" {
-            if attributes.to_ascii_lowercase().contains("url(") || (in_clip && name == "clipPath") {
-                return false;
+            let has_address =
+                |(_, value, _): &(_, &str, _)| value.to_ascii_lowercase().contains("url(");
+            if attributes.iter().any(has_address) || (in_clip && name == "clipPath") {
+                return None;
             }
             in_clip |= !is_empty;
         }
-        depth += usize::from(!is_empty);
-        if depth > MOST_DEPTH {
-            return false;
-        }
         // Without its namespace it is no drawing for a browser.
         if is_first && !is_drawing {
-            return false;
+            return None;
         }
         is_first = false;
-        style = name == "style" && !is_empty;
+        // Those that nobody sees stay without anything in them, as a style can count.
+        let is_seen = !UNSEEN.contains(&name);
+        drawing.push('<');
+        drawing.push_str(name);
+        for (name, value, quote) in attributes {
+            let needed = names.map_or(Cow::Borrowed(value), |it| it.needed(name, value));
+            if is_name(name) {
+                // Also of what nobody sees, as a style can go by it for what comes next.
+                if needed.is_empty() && !value.is_empty() {
+                    continue;
+                }
+            } else if !is_seen || ATTRIBUTES.binary_search(&name).is_err() {
+                is_other = true;
+                continue;
+            }
+            drawing.push(' ');
+            drawing.push_str(name);
+            drawing.push('=');
+            drawing.push(quote);
+            drawing.push_str(&needed);
+            drawing.push(quote);
+        }
+        drawing.push_str(if is_empty { "/>" } else { ">" });
+        if !is_empty {
+            open.push(name);
+        }
+        if open.len() > MOST_DEPTH {
+            return None;
+        }
     }
-    !is_first && !style && rest.trim().is_empty()
+    let in_style = open.last() == Some(&"style");
+    let is_whole = !is_first && !in_style && rest.trim().is_empty();
+    (is_whole && !(is_other && is_looked_for)).then_some(drawing)
+}
+
+/// The names in a drawing that something in it uses. Programs write those of layers there, which can say a lot.
+struct Names<'t> {
+    ids: HashSet<Cow<'t, str>>,
+    classes: HashSet<&'t str>,
+    /// Whether a style looks for these as for any other attribute, so that each one can count.
+    has_all: [bool; 2],
+}
+
+/// Whether an attribute is one of those of which only what is needed stays.
+fn is_name(attribute: &str) -> bool {
+    matches!(attribute, "id" | "class")
+}
+
+/// The attributes that a style looks for with `[…]`.
+fn looked_for(style: &str) -> impl Iterator<Item = &str> {
+    let all = style.split('[').skip(1);
+    all.map(|it| start_of_name(it.trim_start_matches(|it| is_space(it) || matches!(it, '*' | '|'))))
+}
+
+impl<'t> Names<'t> {
+    fn in_drawing(text: &'t str) -> Self {
+        let mut ids = HashSet::new();
+        for behind in text.split('#').skip(1) {
+            let name = start_of_name(behind);
+            ids.insert(Cow::Borrowed(name));
+            // As in an address, which a browser also takes for the name that it stands for.
+            let is_end = |it: char| is_space(it) || matches!(it, '"' | '\'' | ')' | '<' | '>');
+            let written = behind.split(is_end).next().unwrap_or_default();
+            if written.contains('%') {
+                let read = percent_decoded(written);
+                let read = String::from_utf8_lossy(&read);
+                ids.insert(Cow::Owned(start_of_name(&read).to_owned()));
+            }
+        }
+        let styles = text.split("<style").skip(1);
+        let styles = styles.filter_map(|it| it.split("</style").next());
+        let has_all = ["id", "class"]
+            .map(|name| styles.clone().any(|it| looked_for(it).any(|it| it == name)));
+        let classes = styles.flat_map(|it| it.split('.').skip(1).map(start_of_name));
+        Self {
+            ids,
+            classes: classes.collect(),
+            has_all,
+        }
+    }
+
+    /// What has to stay of the value of an attribute.
+    fn needed<'v>(&self, name: &str, value: &'v str) -> Cow<'v, str> {
+        let [all_ids, all_classes] = self.has_all;
+        match name {
+            "id" if !all_ids && !self.ids.contains(start_of_name(value)) => Cow::Borrowed(""),
+            "class" if !all_classes => {
+                let all = value.split(is_space);
+                let used =
+                    all.filter(|it| !it.is_empty() && self.classes.contains(start_of_name(it)));
+                Cow::Owned(used.collect::<Vec<_>>().join(" "))
+            }
+            _ => Cow::Borrowed(value),
+        }
+    }
+}
+
+/// Up to the first character that not all names can have. Of an address, that can be too little, and then some more names count as used.
+fn start_of_name(text: &str) -> &str {
+    let is_of_name = |it: char| it.is_alphanumeric() || matches!(it, '-' | '_');
+    let end = text.find(|it| !is_of_name(it)).unwrap_or(text.len());
+    text.get(..end).unwrap_or_default()
 }
 
 fn is_space(character: char) -> bool {
@@ -239,13 +478,13 @@ fn tag(text: &str) -> Option<(&str, &str)> {
     None
 }
 
-/// None if one is not known to be harmless. Else whether they say that this is a drawing.
-fn has_plain_attributes(mut rest: &str) -> Option<bool> {
-    let mut is_drawing = false;
+/// With their values, and what is around these. None if one is not known to be harmless.
+fn plain_attributes(mut rest: &str) -> Option<Vec<(&str, &str, char)>> {
+    let mut all = Vec::new();
     loop {
         rest = rest.trim_start_matches(is_space);
         if rest.is_empty() {
-            return Some(is_drawing);
+            return Some(all);
         }
         let (name, behind) = rest.split_once('=')?;
         let name = name.trim_end_matches(is_space);
@@ -258,7 +497,7 @@ fn has_plain_attributes(mut rest: &str) -> Option<bool> {
         rest = behind;
         let is_name = |it: char| it.is_ascii_alphanumeric() || matches!(it, '-' | '_');
         match name {
-            "xmlns" if value == NAMESPACE => is_drawing = true,
+            "xmlns" if value == NAMESPACE => {}
             "xmlns" => return None,
             "href" | "xlink:href" if value.starts_with('#') => {}
             "xml:space" | "xml:lang" => {}
@@ -271,6 +510,7 @@ fn has_plain_attributes(mut rest: &str) -> Option<bool> {
         if !name.starts_with("xmlns") && !is_plain_style(value) {
             return None;
         }
+        all.push((name, value, quote));
     }
 }
 
@@ -420,7 +660,7 @@ mod tests {
             svg(&format!("{}{}", "<g>".repeat(99), "</g>".repeat(99))),
             svg("<style>.a > .b { fill: red }</style><text>1 &lt; 2 &#8364; on</text>"),
         ] {
-            assert!(is_plain_drawing(&good), "{good}");
+            assert!(plain_drawing(&good).is_some(), "{good}");
         }
         for bad in [
             "<script/>",
@@ -464,7 +704,7 @@ mod tests {
             "<g",
         ] {
             let bad = svg(bad);
-            assert!(!is_plain_drawing(&bad), "{bad}");
+            assert!(plain_drawing(&bad).is_none(), "{bad}");
         }
         for bad in [
             "",
@@ -476,7 +716,85 @@ mod tests {
             &format!("<!DOCTYPE svg [<!ENTITY a \"b\">]>{}", svg("")),
             &format!("<?xml version=\"1.0\" encoding=\"UTF-7\"?>{}", svg("")),
         ] {
-            assert!(!is_plain_drawing(bad), "{bad}");
+            assert!(plain_drawing(bad).is_none(), "{bad}");
         }
+    }
+    #[test]
+    fn a_drawing_for_others_has_nothing_that_nobody_sees() {
+        let svg = |rest: &str| format!("<svg xmlns=\"{NAMESPACE}\"{rest}</svg>");
+        for (drawing, expected) in [
+            ("\u{feff}<?xml version=\"1.0\"?><!-- SECRET -->", ""),
+            (
+                " id=\"SECRET\" data-name=\"SECRET\" class='SECRET'><g/>",
+                "><g/>",
+            ),
+            (
+                " viewBox='0 0 1 1'>\n<!-- SECRET -->\n<g/>",
+                " viewBox='0 0 1 1'>\n\n<g/>",
+            ),
+            (
+                "><title id=\"a\" font-family=\"SECRET\">SECRET</title><desc>SECRET</desc><metadata class=\"SECRET\"/>",
+                "><title></title><desc></desc><metadata/>",
+            ),
+            (
+                "><g>SECRET</g><text>a &lt; b</text>",
+                "><g></g><text>a &lt; b</text>",
+            ),
+            (" xmlns:x=\"SECRET\" aria-label=\"SECRET\">", ">"),
+            (
+                "><clipPath id=\"a-1\"/><g id=\"SECRET\" clip-path=\"url(#a-1)\"/>",
+                "><clipPath id=\"a-1\"/><g clip-path=\"url(#a-1)\"/>",
+            ),
+            (
+                "><clipPath id=\"\u{e4}\"/><g id=\"SECRET\" clip-path=\"url(#%C3%A4)\"/>",
+                "><clipPath id=\"\u{e4}\"/><g clip-path=\"url(#%C3%A4)\"/>",
+            ),
+            (
+                "><!-- #SECRET --><g id=\"SECRET\" data-a=\"#SECRET\"/><title>#SECRET .SECRET</title>",
+                "><g/><title></title>",
+            ),
+            (
+                "><style>.a, g:not(.b-c){fill:red}</style><g class=\"SECRET a\nb-c\"/><g class=\"SECRET\"/><g class=\"b\"/>",
+                "><style>.a, g:not(.b-c){fill:red}</style><g class=\"a b-c\"/><g/><g/>",
+            ),
+            (
+                "><style>.a + #b:first-child{fill:red}</style><g class=\"a\"/><g id=\"b\"/><g id=\"c\"/>",
+                "><style>.a + #b:first-child{fill:red}</style><g class=\"a\"/><g id=\"b\"/><g/>",
+            ),
+        ] {
+            let (drawing, expected) = match drawing.starts_with('\u{feff}') {
+                true => (format!("{drawing}{}", svg(">")), svg(">")),
+                false => (svg(drawing), svg(expected)),
+            };
+            assert_eq!(plain_drawing(&drawing), Some(expected));
+        }
+        // Each name stays if a style looks for it in this way.
+        for same in [
+            "><style>[class~=\"red\"]{fill:red}</style><g class=\"red b\"/>",
+            "><style>g[ id='red'], [*|id]{fill:red}</style><g id=\"red\"/><title id=\"b\"></title>",
+            "><style>[*|class]{fill:red}</style><g class=\"red\"/>",
+            "><style>#red + g, .a + g{fill:red}</style><title id=\"red\"></title><g/><desc class=\"a\"></desc><g/><metadata id=\"red\"/><g/>",
+        ] {
+            assert_eq!(plain_drawing(&svg(same)), Some(svg(same)), "{same}");
+        }
+        let used = "><style>[fill=red]{fill:blue}</style><title id=\"a\" class=\"a\"></title><g id=\"a\"/>";
+        let left = "><style>[fill=red]{fill:blue}</style><title></title><g/>";
+        assert_eq!(plain_drawing(&svg(used)), Some(svg(left)));
+        let more = "><style>[id=red]{fill:red}</style><g id=\"red\" data-a=\"SECRET\"/>";
+        let left = "><style>[id=red]{fill:red}</style><g id=\"red\"/>";
+        assert_eq!(plain_drawing(&svg(more)), Some(svg(left)));
+        // A style that looks for what would be gone.
+        assert!(plain_drawing(&svg("><style>[id]{fill:red}</style>")).is_some());
+        for bad in [
+            "><style>[data-a]{fill:red}</style><g data-a=\"a\"/>",
+            "><style>[id], [lang]{fill:red}</style><title lang=\"a\"/>",
+            "><style>g:empty{fill:red}</style><g>a</g>",
+            "><title><style>g{fill:red}</style></title>",
+        ] {
+            assert_eq!(plain_drawing(&svg(bad)), None, "{bad}");
+        }
+        let mut order = ATTRIBUTES;
+        order.sort_unstable();
+        assert_eq!(order, ATTRIBUTES);
     }
 }
