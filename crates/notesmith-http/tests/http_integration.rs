@@ -1757,7 +1757,7 @@ async fn put_note_replaces_content() {
         .await
         .unwrap();
     let body = get_response.json::<serde_json::Value>().await.unwrap();
-    assert_eq!(body["body"], serde_json::json!("New body\n"));
+    assert_eq!(body["body"], serde_json::json!("New body"));
 
     server.server.abort();
 }
@@ -2098,7 +2098,7 @@ async fn append_note_adds_content() {
         .await
         .unwrap();
     let body = get_response.json::<serde_json::Value>().await.unwrap();
-    assert_eq!(body["body"], serde_json::json!("First line\nSecond line\n"));
+    assert_eq!(body["body"], serde_json::json!("First line\nSecond line"));
 
     server.server.abort();
 }
@@ -5007,7 +5007,7 @@ async fn changes_without_a_hash_lose_nothing_that_is_saved_meanwhile() {
         (
             "POST",
             "notes-append/n.md",
-            vec![serde_json::json!({ "content": "mine" })],
+            vec![serde_json::json!({ "content": "mine\n" })],
         ),
         (
             "PATCH",

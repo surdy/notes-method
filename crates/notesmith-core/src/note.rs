@@ -1,5 +1,5 @@
 use crate::frontmatter::Frontmatter;
-use crate::link::{Block, InlineField, Link};
+use crate::link::{Block, InlineField, Link, PropertyLink};
 use crate::task::Task;
 use crate::types::{VaultName, VaultPath};
 use serde::{Deserialize, Serialize};
@@ -14,13 +14,22 @@ pub struct Note {
     pub body: String,
     pub tasks: Vec<Task>,
     pub links: Vec<Link>,
-    /// The tags in its text, without their `#`, in the order of the note. Those of its properties are in `frontmatter`.
+    /// Those in its properties, which are not in `links`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub property_links: Vec<PropertyLink>,
+    /// The tags in its text, without their `#`, in the order of the note. Those of its properties are in `property_tags`.
     #[serde(default)]
     pub text_tags: Vec<String>,
+    /// The tags in its properties, without their `#`. `frontmatter` has what stands there, of which not all need be a tag.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub property_tags: Vec<String>,
     pub inline_fields: Vec<InlineField>,
     /// Those that have an id, so a link can lead to them.
     pub blocks: Vec<Block>,
     pub hash: String,
+    /// Why there is no `frontmatter`, although there is something between the fences.
+    #[serde(skip)]
+    pub properties_unknown: Option<String>,
     /// Why nobody knows the tasks of this note. Then `tasks` is empty, but that does not say that it has none.
     #[serde(skip)]
     pub tasks_unknown: Option<String>,

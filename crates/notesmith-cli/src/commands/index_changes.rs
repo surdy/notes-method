@@ -1,4 +1,4 @@
-//! `notesmith vault index-changes`: what reading links, tags and inline fields as Obsidian does changes in the index of a vault. It only reads.
+//! `notesmith vault index-changes`: what reading links, tags, inline fields and properties as Obsidian does changes in the index of a vault. It only reads.
 
 use std::{
     collections::BTreeMap,
@@ -43,7 +43,7 @@ pub(super) fn cmd_index_changes(
 }
 
 /// What people call them, and what they are called in JSON.
-const WHATS: [(What, &str, &str); 6] = [
+const WHATS: [(What, &str, &str); 9] = [
     (What::Link, "Links, `[[a]]`", "links"),
     (What::Embed, "Embeds, `![[a]]`", "embeds"),
     (
@@ -54,6 +54,13 @@ const WHATS: [(What, &str, &str); 6] = [
     (What::ExternalLink, "Links to elsewhere", "external_links"),
     (What::Tag, "Tags, once for each note", "tags"),
     (What::Field, "Inline fields, `[a:: b]`", "inline_fields"),
+    (What::Property, "Properties, `a: b`", "properties"),
+    (What::PropertyLink, "Links in properties", "property_links"),
+    (
+        What::PropertyTag,
+        "Tags only in properties, once for each note",
+        "property_tags",
+    ),
 ];
 
 fn key_of(what: What) -> &'static str {
@@ -249,7 +256,10 @@ impl Report {
             writeln!(to, "Notes and lines:")?;
             for (path, it) in &self.changes {
                 let (path, line, kind) = (shown(path), it.line, Kind::of(it).name());
-                let what = key_of(it.what).trim_end_matches('s').replace('_', " ");
+                let what = match it.what {
+                    What::Property => "property".to_string(),
+                    what => key_of(what).trim_end_matches('s').replace('_', " "),
+                };
                 writeln!(to, "  {path}:{line}: {what} {kind}, {}", it.why.text())?;
             }
             for (path, reason) in &self.refused {

@@ -195,7 +195,7 @@ impl TemplateEngine {
         let merged_prompts = merge_prompt_values(&spec.prompts, prompts);
         validate_required_prompts(&spec.prompts, &merged_prompts)?;
 
-        let env = build_env(&self.db_path, merged_prompts.clone());
+        let mut env = build_env(&self.db_path, merged_prompts.clone());
         let mut context = build_static_context_json();
         context.insert(
             "vault".to_string(),
@@ -232,6 +232,8 @@ impl TemplateEngine {
             render_string(&env, output_path, &context)?
         };
         set_filename_context(&mut context, &path);
+        // Without this the last line of the template loses its end.
+        env.set_keep_trailing_newline(true);
         let content = render_string(&env, &body, &context)?;
 
         Ok(RenderedTemplate { path, content })
@@ -807,6 +809,38 @@ mod tests {
             assert!(names.contains(&expected), "missing template {expected}");
         }
         assert_eq!(templates.len(), 9, "unexpected templates: {names:?}");
+    }
+
+    #[test]
+    fn a_new_note_ends_as_its_template_does() {
+        let vault = tempfile::tempdir().unwrap();
+        let folder = vault.path().join(".notesmith/templates");
+        std::fs::create_dir_all(&folder).unwrap();
+        for (at, text) in [
+            "a  \n",
+            "a",
+            "a  \r\n\tb\r\n\r\n",
+            "---\r\nz: 1 # c\r\ncreated: x\r\nupdated: y\r\n---\r\na\r\n",
+        ]
+        .iter()
+        .enumerate()
+        {
+            let head = format!("---\nname: t{at}\noutput_path: n{at}.md\n---\n");
+            std::fs::write(folder.join(format!("t{at}.md")), head + text).unwrap();
+            let engine = TemplateEngine::new(vault.path().to_path_buf(), None);
+            let made = engine
+                .instantiate(&format!("t{at}"), &HashMap::new())
+                .unwrap();
+            let found = std::fs::read_to_string(vault.path().join(made.path)).unwrap();
+            let updated = found
+                .split("updated: ")
+                .nth(1)
+                .and_then(|rest| rest.split('\r').next());
+            let wanted = updated.map_or(text.to_string(), |time| {
+                text.replace("updated: y", &format!("updated: {time}"))
+            });
+            assert_eq!(found, wanted);
+        }
     }
 
     #[test]

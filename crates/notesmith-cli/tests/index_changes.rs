@@ -10,7 +10,7 @@ mod common;
 const NOTES: [(&str, &str); 4] = [
     (
         "n.md",
-        "---\na: b\n---\n[[a]] <!-- [[b]] #gone -->\n![c](d.png) #\u{fc}ber [e:: f]\n[g](mailto:h@i.de) [j](k%20l.md)\n",
+        "---\na: b\ntags: c\ne: '[f](g.md)'\n---\n[[a]] <!-- [[b]] #gone -->\n![c](d.png) #\u{fc}ber [e:: f]\n[g](mailto:h@i.de) [j](k%20l.md)\n",
     ),
     ("sub/same.md", "[[a|b]] ![[c]] #d [e:: f] [g](https://h)\n"),
     ("none.md", "word\n"),
@@ -81,15 +81,25 @@ Tags, once for each note: 2 so far, 2 as in Obsidian: 1 lost, 1 new, 0 not the s
 
 Inline fields, `[a:: b]`: 2 so far, 2 as in Obsidian: 0 lost, 0 new, 0 not the same
 
+Properties, `a: b`: 3 so far, 3 as in Obsidian: 0 lost, 0 new, 0 not the same
+
+Links in properties: 0 so far, 1 as in Obsidian: 0 lost, 1 new, 0 not the same
+      1  new: written in a way that was not known (in 1 note)
+
+Tags only in properties, once for each note: 0 so far, 1 as in Obsidian: 0 lost, 1 new, 0 not the same
+      1  new: tags that are written in another way than as a list called `tags` (in 1 note)
+
 Another line number: 3 links, because the lines of the properties count too
 
 Notes and lines:
-  n.md:4: link lost, in HTML
-  n.md:4: tag lost, in HTML
-  n.md:5: embed new, an image of the vault in Markdown, `![a](b.png)`
-  n.md:5: tag new, with letters beyond A to Z, or a digit at its start
-  n.md:6: external link other, of another kind
-  n.md:6: markdown link other, says something else
+  n.md:1: property link new, written in a way that was not known
+  n.md:1: property tag new, tags that are written in another way than as a list called `tags`
+  n.md:6: link lost, in HTML
+  n.md:6: tag lost, in HTML
+  n.md:7: embed new, an image of the vault in Markdown, `![a](b.png)`
+  n.md:7: tag new, with letters beyond A to Z, or a digit at its start
+  n.md:8: external link other, of another kind
+  n.md:8: markdown link other, says something else
 
 Nothing was changed: this command only reads.
 ";
@@ -112,8 +122,8 @@ fn json_has_the_same_numbers() {
     );
     assert_eq!(json["links"]["new"], json!([]));
     assert_eq!(json["other_line_number"], 3);
-    let first = json!({ "path": "n.md", "line": 4, "what": "links", "change": "lost", "reason": "in HTML" });
-    assert_eq!(json["changes"][0], first);
+    let first = json!({ "path": "n.md", "line": 6, "what": "links", "change": "lost", "reason": "in HTML" });
+    assert_eq!(json["changes"][2], first);
 }
 
 #[test]

@@ -1,11 +1,12 @@
 //! notesmith-routing: YAML-driven routing rules, destination resolver, and archive workflow
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use globset::Glob;
 use minijinja::Environment;
 use notesmith_core::{NotesmithError, VaultEngine, VaultPath, WriteResult};
+use notesmith_vault::{Changes, Properties};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_yaml::{Mapping, Value};
 
@@ -162,6 +163,13 @@ pub enum RoutingError {
     NoFrontmatter { path: String },
     #[error("invalid frontmatter for {path}: {reason}")]
     InvalidFrontmatter { path: String, reason: String },
+    #[error(
+        "{reason}, so {path} was not filed. Change its properties in the text of the note first"
+    )]
+    PropertiesNotChangeable {
+        path: String,
+        reason: notesmith_vault::NotChangeable,
+    },
     #[error("note already archived: {path}")]
     AlreadyArchived { path: String },
     #[error("the note was saved again each time it was to be filed, so it was not: {path}")]
@@ -194,8 +202,7 @@ impl From<notesmith_core::NotesmithError> for RoutingError {
 
 #[derive(Debug, Clone)]
 struct ParsedNote {
-    mapping: Mapping,
-    body: String,
+    is_archived: bool,
     context: NoteContext,
 }
 
@@ -256,6 +263,149 @@ impl RoutingEngine {
         self.apply_inner(vault_root, note_path, engine, false)
     }
 
+    /// [`Self::apply`] for several notes. All of them get their places first, as the vault is then, and if one cannot be filed, none is.
+    /// Two never get the same place, also not with `overwrite`. After that only what cannot be known before stops it half way, such as a
+    /// full disk or somebody who saves a note meanwhile. `filed` is called after each note.
+    pub fn apply_all(
+        &self,
+        vault_root: &Path,
+        paths: &[String],
+        engine: &dyn notesmith_core::VaultEngine,
+        mut filed: impl FnMut(&RouteResult),
+    ) -> Result<Vec<RouteResult>, RoutingError> {
+        let mut results = Vec::new();
+        for filing in self.plan_all(vault_root, paths, engine)? {
+            let to = VaultPath::new(filing.to.clone()).resolve_for_writing(vault_root)?;
+            // The plan knows them already, unless the disk takes two names for the same that differ in it.
+            let is_of_another = |it: &RouteResult| {
+                let other = VaultPath::new(it.to.clone()).resolve_for_writing(vault_root);
+                other.is_ok_and(|other| notesmith_vault::same_entry(&other, &to))
+            };
+            if results.iter().any(is_of_another) {
+                return Err(RoutingError::DestinationExists { path: filing.to });
+            }
+            let result = self.apply_planned(vault_root, &filing, engine)?;
+            filed(&result);
+            results.push(result);
+        }
+        Ok(results)
+    }
+
+    fn plan_all(
+        &self,
+        vault_root: &Path,
+        paths: &[String],
+        engine: &dyn notesmith_core::VaultEngine,
+    ) -> Result<Vec<Filing>, RoutingError> {
+        let place = |path: &str| notesmith_vault::real_place(vault_root, &VaultPath::new(path));
+        let mut sources = HashSet::new();
+        let mut notes = Vec::new();
+        for path in paths {
+            let from = place(path)?;
+            // One that is named twice is filed once.
+            if sources.insert(from.clone()) {
+                notes.push((path, from));
+            }
+        }
+        let mut places = Places::default();
+        let mut filings = Vec::new();
+        for (path, from) in notes {
+            let vault_path = VaultPath::new(path.clone());
+            let content = engine.read(vault_root, &vault_path)?;
+            let plan = self.plan_route(path, &content, false)?;
+            let is_free = |to: &str| -> Result<bool, RoutingError> {
+                let place = place(to)?;
+                Ok(!places.is_taken(&place)
+                    && (places.left.contains(&place) || !file_exists(vault_root, to)?))
+            };
+            let taken = |path: &str| RoutingError::DestinationExists {
+                path: path.to_string(),
+            };
+            let wanted = plan.destination;
+            // Another number would not help.
+            if places.is_below_a_note(&place(&wanted)?) {
+                return Err(taken(&wanted));
+            }
+            let to = if wanted == *path || is_free(&wanted)? {
+                wanted.clone()
+            } else {
+                match plan.on_exists {
+                    OnExists::Skip => return Err(taken(&wanted)),
+                    OnExists::Rename => next_free_destination(&wanted, is_free)?,
+                    OnExists::Overwrite => {
+                        let at = place(&wanted)?;
+                        // Nor one that is filed only later.
+                        let is_of_another = at != from && sources.contains(&at);
+                        if is_of_another {
+                            return Err(taken(&wanted));
+                        }
+                        wanted.clone()
+                    }
+                }
+            };
+            let at = place(&to)?;
+            // However it was chosen.
+            if places.is_taken(&at) {
+                return Err(taken(&to));
+            }
+            let hash = blake3::hash(content.as_bytes()).to_hex();
+            let replace = plan.on_exists == OnExists::Overwrite;
+            // With another text by now it is read again when it is filed.
+            notesmith_vault::check_move(
+                vault_root,
+                &vault_path,
+                &VaultPath::new(to.clone()),
+                hash.as_str(),
+                replace,
+            )?;
+            places.move_note(from, at);
+            filings.push(Filing {
+                path: path.clone(),
+                wanted,
+                to,
+            });
+        }
+        Ok(filings)
+    }
+
+    /// Files a note where the plan says, and nowhere else.
+    fn apply_planned(
+        &self,
+        vault_root: &Path,
+        filing: &Filing,
+        engine: &dyn notesmith_core::VaultEngine,
+    ) -> Result<RouteResult, RoutingError> {
+        let from = VaultPath::new(filing.path.clone());
+        for _ in 0..MAX_TRIES {
+            let content = engine.read(vault_root, &from)?;
+            let hash = blake3::hash(content.as_bytes()).to_hex();
+            let plan = self.plan_route(&filing.path, &content, false)?;
+            // With this text it belongs elsewhere.
+            if plan.destination != filing.wanted {
+                break;
+            }
+            let on_exists = match plan.on_exists {
+                OnExists::Overwrite => OnExists::Overwrite,
+                _ => OnExists::Skip,
+            };
+            let saved = save_at_destination(
+                vault_root,
+                &from,
+                hash.as_str(),
+                &plan.updated_content,
+                filing.to.clone(),
+                &on_exists,
+                engine,
+            )?;
+            if let Some(to) = saved {
+                return Ok(plan.result(&filing.path, to));
+            }
+        }
+        Err(RoutingError::SavedMeanwhile {
+            path: filing.path.clone(),
+        })
+    }
+
     /// Route a single note and stamp it `archived: true` / `archived-at`.
     pub fn apply_archive(
         &self,
@@ -297,17 +447,7 @@ impl RoutingEngine {
                 continue;
             };
 
-            let route_log = RouteLogEntry {
-                to_path: destination.clone(),
-                note_path: destination.clone(),
-                ..plan.route_log
-            };
-            return Ok(RouteResult {
-                from: note_path.to_string(),
-                to: destination,
-                rule_id: plan.rule_id,
-                route_log,
-            });
+            return Ok(plan.result(note_path, destination));
         }
         Err(RoutingError::SavedMeanwhile {
             path: note_path.to_string(),
@@ -321,7 +461,7 @@ impl RoutingEngine {
         stamp_archived: bool,
     ) -> Result<RoutePlan, RoutingError> {
         let parsed = parse_note(note_path, content)?;
-        if is_archived(&parsed.mapping) {
+        if parsed.is_archived {
             return Err(RoutingError::AlreadyArchived {
                 path: note_path.to_string(),
             });
@@ -329,18 +469,26 @@ impl RoutingEngine {
 
         for rule in &self.config.rules {
             if evaluate(&rule.when, &parsed.context) {
-                let mut draft_mapping = parsed.mapping.clone();
-                apply_action_mutations(&mut draft_mapping, &rule.then);
-                if stamp_archived {
-                    stamp_archived_fields(&mut draft_mapping);
-                }
-
-                let draft_context = note_context_from_mapping(note_path, &draft_mapping);
+                let archived_at = stamp_archived
+                    .then(|| chrono::Local::now().format("%Y-%m-%d %H:%M").to_string());
+                let updated_content = notesmith_vault::change_properties(content, |properties| {
+                    apply_action_mutations(properties, &rule.then);
+                    if let Some(time) = &archived_at {
+                        stamp_archived_fields(properties, time);
+                    }
+                })
+                .map_err(|reason| RoutingError::PropertiesNotChangeable {
+                    path: note_path.to_string(),
+                    reason,
+                })?;
+                // The destination says what the note has with the changes.
                 let destination = match &rule.then.move_to {
-                    Some(template) => render_destination(template, &draft_context, note_path)?,
+                    Some(template) => {
+                        let filed = Properties::of_note(&updated_content);
+                        render_destination(template, &note_context(note_path, filed), note_path)?
+                    }
                     None => note_path.to_string(),
                 };
-                let updated_content = rebuild_content(&draft_mapping, &parsed.body);
                 let route_log = build_route_log(note_path, &destination, &rule.id, &rule.then);
 
                 return Ok(RoutePlan {
@@ -359,6 +507,59 @@ impl RoutingEngine {
         Err(RoutingError::NoMatch {
             path: note_path.to_string(),
         })
+    }
+}
+
+impl RoutePlan {
+    /// Once the note is filed at `to`.
+    fn result(self, from: &str, to: String) -> RouteResult {
+        let route_log = RouteLogEntry {
+            to_path: to.clone(),
+            note_path: to.clone(),
+            ..self.route_log
+        };
+        RouteResult {
+            from: from.to_string(),
+            to,
+            rule_id: self.rule_id,
+            route_log,
+        }
+    }
+}
+
+/// Where a note of a request goes.
+struct Filing {
+    path: String,
+    /// What the rule says.
+    wanted: String,
+    /// The same, or with a number.
+    to: String,
+}
+
+/// The [real places](notesmith_vault::real_place) of a vault that change with the notes filed so far.
+#[derive(Default)]
+struct Places {
+    left: HashSet<PathBuf>,
+    taken: HashSet<PathBuf>,
+    /// Those that the taken ones are in.
+    folders: HashSet<PathBuf>,
+}
+
+impl Places {
+    /// Whether one of the notes will be here, or this is in a note or a folder of one.
+    fn is_taken(&self, place: &Path) -> bool {
+        self.folders.contains(place) || self.taken.contains(place) || self.is_below_a_note(place)
+    }
+
+    fn is_below_a_note(&self, place: &Path) -> bool {
+        place.ancestors().skip(1).any(|it| self.taken.contains(it))
+    }
+
+    fn move_note(&mut self, from: PathBuf, to: PathBuf) {
+        let folders = to.ancestors().skip(1).map(Path::to_path_buf);
+        self.folders.extend(folders);
+        self.left.insert(from);
+        self.taken.insert(to);
     }
 }
 
@@ -462,99 +663,81 @@ pub fn evaluate(predicate: &Predicate, ctx: &NoteContext) -> bool {
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
 fn parse_note(note_path: &str, content: &str) -> Result<ParsedNote, RoutingError> {
-    let (raw_frontmatter, body) = notesmith_vault::extract_frontmatter(content);
-    let raw_frontmatter = raw_frontmatter.ok_or_else(|| RoutingError::NoFrontmatter {
-        path: note_path.to_string(),
-    })?;
-
-    let mapping =
-        notesmith_vault::parse_frontmatter_mapping(&raw_frontmatter).ok_or_else(|| {
-            RoutingError::InvalidFrontmatter {
-                path: note_path.to_string(),
-                reason: "frontmatter must be a YAML mapping".to_string(),
-            }
-        })?;
-
-    let context = note_context_from_mapping(note_path, &mapping);
+    let (Some(_), _) = notesmith_vault::extract_frontmatter(content) else {
+        return Err(RoutingError::NoFrontmatter {
+            path: note_path.to_string(),
+        });
+    };
+    let mut properties = Properties::of_note(content);
+    // None without a reason are empty ones.
+    if let Some(reason) = properties.unknown.take() {
+        return Err(RoutingError::InvalidFrontmatter {
+            path: note_path.to_string(),
+            reason,
+        });
+    }
+    let archived = properties.frontmatter.as_ref();
+    let archived = archived.and_then(|all| all.fields.get("archived"));
     Ok(ParsedNote {
-        mapping,
-        body: body.to_string(),
-        context,
+        is_archived: matches!(archived, Some(Value::Bool(true))),
+        context: note_context(note_path, properties),
     })
 }
 
-fn note_context_from_mapping(note_path: &str, mapping: &Mapping) -> NoteContext {
-    let mut fields = HashMap::new();
-    let mut tags = Vec::new();
-
-    for (key, value) in mapping {
-        let Some(key) = yaml_key(key) else {
-            continue;
-        };
-
-        if key == "tags" {
-            tags = parse_tags(value);
-            continue;
-        }
-
-        fields.insert(key, first_scalar_value(value));
-    }
-
+/// What rules and destinations ask. It is what the index says too.
+fn note_context(note_path: &str, properties: Properties) -> NoteContext {
+    let fields = properties.frontmatter.unwrap_or_default().fields;
+    let fields = fields.into_iter().filter(|(key, _)| key != "tags");
     NoteContext {
         path: note_path.to_string(),
-        fields,
-        tags,
+        fields: fields
+            .map(|(key, value)| (key, first_scalar_value(&value)))
+            .collect(),
+        tags: properties.tags,
     }
 }
 
-fn apply_action_mutations(mapping: &mut Mapping, action: &RoutingAction) {
+fn apply_action_mutations(properties: &mut Changes, action: &RoutingAction) {
     for key in &action.remove_fields {
-        mapping.remove(Value::String(key.clone()));
+        properties.remove(key);
     }
 
     for (key, value) in &action.set_fields {
-        mapping.insert(Value::String(key.clone()), Value::String(value.clone()));
+        properties.set(key, value.as_str());
     }
 
-    let tags_key = Value::String("tags".to_string());
-    let existing_tags = mapping.get(&tags_key).map(parse_tags).unwrap_or_default();
-    let updated_tags = mutate_tags(existing_tags, action);
-    if updated_tags.is_empty() {
-        mapping.remove(&tags_key);
-    } else {
-        mapping.insert(
-            tags_key,
-            Value::Sequence(updated_tags.into_iter().map(Value::String).collect()),
-        );
-    }
-}
-
-fn mutate_tags(mut tags: Vec<String>, action: &RoutingAction) -> Vec<String> {
-    tags.retain(|tag| !action.remove_tags.iter().any(|remove| remove == tag));
+    // The first one counts, whether `tags` or `Tags`.
+    let name = properties
+        .names()
+        .find(|it| it.eq_ignore_ascii_case("tags"));
+    let name = name.unwrap_or_else(|| "tags".to_string());
+    // What is no tag for us, such as an empty item, is still the author's and stays, and so does the text of all that the rule does not
+    // name. `#one` is the tag `one`, as in the condition of a rule.
+    let is = |item: &Value, tag: &String| {
+        scalar_to_string(item).is_some_and(|text| {
+            let name = text.trim();
+            text == *tag || name.strip_prefix('#').unwrap_or(name) == tag
+        })
+    };
+    let goes = |item: &Value| action.remove_tags.iter().any(|tag| is(item, tag));
+    let old = match properties.get(&name) {
+        None | Some(Value::Null) => &[][..],
+        Some(Value::Sequence(items)) => items,
+        Some(one) => std::slice::from_ref(one),
+    };
+    let mut new: Vec<Value> = Vec::new();
     for tag in &action.add_tags {
-        if !tags.iter().any(|existing| existing == tag) {
-            tags.push(tag.clone());
+        let mut there = old.iter().filter(|item| !goes(item)).chain(&new);
+        if !there.any(|item| is(item, tag)) {
+            new.push(tag.as_str().into());
         }
     }
-    tags
+    properties.change_items(&name, goes, new);
 }
 
-fn stamp_archived_fields(mapping: &mut Mapping) {
-    mapping.insert(Value::String("archived".to_string()), Value::Bool(true));
-    mapping.insert(
-        Value::String("archived-at".to_string()),
-        Value::String(chrono::Local::now().format("%Y-%m-%d %H:%M").to_string()),
-    );
-}
-
-fn rebuild_content(mapping: &Mapping, body: &str) -> String {
-    let yaml =
-        notesmith_vault::serialize_frontmatter(&notesmith_vault::sort_mapping(mapping.clone()));
-    if body.is_empty() {
-        format!("---\n{yaml}\n---\n")
-    } else {
-        format!("---\n{yaml}\n---\n{body}")
-    }
+fn stamp_archived_fields(properties: &mut Changes, time: &str) {
+    properties.set("archived", true);
+    properties.set("archived-at", time);
 }
 
 /// Slice a component out of an ISO `YYYY-MM-DD` date, rejecting anything else.
@@ -747,6 +930,17 @@ fn next_available_destination(
     vault_root: &Path,
     destination: &str,
 ) -> Result<String, RoutingError> {
+    next_free_destination(destination, |path| Ok(!file_exists(vault_root, path)?))
+}
+
+/// The highest number that a name gets. The search for a free one has to end.
+const MAX_NUMBER: usize = 100_000;
+
+/// The same name with the first number that is free.
+fn next_free_destination(
+    destination: &str,
+    is_free: impl Fn(&str) -> Result<bool, RoutingError>,
+) -> Result<String, RoutingError> {
     let destination_path = Path::new(destination);
     let stem = destination_path
         .file_stem()
@@ -759,7 +953,7 @@ fn next_available_destination(
         .unwrap_or_default();
     let parent = destination_path.parent().unwrap_or_else(|| Path::new(""));
 
-    for index in 1usize.. {
+    for index in 1..=MAX_NUMBER {
         let candidate_name = format!("{stem} ({index}){extension}");
         let candidate = if parent.as_os_str().is_empty() {
             PathBuf::from(&candidate_name)
@@ -767,7 +961,7 @@ fn next_available_destination(
             parent.join(&candidate_name)
         };
         let candidate_string = candidate.to_string_lossy().replace('\\', "/");
-        if !file_exists(vault_root, &candidate_string)? {
+        if is_free(&candidate_string)? {
             return Ok(candidate_string);
         }
     }
@@ -775,25 +969,6 @@ fn next_available_destination(
     Err(RoutingError::RenderError(
         "could not find a collision-free destination".to_string(),
     ))
-}
-
-fn is_archived(mapping: &Mapping) -> bool {
-    matches!(
-        mapping.get(Value::String("archived".to_string())),
-        Some(Value::Bool(true))
-    )
-}
-
-fn parse_tags(value: &Value) -> Vec<String> {
-    match value {
-        Value::String(tag) => vec![tag.clone()],
-        Value::Sequence(items) => items
-            .iter()
-            .filter_map(scalar_to_string)
-            .filter(|tag| !tag.is_empty())
-            .collect(),
-        _ => Vec::new(),
-    }
 }
 
 fn first_scalar_value(value: &Value) -> String {
@@ -828,6 +1003,10 @@ fn path_matches(pattern: &str, path: &str) -> bool {
 }
 
 // ── Tests ─────────────────────────────────────────────────────────────────────
+
+#[cfg(test)]
+#[path = "../../notesmith-vault/tests/any_value/mod.rs"]
+mod any_value;
 
 #[cfg(test)]
 mod tests {
@@ -1035,13 +1214,13 @@ rules:
 
     #[test]
     fn applies_field_and_tag_mutations_to_frontmatter() {
-        let mut mapping = mapping_from_yaml(
+        let mut properties = Changes::of(mapping_from_yaml(
             r#"
 customer: "[[Acme Corp]]"
 temp_notes: scratch
 tags: [meeting, inbox]
 "#,
-        );
+        ));
         let action = RoutingAction {
             set_fields: BTreeMap::from([("status".to_string(), "filed".to_string())]),
             remove_fields: vec!["temp_notes".to_string()],
@@ -1050,20 +1229,227 @@ tags: [meeting, inbox]
             ..RoutingAction::default()
         };
 
-        apply_action_mutations(&mut mapping, &action);
+        apply_action_mutations(&mut properties, &action);
 
         assert_eq!(
-            mapping.get(Value::String("status".to_string())),
+            properties.get("status"),
             Some(&Value::String("filed".to_string()))
         );
-        assert!(!mapping.contains_key(Value::String("temp_notes".to_string())));
+        assert!(properties.get("temp_notes").is_none());
         assert_eq!(
-            mapping.get(Value::String("tags".to_string())),
+            properties.get("tags"),
             Some(&Value::Sequence(vec![
                 Value::String("meeting".to_string()),
                 Value::String("archived".to_string()),
             ]))
         );
+    }
+
+    #[test]
+    fn a_rule_changes_only_the_tags_that_it_names() {
+        let rule = |add: &[&str], remove: &[&str]| {
+            let tags = |all: &[&str]| all.iter().map(|tag| tag.to_string()).collect();
+            RoutingEngine::from_config(make_config(vec![RoutingRule {
+                id: "tags".to_string(),
+                auto: false,
+                on_exists: None,
+                when: Predicate::All(Vec::new()),
+                then: RoutingAction {
+                    add_tags: tags(add),
+                    remove_tags: tags(remove),
+                    ..RoutingAction::default()
+                },
+            }]))
+        };
+        for &(old, said) in super::any_value::OLD {
+            let own = super::any_value::properties("tags", old);
+            let note = format!("---\n{own}---\nb");
+            for (add, remove) in [
+                (&["new"][..], &[][..]),
+                (&["topic", "123"], &[]),
+                (&[], &["topic"]),
+                (&["new"], &["123", "fact"]),
+                (&[], &["other"]),
+            ] {
+                let plan = rule(add, remove).plan_route("n.md", &note, false);
+                let Ok(plan) = plan else {
+                    assert!(super::any_value::may_be_refused((old, said)), "{old:?}");
+                    continue;
+                };
+                let before = match super::any_value::value(&note, "tags") {
+                    Value::Null => Vec::new(),
+                    Value::Sequence(items) => items,
+                    one => vec![one],
+                };
+                let is = |item: &Value, tag: &&str| match item {
+                    Value::String(text) => text.trim() == *tag,
+                    Value::Number(number) => number.to_string() == **tag,
+                    _ => false,
+                };
+                let mut wanted = before.clone();
+                wanted.retain(|item| !remove.iter().any(|tag| is(item, tag)));
+                for tag in add {
+                    if !wanted.iter().any(|item| is(item, tag)) {
+                        wanted.push((*tag).into());
+                    }
+                }
+                let changed = plan.updated_content;
+                if wanted == before {
+                    assert_eq!(changed, note);
+                } else if wanted.is_empty() {
+                    assert_eq!(changed, "---\nw: &w x\nz: 1 # z\n---\nb");
+                } else {
+                    let found = super::any_value::value(&changed, "tags");
+                    assert_eq!(found, Value::Sequence(wanted), "{old:?} {add:?} {remove:?}");
+                }
+            }
+        }
+    }
+
+    /// The destination has to be the same as for a note that had these properties before.
+    #[test]
+    fn a_destination_says_what_the_note_has_when_it_is_filed() {
+        let rule = RoutingRule {
+            id: "changed".to_string(),
+            auto: false,
+            on_exists: None,
+            when: Predicate::TagsInclude(vec!["old".to_string()]),
+            then: RoutingAction {
+                move_to: Some(
+                    "{{ tags | join('-') }}/{{ kind }}{{ gone }}/{{ filename }}".to_string(),
+                ),
+                set_fields: BTreeMap::from([("kind".to_string(), "after".to_string())]),
+                remove_fields: vec!["gone".to_string()],
+                add_tags: vec!["new".to_string()],
+                remove_tags: vec!["old".to_string()],
+            },
+        };
+        let engine = RoutingEngine::from_config(make_config(vec![rule]));
+        for (tags, destination, wanted) in [
+            ("tags: [old]", "new/after/n.md", "tags: [new]"),
+            ("tags: old", "new/after/n.md", "tags:\n- new"),
+            ("tags: ['#old', a]", "a-new/after/n.md", "tags: [a, new]"),
+            ("Tags: [a, old]", "a-new/after/n.md", "Tags: [a, new]"),
+            // These are no tags, but stay.
+            (
+                "tags: ['2024', x y, old]",
+                "new/after/n.md",
+                "tags: ['2024', x y, new]",
+            ),
+        ] {
+            let note = format!("---\nkind: before\ngone: 1\n{tags}\n---\ntext");
+            let plan = engine.plan_route("n.md", &note, false).unwrap();
+            assert_eq!(plan.destination, destination, "{tags}");
+            let changed = format!("---\nkind: after\n{wanted}\n---\ntext");
+            assert_eq!(plan.updated_content, changed);
+        }
+    }
+
+    #[test]
+    fn each_filed_note_is_told_at_once() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = ["a.md", "b.md"].map(String::from);
+        for path in &paths {
+            std::fs::write(tmp.path().join(path), "---\ntype: note\n---\n").unwrap();
+        }
+        let mut told = Vec::new();
+        let filed = |result: &RouteResult| {
+            assert!(tmp.path().join(&result.to).exists());
+            told.push(result.to.clone());
+        };
+        let engine = notesmith_vault::NativeVaultEngine;
+        let results = filing().apply_all(tmp.path(), &paths, &engine, filed);
+        let results: Vec<_> = results.unwrap().into_iter().map(|it| it.to).collect();
+        assert_eq!(results, ["General/a.md", "General/b.md"]);
+        assert_eq!(told, results);
+    }
+
+    #[test]
+    fn the_search_for_a_free_name_ends() {
+        let result = next_free_destination("n.md", |_| Ok(false));
+        assert!(matches!(result, Err(RoutingError::RenderError(_))));
+    }
+
+    /// What the others of the request get rests on the plan.
+    #[test]
+    fn a_note_that_belongs_elsewhere_by_now_is_not_filed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let config = "version: 1\nrules:\n  - id: file\n    when:\n      path: \"*.md\"\n    then:\n      move_to: \"{{ to }}/n.md\"\n";
+        let engine = RoutingEngine::from_config(serde_yaml::from_str(config).unwrap());
+        let note = |to: &str, text: &str| {
+            let note = format!("---\nto: {to}\n---\n{text}");
+            std::fs::write(tmp.path().join("n.md"), &note).unwrap();
+            note
+        };
+        note("A", "old");
+        let files = notesmith_vault::NativeVaultEngine;
+        let plan = engine.plan_all(tmp.path(), &["n.md".to_string()], &files);
+        let [filing] = &plan.unwrap()[..] else {
+            panic!("one note has one place");
+        };
+        let new = note("B", "new");
+        let result = engine.apply_planned(tmp.path(), filing, &files);
+        assert!(matches!(result, Err(RoutingError::SavedMeanwhile { .. })));
+        assert_eq!(
+            std::fs::read_to_string(tmp.path().join("n.md")).unwrap(),
+            new
+        );
+        // Another text alone is no reason.
+        let new = note("A", "new");
+        engine.apply_planned(tmp.path(), filing, &files).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(tmp.path().join("A/n.md")).unwrap(),
+            new
+        );
+    }
+
+    /// The bytes count here: another value can be read as the same.
+    #[test]
+    fn tags_that_a_rule_does_not_name_keep_their_bytes() {
+        let tags = |all: &[&str]| all.iter().map(|tag| tag.to_string()).collect();
+        let changed = |note: &str, add: &[&str], remove: &[&str]| {
+            let routing = RoutingEngine::from_config(make_config(vec![RoutingRule {
+                id: "tags".to_string(),
+                auto: false,
+                on_exists: None,
+                when: Predicate::All(Vec::new()),
+                then: RoutingAction {
+                    add_tags: tags(add),
+                    remove_tags: tags(remove),
+                    ..RoutingAction::default()
+                },
+            }]));
+            let plan = routing.plan_route("n.md", note, false);
+            plan.unwrap().updated_content
+        };
+        for item in [
+            "{a: -0}",
+            "-0",
+            "1.0",
+            "1e3",
+            "0x10",
+            ".inf",
+            "2024-01-01",
+            "!t x",
+            "'q'",
+            "~",
+        ] {
+            for end in ["\n", "\r\n"] {
+                let note =
+                    |tags: &str| format!("---\ntags:{tags}\nz: 1\n---\nb").replace('\n', end);
+                let brackets = note(&format!(" [old, {item}] # c"));
+                let wanted = note(&format!(" [old, {item}, new] # c"));
+                assert_eq!(changed(&brackets, &["new", "old", "new"], &[]), wanted);
+                let wanted = note(&format!(" [{item}, old] # c"));
+                assert_eq!(changed(&brackets, &["old"], &["old"]), wanted);
+                let wanted = note(&format!(" [{item}] # c"));
+                assert_eq!(changed(&brackets, &[], &["old"]), wanted);
+                let lines = note(&format!("\n  - old\n  - {item} # c"));
+                let wanted = note(&format!("\n  - {item} # c\n  - new"));
+                assert_eq!(changed(&lines, &["new"], &["old"]), wanted);
+                assert_eq!(changed(&lines, &["old"], &["other"]), lines);
+            }
+        }
     }
 
     #[test]
@@ -1172,9 +1558,7 @@ tags: [meeting, inbox]
                 .unwrap();
         assert!(content.contains("status: filed"));
         assert!(!content.contains("temp_notes"));
-        assert!(content.contains("- meeting"));
-        assert!(content.contains("- archived"));
-        assert!(!content.contains("- inbox"));
+        assert!(content.contains("tags: [meeting, archived]\n"));
         // Routing is filing, not archiving: a routed note stays active.
         assert!(!content.contains("archived: true"));
         assert!(!content.contains("archived-at:"));
@@ -1489,7 +1873,7 @@ tags: [meeting, inbox]
                 assert!(!note.exists());
                 let filed = std::fs::read_to_string(tmp.path().join("Filed/idea.md")).unwrap();
                 assert!(
-                    filed.contains("mine") && filed.contains("- filed"),
+                    filed.contains("mine") && filed.contains("tags: [filed]"),
                     "{filed}"
                 );
                 assert!(!filed.contains("inbox"), "{filed}");

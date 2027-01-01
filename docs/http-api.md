@@ -132,7 +132,7 @@ Rich daemon status for resilient clients and diagnostics.
 **Notes:**
 - `api_schema` is the daemon compatibility contract version.
 - `vaults[*].state` is `"ready"` or `"rebuilding"`.
-- `vaults[*].parse_warning_count` is the number of notes in the vault that parsed in a degraded way (e.g. valid `---` frontmatter delimiters wrapping invalid YAML, which is silently dropped during indexing).
+- `vaults[*].parse_warning_count` is the number of notes in the vault that parsed in a degraded way (e.g. valid `---` frontmatter delimiters around YAML that Obsidian cannot read either, such as one with a name twice; the note is then indexed without properties).
 - `vaults[*].parse_warnings` lists up to 100 of those notes. Each entry has `path` (vault-relative), `stage` (`"frontmatter"`; `"tasks"` for a note that is too large to be parsed, so its tasks, links, tags and inline fields are in no list; or `"links"` if only its links, tags and inline fields are not, or some of them, because a part of it is nested too deep), `reason` (the parser error), and `occurred_at`.
 - `vaults[*].parse_warnings_truncated` is `true` when more than 100 notes have warnings and the list was capped.
 - `watchers[*].state` is `"healthy"`, `"degraded"`, or `"polling"`.
@@ -390,20 +390,16 @@ List all notes in a vault from the SQLite cache.
   {
     "path": "Customers/Acme Corp/Acme Corp.md",
     "title": "Acme Corp",
-    "type": "customer",
-    "customer": "Acme Corp",
-    "stream": null,
-    "state": "Active",
-    "status": null,
-    "date": null,
+    "tags": ["customer"],
     "created_at": "2026-01-15",
     "updated_at": "2026-04-01",
-    "archived": false,
     "mtime_unix": 0,
-    "frontmatter": { "..." }
+    "frontmatter": { "type": "customer", "tags": ["customer"], "...": "..." }
   }
 ]
 ```
+
+`tags` are all tags of the note, as in the `tags` table: those in its properties, also if they are called `Tags`, and those in its text. `frontmatter.tags` has the same, and is empty if nothing that the note has there is a tag. It is not there if the note has neither.
 
 ### `GET /api/v/{vault}/notes/{path...}`
 
@@ -414,9 +410,10 @@ Fetch a single note with full metadata (body, links, tags, tasks, inline fields,
 curl http://127.0.0.1:27183/api/v/work/notes/Customers/Acme%20Corp/Acme%20Corp.md
 ```
 
-**Response:** `200 OK` — full `Note` object including `frontmatter`, `body`, `tasks`, `links`, `text_tags`, `inline_fields`, `blocks`, and `hash`. All positions in it count from the start of `body`. Lists and SQL give lines from the start of the file.
+**Response:** `200 OK` — full `Note` object including `frontmatter`, `body`, `tasks`, `links`, `text_tags`, `property_tags`, `inline_fields`, `blocks`, and `hash`. All positions in it count from the start of `body`. Lists and SQL give lines from the start of the file.
 
-- `links`, `text_tags` and `blocks` are [what Obsidian finds](obsidian-differences.md#links-tags-and-inline-fields) in the text. Tags of the properties are only in `frontmatter`.
+- `links`, `text_tags` and `blocks` are [what Obsidian finds](obsidian-differences.md#links-tags-and-inline-fields) in the text. Those in the properties are in `property_tags` and `property_links`, which are there only if there are any; a link has `target`, `display_text` and `is_markdown`.
+- `before_body` is the file up to the start of `body`: the properties with their fences, comments and line endings, or nothing. `before_body` followed by `body` is the whole file, byte for byte. Use both to edit a note as a text; `raw_frontmatter` is without the blank lines at its end.
 - `blocks` has the blocks with an id, `^id`, which a link can lead to.
 - `links_unknown` is there only for a note that is too large to be parsed, or has a part that is nested too deep, and says which. In the first case `links`, `text_tags`, `inline_fields` and `blocks` are empty, although the note may have some. In the second they have what was found, and there may be more.
 
@@ -559,7 +556,7 @@ curl "http://127.0.0.1:27183$address" -o plan.png
 
 ### `POST /api/v/{vault}/notes`
 
-Create a new note. The server writes `{folder}/{title}.md`, defaults `folder` to the `capture.folder` config value, runs the save pipeline, and returns the written hash.
+Create a new note. The server writes `{folder}/{title}.md`, defaults `folder` to the `capture.folder` config value, sets the [dates](#save-pipeline), and returns the written hash. The note starts with the properties, even if there are none in the request, and then has `content` byte for byte.
 
 **Request body:**
 ```json
@@ -586,7 +583,7 @@ Create a new note. The server writes `{folder}/{title}.md`, defaults `folder` to
 
 ### `PUT /api/v/{vault}/notes/{path...}`
 
-Replace a note's content. If `expected_hash` is supplied, the write is rejected on mismatch.
+Replace a note's content. It is saved as it was sent, apart from the [dates](#save-pipeline). If `expected_hash` is supplied, the write is rejected on mismatch.
 
 **Request body:**
 ```json
@@ -610,7 +607,7 @@ Replace a note's content. If `expected_hash` is supplied, the write is rejected 
 
 ### `PATCH /api/v/{vault}/notes/{path...}`
 
-Merge frontmatter fields into the current note, then run the save pipeline before writing.
+Set properties of a note, and its [dates](#save-pipeline). `tags`, in any case of its letters, is the property that has the tags of the note: if that is written `Tags`, it is changed and keeps its name. Only a request with both `tags` and `Tags` means each of them. Only the lines of properties that get another value change. New ones go to the end of the properties, and a note without properties gets some.
 
 **Request body:**
 ```json
@@ -634,6 +631,7 @@ Merge frontmatter fields into the current note, then run the save pipeline befor
 **Errors:**
 - `404` — vault or note not found
 - `409` — with `expected_hash`: the note has another text. Without it, a text that is saved at the same moment is read again and gets the fields as well; the answer is `409` only if that happens again and again
+- `422` — `"error": "properties_not_changeable"`: the properties cannot be read, or not be changed without changing others. `message` says which, and nothing was saved. See [Save pipeline](#save-pipeline)
 
 ### `DELETE /api/v/{vault}/notes/{path...}`
 
@@ -643,7 +641,7 @@ Delete a note.
 
 ### `POST /api/v/{vault}/notes-append/{path...}`
 
-Append content to an existing note, then run the save pipeline.
+Append content to an existing note, and set its [dates](#save-pipeline). The content starts on a new line and gets the line endings of the note, LF or CR LF. It ends as it was sent. In a note whose lines end only with CR, the content keeps its own line endings; if a line break is needed before it, that is the content's own, or LF if it has none.
 
 **Request body:**
 ```json
@@ -673,8 +671,7 @@ and `<!-- notesmith:section:end <id> -->` marker lines change. Every other byte
 of the note is preserved exactly — human prose (including trailing whitespace,
 tabs and mixed CRLF/LF line endings), other managed sections, and the YAML
 frontmatter. **This endpoint deliberately does not run the [save
-pipeline](#save-pipeline)**: no automatic `updated:` stamp, no key sorting, no
-whitespace trimming. See [managed sections](managed-sections.md) for why.
+pipeline](#save-pipeline)**: no `updated:` stamp. See [managed sections](managed-sections.md) for why.
 
 Writing the same content twice is a byte-level no-op, so agent jobs can re-run
 freely.
@@ -837,19 +834,36 @@ When no same-name folder note exists, `folder_note_from` and `folder_note_to` ar
 
 ### Save pipeline
 
-Every write path (`POST /notes`, `PUT /notes/{path...}`, `PATCH /notes/{path...}`, and `POST /notes-append/{path...}`) runs the save pipeline:
+What the daemon adds to a note when it saves it. All writes of notes do it, also those of agents, tasks, templates and ingestion:
 
-- parse YAML frontmatter when present
-- stamp `created` when missing
-- stamp `updated` on every write
-- sort frontmatter keys alphabetically
-- trim trailing whitespace on every line
-- ensure exactly one trailing newline
+- `updated` gets the time of the save, in every save, as `2026-05-09 14:30`.
+- `created` gets it too if it is missing. A value that is there stays, also an empty one.
 
-`POST /notes-section/{path...}` is the deliberate exception: managed-section
-writes skip the pipeline entirely so that nothing outside the markers — the
-frontmatter's `updated:` value included — can change. See
-[managed sections](managed-sections.md).
+**Nothing else changes, not one byte.** Comments, the order of the properties, quotes, spaces at the ends of lines, blank lines, line endings, a byte order mark and the end of the file stay as they were sent. How the two dates are written follows the note: the quotes around the old value and a comment behind it stay. A new line goes to the end of the properties and ends like the line above it. The daemon writes LF or CR LF, never a CR alone.
+
+A note is saved as it is, **without dates**, if
+
+- it has no properties. An empty block, `---` and `---`, counts as some.
+- its properties cannot be read, for example because a name is there twice.
+- `updated` is there but is more than one value on one line: a list, a mapping, a text over several lines, or a value with an anchor, an alias or a tag. The same goes for properties that are all in `{…}`, or that end with a text below `|+`, to which a new line would add one.
+
+The `hash` in an answer is always that of the file as it was saved.
+
+Changing properties, with `PATCH`, routing rules, archiving or the memory tools, follows the same rule: only the lines of the properties that get another value are written. Lists in both ways of writing, texts in quotes or over several lines and empty values can all be changed, added and taken away. In rare cases that is not possible without changing something else, for example if another property refers to the value with an alias, or if all properties are in `{…}`. Then nothing is saved, and the answer says so.
+
+A value that is there already stays as it is written, for example `1.0` if 1 is asked for, and `1e3` for 1000. Whole numbers with 64 bits or less are compared by all their digits. All other numbers have only about 16 digits in JSON: if the number in the note begins with the same ones, it stays as it is, so a change of the further digits alone has no effect. Send such a number as text, or change it in the note.
+
+`PATCH` with what `GET` has just told in `frontmatter` changes nothing but the dates, also where JSON cannot say all that is in the note: `.inf` is `null` there, and `0x1F` is 31.
+
+In a list, the same goes for each item: one that is there already, or that comes back as `GET` told it, stays as it is written, also at another place, and only the others are written. A list stays in brackets or on lines, as it was. A routing rule changes only the tags that it names. If it adds one to a single value, such as `tags: one`, that becomes a list.
+
+A comment on the line of an item, or behind a single value, belongs to that item: it moves with it, and goes away only with it. A comment on a line of its own always stays, at its place among the lines, also if all items go. Where a comment would have no place, or would become a part of a text, nothing is saved, and the answer says so. The same is true if single entries change in a value like `{a: 1}` that has comments in it. After each change, the daemon looks for all comments of the note again, and saves nothing if one that should have stayed is missing or says something else.
+
+The memory tools write only the properties that a request names. All others of the fact stay as they are, and none is added.
+
+**The editor of the app** still changes more: a note with Windows line endings (CR LF) gets LF in all lines when it is saved there, and blank lines at the end of the properties are lost.
+
+`POST /notes-section/{path...}` sets no date at all, so that nothing outside of the markers changes. See [managed sections](managed-sections.md).
 
 ### Hooks
 
@@ -1400,7 +1414,7 @@ Only `note_path` and `description` are required. `fields` is an optional object 
 
 ### `POST /api/v/{vault}/tasks/toggle`
 
-Give a task another status. The daemon changes the character in its box and runs the save pipeline. The task is named in one of two ways.
+Give a task another status. The daemon changes the character in its box and sets the [dates](#save-pipeline), and nothing else. The task is named in one of two ways.
 
 **By the hash of its line** (blake3 of the raw line), as lists have it:
 ```json
@@ -1496,7 +1510,7 @@ Render a template with the given prompt values without creating a file.
 
 ### `POST /api/v/{vault}/templates/{name}/instantiate`
 
-Render a template and create the note at the computed output path. The save pipeline runs on the rendered content.
+Render a template and create the note at the computed output path. The note is what the template gives, byte for byte, with its [dates](#save-pipeline).
 
 An existing note is never replaced. If the name is taken, the new note gets a number, such as `Q2 Check-in (1).md`; `path` in the response is the name it has.
 
@@ -1645,7 +1659,7 @@ Preview where a note would be routed based on `.notesmith/routing.yaml` rules.
 
 ### `POST /api/v/{vault}/route/apply`
 
-Apply routing rules to move notes to their destinations. Routing applies configured field/tag mutations, stamps `archived: true` and `archived-at`, then moves the note.
+Apply routing rules to move notes to their destinations. Routing applies the field and tag changes of the rule, then moves the note. `move_to` sees the note with these changes.
 
 **Request body (specific notes):**
 ```json
@@ -1688,7 +1702,15 @@ Apply routing rules to move notes to their destinations. Routing applies configu
 A text that somebody saves at the same moment is never replaced by an older one: it is read again, and filed by the rule that matches it. With `on_exists: overwrite`, the note at the destination is replaced in one step, and stays if the move fails. The note is saved with its changes at the destination before the old one is removed, so requests that fail leave it unchanged at its old place. If the old one cannot be removed, or another program saved it again in the meantime, the answer is `500` with `"error": "old_note_left"`, and both are there.
 
 **Errors:** as for `route/preview`, and
-- `409` — there is a file at the destination already, or the note was saved again each time it was to be filed; it stays as it is. Notes of the request that were filed before it stay filed
+- `409` — there is a file at the destination already, or the note was saved again each time it was to be filed; it stays as it is
+
+The daemon gives all notes of the request their places before it moves the first. **If one cannot be filed, none is**: if it cannot be read, has no rule, may not be changed or moved, for example because it or a folder is read-only, or if its place is taken.
+
+- **Two notes of a request never get the same place**, whatever `on_exists` says, also if the rules write it in two ways, such as `Out/n.md` and `Out/./n.md`, or by a folder that is a link. With `rename` the second one gets a number, and otherwise the answer is `409`. `overwrite` only replaces notes that are not in the request.
+- All are checked against the vault as it is before the first move. A note can go where one before it in the request was, but not into a folder that can only be made after another note has left its name. Send two requests for that.
+- A note that is named twice is filed once.
+
+**It can still stop half way** for reasons that show only when a note is moved: a full disk, a name that is too long for the file system, or another program that changes a note or a folder meanwhile. Then the notes before that one stay filed, and the answer has only the error.
 
 ---
 

@@ -58,6 +58,8 @@ pub enum Why {
     LoneCr,
     /// Gone: the parser refuses the whole note.
     TooLarge,
+    /// Gone: a part of the note is too deep to be read, and nobody knows whether this is in it.
+    TooDeep,
     /// None of these. There should not be any.
     Unknown,
 }
@@ -87,6 +89,7 @@ impl Why {
             Self::OtherText => "with another text or other fields",
             Self::LoneCr => "in a line that a CR without LF ends",
             Self::TooLarge => "in a note that is too large to be read as Obsidian does",
+            Self::TooDeep => "in a note with a part that is nested too deep to be read",
             Self::Unknown => "for another reason",
         }
     }
@@ -128,7 +131,7 @@ pub struct Changes {
 
 /// Compares both ways for one note.
 pub fn compare(content: &str, statuses: &TaskStatusMap) -> Changes {
-    let (_, body) = crate::extract_frontmatter(content);
+    let (_, body) = crate::index_changes::before::extract_frontmatter(content);
     let start = content.len() - body.len();
     let old = tasks_before(body, statuses);
     let above = content[..start].matches('\n').count();
@@ -231,7 +234,7 @@ pub fn compare(content: &str, statuses: &TaskStatusMap) -> Changes {
             was: true,
             is: false,
             is_open: task.status_group.is_open(),
-            why: why_gone(&taken, content, task.position.offset, mark),
+            why: why_gone(&tree, &taken, content, task.position.offset, mark),
         });
     }
     found.changes.sort_by_key(|it| it.mark);
@@ -283,10 +286,12 @@ fn why_new(tree: &Document, content: &str, id: NodeId) -> Option<Why> {
     }
 }
 
-fn why_gone(taken: &Taken, content: &str, line: usize, mark: usize) -> Why {
+fn why_gone(tree: &Document, taken: &Taken, content: &str, line: usize, mark: usize) -> Why {
     let marker = mark - "- [".len();
     if let Some(why) = taken.at(marker) {
         why
+    } else if tree.is_cut_off() {
+        Why::TooDeep
     } else if content[line..marker].contains(|it| !matches!(it, ' ' | '\t')) {
         Why::SpaceIsText
     } else if content[mark..]
@@ -409,6 +414,18 @@ mod tests {
             why: Why::TooLarge,
         };
         assert_eq!(refused.changes, [gone]);
+    }
+
+    #[test]
+    fn what_may_be_too_deep_says_so() {
+        let deep = |count: usize| {
+            let lines = (0..count).map(|it| format!("{}- [ ] a\n", "  ".repeat(it)));
+            let mut found = changes(&lines.collect::<String>());
+            found.dedup_by_key(|it| (it.0, it.2));
+            found.iter().map(|it| (it.0, it.2)).collect::<Vec<_>>()
+        };
+        assert_eq!(deep(20), []);
+        assert_eq!(deep(250), [('-', Why::TooDeep)]);
     }
 
     #[test]

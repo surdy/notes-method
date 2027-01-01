@@ -9,6 +9,7 @@ use crate::chars::is_white_space;
 use crate::footnote::{self, Footnotes, lower_case};
 use crate::properties::{Data, List, Mapping, Properties};
 use crate::source::{Steps, offset};
+use crate::tag;
 use crate::wikilink::{self, Wikilink};
 use crate::yaml::{self, Stop};
 use crate::{Document, Kind, NoFiles, NodeId, Refusal, Resolver};
@@ -841,6 +842,74 @@ fn whole_link(text: &str, steps: &mut Steps) -> Result<Option<[String; 2]>, Refu
         }
     }
     Ok(Some(own))
+}
+
+/// The tags in the properties of a note, without their `#`, in the order of the note. The same can be there twice.
+///
+/// Obsidian takes them from `tags`, in any case of its letters, but not from `tag`. They are a text or the texts in a list, and each text is
+/// one tag, as a list of `tags: a, b` is none. What could not be a tag in the text of a note is not in its list of tags either, such as one
+/// with a space or of digits only. By what Obsidian 1.16.2 answers for notes with one such property each. Which of `tags` and
+/// `Tags` counts if both are there was not tried; here the first does.
+pub fn property_tags<'p>(properties: &'p Properties) -> Vec<&'p str> {
+    let is_tags = |key: &str| key.eq_ignore_ascii_case("tags");
+    let mut all = properties.iter();
+    let value = all.find(|(key, _)| key.text().is_some_and(is_tags));
+    let texts: Vec<&str> = match value.map(|(_, value)| value.data()) {
+        Some(Data::Text(text)) => vec![text],
+        Some(Data::List(items)) => items.filter_map(|it| it.text()).collect(),
+        _ => Vec::new(),
+    };
+    let tags = texts.into_iter().map(|text| {
+        let text = text.trim_matches(is_white_space);
+        text.strip_prefix('#').unwrap_or(text)
+    });
+    tags.filter(|it| tag::is_name(it)).collect()
+}
+
+/// A `[[link]]` somewhere in the text of a property.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LinkInText {
+    /// In bytes of that text, with its brackets, but without the `!` of an embed.
+    pub span: Range<usize>,
+    /// As in [`Link::link`].
+    pub link: String,
+    /// The text behind its `|`, if it has one.
+    pub alias: Option<String>,
+}
+
+/// All wikilinks in the text of a property, wherever they stand in it. Obsidian knows only a [`PropertyLink`], so this is for whoever
+/// takes others for links too. As there, nothing in the text is code or an escape.
+pub fn wikilinks_in(text: &str) -> Result<Vec<LinkInText>, Refusal> {
+    let mut found = Vec::new();
+    let mut from = 0;
+    while let Some(at) = text.get(from..).and_then(|rest| rest.find("[[")) {
+        let start = from + at;
+        let rest = text.get(start..).unwrap_or_default();
+        let Some(length) = wikilink::length(rest.as_bytes(), &mut Steps::default()) else {
+            // It ends before the next `[[`. In `[[[` that starts one byte on.
+            from = start + 1;
+            continue;
+        };
+        let source = rest.get(..length).unwrap_or_default();
+        let Wikilink {
+            link,
+            shown,
+            hidden,
+        } = Wikilink::read(source)?;
+        let own = |text: &str| {
+            let mut own = String::new();
+            wikilink::push(&mut own, text).map(|()| own)
+        };
+        let room = found.try_reserve(1);
+        room.map_err(|_| Refusal::OutOfMemory)?;
+        found.push(LinkInText {
+            span: start..start + length,
+            link: own(&link)?,
+            alias: hidden.map(|_| own(&shown)).transpose()?,
+        });
+        from = start + length;
+    }
+    Ok(found)
 }
 
 /// The text and the address, if all of it is `[text](address "title")`. The first `](` counts with which it is one.

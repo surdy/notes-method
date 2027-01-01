@@ -22,6 +22,17 @@ pub struct Link {
     pub position: SourcePosition,
 }
 
+/// A link to a file in the text of a property. Obsidian knows only one that is all of the text.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PropertyLink {
+    /// Without the part of the file that it leads to. As it is in the note, so for `[a](b.md)` it starts at the folder of that.
+    pub target: String,
+    /// The text behind the `|`, or that in the brackets of `[a](b.md)`.
+    pub display_text: Option<String>,
+    /// Whether it is written as in Markdown, `[a](b.md)`.
+    pub is_markdown: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InlineField {
     pub key: String,
