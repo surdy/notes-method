@@ -57,6 +57,22 @@ fn comments_go_where_their_items_go() {
             "[b, \"t\\n\\n\"]",
             "\n- 'b'\n- |+\n  t\n",
         ),
+        // An indented list between brackets.
+        (
+            "\n  ['a',\n  # own\n  'b']",
+            "[a, x]",
+            "\n  ['a',\n  # own\n  x]",
+        ),
+        (
+            "\n  ['a',\n  # own\n  'b']",
+            "[x, b]",
+            "\n  [x,\n  # own\n  'b']",
+        ),
+        (
+            "\n  [ # K\n  # own\n  'b']",
+            "[x]",
+            "\n  [ # K\n  # own\n  x]",
+        ),
         ("\n- 'a'\n\n- 'b'", "[b, a]", "\n- 'b'\n\n- 'a'"),
         // Between brackets.
         // Who sets a list does not ask for its tag.
@@ -86,7 +102,16 @@ fn comments_go_where_their_items_go() {
         (" ['a', 'b'] # C", "[x]", " [x] # C"),
         (" [] # C", "[x]", " # C\n- x"),
         (" [ # C\n ]", "[x]", " [ # C\n x\n ]"),
+        (" ['a' , b, c]", "[a, c]", " ['a' , c]"),
+        (" [a\n  ,\n  b, c]", "[a, c]", " [a, c]"),
+        ("\n- .inf # I\n- a", "[a, .inf]", "\n- a\n- .inf # I"),
+        (
+            "\n- .nan # N\n- -.inf # I",
+            "[-.inf, .nan]",
+            "\n- -.inf # I\n- .nan # N",
+        ),
         // Single values.
+        ("\n  # own\n  ~ # K", "[new]", "\n  # own\n # K\n- new"),
         (" old # O", "[old, new]", "\n- old # O\n- new"),
         (" 'old' # O", "[new, old]", "\n- new\n- 'old' # O"),
         (" old # O", "[new]", "\n- new"),
@@ -135,6 +160,10 @@ fn a_list_that_a_rule_empties_leaves_the_comments_on_their_own_lines() {
         ),
         (" # K\n  # own\n  a # A", "\n  # own"),
         (" # K\n  # own\n  [a, a]", "\n  # own"),
+        (" &l\n  # own\n  - a", "\n  # own"),
+        (" &l\n  # own\n- a", "\n  # own"),
+        (" # K\n  &l\n  # own\n  [a]", "\n  # own"),
+        (" [\n  a,\n\n  # own\n  a\n]", "\n  # own"),
         (" [a, a] # K", ""),
         (" a # K", ""),
     ] {
@@ -199,6 +228,27 @@ fn an_item_is_found_wherever_it_goes() {
             "[1, 1]",
             "[18446744073709551614, 18446744073709551615]",
             "[18446744073709551614, 18446744073709551615]",
+        ),
+        ("[.inf, 1.0]", "[null, null]", "[x, null]", "[x, 1.0]"),
+        ("['a', b, \"a\"]", "[a, b, a]", "[b, a]", "[b, \"a\"]"),
+        (
+            "[.inf, ~, c]",
+            "[null, null, c]",
+            "[x, y, z, null]",
+            "[x, y, z, .inf]",
+        ),
+        // Nothing is known of what was told.
+        (
+            "[{2: 'x', 1: 1.0}, c]",
+            "[0, 0]",
+            "[c, {'1': 1, '2': x}]",
+            "[c, {2: 'x', 1: 1.0}]",
+        ),
+        (
+            "[{'!x': 1, b: 2.0}, c]",
+            "[0, 0]",
+            "[c, {'!x': 1, b: 2}]",
+            "[c, {'!x': 1, b: 2.0}]",
         ),
         ("[!t a, 'a']", "[x, x]", "[y, z, a]", "[y, z, 'a']"),
     ] {
@@ -313,7 +363,7 @@ impl Model {
     }
 
     fn in_brackets(&self, dice: &mut Dice, is_wide: bool, indent: &str) -> String {
-        let mut text = String::from(" [");
+        let mut text = [" [", " [", "\n  ["][dice.roll(3)].to_string();
         let is_comma_last = dice.roll(3) == 0;
         let spaces = [" ", "", "  "][dice.roll(3)];
         let count = self.items.len();
@@ -420,14 +470,16 @@ fn any_list_keeps_what_stays_and_all_comments_on_lines_of_their_own() {
         let end = ["\n", "\r\n"][dice.roll(2)];
         let before = note(&model.text);
         let new = list(wanted.iter().map(value).collect());
-        let changed = set_told_properties(&before.replace('\n', end), &new, &told);
+        // All properties can be further in.
+        let shift = ["", "", "  "][dice.roll(3)];
+        let changed = set_told_properties(&shifted(&before, shift).replace('\n', end), &new, &told);
         let changed = changed.unwrap_or_else(|error| panic!("{error}: {before} to {wanted:?}"));
         assert_eq!(
             changed.matches('\n').count(),
             changed.matches(end).count(),
             "{changed:?}"
         );
-        let after = changed.replace(end, "\n");
+        let after = shifted_back(&changed.replace(end, "\n"), shift);
         let about = || format!("{before}\nto {wanted:?}\n{after}");
 
         if (0..count).eq(wanted
@@ -527,6 +579,11 @@ fn long_lists_in_another_order_take_no_longer_for_each_item() {
             numbers(&|at| format!("{{\"a\":{at}}}")),
         ),
         (numbers(&|_| "!t a".into()), numbers(&|_| "\"a\"".into())),
+        // As an `f64`, many of them are the same.
+        (
+            numbers(&|at| (u64::MAX - at as u64).to_string()),
+            numbers(&|at| (u64::MAX - at as u64).to_string()),
+        ),
     ] {
         let told = |texts: &[String]| -> Vec<Value> {
             serde_json::from_str(&format!("[{}]", texts.join(","))).unwrap()
@@ -567,6 +624,13 @@ fn comments_that_belong_to_no_item_stay_when_the_list_goes() {
         ),
         (" [a] # C", "{b: 1}", " # C\n  b: 1"),
         (" [a] # C", "x", " x # C"),
+        (" &l\n  # own\n- a", "x", " x\n  # own"),
+        (" &l # K\n  # own\n- a", "x", " x # K\n  # own"),
+        // Nor do those above any other value.
+        (" # K\n  # own\n  a # A", "x", " # K\n  # own\n  x # A"),
+        (" # K\n  &l\n  a", "x", " x # K"),
+        ("\n  # own\n  'a' # A", "{b: 1}", " # A\n  b: 1\n  # own"),
+        ("\n  # own\n  b: 1", "x", " x\n  # own"),
         ("\n- a\n- b", "x", " x"),
     ] {
         for end in ["\n", "\r\n"] {
@@ -576,6 +640,176 @@ fn comments_that_belong_to_no_item_stay_when_the_list_goes() {
                 set_properties(&of(old), &one),
                 Ok(of(wanted)),
                 "{old:?} to {new}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_text_in_place_of_a_list_is_refused_if_a_comment_has_no_place() {
+    for old in [" # K\n  [a] # C", " # K\n  &l a # A", "\n  &l # L\n  - a"] {
+        let one = yaml("k: x").as_mapping().unwrap().clone();
+        let refused = Err(NotChangeable::NoPlace("k".to_string()));
+        assert_eq!(set_properties(&note(old), &one), refused, "{old:?}");
+    }
+}
+
+/// One program reads the items behind a CR alone, and another one takes them for a part of the comment.
+#[test]
+fn where_a_comment_may_end_at_a_cr_alone_nothing_is_changed() {
+    for old in [
+        " [a, # c\rb, d]",
+        " [a, # c\rb, d\n e]",
+        " [a, b # c\r]",
+        " [ # c\ra]",
+        "\n- a # c\r- b\n- d",
+        "\n- a\n# c\r- b",
+        " a # c\rx",
+        " # c\r a",
+    ] {
+        let note = note(old);
+        for new in ["[a]", "[e, a]", "[d, x]", "[x]", "[]"] {
+            let changed = set_properties(&note, &list_of(yaml(new).as_sequence().unwrap()));
+            assert!(changed.is_err(), "{old:?} to {new}: {changed:?}");
+        }
+        for goes in ["a", "b", "d"] {
+            let changed = change_properties(&note, |all| {
+                all.change_items("k", |item| item == goes, vec![]);
+            });
+            assert!(
+                changed.is_err() || changed.as_ref() == Ok(&note),
+                "{old:?}: {changed:?}"
+            );
+        }
+    }
+}
+
+/// At the end of the properties not all of the empty lines are read, so there such a text needs quotes to stay the same.
+#[test]
+fn a_text_with_empty_lines_below_it_is_the_same_wherever_it_goes() {
+    let note = |list: &str| format!("---\na: 1\nk:{list}\n---\ntext");
+    let block = "\n- |+\n  t\n\n- 'b' # B\n- 1.0";
+    for (old, new, wanted) in [
+        (
+            block,
+            "[b, \"t\\n\\n\", 1]",
+            "\n- 'b' # B\n- |+\n  t\n\n- 1.0",
+        ),
+        (
+            block,
+            "[b, 1, \"t\\n\\n\"]",
+            "\n- 'b' # B\n- 1.0\n- \"t\\n\\n\"",
+        ),
+        (block, "[\"t\\n\\n\"]", "\n- \"t\\n\\n\""),
+        (
+            "\n- |\n  t\n- 'b' # B",
+            "[b, \"t\\n\"]",
+            "\n- 'b' # B\n- |\n  t",
+        ),
+        // The last line ending belongs to the fence. All others stay where they are, and the text is the same.
+        (
+            "\n- 'b' # B\n- |+\n  t\n",
+            "[\"t\\n\", b]",
+            "\n- |+\n  t\n- 'b' # B\n",
+        ),
+        (
+            "\n- 'b' # B\n- |+\n  t\n",
+            "[b, \"t\\n\", c]",
+            "\n- 'b' # B\n- |+\n  t\n- c\n",
+        ),
+        (
+            "\n- 'b' # B\n- |+\n  t\n\n",
+            "[\"t\\n\\n\", b]",
+            "\n- \"t\\n\\n\"\n- 'b' # B\n\n",
+        ),
+        ("\n- 'b' # B\n- |\n  t", "[\"t\\n\", c]", "\n- |\n  t\n- c"),
+    ] {
+        for end in ["\n", "\r\n"] {
+            let of = |list: &str| note(list).replace('\n', end);
+            let new = yaml(new).as_sequence().unwrap().clone();
+            let changed = set_properties(&of(old), &list_of(&new));
+            assert_eq!(changed, Ok(of(wanted)), "{old:?} to {new:?}");
+        }
+    }
+}
+
+#[test]
+fn numbers_that_were_rounded_are_found_too() {
+    for (old, new, wanted) in [
+        (
+            "[18446744073709551615, a]",
+            "[a, 1.8446744073709552e19]",
+            "[a, 18446744073709551615]",
+        ),
+        (
+            "[0.1000000000000000055, a]",
+            "[a, 0.1]",
+            "[a, 0.1000000000000000055]",
+        ),
+        (
+            "[[9007199254740993.0, 1], a]",
+            "[a, [9007199254740992.0, 1]]",
+            "[a, [9007199254740993.0, 1]]",
+        ),
+        // All digits of a whole number count.
+        (
+            "[9007199254740993, a]",
+            "[a, 9007199254740992]",
+            "[a, 9007199254740992]",
+        ),
+    ] {
+        let new = yaml(new).as_sequence().unwrap().clone();
+        let changed = set_properties(&note(&format!(" {old}")), &list_of(&new));
+        assert_eq!(changed, Ok(note(&format!(" {wanted}"))), "{old} to {new:?}");
+    }
+}
+
+fn shifted(note: &str, shift: &str) -> String {
+    let yaml = note.split("---\n").nth(1).unwrap();
+    let lines = yaml.split_inclusive('\n').map(|line| match line {
+        "\n" => line.to_string(),
+        _ => format!("{shift}{line}"),
+    });
+    note.replacen(yaml, &lines.collect::<String>(), 1)
+}
+
+fn shifted_back(note: &str, shift: &str) -> String {
+    let yaml = note.split("---\n").nth(1).unwrap();
+    let lines = yaml.split_inclusive('\n').map(|line| match line {
+        "\n" => line,
+        _ => line.strip_prefix(shift).expect(note),
+    });
+    note.replacen(yaml, &lines.collect::<String>(), 1)
+}
+
+#[test]
+fn a_rule_can_add_to_a_list_that_ends_with_a_text_below_a_mark() {
+    let added = |note: &str| {
+        change_properties(note, |all| {
+            all.change_items("k", |_| false, vec!["new".into()]);
+        })
+    };
+    let changed = added("---\nk:\n- 'a' # A\n- |\n  t\n---\nb");
+    assert_eq!(
+        changed.unwrap(),
+        "---\nk:\n- 'a' # A\n- |\n  t\n- new\n---\nb"
+    );
+    // The comment would get lost.
+    let changed = added("---\nk:\n- 'a'\n- |+ # why\n  t\n\n\n---\nb");
+    assert_eq!(changed, Err(NotChangeable::NoPlace("k".to_string())));
+}
+
+/// The anchor goes with the value, and the comment is neither about the name nor on a line of its own.
+#[test]
+fn a_comment_between_an_anchor_and_a_single_value_is_not_lost() {
+    for old in [" &l\n  # own\n  a", " &l # K\n  a"] {
+        for new in ["[x]", "[a, x]", "[]"] {
+            let new = yaml(new).as_sequence().unwrap().clone();
+            let refused = Err(NotChangeable::NoPlace("k".to_string()));
+            assert_eq!(
+                set_properties(&note(old), &list_of(&new)),
+                refused,
+                "{old:?}"
             );
         }
     }
