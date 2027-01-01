@@ -888,6 +888,95 @@ fn minus_zeros_are_told_where_they_are() {
     }
 }
 
+/// Properties as people write them, with comments.
+const ORDINARY: [&str; 7] = [
+    "title: A # the title\ntags: [a, b] # mine\nstatus: open\n",
+    "# about\ntitle: A\n\n# tags\ntags:\n  - a # first\n  - b\n\n# end\n",
+    "tags:\n- a\n- b\naliases: []\nup: \"[[A]]\" # link\ndate: 2024-01-01\n",
+    "tags: a\nrating: 5 # of 10\nnested:\n  a: 1 # one\n  b: [x, y]\n",
+    "tags: # none yet\nlist: [\n  a, # A\n  b\n]\ndone: false\n",
+    "summary: >-\n  a # no comment\n  b\ntext: |\n  c\n\n  d\ntags: ['#a', \"b\"]\n",
+    "url: https://x.y/#z\ncolor: '#fff' # white\ntags: [a] \nempty:\n",
+];
+
+/// What people change in them, and whether that can be done.
+fn ordinary_changes(note: &str) -> Vec<(String, bool)> {
+    let found = Properties::of_note(note);
+    let all = found.frontmatter.as_ref().unwrap();
+    let told: Mapping = (all.fields.iter())
+        .map(|(key, value)| (key.as_str().into(), value.clone()))
+        .collect();
+    let mut tried = Vec::new();
+    let mut add = |what: String, key: &str, changed: Result<String, NotChangeable>| {
+        if let Ok(changed) = &changed {
+            let after = Properties::of_note(changed).frontmatter.unwrap();
+            for (name, value) in all.fields.iter().filter(|(name, _)| *name != key) {
+                assert_eq!(after.fields.get(name), Some(value), "{what}: {changed:?}");
+            }
+        }
+        tried.push((what, changed.is_ok()));
+    };
+    let set = |key: &str, new: Value| {
+        set_told_properties(note, &Mapping::from_iter([(key.into(), new)]), &told)
+    };
+    add(
+        "as told".into(),
+        "",
+        set_told_properties(note, &told, &told),
+    );
+    add("new one".into(), "", set("new", 1.into()));
+    let tags = found.tags_name();
+    let tagged = change_properties(note, |all| {
+        all.change_items(tags, |_| false, vec!["new".into()]);
+    });
+    add("one more tag".into(), tags, tagged);
+    for (key, value) in &all.fields {
+        add(format!("{key} removed"), key, without(note, key));
+        let mut values = vec!["x".into(), Value::Null, vec![Value::from("x")].into()];
+        if let Value::Sequence(items) = value {
+            let more = |at: usize| {
+                let mut items = items.clone();
+                items.insert(at, "new".into());
+                Value::from(items)
+            };
+            values.extend([more(0), more(items.len())]);
+            values.push(items.iter().rev().cloned().collect::<Vec<_>>().into());
+            values.extend((0..items.len()).map(|at| {
+                let mut items = items.clone();
+                items.remove(at);
+                Value::from(items)
+            }));
+        }
+        for new in values {
+            add(format!("{key} to {new:?}"), key, set(key, new));
+        }
+    }
+    tried
+}
+
+#[test]
+fn no_ordinary_change_is_refused() {
+    let mut count = 0;
+    for properties in ORDINARY {
+        for end in ["\n", "\r\n"] {
+            let note = format!("---\n{properties}---\ntext\n").replace('\n', end);
+            for (what, is_done) in ordinary_changes(&note) {
+                assert!(is_done, "{what} in {note:?}");
+                count += 1;
+            }
+        }
+    }
+    assert!(count > 200, "{count}");
+}
+
+#[test]
+fn only_a_value_that_another_property_uses_cannot_be_changed() {
+    let note = "---\na: &x [1, 2] # anchor\nb: *x\ntags: [t]\n---\ntext\n";
+    for (what, is_done) in ordinary_changes(note) {
+        assert_eq!(is_done, !what.starts_with("a "), "{what}");
+    }
+}
+
 /// How many of the empty lines above the closing fence belong to a text is a question of the reader. Whatever it tells, it has to be so
 /// after a change too.
 #[test]
