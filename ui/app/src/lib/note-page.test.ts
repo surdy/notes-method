@@ -590,6 +590,208 @@ describe('limits', () => {
 		expect(element.textContent).toBe('a');
 	});
 
+	it('show columns only in so many others', async () => {
+		const inside = (inner: string) => `<div style="columns: 2"><p style="column-gap: 1px">a</p>${inner}</div>`;
+		const embedded = `<div style="color: red; Column-Count : 3">b<b style="columns: 2">c</b></div>`;
+		const { element } = await shown(answer(inside(inside(ask(1))) + inside(''), embedded));
+		const styles = [...element.querySelectorAll('div, b')].map((it) => it.getAttribute('style')).filter((it) => it !== null);
+		expect(styles).toEqual(['columns: 2', 'columns: 2', 'color: red', 'columns: 2']);
+		expect(element.querySelectorAll('b[style]')).toHaveLength(0);
+		expect(element.querySelectorAll('p[style="column-gap: 1px"]')).toHaveLength(3);
+	});
+
+	it('take columns off that would take too long, the inner ones first, and leave the text', async () => {
+		const styles = async (...texts: string[]) => {
+			const { element } = await shown(answer(texts.join('')));
+			const whole = document.createElement('div');
+			whole.innerHTML = texts.join('');
+			expect(element.textContent === whole.textContent).toBe(true);
+			return [...element.querySelectorAll('div')].map((it) => it.getAttribute('style'));
+		};
+		const box = (inner: string, more = '') => `<div style="columns: 4">${`<div style="color: red; columns: 4${more}">${inner}</div>`}</div>`;
+		const [both, one, none] = [['columns: 4', 'color: red; columns: 4'], ['columns: 4', 'color: red'], [null, 'color: red']];
+		const paragraph = `<p>${'Some words of a text that goes on. '.repeat(15)}</p>`;
+		const rows = (count: number) => `<table><tbody>${'<tr><td>one</td><td>two</td><td>three</td></tr>'.repeat(count)}</tbody></table>`;
+		// As people write: an article of 100 KB, and lists, tables and images.
+		expect(await styles(box(paragraph.repeat(190)))).toEqual(both);
+		const image = '<img alt="" src="/none">';
+		const mixed = `<ul>${'<li>some words in it</li>'.repeat(300)}</ul>${rows(100)}${image.repeat(200)}<h2>A title</h2>`;
+		expect(await styles(box(mixed + paragraph))).toEqual(both);
+		// The same is less work in fewer columns.
+		expect(await styles(box(paragraph.repeat(1500)))).toEqual(one);
+		expect(await styles(box(paragraph.repeat(6000)))).toEqual(none);
+		// A table is much more, and others in it are more with each.
+		expect(await styles(box(rows(1800)))).toEqual(none);
+		const nested = (depth: number, inner = 'a') => '<table><tbody><tr><td>'.repeat(depth) + inner + '</td></tr></tbody></table>'.repeat(depth);
+		expect(await styles(box(nested(4).repeat(10)))).toEqual(both);
+		expect(await styles(box(nested(14).repeat(10)))).not.toEqual(both);
+		expect(await styles(box('<hr>'.repeat(25_000)))).toEqual(none);
+		// Between the columns too, and however small they are.
+		expect(await styles(`<div style="columns: 4">${nested(12, '<div style="columns: 4">a</div>')}</div>`)).toEqual(['columns: 4', null]);
+		const small = `<div style="columns: 4">${nested(8)}</div>`;
+		expect((await styles(small.repeat(20))).at(-1)).toBe('columns: 4');
+		expect((await styles(small.repeat(60))).at(-1)).toBeNull();
+		const letters = `<p>${'x'.repeat(10_000)}</p>`.repeat(15);
+		// Where there is little room, each letter can have a line.
+		expect(await styles(box(`<p style="max-width: 1px">a</p>${letters}`))).toEqual(both);
+		expect(await styles(box(`<section style="word-break: break-all; max-width: 1px">${letters}</section>`))).toEqual(one);
+		const medium = box(paragraph.repeat(1200));
+		expect(await styles(medium, medium, medium)).toEqual([...one, ...one, ...none]);
+		// All of the page together: the last ones, and what comes after them if it is small.
+		const large = box(paragraph.repeat(300));
+		expect(await styles(large, large, large, large, box('a'))).toEqual([...both, ...both, ...both, ...one, ...both]);
+		expect(await styles(...Array.from({ length: 12 }, () => `<div style="columns: 4">${paragraph.repeat(1000)}</div>`))).toContain(null);
+	}, 60_000);
+
+	it('take columns off that are higher than a browser can count', async () => {
+		const inColumns = async (inner: string) => {
+			const { element } = await shown(answer(`<div style="columns: 4">${inner}</div>`));
+			return element.firstElementChild!.hasAttribute('style');
+		};
+		const large = (style: string, inner: string) => `<div style="font-size: 1000px"><p style="${style}">${inner}</p></div>`;
+		for (const [style, count] of [['font-size: 1em', 14_000], ['font-size: 120%', 12_000], ['font-size: 50em', 1400], ['font: 5000%/10 serif', 210], ['line-height: 10', 2100]] as const) {
+			expect(await inColumns(large(style, 'x '.repeat(count))), style).toBe(false);
+			expect(await inColumns(large(style, 'x '.repeat(count / 2))), style).toBe(true);
+		}
+		expect(await inColumns(large('', '<b style="display: block; padding: 50em">x</b>'.repeat(210)))).toBe(false);
+		expect(await inColumns('<img alt="" src="/none">'.repeat(21_000))).toBe(false);
+		expect(await inColumns(`<p style="font-family: a1000000px; color: #100000; min-height: 100px">${'x '.repeat(20_000)}</p>`)).toBe(true);
+		// The letters that are around the columns.
+		const { element } = await shown(answer(`<div style="font-size: 1000px"><p style="columns: 4">${'x '.repeat(14_000)}</p></div>`));
+		expect(element.querySelector('p')!.hasAttribute('style')).toBe(false);
+	}, 60_000);
+
+	it('do without kerning where it would make lines slow', async () => {
+		const isSlow = async (html: string) => (await shown(answer(html))).element.hasAttribute('data-slow-letters');
+		const inColumns = (inner: string) => `<div style="columns: 4"><p style="columns: 4">${inner}</p></div>`;
+		for (const word of ['W ', 'T ', 'AVA ', 'AV', '11', '<b>W</b> ']) {
+			// With elements it is parted, and little is in each block.
+			if (!word.startsWith('<')) expect(await isSlow(inColumns(word.repeat(1500))), word).toBe(true);
+			expect(await isSlow(`<p style="max-width: 65px">${word.repeat(10_000)}</p>`), word).toBe(true);
+			expect(await isSlow(inColumns(word.repeat(50))), word).toBe(false);
+			expect(await isSlow(`<p>${word.repeat(500)}</p>`), word).toBe(false);
+		}
+		expect(await isSlow(`<p>${'W '.repeat(47_000)}</p>`)).toBe(true);
+		for (const text of ['W W W<br>', 'Some words of a text that goes on. ', 'это слово и я ', '\u0628\u0639\u0636 ', '字', 'W<br>', 'WHO TOLD YOU THAT THEY ARE HERE? ']) {
+			expect(await isSlow(inColumns(text.repeat(text === 'W W W<br>' ? 700 : 3000))), text).toBe(false);
+		}
+		expect(await isSlow(inColumns(`<b>${'W '.repeat(20)}</b>`) + `<p>${'W '.repeat(20)}</p>`.repeat(5000))).toBe(false);
+		expect(await isSlow(`<pre>${'W '.repeat(47_000)}</pre>`)).toBe(false);
+		// It is of the page that is shown.
+		const element = document.createElement('div');
+		for (const html of [inColumns('W '.repeat(3000)), 'a']) await showPage(element, answer(html), { vault: 'v', source: '' });
+		expect(element.hasAttribute('data-slow-letters')).toBe(false);
+	});
+
+	it('leave a paragraph whole where something says in which order its letters are', async () => {
+		const text = 'a '.repeat(10_000);
+		const cases = [
+			(inner: string) => `<p style="font-variant: small-caps; unicode-bidi: plaintext">${inner}</p>`,
+			(inner: string) => `<p><bdo dir="rtl">${inner}</bdo></p>`,
+			(inner: string) => `<p style="font-variant: small-caps">${inner}<bdi>x</bdi></p>`,
+			(inner: string) => `<div style="unicode-bidi: isolate"><p style="font-variant: small-caps">${inner}</p></div>`,
+			(inner: string) => `<span style="font-variant: small-caps">${inner}</span><bdi>x</bdi>`,
+			(inner: string) => `<bdi><p style="font-variant: small-caps">${inner}</p></bdi>`
+		];
+		for (const [at, html] of cases.entries()) {
+			const show = async (inner: string) => {
+				const { element } = await shown(answer(html(inner)));
+				// Not refused, however long it is.
+				expect(element.textContent!.replace(/x$/, '') === inner, `${at}`).toBe(true);
+				expect(element.querySelector('p div, span div'), `${at}`).toBe(null);
+			};
+			await show(text);
+			// Text in no element comes in several calls, and the first one does not know of a `<bdi>` in the next.
+			if (at !== 4) await show(text.repeat(10));
+			// In columns it would be slow, so those go.
+			const columns = async (inner: string) => {
+				const { element } = await shown(answer(`<div style="columns: 4"><div style="columns: 4">${html(inner)}</div></div>`));
+				expect(element.querySelector('p div, span div'), `${at}`).toBe(null);
+				return element.querySelectorAll('[style*="columns"]').length;
+			};
+			expect(await columns(text), `${at}`).toBe(0);
+			expect(await columns(text.slice(0, 2000)), `${at}`).toBe(2);
+		}
+		// Each paragraph is slow for itself, so as many letters in short ones cost little.
+		const short = await shown(answer(`<div style="columns: 4"><div style="columns: 4">${cases[0](text.slice(0, 500)).repeat(40)}</div></div>`));
+		expect(short.element.querySelectorAll('[style*="columns"]').length).toBe(2);
+		// Much Arabic is parted for its letters. That the small capitals are slow does not count for the blocks either.
+		const arabic = '\u0628\u0639\u0636 '.repeat(60_000);
+		const { element: parted } = await shown(answer(cases[2](arabic)));
+		expect(parted.textContent === `${arabic}x`).toBe(true);
+		const usual = await shown(answer(`<p>${arabic}<bdi>x</bdi></p>`));
+		const blocks = usual.element.querySelectorAll('p div').length;
+		expect(blocks).toBeGreaterThan(2);
+		expect(parted.querySelectorAll('p div').length).toBe(blocks);
+		// Others on the page are parted.
+		const others = ['unicode-bidi: normal', 'direction: rtl'].map((style) => `<p style="font-variant: small-caps; ${style}">${text.repeat(2)}</p>`);
+		const inLine = ['unicode-bidi: normal', 'unicode-bidi:normal;direction:rtl', 'direction: rtl'].map(
+			(style) => `<p style="font-variant: small-caps"><i style="${style}">${text.repeat(2)}</i></p>`
+		);
+		const { element } = await shown(answer(cases[2](text) + others.join('') + inLine.join('')));
+		expect([...element.querySelectorAll('p')].map((it) => it.querySelector('div') !== null)).toEqual([false, true, true, true, false, false]);
+	}, 60_000);
+
+	it('take letters of a style that is not known to be harmless for slow ones', async () => {
+		const page = async (style: string, text: string) => (await shown(answer(`<div style="columns: 4"><p style="columns: 4; ${style}">${text}</p></div>`))).element;
+		const text = 'a '.repeat(3000);
+		for (const style of ['color: red', 'font-size: 8px', 'text-align: right', 'hyphens: manual', 'white-space: nowrap', 'line-height: 2', 'margin-left: 1px', 'text-decoration: underline']) {
+			const element = await page(style, text);
+			expect(element.hasAttribute('data-slow-letters'), style).toBe(false);
+			expect(element.querySelector('p div'), style).toBe(null);
+		}
+		for (const style of ['text-transform: uppercase', 'font: 16px serif', 'font-family: serif', 'letter-spacing: 1px', 'Font-Kerning: normal']) {
+			const element = await page(style, text);
+			expect(element.hasAttribute('data-slow-letters'), style).toBe(true);
+			// Without kerning, they are as fast as others, but for spacing in WebKit.
+			if (!style.includes('spacing')) expect(element.querySelector('p div'), style).toBe(null);
+		}
+		for (const style of ['font-variant: small-caps', 'font-variant: small-caps; font-family: serif', 'font: small-caps 16px serif', 'font-variant-caps: unicase', 'hyphens: auto', 'text-shadow: 1px 1px red', 'direction: rtl', 'white-space: pre-wrap']) {
+			const element = await page(style, text);
+			// Parted, and still in both levels of columns.
+			expect(element.querySelectorAll('p div').length, style).toBeGreaterThan(2);
+			expect(element.querySelectorAll('[style*="columns"]').length, style).toBe(2);
+			expect(element.textContent, style).toBe(text);
+		}
+		// Also what is around it, and what is in it.
+		const inCapitals = `<div style="columns: 4"><div style="columns: 4"><div style="font-variant: small-caps"><p>${text}</p></div></div></div>`;
+		expect((await shown(answer(inCapitals))).element.querySelectorAll('p div').length).toBeGreaterThan(2);
+		// In no columns only small capitals take longer, and for other scripts all that is unsure.
+		for (const style of ['direction: ltr; text-indent: 2em', 'hyphens: auto', 'white-space: pre-wrap']) {
+			const inNone = async (text: string) => {
+				const { element } = await shown(answer(`<p style="${style}">${text}</p>`));
+				// Not refused.
+				expect(element.textContent === text, style).toBe(true);
+				return element.querySelectorAll('p div').length;
+			};
+			expect(await inNone('Some ordinary words of a paragraph. '.repeat(8000)), style).toBe(0);
+			expect(await inNone('\u0628\u0639\u0636 '.repeat(12_000)), style).toBeGreaterThan(2);
+		}
+		// In little room, but in no columns, it is parted more often, and nothing is refused.
+		for (const box of ['max-width: 65px', 'color: red']) {
+			const { element } = await shown(answer(`<div style="${box}"><p style="font-variant: small-caps">${text.repeat(17)}</p></div>`));
+			expect(element.textContent, box).toBe(text.repeat(17));
+			expect(element.querySelectorAll('p div').length, box).toBeGreaterThan(box.startsWith('max') ? 8 : 2);
+		}
+		const { element } = await shown(answer(`<table><tbody><tr><td style="font-variant: small-caps">${text.repeat(17)}</td></tr></tbody></table>`));
+		expect(element.textContent).toBe(text.repeat(17));
+		expect((await page('font-variant: small-caps', 'Some words. '.repeat(20))).querySelector('p div')).toBe(null);
+	});
+
+	it('do without kerning also where a style of the note insists on it', async () => {
+		const styles = async (html: string) => [...(await shown(answer(html))).element.querySelectorAll('[style*="font"]')].map((it) => it.getAttribute('style'));
+		const slow = `<div style="columns: 4"><p style="columns: 4">${'W '.repeat(3000)}</p></div>`;
+		const own = ['font-kerning: normal !important', 'FONT: 16px serif ! Important', 'font-size: 9px'].map((it) => `<p style="${it}">a</p>`);
+		const none = '; font-kerning: none !important';
+		const expected = ['font-kerning: normal !important' + none, 'FONT: 16px serif ! Important' + none, 'font-size: 9px'];
+		expect(await styles(own.join('') + slow)).toEqual(expected);
+		expect(await styles(slow + own.join(''))).toEqual(expected);
+		expect(await styles(own[0])).toEqual(['font-kerning: normal !important']);
+		// The first one is in the page before it is known.
+		const more = `<p>${'some words '.repeat(200)}</p>`.repeat(2000);
+		expect(await styles(own[0] + more + slow)).toEqual([expected[0]]);
+	});
+
 	it('count some elements as more', () => {
 		expect(() => piecesOf('<p><video></video></p>'.repeat(6_000))).toThrow('too many elements');
 		expect(() => piecesOf('<details></details>'.repeat(60_000))).toThrow('too many elements');
@@ -807,6 +1009,13 @@ describe('the rules for a part', () => {
 		for (const text of high) {
 			for (const tag of ['img', 'video', 'audio', 'hr', 'input', 'progress', 'meter']) expect(style(text, tag), text).toBe(text);
 			expect(style(text), text).toBeNull();
+		}
+		// The library reads these, and writes them without `\` and comments. The app takes only what is written then.
+		const read = listed('~ ').map((it) => it.split(' => '));
+		expect(read.length).toBeGreaterThan(50);
+		for (const [text, written] of read) {
+			expect(style(written), text).toBe(written || null);
+			expect(style(text) ?? '', text).not.toContain('\\');
 		}
 		// The library takes this one from a note, but writes it itself.
 		const goes = go.filter((it) => it !== 'display: none');

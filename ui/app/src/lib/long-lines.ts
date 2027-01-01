@@ -1,11 +1,11 @@
 /**
- * A paragraph that is so long that a browser would stop for seconds, or for minutes: see `LineCost`. It is parted into
- * blocks, each of which is laid out for itself. All of the text stays, and only its lines end at other places. The same for
- * `details` with very much in it.
+ * A paragraph that is so long that a browser would stop for seconds, or for minutes: see `LineCost`. Its start stays as it
+ * is, and the rest is parted into blocks, each of which is laid out for itself. All of the text stays, and only the last line
+ * of each part can end earlier. The same for `details` with very much in it.
  */
-import { BLOCKS, LayoutCost, LETTERS, LineCost, LINES, WHOLE } from './layout-cost';
+import { BLOCKS, hasColumns, IN_COLUMNS, LayoutCost, LETTERS, LineCost, LINES, lookOf, NARROW, narrowness, parts, Turned, WHOLE, withoutSlow, type Lines, type Look } from './layout-cost';
 
-/** The work of each block. */
+/** The work of each block. In columns it is less, as the browser lays them out again and again. */
 const STRETCH = 20_000;
 /** And the most nodes that are in it. */
 const MOST_NODES = 2000;
@@ -16,12 +16,38 @@ const nameOf = (node: Node) => node.nodeName.toLowerCase();
 const endsLine = (node: Node) => BLOCKS.has(nameOf(node)) || (LINES.has(nameOf(node)) && nameOf(node) !== 'br');
 const endsWithBreak = (node: Node): boolean => nameOf(node) === 'br' || (!!node.lastChild && endsWithBreak(node.lastChild));
 const isSpace = (node: Node) => node instanceof Comment || (node instanceof Text && !/[^ \t\n\r\f]/.test(node.data));
-/** All of the blocks, and those that go on with the line before them. */
-const blocks = new WeakSet<Element>();
+/** Those of the blocks that go on with the line before them. */
 const goesOn = new WeakSet<Element>();
 
 /** Where a line is while it is parted: whether it goes on, and the block that is its last one, if there is one. */
 export type Line = { isOpen: boolean; last: Element | null };
+
+/** What is the same for all blocks that a paragraph is parted into. */
+type Parting = {
+	works: Map<Node, number>;
+	pause: () => Promise<void>;
+	/** The work of each block. */
+	most: number;
+	line: Line;
+	/** Whether the start of a line stays as it is: with its indentation, and next to its bullet. */
+	keeps: boolean;
+	/** Something says in which order its letters are. Then it is only parted for what it would be with other letters. */
+	isTurned: boolean;
+	/** In a `pre`. */
+	isCode: boolean;
+	/** How much work and how many nodes still can stay there. */
+	left: number;
+	room: number;
+	/** What comes is the first line of the element. */
+	isFirst: boolean;
+	indent: Indent;
+	/** Whether its style says something about the last line. */
+	hasLastLine: boolean;
+	/** Of the letters in the block that is open. */
+	cost: LineCost;
+	/** What is around the texts in an element. */
+	rooms: Map<Node, Around>;
+};
 
 /**
  * Parts all long lines in `root`. A page comes in several calls, and a line that is in no element can go on in the next one:
@@ -49,14 +75,97 @@ export async function partLongLines(root: ParentNode & Node, pause: () => Promis
 	const first = [...root.childNodes].find((node) => !isSpace(node));
 	if (first && endsLine(first)) [line.isOpen, line.last] = [false, null];
 	else if (first && line.last) parents.add(root);
-	for (const parent of parents) await partLine(parent, works, pause, parent === root ? line : { isOpen: false, last: null });
+	const turned = new Turned(root);
+	for (const parent of parents) await partLine(parent, partingOf(parent, parent === root ? line : null, works, pause, turned.has(parent)));
 	if (parents.has(root)) return;
 	const last = [...root.childNodes].findLast((node) => !isSpace(node));
 	if (last) line.isOpen = !endsLine(last) && !endsWithBreak(last);
 }
 
+function stretchIn(parent: Node): number {
+	let levels = 0;
+	for (let node: Node | null = parent; node; node = node.parentNode) if (node instanceof Element && hasColumns(node)) levels += 1;
+	return STRETCH / IN_COLUMNS.line[Math.min(levels, 2)];
+}
+
+type Indent = { isHanging: boolean; isEachLine: boolean; size: string };
+
+/** What the style of an element, or of one around it, says. Nothing if the browser does not know the value. */
+function styleAt(parent: Node, name: string): string {
+	for (let node: Node | null = parent; node; node = node.parentNode) {
+		const value = node instanceof HTMLElement ? node.style.getPropertyValue(name) : '';
+		if (value && !/^(?:inherit|unset)$/.test(value)) return value;
+	}
+	return '';
+}
+
+function indentOf(parent: Node): Indent {
+	const words = styleAt(parent, 'text-indent').split(/\s+/);
+	const size = words.find((it) => /^[\d.]/.test(it)) ?? '0';
+	return { isHanging: words.includes('hanging'), isEachLine: words.includes('each-line'), size };
+}
+
+/** `line` is that of a page which comes in several calls. */
+function partingOf(parent: Node, line: Line | null, works: Map<Node, number>, pause: () => Promise<void>, isTurned: boolean): Parting {
+	const most = stretchIn(parent);
+	const hasLastLine = !/^(?:|auto|initial|revert|revert-layer)$/.test(styleAt(parent, 'text-align-last'));
+	const indent = indentOf(parent);
+	// In an item with blocks, Chromium leaves out the indentation of a text that is in none.
+	const isInside = /inside/.test(styleAt(parent, 'list-style-position') || styleAt(parent, 'list-style'));
+	const needsBlock = nameOf(parent) === 'li' && parseFloat(indent.size) > 0 && !isInside && ![...parent.childNodes].some(endsLine);
+	// What is in no block cannot have a last line that is unlike that of the paragraph.
+	// Each line of code can have its own direction, and what is in no block has one.
+	const isCode = nameOf(parent) === 'pre';
+	const keeps = !line && !hasLastLine && !needsBlock && !isTurned && !isCode;
+	const state = { left: keeps ? most : 0, room: MOST_NODES, isFirst: !line };
+	return { works, pause, most, line: line ?? { isOpen: false, last: null }, keeps, isTurned, isCode, ...state, indent, hasLastLine, cost: new LineCost(), rooms: new Map() };
+}
+
+/** The line ends with an element that is a block itself. */
+function endLine(it: Parting) {
+	[it.line.isOpen, it.line.last, it.isFirst] = [false, null, false];
+	[it.left, it.room, it.cost] = [it.keeps ? it.most : 0, MOST_NODES, new LineCost()];
+}
+
+/**
+ * Puts nodes into the page. What `unicode-bidi` does in the lines of a `pre` is not inherited by blocks in it, see `note.css`. Only
+ * the browser knows what it is for a `pre`, and only on the page.
+ */
+export function appendParted(into: Node, nodes: DocumentFragment) {
+	const blocks = [...nodes.querySelectorAll('.line-code')];
+	into.appendChild(nodes);
+	const codes = new Set(blocks.map((block) => block.closest('pre')!));
+	const orders = [...codes].map((code) => [code, getComputedStyle(code).unicodeBidi] as const);
+	for (const [code, order] of orders) code.style.setProperty('--line-bidi', order);
+}
+
+/** A block goes on with the line before it, unless that ends with a break. */
+function goOn(it: Parting, block: Element) {
+	const { line, indent } = it;
+	if (it.isCode) block.classList.add('line-code');
+	if (!it.isFirst) asRest(block, indent, line.isOpen);
+	it.isFirst = false;
+	if (!line.isOpen) return;
+	goesOn.add(block);
+	// The last line of a block is not the last one of the paragraph. Lines that end with a break are like that one.
+	if (it.hasLastLine && !line.last?.querySelector('br')) line.last?.classList.add('line-open');
+}
+
+/** Its first line is not the first one of the paragraph. */
+function asRest(block: HTMLElement | Element, { isHanging, isEachLine, size }: Indent, isOpen: boolean) {
+	block.classList.add('line-rest');
+	if (isEachLine && !isOpen) block.classList.add('line-indented');
+	else if (isHanging) (block as HTMLElement).style.cssText = `text-indent: 0px; margin-inline-start: ${size}`;
+}
+
+/** In an inline element, as an embedded note is. */
+const hasBlocks = (node: Node) =>
+	node instanceof Element && !WHOLE.has(nameOf(node)) && nameOf(node) !== 'button' && node.querySelector(ALL_BLOCKS) !== null;
+const ALL_BLOCKS = [...BLOCKS].join();
+
 /** Each stretch of what is in `parent` and does not end a line comes into a block. */
-async function partLine(parent: Node, works: Map<Node, number>, pause: () => Promise<void>, line: Line) {
+async function partLine(parent: Node, it: Parting) {
+	const { pause, most, line } = it;
 	let group: Node[] = [];
 	let sum = 0;
 	const flush = () => {
@@ -66,19 +175,25 @@ async function partLine(parent: Node, works: Map<Node, number>, pause: () => Pro
 		} else {
 			const isEnd = endsWithBreak(group.at(-1)!);
 			const block = wrap(group);
-			if (line.isOpen) goesOn.add(block);
+			goOn(it, block);
 			[line.isOpen, line.last] = [!isEnd, isEnd ? null : block];
 		}
-		[group, sum] = [[], 0];
+		[group, sum, it.cost] = [[], 0, new LineCost()];
 	};
 	for (const node of [...parent.childNodes]) {
 		await pause();
 		if (endsLine(node)) {
 			flush();
-			[line.isOpen, line.last] = [false, null];
+			endLine(it);
 			continue;
 		}
 		if (nameOf(node) === 'br') {
+			if (it.left > 0) {
+				[line.isOpen, it.isFirst] = [false, false];
+				it.left = it.left > most / 2 && it.room > MOST_NODES / 2 ? it.left - 1 : 0;
+				it.room -= 1;
+				continue;
+			}
 			// It ends the line that it is in. In the next block it would be an empty one, also after a space.
 			if (line.isOpen && group.every(isSpace)) {
 				line.last?.append(...group, node);
@@ -87,17 +202,35 @@ async function partLine(parent: Node, works: Map<Node, number>, pause: () => Pro
 			}
 			group.push(node);
 			sum += 1;
-			if (sum > STRETCH / 2 || group.length > MOST_NODES / 2) flush();
+			if (sum > most / 2 || group.length > MOST_NODES / 2 || it.indent.isEachLine) flush();
 			continue;
 		}
-		const work = workOf(node, works);
-		if (work > STRETCH && !WHOLE.has(nameOf(node))) {
+		const before = Object.assign(new LineCost(), it.cost);
+		let work = workOf(node, it);
+		const isWhole = WHOLE.has(nameOf(node));
+		if ((work > most && !isWhole) || hasBlocks(node)) {
 			flush();
-			if (node instanceof Text) await partText(node, pause, line);
-			else await partLine(node, works, pause, line);
+			// What is in it is counted one by one.
+			if (it.left > 0) it.cost = before;
+			if (node instanceof Text) await partText(node, it);
+			else await partLine(node, it);
 			continue;
 		}
-		if (sum + work > STRETCH || group.length === MOST_NODES) flush();
+		if (it.left > 0) {
+			if ((work <= it.left && it.room > 0) || it.left === most) {
+				it.left -= work;
+				it.room -= 1;
+				if (!isSpace(node)) [line.isOpen, it.isFirst] = [!endsWithBreak(node), false];
+				continue;
+			}
+			// A block starts with this.
+			[it.left, it.cost] = [0, new LineCost()];
+			work = workOf(node, it);
+		}
+		if (sum + work > most || group.length === MOST_NODES) {
+			flush();
+			work = workOf(node, it);
+		}
 		group.push(node);
 		sum += work;
 	}
@@ -109,39 +242,92 @@ function partDetails(details: Element) {
 	if (details.childNodes.length <= MOST_NODES) return;
 	const nodes = [...details.childNodes];
 	const title = nodes.findIndex((node) => nameOf(node) === 'summary');
+	const indent = indentOf(details);
 	for (const part of [nodes.slice(0, Math.max(title, 0)), nodes.slice(title + 1)]) {
 		for (let at = 0; at < part.length; at += MOST_NODES) {
-			const isLine = at > 0 && !endsLine(part[at - 1]) && !endsLine(part[at]) && !endsWithBreak(part[at - 1]);
-			const block = wrap(part.slice(at, at + MOST_NODES));
-			if (isLine) goesOn.add(block);
+			const all = part.slice(at, at + MOST_NODES);
+			const end = all.findIndex((node) => endsLine(node) || hasBlocks(node));
+			const start = at > 0 ? all.splice(0, end < 0 ? all.length : end) : [];
+			if (!start.every(isSpace)) {
+				const isOpen = !endsLine(part[at - 1]) && !endsWithBreak(part[at - 1]);
+				const block = wrap(start);
+				asRest(block, indent, isOpen);
+				if (isOpen) goesOn.add(block);
+			}
+			if (all.length > 0) wrap(all);
 		}
 	}
 }
 
 function wrap(nodes: Node[]): Element {
 	const block = document.createElement('div');
-	blocks.add(block);
+	parts.add(block);
 	nodes[0].parentNode!.insertBefore(block, nodes[0]);
 	block.append(...nodes);
 	return block;
 }
 
-async function partText(text: Text, pause: () => Promise<void>, line: Line) {
-	const parts: Element[] = [];
-	for (const [from, to] of stretches(text.data, 0, text.data.length, STRETCH)) {
-		await pause();
-		const block = document.createElement('div');
-		block.textContent = text.data.slice(from, to);
-		blocks.add(block);
-		parts.push(block);
-		if (line.isOpen) goesOn.add(block);
-		[line.isOpen, line.last] = [true, block];
+type Around = { look: Look; isNarrow: boolean };
+
+/** What the styles around a text do to its letters, and whether there is little room for them. */
+function around(text: Node): Around {
+	let look: Look = 'usual';
+	let narrow = 0;
+	let isInColumns = false;
+	for (let node = text.parentNode; node instanceof Element; node = node.parentNode) {
+		const own = lookOf(node);
+		if (own === 'slow' || look === 'usual' || (own === 'unsure' && look === 'other')) look = own;
+		isInColumns ||= hasColumns(node);
+		narrow += narrowness(node);
 	}
-	text.replaceWith(...parts);
+	if (look === 'unsure' && isInColumns) look = 'slow';
+	return { look, isNarrow: narrow >= NARROW };
 }
 
-function workOf(node: Node, works: Map<Node, number>): number {
-	const own = (it: Node) => works.get(it) ?? 1 + (it instanceof Text ? it.length / LETTERS : 0);
+/** Whether each line places all letters before it again. */
+const isAnew = (look: Look, text: string) => look === 'slow' || (look === 'unsure' && /[^\0-\u024f]/.test(text));
+
+async function partText(text: Text, it: Parting) {
+	const { line } = it;
+	const { isNarrow, ...room } = around(text);
+	const look = it.isTurned ? withoutSlow(room.look) : room.look;
+	// The work of these goes up by the third power of the length, so with half of it only a quarter is left for the whole text.
+	const { data } = text;
+	const share = isAnew(look, data) ? 8 : 1;
+	const part = (from: number, most: number) => stretches(data, from, data.length, most / share, isNarrow ? 'narrow' : 'wide', look);
+	let from = 0;
+	if (it.left > 0) {
+		// With very little left, that would be in the middle of a word.
+		from = part(0, Math.max(it.left, it.most / 2)).next().value![1];
+		[it.left, it.isFirst, line.isOpen, line.last] = [0, false, true, null];
+	}
+	const all: Element[] = [];
+	for (const [start, end] of part(from, it.most)) {
+		await it.pause();
+		const block = document.createElement('div');
+		block.textContent = data.slice(start, end);
+		parts.add(block);
+		all.push(block);
+		goOn(it, block);
+		[line.isOpen, line.last] = [true, block];
+	}
+	it.cost = new LineCost();
+	text.after(...all);
+	if (from === 0) text.remove();
+	else if (from < data.length) text.data = data.slice(0, from);
+}
+
+/** What it is in the block that is open. In the whole paragraph, letters that are placed again for each line are more work the later they come. */
+function workOf(node: Node, { works, cost, rooms, isTurned }: Parting): number {
+	const own = (it: Node) => {
+		const work = works.get(it) ?? 1 + (it instanceof Text ? it.length / LETTERS : 0);
+		const parent = it.parentNode;
+		if (!(it instanceof Text) || !parent || isTurned) return work;
+		const room = rooms.get(parent) ?? around(it);
+		rooms.set(parent, room);
+		if (!isAnew(room.look, it.data)) return work;
+		return Math.min(work, 1 + cost.add(it.data, 0, it.length, work, room.isNarrow ? 'narrow' : 'wide', room.look).work);
+	};
 	let work = own(node);
 	const walker = document.createTreeWalker(node, NodeFilter.SHOW_ALL);
 	while (walker.nextNode()) work += own(walker.currentNode);
@@ -149,9 +335,9 @@ function workOf(node: Node, works: Map<Node, number>): number {
 }
 
 /** Parts a text by the work that it is to lay out each stretch for itself. If it can, it does so after a line break, which nobody sees in code. */
-export function* stretches(text: string, from: number, to: number, most: number): Generator<[number, number, number]> {
+export function* stretches(text: string, from: number, to: number, most: number, lines: Lines = 'wide', look: Look = 'usual'): Generator<[number, number, number]> {
 	while (from < to) {
-		const { work, end } = new LineCost().add(text, from, to, most, 'wide');
+		const { work, end } = new LineCost().add(text, from, to, most, lines, look);
 		let next = end;
 		const line = text.lastIndexOf('\n', end - 1) + 1;
 		if (end < to && line > from) next = line;
@@ -231,9 +417,9 @@ function breaksAtStart(block: Element, range: Range): string {
 /** A cell that follows one whose text ends with a block: the browser would write a line break between them, and no tab. */
 function isAfterParted(cell: Element): boolean {
 	let last: Element | null = /^t[dh]$/.test(cell.localName) ? cell.previousElementSibling : null;
-	while (last && !blocks.has(last)) {
+	while (last && !parts.has(last)) {
 		last = last.lastElementChild;
-		if (last && !blocks.has(last) && endsLine(last)) return false;
+		if (last && !parts.has(last) && endsLine(last)) return false;
 	}
 	return !!last;
 }

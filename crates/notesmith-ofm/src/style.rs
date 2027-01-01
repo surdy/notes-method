@@ -2,11 +2,16 @@
 //! maintainer decided on 2026-12-26 (`plans/ofm-parser-design.md`, "HTML in notes").
 //!
 //! Nothing can lay an element over others, move it out of the note or load something. So all is refused that is not
-//! known, and no value has a character that means more than it says: no `\` or comment, and no `;` in quotes. `note-page.ts` in the
-//! app reads a style again by the same rules, and both have `styles.txt` for their tests.
+//! known, and no value has a character that means more than it says: no `\` or comment, and no `;` in quotes. A style that has
+//! a `\` or a comment is read as a browser does and written without them first (`declarations.rs`). `note-page.ts` in the app
+//! reads a style again by the same rules, and both have `styles.txt` for their tests.
+
+use std::borrow::Cow;
+
+use crate::{Refusal, declarations};
 
 /// Besides these, what [`is_of_box`] says, and [`HEIGHTS`].
-const NAMES: [&str; 70] = [
+const NAMES: [&str; 73] = [
     "accent-color",
     "background",
     "background-color",
@@ -16,7 +21,9 @@ const NAMES: [&str; 70] = [
     "border-spacing",
     "box-sizing",
     "color",
+    "column-count",
     "column-gap",
+    "columns",
     "direction",
     "font",
     "font-family",
@@ -48,6 +55,7 @@ const NAMES: [&str; 70] = [
     "min-height",
     "min-inline-size",
     "min-width",
+    "object-fit",
     "opacity",
     "overflow-wrap",
     "row-gap",
@@ -148,6 +156,9 @@ const ANGLES: [&str; 4] = ["deg", "grad", "rad", "turn"];
 /// What can have a gradient.
 const BACKGROUNDS: [&str; 2] = ["background", "background-image"];
 
+/// How an image fills its place, for `object-fit`.
+const FITS: [&str; 5] = ["fill", "contain", "cover", "none", "scale-down"];
+
 /// The most of each unit. More would move the rest of the note out of sight.
 const UNITS: [(&str, f64); 14] = [
     ("", 1000.0),
@@ -167,20 +178,33 @@ const UNITS: [(&str, f64); 14] = [
     ("deg", 360.0),
 ];
 
-/// Only the declarations that are allowed. If all are, the style as it stands. `has_height` is for an element whose
-/// content cannot run out of it, such as an image: only that can say how high it is.
-pub(crate) fn allowed(style: &str, has_height: bool) -> impl Iterator<Item = &str> {
-    let is_allowed = move |it: &str| is_allowed(it, has_height);
-    let all = Some(style).filter(|it| it.split(';').all(is_allowed));
-    let some = style.split(';').filter(|it| !is_blank(it));
-    let some = some
-        .filter(move |it| is_allowed(it))
-        .map(|it| it.trim_matches(is_space));
-    let count = if all.is_some() { 0 } else { usize::MAX };
-    all.into_iter().chain(some.take(count))
+/// A style as a browser reads it.
+pub(crate) struct Style<'s>(Cow<'s, str>);
+
+impl<'s> Style<'s> {
+    pub(crate) fn read(style: &'s str) -> Result<Self, Refusal> {
+        declarations::read(style).map(Self)
+    }
+
+    /// Only the declarations that are allowed. If all are, and none was written anew, the style as it stands. `has_height` is
+    /// for an element whose content cannot run out of it, such as an image: only that can say how high it is.
+    pub(crate) fn allowed(&self, has_height: bool) -> impl Iterator<Item = &str> {
+        let is_allowed = move |it: &str| is_allowed(it, has_height);
+        let Self(style) = self;
+        let all = match style {
+            Cow::Borrowed(style) => Some(*style).filter(|it| it.split(';').all(is_allowed)),
+            Cow::Owned(_) => None,
+        };
+        let some = style.split(';').filter(|it| !is_blank(it));
+        let some = some
+            .filter(move |it| is_allowed(it))
+            .map(|it| it.trim_matches(is_space));
+        let count = if all.is_some() { 0 } else { usize::MAX };
+        all.into_iter().chain(some.take(count))
+    }
 }
 
-fn is_space(character: char) -> bool {
+pub(crate) fn is_space(character: char) -> bool {
     matches!(character, ' ' | '\t' | '\n' | '\r' | '\u{c}')
 }
 
@@ -194,6 +218,12 @@ fn is_allowed(declaration: &str, has_height: bool) -> bool {
     };
     let name = name.trim_matches(is_space);
     let is_height = has_height && is_one_of(&HEIGHTS, name);
+    if is_one_of(&["columns", "column-count"], name) {
+        return is_columns(name, value);
+    }
+    if name.eq_ignore_ascii_case("object-fit") {
+        return without_important(value).is_some_and(|it| is_one_of(&FITS, it));
+    }
     (is_height || is_of_box(name) || is_one_of(&NAMES, name)) && is_value(name, value)
 }
 
@@ -202,7 +232,7 @@ fn is_one_of(names: &[&str], name: &str) -> bool {
 }
 
 /// What is behind `start`, in any case.
-fn behind<'n>(name: &'n str, start: &str) -> Option<&'n str> {
+pub(crate) fn behind<'n>(name: &'n str, start: &str) -> Option<&'n str> {
     let (before, after) = name.split_at_checked(start.len())?;
     before.eq_ignore_ascii_case(start).then_some(after)
 }
@@ -226,6 +256,44 @@ fn is_corner(name: &str) -> bool {
         corners.find(|it| it.eq_ignore_ascii_case("-radius"))
     });
     corner.is_some()
+}
+
+/// A value without the `!important` behind it, if there is no other `!`.
+fn without_important(value: &str) -> Option<&str> {
+    let (value, after) = value.split_once('!').unwrap_or((value, "important"));
+    let is_it = after
+        .trim_matches(is_space)
+        .eq_ignore_ascii_case("important");
+    is_it.then_some(value.trim_matches(is_space))
+}
+
+/// How many columns, as a plain number, and for `columns` also how wide they are at least.
+fn is_columns(name: &str, value: &str) -> bool {
+    let Some(value) = without_important(value) else {
+        return false;
+    };
+    let mut counts = 0;
+    let mut widths = 0;
+    for part in value.split(is_space).filter(|it| !it.is_empty()) {
+        let digits = part.strip_prefix('+').unwrap_or(part);
+        if is_one_of(&["1", "2", "3", "4"], digits.trim_start_matches('0')) {
+            counts += 1;
+        } else if name.eq_ignore_ascii_case("columns") && is_width(part) {
+            widths += 1;
+        } else {
+            return false;
+        }
+    }
+    counts == 1 && widths <= 1
+}
+
+/// One number with a unit.
+fn is_width(part: &str) -> bool {
+    let is_part = |it: char| it.is_ascii_alphanumeric() || "+-.".contains(it);
+    part.chars().all(is_part)
+        && !part.starts_with(|it: char| it.is_ascii_alphabetic())
+        && part.ends_with(|it: char| it.is_ascii_alphabetic())
+        && is_value("width", part)
 }
 
 /// Words, numbers, colours, and texts in quotes for the name of a font.
@@ -289,6 +357,14 @@ fn is_value(name: &str, value: &str) -> bool {
                     marker.chars().count() <= LONGEST_MARKER
                 };
                 (length + 2, is_ended && has_text && (is_font || is_short()))
+            }
+            // Such as `-apple-system`.
+            '-' if is_font && depth == 0 => {
+                let is_part = |it: char| is_word(it) || is_letter(it);
+                let length = rest.len() - rest.trim_start_matches(is_part).len();
+                let word = rest.get(..length).unwrap_or_default();
+                let is_name = word.trim_start_matches('-').starts_with(is_letter);
+                (length, is_name)
             }
             // The name of a font without quotes.
             _ if is_font && depth == 0 && is_letter(first) && !first.is_ascii_alphabetic() => {
@@ -416,9 +492,13 @@ fn is_size(name: &str, number: f64, unit: &str, is_line: bool) -> bool {
 mod tests {
     use super::*;
 
+    fn allowed(style: &str, has_height: bool) -> Vec<String> {
+        let read = Style::read(style).unwrap();
+        read.allowed(has_height).map(String::from).collect()
+    }
+
     fn check(style: &str, expected: &str) {
-        let found: Vec<_> = allowed(style, false).collect();
-        assert_eq!(found.join("; "), expected, "{style:?}");
+        assert_eq!(allowed(style, false).join("; "), expected, "{style:?}");
     }
 
     /// The app has the same list for its cleaner, in `note-page.test.ts`.
@@ -437,11 +517,11 @@ mod tests {
     #[test]
     fn heights_are_for_what_nothing_runs_out_of() {
         for style in listed("^ ") {
-            assert!(allowed(style, true).eq([style]), "{style}");
+            assert!(allowed(style, true) == [style], "{style}");
             check(style, "");
         }
         for style in listed("- ") {
-            assert_eq!(allowed(style, true).count(), 0, "{style}");
+            assert_eq!(allowed(style, true).len(), 0, "{style}");
         }
     }
 
@@ -466,11 +546,152 @@ mod tests {
         // The `;` is in the text for a browser, which reads no other declaration.
         check("font-family: 'a; position: fixed; color: red'", "");
         check("font-family: 'a;color:red;b'", "color:red");
-        check(
-            "color: red /* ; position: fixed */; color: blue",
-            "color: blue",
-        );
         check("a{color: red; position: fixed; color: blue", "color: blue");
         check("color: red\u{a0}; width: 1px", "width: 1px");
+    }
+
+    #[test]
+    fn comments_and_escapes_are_read_as_a_browser_does() {
+        let mut count = 0;
+        for line in listed("~ ") {
+            let (style, written) = line.split_once(" => ").expect("both are there");
+            check(style, written);
+            let has_any = |it: &str| allowed(it, false).iter().any(|it| !it.is_empty());
+            assert_eq!(has_any(written), !written.is_empty(), "{style}");
+            count += 1;
+        }
+        assert!(count > 50);
+        for (style, written) in [
+            // A line ending behind a `\` is nothing in a text, and broken without it.
+            (
+                "font-family: 'a\\\nb\\\r\nc\\\u{c}d\\\re'",
+                "font-family: 'abcde'",
+            ),
+            ("font-family: 'a\\\n\nb'; color: red", ""),
+            (
+                "font-family: 'a\n; color: red /**/; b'; width: 1px",
+                "color: red",
+            ),
+            ("font-family: 'a\nb /**/; color: red", "color: red"),
+            ("color: r\\\ned; width: 1px", "width: 1px"),
+            ("col\\6f\r\nr: red", "color: red"),
+            ("col\\6f\u{c}r: red", "color: red"),
+            ("col\\6f\n\nr: red", ""),
+            (
+                "background: url(a\\\n;color: red) ; width: 1px",
+                "width: 1px",
+            ),
+            ("color: r\\\u{e9}d", ""),
+            ("font-family: 'a\\", ""),
+            ("color: red;\\", "color: red"),
+            // No other declaration changes.
+            (
+                "color:red ;\n\\77idth:  1px; margin:0",
+                "color:red; width:  1px; margin:0",
+            ),
+        ] {
+            check(style, written);
+        }
+        // Nothing is written anew, so it stands as it is.
+        check(
+            "color:red;font-family:'/*' ;",
+            "color:red;font-family:'/*' ;",
+        );
+        assert!(allowed("h\\65ight: 1px", true) == ["height: 1px"]);
+        check("h\\65ight: 1px", "");
+    }
+
+    /// Whatever is written has no `\` and no comment, and is the same when it is read again.
+    #[test]
+    fn what_is_written_is_read_the_same_again() {
+        let parts = [
+            "\\",
+            "/*",
+            "*/",
+            "'",
+            "\"",
+            ";",
+            ":",
+            "(",
+            ")",
+            "[",
+            "{",
+            "}",
+            "\n",
+            " ",
+            "a",
+            "65 ",
+            "3",
+            "1",
+            "e",
+            "+",
+            "-",
+            ".",
+            "#",
+            "@",
+            "!",
+            ",",
+            "/",
+            "url",
+            "u\\72l",
+            "rgb",
+            "color",
+            "width",
+            "font-family",
+            "position",
+            "px",
+            "red",
+            "é",
+            "\\3b ",
+            "\\27 ",
+            "\\5c ",
+            "\\0",
+            "color: red",
+            "font-family: 'a'",
+            "width: 1px",
+        ];
+        let mut state = 1_u64;
+        let mut some = 0;
+        for _ in 0..200_000 {
+            let mut style = String::new();
+            for _ in 0..12 {
+                state = state
+                    .wrapping_mul(6_364_136_223_846_793_005)
+                    .wrapping_add(1_442_695_040_888_963_407);
+                let at = usize::try_from(state >> 33).unwrap_or_default() % parts.len();
+                style.push_str(parts.get(at).copied().unwrap_or_default());
+            }
+            let written = allowed(&style, false).join("; ");
+            assert!(!written.contains('\\'), "{style:?} {written:?}");
+            some += usize::from(style.contains('\\') && !written.is_empty());
+            check(&written, &written);
+            let again = matches!(declarations::read(&written), Ok(Cow::Borrowed(_)));
+            assert!(again, "{style:?} {written:?}");
+        }
+        assert!(some > 1000, "{some}");
+    }
+
+    #[test]
+    fn long_styles_take_no_longer_than_they_are() {
+        for part in [
+            "/*",
+            "/**/",
+            "\\",
+            "\\6",
+            "\\\n",
+            "(",
+            "url(",
+            "'",
+            "'\\",
+            "a\\61",
+            "1\\65",
+            "[;",
+            "a:\\62;",
+            "color:/**/red;",
+        ] {
+            let start = std::time::Instant::now();
+            allowed(&part.repeat(1_000_000 / part.len()), false);
+            assert!(start.elapsed().as_secs() < 5, "{part}");
+        }
     }
 }
