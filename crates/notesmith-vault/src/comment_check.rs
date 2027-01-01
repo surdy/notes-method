@@ -13,16 +13,17 @@ pub(crate) struct Comment<'n> {
     pub text: &'n str,
 }
 
-/// All comments in this part of a note, which has these names and values.
+/// All comments in this part of a note, which has these names and values. None if nobody can say where they are.
 pub(crate) fn comments<'n>(
     note: &'n str,
     properties: Range<usize>,
-    values: impl Iterator<Item = Value<'n>>,
-) -> Vec<Comment<'n>> {
+    entries: impl Iterator<Item = (Value<'n>, Value<'n>)>,
+) -> Option<Vec<Comment<'n>>> {
     // In these a `#` is a part of a text.
     let mut texts = Vec::new();
-    for value in values {
-        add_texts(note, value, &mut texts);
+    for (key, value) in entries {
+        add_name(note, key, &mut texts)?;
+        add_texts(note, value, &mut texts)?;
     }
     texts.sort_unstable_by_key(|text| text.start);
 
@@ -51,28 +52,39 @@ pub(crate) fn comments<'n>(
         }
         at = text.map_or(properties.end, |text| text.end.max(at));
     }
-    found
+    Some(found)
 }
 
 /// The places of the names and of the values that have no others in them.
-fn add_texts(note: &str, value: Value, texts: &mut Vec<Range<usize>>) {
+fn add_texts(note: &str, value: Value, texts: &mut Vec<Range<usize>>) -> Option<()> {
     let span = value.span();
     let is_alias = note[span.start..].starts_with('*');
     match value.data() {
         Data::List(items) if !is_alias => {
             for item in items {
-                add_texts(note, item, texts);
+                add_texts(note, item, texts)?;
             }
         }
         Data::Mapping(entries) if !is_alias => {
             for (key, value) in entries {
-                add_texts(note, key, texts);
-                add_texts(note, value, texts);
+                add_name(note, key, texts)?;
+                add_texts(note, value, texts)?;
             }
         }
         _ if span.is_empty() => {}
         _ => texts.push(span),
     }
+    Some(())
+}
+
+/// A name can be a list, or have entries. The parser does not tell what is in it, so there a `#` can be anything.
+fn add_name(note: &str, name: Value, texts: &mut Vec<Range<usize>>) -> Option<()> {
+    let written = note.get(name.span())?;
+    if written.contains(['\n', '\r']) && written.contains('#') {
+        return None;
+    }
+    texts.push(name.span());
+    Some(())
 }
 
 /// The first `#` between values that is not in a tag or in the name of an anchor.
@@ -108,12 +120,12 @@ pub(crate) struct Going {
 impl Going {
     /// All from here to the end of the line on which `written` ends.
     pub fn with_lines(&mut self, note: &str, written: Range<usize>) {
-        self.all.push(to_line_end(note, written));
+        self.all.push(to_line_end(note, written, note.len()));
     }
 
     /// [`Self::with_lines`], but only those that are behind something.
     pub fn behind(&mut self, note: &str, written: Range<usize>) {
-        self.behind.push(to_line_end(note, written));
+        self.behind.push(to_line_end(note, written, note.len()));
     }
 
     /// As [`Self::behind`], but only up to the end of `written`.
@@ -142,12 +154,11 @@ impl Going {
             if stays(at) {
                 continue;
             }
-            let mut item = to_line_end(note, start..value.end);
-            if !is_block {
-                let next = values.get(at + 1).map_or(list.end, |next| next.start);
-                item.end = item.end.min(next);
-            }
-            self.all.push(item);
+            let next = match is_block {
+                true => note.len(),
+                false => values.get(at + 1).map_or(list.end, |next| next.start),
+            };
+            self.all.push(to_line_end(note, start..value.end, next));
         }
     }
 
@@ -168,10 +179,15 @@ impl Going {
     }
 }
 
-fn to_line_end(note: &str, written: Range<usize>) -> Range<usize> {
+/// Up to the end of the line on which `written` ends, but not further than `limit`. All items of a list can be on one line, so nothing behind
+/// that is read.
+pub(crate) fn to_line_end(note: &str, written: Range<usize>, limit: usize) -> Range<usize> {
     let text = note[written.clone()].trim_end_matches([' ', '\t', '\n', '\r']);
     let end = written.start + text.len();
-    let rest = note[end..].split(['\n', '\r']).next().unwrap_or_default();
+    let rest = note[end..limit.max(end)]
+        .split(['\n', '\r'])
+        .next()
+        .unwrap_or_default();
     written.start..end + rest.len()
 }
 
@@ -220,8 +236,8 @@ mod tests {
         let tree = notesmith_ofm::parse(&note).unwrap();
         let read = metadata::extract(&tree, "", &NoFiles).unwrap();
         let read = read.frontmatter.unwrap().properties.unwrap();
-        let values = read.iter().flat_map(|(key, value)| [key, value]);
-        let found = comments(&note, 4..note.len() - 4, values);
+        let found = comments(&note, 4..note.len() - 4, read.iter());
+        let found = found.unwrap_or_default();
         found.iter().map(|it| it.text.to_string()).collect()
     }
 
@@ -272,6 +288,9 @@ mod tests {
                 &["# 1", "# 2", "# 3", "# 4", "# 5"],
             ),
             ("a: # 1\nb: ~ # 2\nc: !t # 3\nd:", &["# 1", "# 2", "# 3"]),
+            // In such a name nobody knows.
+            ("a: {? [b, # 1\n  c]: d} # 2", &[]),
+            ("a: {? [b, c]: d} # 1", &["# 1"]),
             // What comes after a CR alone is a part of it.
             ("a: # 1\r b\nc: d # 2\r\ne: f", &["# 1\r b", "# 2"]),
         ] {

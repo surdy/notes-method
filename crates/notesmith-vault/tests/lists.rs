@@ -605,6 +605,33 @@ fn long_lists_in_another_order_take_no_longer_for_each_item() {
     assert!(taken.as_secs() < 60, "{taken:?}");
 }
 
+/// The same for items that go away, also if all of them are on one line.
+#[test]
+fn many_items_that_go_take_no_longer_for_each_item() {
+    let count = 64_000;
+    let start = std::time::Instant::now();
+    let numbers: Vec<_> = (0..count).map(|at| at.to_string()).collect();
+    let second: Vec<_> = (0..count).step_by(2).map(Value::from).collect();
+    for list in [
+        format!(" [{}] # K", numbers.join(", ")),
+        format!("\n- {}", numbers.join("\n- ")),
+        format!(" [\n  {} # last\n  ]", numbers.join(", # of\n  ")),
+    ] {
+        let before = note(&list);
+        for new in [&[][..], &second] {
+            let after = set_properties(&before, &list_of(new)).unwrap();
+            assert!(after.len() < before.len());
+        }
+        set_properties(&before, &Mapping::from_iter([("k".into(), "x".into())])).unwrap();
+        change_properties(&before, |changes| {
+            changes.change_items("k", |_| true, Vec::new());
+        })
+        .unwrap();
+    }
+    let taken = start.elapsed();
+    assert!(taken.as_secs() < 60, "{taken:?}");
+}
+
 /// A list becomes something else.
 #[test]
 fn comments_that_belong_to_no_item_stay_when_the_list_goes() {
@@ -850,6 +877,10 @@ fn no_change_loses_a_comment() {
         ("\n-\n  # own!\n  a\n- b", "[b, a]"),
         ("\n- !t # tag\n  a\n- b", "[a, b]"),
         ("\n? a # A!\n: b", "x"),
+        (" {? [a, # A!\n  # own!\n  b]: c}", "x"),
+        (" {? [a, # A!\n  # own!\n  b]: c}", "[x]"),
+        ("\n  ? - a # A!\n    - b\n  : c", "x"),
+        ("\n  ? a: 1 # A!\n    b: 2\n  : c", "{d: e}"),
     ] {
         for shift in ["", "  "] {
             for tail in ["\nz: 1 # last!", ""] {
