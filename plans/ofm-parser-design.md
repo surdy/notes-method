@@ -631,7 +631,7 @@ a browser does and writes a new one:
   it is open behind it, also if the page is put into a longer text, with the limit in the next point. That holds whether or not `open.rs` is right about a browser. If it is wrong, a page looks different.
 - **What is in a table but in no cell and no caption** goes before the table (#323), elements with all that is in them and texts, in their order. A browser does that, and `moved.rs` does it for it, so that what reads the page after that has it where the
   reader sees it. White space stays in the table. A browser decides that for all of a text up to the next tag or comment: in `<table><tr><td>a</td></tr>`, line ending, `<!-- c -->b</table>` the line ending stays and `b` moves. The comment is not on
-  our page, so there the two would be one text that moves. So only the cleaner knows which text moves, and puts it into an element without a name, `<>b</>`, which is gone at the end. White space in an element that is not on our page, such as `<x>`, moves with that.
+  our page, so there the two would be one text that moves. So only the cleaner knows which text moves, and puts it into an element without a name, `<>b</>`, which is gone at the end and does not count for the limit of a page. White space in an element that is not on our page, such as `<x>`, moves with that.
   - It is a step over the finished page, as an end tag can still put tags before a block that is written already. It is before the step for scrolling and the directions of cells, which goes by the order that Obsidian has.
   - A text that is looked for (#325) moves along, and what is before it is counted on the page that is done. If something stays in a table (below), that is not counted, as the browser has it elsewhere.
   - It keeps a list of what moves, with neighbours as one, and writes each part of the page once, however deep the tables are in one another.
@@ -639,7 +639,7 @@ a browser does and writes a new one:
     in the same table stays too, or it would come before it. The browser moves these, with the white space right beside such a text.
   - **What a browser leaves in the table too:** a hidden field (`<input type=hidden>`), and only if its type is exactly that. The rules for a table count for it, also in something that moves out of the table: nothing that is still
     open starts again for it. The standard has more of that, which our page never has: `style`, `script`, `template`, `form` and comments. A `caption`, a `col` and a `colgroup` are parts of the table, see `open.rs`. Obsidian drops the white space in
-    the type afterwards. So `type="hidden "` moves and is hidden too; for `moved.rs` it is `hidde&#110;`.
+    the type afterwards. So `type="hidden "` moves and is hidden too; for `moved.rs` it is `hidde&#110;`. One in an element that is not on our page, such as `<x>`, is the same, as it moves with that.
   - An end tag without a start between two texts, such as `</col>`, was tried before and given up: that all tags have their partner is what makes a page safe inside another one.
 - **Where a page can go (#325).** It can begin with `<li>x`, as in Obsidian. So whoever puts it somewhere has a rule to keep, which the docs of
   `html::Part` have too:

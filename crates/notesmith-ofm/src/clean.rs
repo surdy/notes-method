@@ -469,7 +469,7 @@ pub(crate) fn clean(
     cleaner.marks = reader.marks;
     let hit = reader.hit.and_then(|at| page.get(at..));
     cleaner.hit = hit.map(|rest| rest.as_ptr() as usize);
-    let (cleaned, all) = cleaner.clean()?;
+    let (cleaned, all, most) = cleaner.clean()?;
     let (moved, is_held) = moved::before_tables(cleaned, most)?;
     let mut page = with_directions_by_parents(with_what_is_inside(moved, most, all)?)?;
     let marked = reader.place.and_then(|_| page.find(MARKED));
@@ -1317,7 +1317,6 @@ struct Cleaner<'p> {
     notes: std::slice::Iter<'p, (u32, u32)>,
     note: Option<(u32, u32)>,
     html: Html,
-    most: usize,
     open: Elements,
     attributes: Attributes,
     /// Nothing so far that is in the body.
@@ -1464,7 +1463,6 @@ impl<'p> Cleaner<'p> {
             note: notes.next().copied(),
             notes,
             html: Html::new(page.len(), most),
-            most,
             open: Elements::default(),
             attributes: Attributes::default(),
             is_in_head: true,
@@ -1479,7 +1477,8 @@ impl<'p> Cleaner<'p> {
         }
     }
 
-    fn clean(mut self) -> Result<(String, All), Refusal> {
+    /// Also gives how long the page can be while it has the marks of [`moved`].
+    fn clean(mut self) -> Result<(String, All, usize), Refusal> {
         let page = self.page;
         // It stays, though a browser drops it: `html-blocks/1c68e2513c`.
         let start = page.len() - page.trim_start_matches(is_space).len();
@@ -1500,11 +1499,12 @@ impl<'p> Cleaner<'p> {
             _ => All::Other,
         };
         self.html.refusal = self.html.refusal.or(self.open.refusal);
-        let (mut html, most) = (self.html.finish()?, self.most);
+        let most = self.html.most();
+        let mut html = self.html.finish()?;
         if !self.open.insertions.is_empty() {
             html = with_tags(&html, self.open.insertions, most)?;
         }
-        Ok((html, all))
+        Ok((html, all, most))
     }
 
     /// Up to the end of `page`.
@@ -1665,9 +1665,10 @@ impl<'p> Cleaner<'p> {
     /// Text, of which it is known whether it was right in a table and does not stay there. If one is gone that was between this text and the
     /// last one, a browser would take both for one text, and move all or nothing of it. So [`moved`] has to know which it is.
     fn push_beside_cells(&mut self, text: &str, leaves: bool) {
-        self.html.push(if leaves { moved::START } else { "" });
+        self.html
+            .push_for_now(if leaves { moved::START } else { "" });
         self.push_plain(text);
-        self.html.push(if leaves { moved::END } else { "" });
+        self.html.push_for_now(if leaves { moved::END } else { "" });
     }
 
     /// Whether what comes now is in nothing, or in a table that is, and in no cell, from where a browser moves it.
@@ -1947,7 +1948,6 @@ impl<'p> Cleaner<'p> {
         if is_by_table && self.is_hidden(element) {
             self.open.start_hidden();
             self.write_tags();
-            self.end_gone(false);
             return true;
         }
         self.others += usize::from(self.open.is_before_cells() && !element.is_part());
@@ -2492,9 +2492,10 @@ impl<'p> Cleaner<'p> {
                     self.own_direction = value.copied();
                     return false;
                 }
-                // For a browser that reads the note it is none that stays in a table, so it is not for `moved.rs` either. On the
-                // page it is the same.
-                if value == Some(&"hidden") && !as_written.eq_ignore_ascii_case("hidden") {
+                // For a browser that reads the note it is none that stays in a table, or it is in an element that moves and is not
+                // on the page. So it is not for `moved.rs` either. On the page it is the same.
+                let stays = self.gone.is_none() && as_written.eq_ignore_ascii_case("hidden");
+                if value == Some(&"hidden") && !stays {
                     self.html.push(" type=\"hidde&#110;\"");
                     return false;
                 }

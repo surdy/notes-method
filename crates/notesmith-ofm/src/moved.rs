@@ -211,8 +211,7 @@ impl Moves {
                 self.end(offset(at))?;
                 continue;
             }
-            let is_beside = self.open.last().is_some_and(Level::is_beside_cells);
-            if is_beside && name == "input" && is_hidden(tag) {
+            if name == "input" && is_hidden(tag) {
                 continue;
             }
             self.start(element, offset(start))?;

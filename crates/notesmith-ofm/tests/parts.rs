@@ -630,6 +630,21 @@ fn parts_share_the_length() {
         }
         assert!(fits + is_less > 0, "{fits} {is_less}");
     }
+    // What tells the cleaner that a text leaves its table is not on the page. So it needs no more than one that is before it.
+    for (source, before) in [
+        ("<div><table>a</table></div>", "<div>a<table></table></div>"),
+        (
+            "<div><table>a<tr>b</tr>c</table><table>d</table></div>",
+            "<div>abc<table><tr></tr></table>d<table></table></div>",
+        ),
+    ] {
+        let least = |source: &str| {
+            let whole = with(source, usize::MAX).unwrap();
+            let least = (length(&whole)..).find(|it| with(source, *it).is_ok());
+            (whole, least)
+        };
+        assert_eq!(least(source), least(before));
+    }
     assert_eq!(with(&big, 1000), Err(Refusal::TooMuchHtml));
     assert_eq!(with("", 3), Err(Refusal::TooMuchHtml));
     assert_eq!(with("", 4).map(|it| it.parts.len()), Ok(1));

@@ -1230,6 +1230,33 @@ fn hidden_fields_stay_in_a_table() {
             }
         }
     }
+    // In an element that is not on the page it moves with that.
+    for (source, same) in [
+        (
+            "<table><x><input type=hidden></x><tr><td>a</td></tr></table><wbr>",
+            "<input><table><tr><td>a</td></tr></table><wbr>",
+        ),
+        (
+            "<table><x><input type=hidden> </x> <tr><td>a</td></tr></table><wbr>",
+            "<input> <table> <tr><td>a</td></tr></table><wbr>",
+        ),
+        (
+            "<table><x></x><input type=hidden><tr><td>a</td></tr></table><wbr>",
+            "<table><input type=hidden><tr><td>a</td></tr></table><wbr>",
+        ),
+        (
+            "<table><x><tr><input type=hidden><td>a</td></tr></table><wbr>",
+            "<table><tr><input type=hidden><td>a</td></tr></table><wbr>",
+        ),
+    ] {
+        let page = page(source);
+        check_balance(&page);
+        assert_eq!(shape(&page), shape(same), "{source}\n{page}");
+    }
+    // Not all browsers read one in a `select`.
+    assert!(
+        !page("<table><select><input type=hidden></select><tr><td>a</table>").contains("<input")
+    );
     // A table with one is still alone, and its cells have directions.
     assert!(page("<table><input type=hidden><td>a</table>").contains("<td dir"));
     assert!(!page("<table><input><td>a</table>").contains("<td dir"));
@@ -1243,6 +1270,23 @@ fn what_stays_in_a_table_stays_in_the_inner_one() {
     check_balance(&page);
     assert_eq!(shape(&page), shape(source), "{page}");
     assert!(page.contains("<table><li"), "{page}");
+}
+
+/// What leaves each of them is right before it, also if it comes only behind a table in a cell.
+#[test]
+fn many_tables_that_something_leaves_keep_their_order() {
+    let inner = "<table>f<tr><td>g</td></tr>h</table>";
+    for source in [
+        "<table>a<tr><td>b</td></tr></table><table><tr><td>c</td></tr>d</table><table><i>e</i></table>".to_string(),
+        format!("<table><tr><td>{inner}</td></tr>a</table><table>b<tr><td>c</td></tr></table>"),
+        format!("<table>a<tr><td>{inner}{inner}</td><td>{inner}</td></tr><b>c</b></table>"),
+        format!("<table><div>{inner}</div><tr><td>{inner}</td></tr>a</table>{inner}"),
+    ] {
+        let source = format!("{source}<wbr>");
+        let page = page(&source);
+        check_balance(&page);
+        assert_eq!(shape(&page), shape(&source), "{source}\n{page}");
+    }
 }
 
 /// What is embedded ends nothing around it, starts nothing that goes on, and what is around it does not end in it.

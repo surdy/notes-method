@@ -2295,6 +2295,17 @@ impl Html {
         }
     }
 
+    /// The same for something that is not on the page when it is done. So that does not count.
+    pub(crate) fn push_for_now(&mut self, html: &str) {
+        self.most = self.most.saturating_add(html.len());
+        self.push(html);
+    }
+
+    /// How long it can be, with all that is there for now.
+    pub(crate) fn most(&self) -> usize {
+        self.most
+    }
+
     /// How long it is with its marks.
     fn length(&self) -> usize {
         self.text.len() + self.length_of_marks
