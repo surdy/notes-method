@@ -3,9 +3,11 @@
 pub mod cache;
 pub mod field_registry;
 pub mod indexer;
+pub mod link_changes;
 mod memory;
 pub mod note_properties;
 mod open_lock;
+mod resolve;
 pub mod schema;
 pub mod search;
 mod stop;

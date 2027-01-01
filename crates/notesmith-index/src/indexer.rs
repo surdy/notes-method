@@ -5,6 +5,7 @@ use serde_yaml::Value;
 use std::collections::HashSet;
 use tracing::warn;
 
+use crate::resolve::{Affected, change_other_files, key_of, name_key, resolve_vault};
 use crate::stop::{IsWanted, check_not_stopping};
 
 pub struct CacheIndexer<'a> {
@@ -69,6 +70,7 @@ impl<'a> CacheIndexer<'a> {
             self.clear_vault(vault_name)?;
             self.index_each(vault_name, notes)?;
             self.fit_groups(vault_name)?;
+            resolve_vault(self.conn, vault_name, || self.check_wanted())?;
             // In the same transaction, so whoever sees this sees all notes.
             self.conn.execute(
                 "INSERT OR REPLACE INTO _meta (key, value) VALUES ('filled ' || ?1, '1')",
@@ -107,14 +109,27 @@ impl<'a> CacheIndexer<'a> {
         self.conn.execute_batch("BEGIN IMMEDIATE TRANSACTION;")?;
         self.commit(|| {
             let changed_paths = changed.iter().map(|note| note.path.as_str());
-            for path in removed.iter().map(String::as_str).chain(changed_paths) {
+            let paths = removed.iter().map(String::as_str).chain(changed_paths);
+            let affected = Affected::by(self.conn, vault_name, paths.clone())?;
+            for path in paths {
                 check_not_stopping()?;
-                self.remove_note(vault_name, path)?;
+                self.remove_rows(vault_name, path)?;
             }
             self.index_each(vault_name, changed)?;
             self.fit_groups(vault_name)?;
-            Ok(())
+            affected.resolve(self.conn, vault_name)
         })
+    }
+
+    /// See [`VaultCache::change_other_files`](crate::VaultCache::change_other_files).
+    pub(crate) fn change_other_files(
+        &self,
+        vault_name: &str,
+        removed: &[String],
+        added: &[String],
+    ) -> anyhow::Result<()> {
+        self.conn.execute_batch("BEGIN IMMEDIATE TRANSACTION;")?;
+        self.commit(|| change_other_files(self.conn, vault_name, removed, added))
     }
 
     /// Ends the transaction that the caller began, after `work`, or takes everything back.
@@ -159,24 +174,24 @@ impl<'a> CacheIndexer<'a> {
 
     pub fn index_note(&self, vault_name: &str, note: &Note) -> anyhow::Result<()> {
         self.conn.execute_batch("BEGIN IMMEDIATE TRANSACTION;")?;
-        let result = (|| -> anyhow::Result<()> {
-            self.remove_note(vault_name, note.path.as_str())?;
-            self.index_note_inner(vault_name, note)
-        })();
-
-        match result {
-            Ok(()) => {
-                self.conn.execute_batch("COMMIT;")?;
-                Ok(())
-            }
-            Err(err) => {
-                let _ = self.conn.execute_batch("ROLLBACK;");
-                Err(err)
-            }
-        }
+        self.commit(|| {
+            let affected = Affected::by(self.conn, vault_name, [note.path.as_str()])?;
+            self.remove_rows(vault_name, note.path.as_str())?;
+            self.index_note_inner(vault_name, note)?;
+            affected.resolve(self.conn, vault_name)
+        })
     }
 
     pub fn remove_note(&self, vault_name: &str, path: &str) -> anyhow::Result<()> {
+        self.conn.execute_batch("BEGIN IMMEDIATE TRANSACTION;")?;
+        self.commit(|| {
+            let affected = Affected::by(self.conn, vault_name, [path])?;
+            self.remove_rows(vault_name, path)?;
+            affected.resolve(self.conn, vault_name)
+        })
+    }
+
+    fn remove_rows(&self, vault_name: &str, path: &str) -> anyhow::Result<()> {
         self.conn.execute(
             "DELETE FROM task_fields WHERE vault_name = ?1 AND task_id IN (
                 SELECT id FROM tasks WHERE vault_name = ?1 AND note_path = ?2
@@ -208,10 +223,6 @@ impl<'a> CacheIndexer<'a> {
             params![vault_name, path],
         )?;
         self.conn.execute(
-            "DELETE FROM note_suffixes WHERE vault_name = ?1 AND note_path = ?2",
-            params![vault_name, path],
-        )?;
-        self.conn.execute(
             "DELETE FROM notes WHERE vault_name = ?1 AND path = ?2",
             params![vault_name, path],
         )?;
@@ -227,7 +238,6 @@ impl<'a> CacheIndexer<'a> {
             "tags",
             "links",
             "periodic_notes",
-            "note_suffixes",
             "notes",
         ] {
             self.conn.execute(
@@ -251,8 +261,8 @@ impl<'a> CacheIndexer<'a> {
         let word_count = note.body.split_whitespace().count() as i64;
 
         self.insert(
-            "INSERT OR REPLACE INTO notes (vault_name, path, title, created_at, updated_at, word_count, mtime_unix, content_hash, body_excerpt, links_unknown)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            "INSERT OR REPLACE INTO notes (vault_name, path, title, created_at, updated_at, word_count, mtime_unix, content_hash, body_excerpt, links_unknown, name_key, title_key)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
             params![
                 vault_name,
                 note.path.as_str(),
@@ -264,10 +274,11 @@ impl<'a> CacheIndexer<'a> {
                 note.hash.as_str(),
                 body_excerpt,
                 note.links_unknown.as_deref(),
+                name_key(note.path.as_str()),
+                key_of(&title),
             ],
         )?;
 
-        self.index_suffixes(vault_name, note.path.as_str())?;
         self.index_frontmatter_fields(vault_name, note)?;
         self.index_inline_fields(vault_name, note)?;
         self.index_tags(vault_name, note)?;
@@ -276,17 +287,6 @@ impl<'a> CacheIndexer<'a> {
         self.index_tasks(vault_name, note)?;
         self.index_periodic_note(vault_name, note, &note_type)?;
 
-        Ok(())
-    }
-
-    fn index_suffixes(&self, vault_name: &str, path: &str) -> anyhow::Result<()> {
-        for (slash, _) in path.match_indices('/') {
-            self.insert(
-                "INSERT OR IGNORE INTO note_suffixes (vault_name, suffix, note_path)
-                 VALUES (?1, ?2, ?3)",
-                params![vault_name, &path[slash + 1..], path],
-            )?;
-        }
         Ok(())
     }
 
@@ -414,33 +414,23 @@ impl<'a> CacheIndexer<'a> {
                 LinkType::MarkdownLink => "markdown_link",
                 LinkType::ExternalLink => "external_link",
             };
+            // Without a file it leads to the note itself.
             let target_path = match link.link_type {
-                // Its path starts at the folder of the note, and nobody looks for the file there yet (#326).
-                _ if link.is_markdown => None,
-                LinkType::WikiLink
-                | LinkType::Embed
-                | LinkType::HeadingRef
-                | LinkType::BlockRef => {
-                    // An embed names its part too. Without a file it leads to the note itself.
-                    let file = link.target.split('#').next();
-                    file.filter(|file| !file.is_empty())
-                }
-                LinkType::Anchor | LinkType::MarkdownLink | LinkType::ExternalLink => None,
+                LinkType::Anchor | LinkType::ExternalLink => None,
+                _ => link.target.split('#').next().filter(|it| !it.is_empty()),
             };
-
-            self.insert(
-                "INSERT INTO links (vault_name, source_path, target_path, raw_target, link_text, kind, line_number)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-                params![
-                    vault_name,
-                    note.path.as_str(),
-                    target_path,
-                    link.target.as_str(),
-                    link.display_text.as_deref(),
-                    kind,
-                    link.position.line as i64,
-                ],
-            )?;
+            self.insert_link(params![
+                vault_name,
+                note.path.as_str(),
+                target_path,
+                link.target.as_str(),
+                link.display_text.as_deref(),
+                kind,
+                link.position.line as i64,
+                "body",
+                link.is_markdown,
+                target_path.map(name_key),
+            ])?;
         }
 
         Ok(())
@@ -451,27 +441,35 @@ impl<'a> CacheIndexer<'a> {
     /// targets surface in `v_dangling_links`.
     fn index_property_links(&self, vault_name: &str, note: &Note) -> anyhow::Result<()> {
         for link in &note.property_links {
-            // As in `index_links`, nobody looks for the file of a Markdown link yet (#326).
-            let (kind, target_path) = if link.is_markdown {
-                ("markdown_link", None)
+            let kind = if link.is_markdown {
+                "markdown_link"
             } else {
-                ("wikilink", Some(link.target.as_str()))
+                "wikilink"
             };
-            self.insert(
-                "INSERT INTO links (vault_name, source_path, target_path, raw_target, link_text, kind, line_number, source)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, NULL, 'frontmatter')",
-                params![
-                    vault_name,
-                    note.path.as_str(),
-                    target_path,
-                    link.target.as_str(),
-                    link.display_text.as_deref(),
-                    kind,
-                ],
-            )?;
+            self.insert_link(params![
+                vault_name,
+                note.path.as_str(),
+                link.target.as_str(),
+                link.target.as_str(),
+                link.display_text.as_deref(),
+                kind,
+                None::<i64>,
+                "frontmatter",
+                link.is_markdown,
+                name_key(&link.target),
+            ])?;
         }
 
         Ok(())
+    }
+
+    /// Where it leads is asked when all notes are there.
+    fn insert_link(&self, row: impl rusqlite::Params) -> anyhow::Result<()> {
+        self.insert(
+            "INSERT INTO links (vault_name, source_path, target_path, raw_target, link_text, kind, line_number, source, is_markdown, name_key)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            row,
+        )
     }
 
     fn index_tasks(&self, vault_name: &str, note: &Note) -> anyhow::Result<()> {
@@ -1148,7 +1146,7 @@ mod tests {
             )
             .unwrap();
         let wanted = [
-            None,
+            Some("Work/Plan.md"),
             Some("Plan"),
             Some("markdown_link"),
             Some("frontmatter"),
@@ -1239,9 +1237,7 @@ mod tests {
     fn index_note_extracts_dangling_wikilinks_into_view() {
         let conn = test_connection();
 
-        // Source note references four wikilink-style targets and two
-        // non-wikilink links (external + markdown, which store NULL target_path
-        // and must never appear as dangling).
+        // The external one has no `target_path` and must never appear as dangling.
         let mut source = make_note("hub.md", "hub body");
         source.links = vec![
             make_link(LinkType::WikiLink, "Existing Note", Some("here"), 1),
@@ -1278,8 +1274,7 @@ mod tests {
             .collect::<Result<Vec<_>, _>>()
             .unwrap();
 
-        // Only the unresolved wikilink + embed are dangling; the resolved
-        // wikilink and both NULL-target links are excluded.
+        // A link in Markdown to a note that is not there is dangling as a wikilink is.
         assert_eq!(
             rows,
             vec![
@@ -1296,6 +1291,13 @@ mod tests {
                     "assets/missing.png".to_string(),
                     "embed".to_string(),
                     3,
+                ),
+                (
+                    "hub.md".to_string(),
+                    Some("hub".to_string()),
+                    "./other.md".to_string(),
+                    "markdown_link".to_string(),
+                    5,
                 ),
             ]
         );

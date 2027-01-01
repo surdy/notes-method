@@ -262,6 +262,7 @@ fn cmd_reindex(
     let InFolder {
         found: notes,
         unreadable,
+        others,
     } = notes_in_folder(&detected.root, "");
     // After the notes were read. Without its folder, a vault has no configuration, and what was
     // read must not replace the index.
@@ -272,6 +273,7 @@ fn cmd_reindex(
     let cache = VaultCache::open_for_vault(&cache_path, &detected.root)?
         .with_statuses(vault_config.task_statuses.map().clone());
     let unread = cache.unread(&detected.name, &unreadable, &notes)?;
+    cache.set_other_files(&detected.name, &others, &unreadable)?;
     cache.reindex_except(&detected.name, &unread, &notes, &vault_config.periodic)?;
     let search_index_path = dirs.search_index_path_for_vault(&detected.name)?;
     let search_index = SearchIndex::open(&search_index_path)?;

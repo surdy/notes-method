@@ -1,6 +1,8 @@
-import { describe, it, expect } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { afterEach, describe, it, expect, vi } from 'vitest';
 import type { NoteSummary } from '$lib/api';
-import { anchorOf, resolveWikilink, stripAnchor, splitWikilinkTarget } from './wikilink-resolver.ts';
+import { anchorOf, noteFor, resolveWikilink, stripAnchor, splitWikilinkTarget } from './wikilink-resolver.ts';
 
 function note(path: string, title = ''): NoteSummary {
 	return { path, title, tags: [] };
@@ -69,12 +71,64 @@ describe('resolveWikilink — confident matches', () => {
 	});
 });
 
-describe('resolveWikilink — ambiguous', () => {
-	it('returns candidates when multiple notes share a name', () => {
-		const notes = [note('Work/Notes.md', 'Notes'), note('Personal/Notes.md', 'Notes')];
-		const res = resolveWikilink('Notes', notes);
-		expect(res.path).toBeNull();
-		expect(res.candidates.map((c) => c.path)).toEqual(['Work/Notes.md', 'Personal/Notes.md']);
+describe('resolveWikilink — the cases that the index has too', () => {
+	type Group = { about: string; notes: [string, string?][]; files?: string[]; links: [string, string, string | null][] };
+	const groups: Group[] = JSON.parse(
+		readFileSync(resolve(process.cwd(), '../../test-fixtures/link-resolution/cases.json'), 'utf8')
+	);
+
+	it('has them', () => expect(groups.length).toBe(7));
+	for (const { about, notes, files, links } of groups) {
+		it(about, () => {
+			// The daemon gives the name of the file as the title of a note that has none.
+			const all = notes.map(([path, title]) => note(path, title ?? path.replace(/^.*\//, '').replace(/\.md$/, '')));
+			// The daemon gives each to the notes that are like it.
+			all[0].other_files = files;
+			const found = links.map(([from, link]) => [from, link, resolveWikilink(link, all, from).path]);
+			expect(found).toEqual(links);
+			const reversed = [...all].reverse();
+			expect(links.map(([from, link]) => [from, link, resolveWikilink(link, reversed, from).path])).toEqual(links);
+		});
+	}
+
+	it('goes by the notes that are there now', () => {
+		expect(resolveWikilink('b', [note('b.md')]).path).toBe('b.md');
+		expect(resolveWikilink('b', [note('a/b.md')]).path).toBe('a/b.md');
+	});
+});
+
+describe('noteFor', () => {
+	afterEach(() => void vi.restoreAllMocks());
+
+	it('does not look at all files again for each link', () => {
+		const count = 2000;
+		const all = Array.from({ length: count }, (_, at) => ({
+			...note(`n${at}/chart.png.md`, 'chart.png'),
+			other_files: [`f${at}/chart.png`]
+		}));
+		const links = ['chart.png', '5/chart.png', 'none/chart.png', 'chart.png.md', 'nothing', 'f7/chart.png', '../n9/chart.png.md'];
+		const ask = () => links.map((link) => noteFor(link, all, 'a/b.md'));
+		// Makes the names, for which each note is looked at.
+		noteFor('x', all);
+		const looks = (['endsWith', 'startsWith', 'includes'] as const).map((name) => vi.spyOn(String.prototype, name));
+		const looked = () => looks.reduce((sum, { mock }) => sum + mock.calls.length, 0);
+		const first = ask();
+		expect(looked()).toBeLessThan(links.length * 6 * count);
+		const before = looked();
+		for (let i = 0; i < 1000; i += 1) ask();
+		// Each link is looked at for what stands at its start, but no file.
+		expect(looked() - before).toBeLessThan(1000 * links.length * 3);
+		vi.restoreAllMocks();
+		expect(ask()).toEqual(first);
+		expect(first).toEqual([null, null, null, 'n0/chart.png.md', null, null, 'n9/chart.png.md']);
+	});
+
+	it('tells notes in other folders apart, also after many links', () => {
+		const all = [note('a/x.md'), note('b/x.md')];
+		const both = () => [noteFor('x', all, 'a/n.md'), noteFor('x', all, 'b/n.md')];
+		expect(both()).toEqual(['a/x.md', 'b/x.md']);
+		for (let i = 0; i < 20_001; i += 1) noteFor(`link ${i}`, all);
+		expect(both()).toEqual(['a/x.md', 'b/x.md']);
 	});
 });
 

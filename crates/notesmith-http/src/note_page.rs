@@ -626,15 +626,19 @@ mod tests {
         let paths = [
             "a/e\u{301}.md",
             "b\u{a0}c.png",
+            // Neither has the name that both get, so it is the first.
+            "o\u{308} x.md",
             "plain.md",
             // Both are there, and the second has the name that both would get.
             "u\u{308}.md",
+            "\u{f6}\u{a0}x.md",
             "\u{fc}.md",
         ];
         let links = Links::new(&paths.map(str::to_string));
         for (link, file, on_disk) in [
             ("\u{e9}", "a/\u{e9}.md", "a/e\u{301}.md"),
             ("b c.png", "b c.png", "b\u{a0}c.png"),
+            ("\u{f6} x", "\u{f6} x.md", "o\u{308} x.md"),
             ("plain", "plain.md", "plain.md"),
             ("u\u{308}", "\u{fc}.md", "\u{fc}.md"),
         ] {

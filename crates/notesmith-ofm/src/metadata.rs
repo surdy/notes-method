@@ -848,8 +848,8 @@ fn whole_link(text: &str, steps: &mut Steps) -> Result<Option<[String; 2]>, Refu
 ///
 /// Obsidian takes them from `tags`, in any case of its letters, but not from `tag`. They are a text or the texts in a list, and each text is
 /// one tag, as a list of `tags: a, b` is none. What could not be a tag in the text of a note is not in its list of tags either, such as one
-/// with a space or of digits only. By what Obsidian 1.16.2 answers for notes with one such property each. Which of `tags` and
-/// `Tags` counts if both are there was not tried; here the first does.
+/// with a space or of digits only. If both `tags` and `Tags` are there, only the first counts, even if it has no
+/// tag. By what Obsidian 1.16.2 answers for notes with such properties.
 pub fn property_tags<'p>(properties: &'p Properties) -> Vec<&'p str> {
     let is_tags = |key: &str| key.eq_ignore_ascii_case("tags");
     let mut all = properties.iter();

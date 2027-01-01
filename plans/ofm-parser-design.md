@@ -970,7 +970,6 @@ The first step of #326. `syntax::references` takes from `metadata::extract` what
 - **All places in a `Note` count from the start of the file**, by the same rule for lines as tasks (a CR alone ends one). `count_from_body` moves them for the editor, which has only the text below the properties.
 - `Link::target` is the link as Obsidian has it, so decoded and without a `\` before a `|`. Of a link to a part of a note it is only the note. Of an embed it is all, and the index leaves the part out of `target_path`.
 - `Note::blocks` were all lines of the note. Nobody used them. Now they are the blocks with an id.
-- Which note a link leads to comes with the third step.
 - **Refusal.** `links_unknown` of a `Note` says why nobody knows. The library can refuse the metadata alone, for links in links, and then the tasks are known. The index keeps the reason in a column, so that statistics and the panel can say it.
 - The tree of a note is read unless it has none of `[`, `#` and `^`. Without one of these there is nothing to find.
 - `index_changes` compares both ways for the user, as `task_changes` does. A link is the same one if it ends at the same place, because `[a [b](c)` began at the first bracket before. A tag counts once in a note. `tests/syntax.rs` sees to it that each difference has a reason, on all notes of the repository and on random ones, and that the numbers add up.
@@ -988,6 +987,21 @@ The second step of #326, `properties.rs` in `notesmith-vault`:
   `crates/notesmith-cli/tests/one_answer.rs` asks all of them for the same notes. Prompts, skills and templates in the folders of the app and of a vault are no notes. They have formats of their own, and stay with `serde_yaml`.
 - **What changes properties does not write them anew.** `property_edit.rs` takes the places of the properties from the library and replaces the bytes of those that change. Of a list, `list_edit.rs` keeps each item that stays. Then the note is read again, and if anything else changed with it, nothing is saved. `serde_yaml` only writes new values.
   Renaming still changes links with a program of its own, and copies the bytes of the properties.
+
+#### Where links lead, in the index
+
+The third step of #326, `resolve.rs` in `notesmith-index`:
+
+- **The rules are those of `Files`**, so the index, the reading view and Obsidian agree. A link leads to one note, and no longer counts for all notes with the name. If no file fits, the title counts, difference 31.
+- **The answer stands beside each link** (`resolved_path`), because SQL cannot have the rules. It depends on all other notes: a new one can take over the links of another. But a link can only lead to a note whose name, or the end of whose title, is its own last part. So the index keeps
+  this part of links, names and titles in one form (`name_key`, `title_key`). After a change it asks again for the links in the changed notes, and for those with the name or title of a note that came, went or got another title. `Files` is only made of the notes with that name, which gives the same answer as all.
+  `after_each_change_the_links_are_those_of_a_new_index` compares this with a new index after each of many random changes.
+- **Files that are no notes** count, because `[[chart.png]]` and `![a](chart.png)` lead to the picture, and only without it to a note `chart.png.md` or to one with this title. So the index has the paths of all files that a link can lead to (`other_files`), from the same look at the disk as the notes. The watcher keeps them as it keeps the notes: single files that came or went, whole folders, and everything that it missed. A change asks again only for the links with the name. `is_to_other` says that a link leads to such a file, but not to which, since nobody asks.
+- **The editor** resolves links by its list of notes. Each note in that list has the files that are like it (`other_files` in the answer of `GET /notes`), mostly none. If one comes or goes, `file.changed` is sent, and the app asks for the list again. The note itself is not announced: its text is the same, and hooks would run.
+- **An open page** that embeds such a file is loaded again when one with its name comes or goes. The event `file.changed` names the files. The app does not conclude it from the list of notes: that is there only after some time or not at all, and says nothing of most files.
+- **Names that only the disk tells apart**, such as two forms of `ü`, are one name for Obsidian. Then it is the file that is written as the library does (form C, no U+00A0), or else the first by the alphabet: the same in the index, the reading view and the editor, whatever the order in which the files came.
+- `links_lead_to_the_notes_that_obsidian_says` in `notesmith-parity` compares where the links of the captures lead with `resolvedLinks`.
+- **The app** has the rules once more, in `wikilink-resolver.ts`, because the editor marks links at each key. Both read the same cases, `test-fixtures/link-resolution`.
 
 ### Tags
 

@@ -55,6 +55,8 @@
 	/** A click on a task that is on its way. */
 	let toggling: Promise<void> = Promise.resolve();
 	let changes: VaultChange[] = [];
+	/** The daemon is asked for a page. Nobody knows yet what will be on it. */
+	let isOnItsWay = false;
 	const isInFullscreen = () => !!document.fullscreenElement && !!noteElement?.contains(document.fullscreenElement);
 	const reloads = new Reloads(reload, () => !document.hidden && !isInFullscreen());
 
@@ -98,16 +100,17 @@
 		if (!path) return;
 		// Not only the note can have changed, but also the daemon.
 		if (change === 'any') forgetDaemon();
-		if (!isOnPage(change)) return;
-		changes.push(change);
-		reloads.ask();
+		const isShown = isOnPage(change);
+		if (isShown || isOnItsWay) changes.push(change);
+		if (isShown) reloads.ask();
 	}
 
 	function isOnPage(change: VaultChange): boolean {
 		const parts = page && 'parts' in page.answer ? page.answer.parts : [];
 		const files = new Set([path!, ...parts.map(({ file }) => file)]);
 		const isMissingSome = !!noteElement?.querySelector('.internal-embed.mod-empty');
-		return isAffected({ path: path!, hash: page?.hash ?? '', files, isMissingSome }, change);
+		const embeds = Array.from(noteElement?.querySelectorAll('.internal-embed') ?? [], (it) => it.getAttribute('src') ?? '');
+		return isAffected({ path: path!, hash: page?.hash ?? '', files, isMissingSome, embeds }, change);
 	}
 
 	async function reload() {
@@ -115,7 +118,7 @@
 		await toggling;
 		if (!element || !notePath || element !== noteElement || notePath !== path) return;
 		// The page can have it by now.
-		const isNew = changes.splice(0).some(isOnPage);
+		const isNew = changes.some(isOnPage);
 		if (isNew) await load(element, notePath, { isByItself: true });
 	}
 
@@ -135,6 +138,7 @@
 			}
 			// The new page has them.
 			changes = [];
+			isOnItsWay = true;
 			const [answer, note] = await Promise.all([
 				getNotePage(vault, notePath, signal, at).then((response) => readPage(response)),
 				getNote(vault, notePath)
@@ -175,6 +179,8 @@
 			});
 			page = { ...shown, path: notePath, hash: 'hash' in answer ? answer.hash : note.hash, answer, isUsed: false };
 			kept?.end();
+			// What came meanwhile, and the daemon may have looked before.
+			if (changes.some(isOnPage)) reloads.ask();
 			if (!kept) await applySyntaxHighlighting(element, { signal, most: MOST_CODE });
 			const isWanted = wanted !== null;
 			wanted = null;
@@ -204,6 +210,8 @@
 			headingStore.clear();
 			stage = 'failed';
 			error = cause instanceof Error ? cause.message : 'Failed to load note';
+		} finally {
+			if (!signal.aborted) isOnItsWay = false;
 		}
 	}
 
@@ -336,15 +344,15 @@
 		const href = link?.getAttribute('href');
 		if (name && link?.classList.contains('internal-link')) {
 			event.preventDefault();
-			links.open(name.replace(/\.md(?=#|$)/i, ''), placeOf(event, link), fileOf(link));
+			links.open(name, placeOf(event, link), fileOf(link));
 		} else if (name || href?.startsWith('#')) {
 			event.preventDefault();
-			links.openPath(name ?? href!, noteElement ?? null);
+			links.openPath(name ?? href!, noteElement ?? null, fileOf(link!));
 		} else if (!link) {
 			const missing = target.closest('.mod-empty');
 			const callout = target.closest('.callout-title')?.closest('.callout.is-collapsible');
 			// As with a link to no note: it asks first.
-			if (missing) links.open(missing.getAttribute('src') ?? '', placeOf(event, missing));
+			if (missing) links.open(missing.getAttribute('src') ?? '', placeOf(event, missing), fileOf(missing));
 			else if (callout) foldCallout(callout);
 		}
 	}

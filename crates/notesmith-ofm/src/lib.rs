@@ -64,7 +64,7 @@ mod tree;
 mod wikilink;
 mod yaml;
 
-pub use resolver::{Files, NoFiles, Resolver, normal as normal_path};
+pub use resolver::{Files, NoFiles, Resolver, is_seen as is_seen_file, normal as normal_path};
 pub use tree::{
     Alignment, Colour, DEEPEST_BLOCK, DEEPEST_INLINE, Document, Fold, Kind, NodeId, Refusal,
 };

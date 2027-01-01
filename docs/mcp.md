@@ -354,8 +354,8 @@ The response contains:
   in their text, so some are missing in the numbers above, and an orphan may be
   linked from one of them.
 
-Wikilink targets are resolved to notes by title (which defaults to the filename
-stem) or path, so `[[Some Note]]` counts toward that note's backlinks.
+Each link counts toward the one note that it leads to: by the name of its file, or by
+its title if no file has the name. See [Where a link leads](sql-views.md#where-a-link-leads).
 
 
 ### `youtube_transcript`

@@ -6,12 +6,18 @@ use notesmith_config::{HooksConfig, PeriodicNoteMatch};
 use notesmith_core::PeriodKind;
 use notesmith_hooks::{HookEvent, HookPayload, HookRunner, diff_fields, fire_hook};
 use notesmith_index::VaultCache;
-use tokio::sync::broadcast;
+use tokio::sync::{
+    broadcast::error::RecvError,
+    mpsc::{self, error::TrySendError},
+};
 
 use crate::{
     events::{EventReceiver, EventType, VaultEvent},
     server::SharedAppState,
 };
+
+/// So many events can wait for a hook that takes long. They need some 50 MB then.
+const MOST_WAITING: usize = 100_000;
 
 #[derive(Clone)]
 pub struct HookVaultContext {
@@ -81,22 +87,93 @@ fn add_baselines(vaults: &[HookVaultContext], baselines: &mut FieldBaselines) {
     }
 }
 
+/// What a hook or the fields of a note can need to know.
+#[derive(Debug)]
+enum Heard {
+    Event(Box<VaultEvent>),
+    /// So many events are lost.
+    Lost(u64),
+}
+
+/// Whether hooks run for these events, or know from them what has changed.
+fn is_for_hooks(event: &VaultEvent) -> bool {
+    matches!(
+        event.event_type,
+        EventType::NoteCreated
+            | EventType::NoteUpdated
+            | EventType::NoteMoved
+            | EventType::NoteDeleted
+            | EventType::NoteCaptured
+            | EventType::NoteClipped
+            | EventType::DailyCreated
+            | EventType::PeriodicCreated
+            | EventType::CacheRebuilt
+            | EventType::VaultsChanged
+    )
+}
+
+/// Passes the events on at once, until there are no more or nobody wants them. The channel holds few of them and has others as well, so
+/// whoever reads it must not wait for hooks.
+async fn listen(mut event_rx: EventReceiver, waiting: mpsc::Sender<Heard>) {
+    // If all places are taken, until half of them are free again.
+    let many = (waiting.max_capacity() / 2).max(1);
+    let mut lost = 0;
+    loop {
+        tokio::select! {
+            biased;
+            places = waiting.reserve_many(many), if lost > 0 => {
+                let Ok(mut places) = places else { return };
+                if let Some(place) = places.next() {
+                    place.send(Heard::Lost(lost));
+                }
+                lost = 0;
+            }
+            received = event_rx.recv() => {
+                let (heard, count) = match received {
+                    Ok(event) if is_for_hooks(&event) => (Heard::Event(event.into()), 1),
+                    Ok(_) => continue,
+                    Err(RecvError::Lagged(skipped)) => (Heard::Lost(skipped), skipped),
+                    Err(RecvError::Closed) => break,
+                };
+                if lost > 0 {
+                    lost += count;
+                    continue;
+                }
+                match waiting.try_send(heard) {
+                    Ok(()) => {}
+                    Err(TrySendError::Closed(_)) => return,
+                    Err(TrySendError::Full(_)) => {
+                        lost = count;
+                        let most = waiting.max_capacity();
+                        tracing::warn!(most, "too many changes wait for hooks, the next ones are lost");
+                    }
+                }
+            }
+        }
+    }
+    if lost > 0 {
+        _ = waiting.send(Heard::Lost(lost)).await;
+    }
+}
+
 /// With `state`, `vaults` follow the ones that are loaded.
 async fn run_hooks(
-    mut event_rx: EventReceiver,
+    event_rx: EventReceiver,
     mut vaults: Vec<HookVaultContext>,
     runner: HookRunner,
     state: Option<SharedAppState>,
 ) {
+    let (waiting, mut heard) = mpsc::channel(MOST_WAITING);
+    // It ends with this task, as the set is dropped then.
+    let mut listener = tokio::task::JoinSet::new();
+    listener.spawn(listen(event_rx, waiting));
     let mut baselines = FieldBaselines::new();
     add_baselines(&vaults, &mut baselines);
 
-    loop {
-        let received = event_rx.recv().await;
-        let vaults_changed = match &received {
-            Ok(event) => event.event_type == EventType::VaultsChanged,
-            Err(broadcast::error::RecvError::Lagged(_)) => true,
-            Err(broadcast::error::RecvError::Closed) => false,
+    while let Some(heard) = heard.recv().await {
+        let vaults_changed = match &heard {
+            Heard::Event(event) => event.event_type == EventType::VaultsChanged,
+            Heard::Lost(_) => true,
         };
         if vaults_changed && let Some(state) = &state {
             for name in follow_vaults(state, &mut vaults).await {
@@ -104,17 +181,20 @@ async fn run_hooks(
             }
             add_baselines(&vaults, &mut baselines);
         }
-        match received {
-            Ok(event) => handle_event(&event, &vaults, &runner, &mut baselines).await,
-            Err(broadcast::error::RecvError::Lagged(skipped)) => {
-                tracing::warn!(skipped, "hook listener lagged behind event stream");
+        match heard {
+            Heard::Event(event) => {
+                handle_event(&event, &vaults, &runner, &mut baselines).await;
+                #[cfg(test)]
+                if event.vault == NO_VAULT {
+                    HANDLED.lock().unwrap().insert(event.path);
+                }
             }
-            Err(broadcast::error::RecvError::Closed) => {
-                tracing::info!("event channel closed, stopping hook listener");
-                break;
+            Heard::Lost(skipped) => {
+                tracing::warn!(skipped, "hook listener lagged behind event stream");
             }
         }
     }
+    tracing::info!("event channel closed, stopping hook listener");
 }
 
 async fn handle_event(
@@ -326,6 +406,41 @@ fn detect_periodic_note(ctx: &HookVaultContext, path: &str) -> Option<PeriodicNo
     })
 }
 
+/// The name in the events of [`all_handled`].
+#[cfg(test)]
+const NO_VAULT: &str = "no vault";
+
+/// The paths of those events that a listener is done with.
+#[cfg(test)]
+static HANDLED: std::sync::Mutex<std::collections::BTreeSet<String>> =
+    std::sync::Mutex::new(std::collections::BTreeSet::new());
+
+/// Waits until `is_so`, and fails if that takes so long that it will never be.
+#[cfg(test)]
+pub(crate) async fn wait_until(what: &str, is_so: impl Fn() -> bool) {
+    for _ in 0..30_000 {
+        if is_so() {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    panic!("never: {what}");
+}
+
+/// Waits until the listener is done with all that was sent before, also with the scripts, and has
+/// read the fields at its start.
+#[cfg(test)]
+pub(crate) async fn all_handled(events: &crate::events::EventSender) {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let number = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    // It takes one after the other, and this one only when it is done with those before.
+    let last = number.to_string();
+    let event = VaultEvent::new(NO_VAULT, EventType::NoteUpdated, last.as_str());
+    events.send(event).unwrap();
+    let is_handled = || HANDLED.lock().unwrap().contains(&last);
+    wait_until("the listener is done", is_handled).await;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -333,6 +448,7 @@ mod tests {
     use notesmith_core::VaultEngine;
     use notesmith_vault::NativeVaultEngine;
     use std::time::Duration;
+    use tokio::sync::broadcast;
 
     fn reindex(cache: &VaultCache, root: &std::path::Path) {
         let notes = NativeVaultEngine.scan(root).unwrap();
@@ -349,21 +465,8 @@ mod tests {
             config: None,
             hash: None,
             from: None,
+            paths: None,
         }
-    }
-
-    /// Waits until the listener is done with all that was sent before, also with the scripts, and has read the fields at its start.
-    async fn all_handled(events: &broadcast::Sender<VaultEvent>) {
-        // It takes one after the other, and this one only when it is done with those before.
-        let last = VaultEvent::new("no vault", EventType::NoteUpdated, "");
-        events.send(last).unwrap();
-        for _ in 0..6000 {
-            if events.is_empty() {
-                return;
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-        panic!("the listener does not go on");
     }
 
     #[tokio::test]
@@ -543,6 +646,11 @@ mod tests {
         std::fs::rename(root.join("b"), root.join("c")).unwrap();
         reindex(&cache, root);
         tx.send(event(EventType::CacheRebuilt, "")).unwrap();
+        // Files that are no notes, and one that looks like a note.
+        let paths = vec!["a.png".to_string(), "c/n.md".to_string()];
+        tx.send(VaultEvent::files_changed("test-vault", paths))
+            .unwrap();
+        tx.send(event(EventType::FileChanged, "c/n.md")).unwrap();
         all_handled(&tx).await;
         assert!(!root.join("out.json").exists());
 
@@ -557,5 +665,93 @@ mod tests {
             2,
             "{out}"
         );
+    }
+
+    /// However long a hook takes, and whatever else is told meanwhile.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_slow_hook_makes_no_other_one_miss_its_note() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let script = "touch began; until [ -e go ]; do sleep 0.05; done; cat >> ran; echo >> ran\n";
+        std::fs::write(root.join("hook.sh"), script).unwrap();
+        let ctx = HookVaultContext {
+            vault_name: "test-vault".to_string(),
+            vault_root: root.to_path_buf(),
+            hooks_config: HooksConfig {
+                on_note_update: Some("hook.sh".to_string()),
+                ..Default::default()
+            },
+            cache: Arc::new(VaultCache::open_in_memory().unwrap()),
+        };
+        let (tx, rx) = crate::events::create_event_channel();
+        // It may not end the script that waits.
+        let runner = HookRunner {
+            timeout: Duration::from_secs(600),
+        };
+        let listener = start_hook_listener(rx, vec![ctx], runner);
+
+        let paths: Vec<_> = (0..500).map(|at| format!("{at}.md")).collect();
+        for batch in paths.chunks(100) {
+            for path in batch {
+                tx.send(note_updated(path)).unwrap();
+            }
+            let files = vec!["a.png".to_string()];
+            tx.send(VaultEvent::files_changed("test-vault", files))
+                .unwrap();
+            wait_until("the listener has them all", || tx.is_empty()).await;
+        }
+        wait_until("the first hook runs", || root.join("began").exists()).await;
+        assert!(!root.join("ran").exists());
+        std::fs::write(root.join("go"), "").unwrap();
+        // It does what waits, and then ends.
+        drop(tx);
+        tokio::time::timeout(Duration::from_secs(600), listener)
+            .await
+            .unwrap()
+            .unwrap();
+        let ran = std::fs::read_to_string(root.join("ran")).unwrap();
+        let ran = ran.lines().filter(|line| !line.is_empty());
+        let path = |line: &str| {
+            let run: serde_json::Value = serde_json::from_str(line).unwrap();
+            run["path"].as_str().unwrap().to_string()
+        };
+        assert_eq!(ran.map(path).collect::<Vec<_>>(), paths);
+    }
+
+    #[tokio::test]
+    async fn only_so_many_changes_wait_for_hooks() {
+        let (tx, rx) = crate::events::create_event_channel();
+        let (waiting, mut heard) = mpsc::channel(4);
+        let listener = tokio::spawn(listen(rx, waiting));
+        let send = async |from: u32, to: u32| {
+            for at in from..to {
+                tx.send(note_updated(&at.to_string())).unwrap();
+            }
+            // It does not pause between taking an event and passing it on.
+            wait_until("the listener has them all", || tx.is_empty()).await;
+        };
+        let mut next = async || match heard.recv().await {
+            Some(Heard::Event(event)) => event.path,
+            Some(Heard::Lost(count)) => format!("{count} lost"),
+            None => "the end".to_string(),
+        };
+        send(0, 7).await;
+        assert_eq!(next().await, "0");
+        // One place is free, but not yet half of them.
+        send(7, 8).await;
+        for expected in ["1", "2", "3"] {
+            assert_eq!(next().await, expected);
+        }
+        // Without another event, as it can be a vault that is new.
+        assert_eq!(next().await, "4 lost");
+        send(8, 14).await;
+        for expected in ["8", "9", "10", "11", "2 lost"] {
+            assert_eq!(next().await, expected);
+        }
+        send(14, 15).await;
+        drop(tx);
+        assert_eq!(next().await, "14");
+        assert_eq!(next().await, "the end");
+        listener.await.unwrap();
     }
 }

@@ -12,6 +12,8 @@ use tokio::sync::broadcast;
 
 pub const EVENT_CHANNEL_CAPACITY: usize = 256;
 pub const EVENT_BUFFER_CAPACITY: usize = 100;
+/// In one event.
+pub const MOST_PATHS: usize = 100;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct ConfigDetail {
@@ -84,6 +86,9 @@ pub struct VaultEvent {
     /// Where a note was that moved with its folder.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub from: Option<String>,
+    /// Of `file.changed`, see [`VaultEvent::files_changed`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub paths: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -96,6 +101,9 @@ pub enum EventType {
     NoteMoved,
     #[serde(rename = "note.deleted")]
     NoteDeleted,
+    /// Files that are no notes came, went or got another name. For pages that show them, so no hook runs for it.
+    #[serde(rename = "file.changed")]
+    FileChanged,
     #[serde(rename = "task.updated")]
     TaskUpdated,
     #[serde(rename = "note.captured")]
@@ -144,6 +152,7 @@ impl EventType {
             EventType::NoteUpdated => "note.updated",
             EventType::NoteMoved => "note.moved",
             EventType::NoteDeleted => "note.deleted",
+            EventType::FileChanged => "file.changed",
             EventType::TaskUpdated => "task.updated",
             EventType::NoteCaptured => "note.captured",
             EventType::NoteClipped => "note.clipped",
@@ -175,6 +184,7 @@ impl VaultEvent {
             config: None,
             hash: None,
             from: None,
+            paths: None,
         }
     }
 
@@ -193,6 +203,13 @@ impl VaultEvent {
         self
     }
 
+    /// One event for all files that changed at once. Without `paths` there were too many to name them.
+    pub fn files_changed(vault: impl Into<String>, paths: Vec<String>) -> Self {
+        let mut event = Self::new(vault, EventType::FileChanged, "");
+        event.paths = Some(paths).filter(|paths| paths.len() <= MOST_PATHS);
+        event
+    }
+
     pub fn config_event(
         vault: impl Into<String>,
         event_type: EventType,
@@ -208,6 +225,7 @@ impl VaultEvent {
             config: Some(detail),
             hash: None,
             from: None,
+            paths: None,
         }
     }
 }
@@ -254,6 +272,18 @@ mod tests {
         let event = VaultEvent::new("v", EventType::NoteUpdated, "x.md");
         let json: serde_json::Value = serde_json::to_value(&event).unwrap();
         assert!(json.get("config").is_none());
+    }
+
+    #[test]
+    fn changed_files_are_named_unless_there_are_too_many() {
+        let json = |count| {
+            let paths = vec!["a b.png".to_string(); count];
+            serde_json::to_value(VaultEvent::files_changed("v", paths)).unwrap()
+        };
+        assert_eq!(json(1)["type"], "file.changed");
+        assert_eq!(json(1)["paths"], serde_json::json!(["a b.png"]));
+        assert_eq!(json(MOST_PATHS)["paths"].as_array().unwrap().len(), 100);
+        assert!(json(MOST_PATHS + 1).get("paths").is_none());
     }
 
     #[test]
