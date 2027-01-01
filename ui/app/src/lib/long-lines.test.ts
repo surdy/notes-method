@@ -167,29 +167,16 @@ describe('long lines', () => {
 		expect(details.querySelectorAll('.line-rest')).toHaveLength(1);
 	});
 
-	it('go on in the direction that their first letter gave them', async () => {
-		const own = async (text: string) => {
-			const element = await part(`<p style="unicode-bidi: plaintext">${text}</p>`);
-			return [...element.querySelectorAll('p div')].map((it) => ({ classes: it.className, text: it.textContent! }));
-		};
-		const hebrew = '<b>\u05d0</b><i>\u05d1</i> \u05d2'.repeat(4000);
-		const [first, ...rest] = await own(`a ${hebrew}`);
-		expect(first.classes).toBe('line-own');
-		expect(rest.length).toBeGreaterThan(3);
-		for (const { classes, text } of rest) {
-			expect(classes).toBe('line-rest line-own line-ltr');
-			// A space behind the sign of the direction would be seen.
-			expect(text).toMatch(/^\S/);
+	it('are parted for other letters too if something says which order they have, but as before', async () => {
+		const long = ARABIC.repeat(20_000);
+		for (const html of [`<p style="unicode-bidi: plaintext; font-variant: small-caps">${long}</p>`, `<p><bdo dir="rtl">${long}</bdo></p>`, `<pre>${ARABIC.repeat(60_000)}</pre>`]) {
+			const element = await part(html);
+			const blocks = [...element.querySelectorAll('div')];
+			expect(blocks.length, html.slice(0, 30)).toBeGreaterThan(3);
+			// All of the text is in them, so that it has the same direction everywhere.
+			expect(blocks.map((it) => it.textContent).join('') === element.textContent).toBe(true);
+			expect([blocks[0].className, blocks[1].className]).toEqual(['', 'line-rest']);
 		}
-		// Where the first letter is no other one, nothing is needed.
-		for (const { classes } of (await own(`1 ${hebrew}`)).slice(1)) expect(classes).toBe('line-rest line-own');
-		const after = await own(`a ${hebrew}<br>${hebrew}`);
-		expect(after.at(-1)!.classes).toBe('line-rest line-own');
-		const turned = await part(`<p><bdo dir="rtl">${ARABIC.repeat(20_000)}</bdo></p>`);
-		expect(turned.querySelectorAll('.line-turned').length).toBeGreaterThan(3);
-		const around = await part(`<blockquote style="unicode-bidi: bidi-override"><p>${ARABIC.repeat(20_000)}</p></blockquote>`);
-		expect(around.querySelectorAll('.line-rest').length).toBeGreaterThan(3);
-		expect(around.querySelectorAll('.line-turned')).toHaveLength(0);
 	});
 
 	it('are not parted at each element where the letters are slow', async () => {

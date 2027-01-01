@@ -90,6 +90,9 @@ const OTHER_STYLES = /^(?:font(?:-(?:family|kerning|stretch|style|weight))?|(?:l
 /** Each letter is another one in another size. */
 const CAPITALS = /(?:small|petite)-caps|unicase/;
 
+/** For a paragraph that stays whole. */
+export const withoutSlow = (look: Look): Look => (look === 'usual' ? look : 'other');
+
 const looks = new Map<string, Look>();
 
 /** By all that its style says. The value counts only where one can be much slower than the others. */
@@ -116,6 +119,48 @@ export function lookOf(element: Element): Look {
 	looks.set(style, look);
 	return look;
 }
+
+/** The blocks that `long-lines.ts` makes. */
+export const parts = new WeakSet<Node>();
+
+const TURNING = 'bdi, bdo, [dir], [style*="direction" i], [style*="unicode-bidi" i]';
+
+/**
+ * Where something says in which order letters are, other than one direction for a whole block. Each part of such a paragraph could
+ * get another direction than all of it, so it stays whole. These are the elements that say so, and the paragraphs that they are in.
+ */
+export class Turned {
+	private readonly all = new Set<Node>();
+
+	constructor(private readonly root: ParentNode & Node) {
+		for (const element of root.querySelectorAll(TURNING)) {
+			const style = element.getAttribute('style') ?? '';
+			const isBlock = BLOCKS.has(element.localName) || LINES.has(element.localName);
+			if (isBlock && !/unicode-bidi\s*:(?!\s*normal)/i.test(style)) continue;
+			this.all.add(element);
+			let around: Node = element;
+			while (around !== root && !isLineBox(around)) around = around.parentNode!;
+			this.all.add(around);
+		}
+	}
+
+	/** What is in no element but the root is a paragraph too, and no other one is in it. */
+	has(paragraph: Node): boolean {
+		if (paragraph === this.root) return this.all.has(paragraph);
+		for (let node: Node | null = paragraph; node && node !== this.root; node = node.parentNode) if (this.all.has(node)) return true;
+		return false;
+	}
+
+	/** Whether all in that element is such a paragraph. */
+	startsAt(element: Node): boolean {
+		return this.all.has(element);
+	}
+}
+
+const isLineBox = (node: Node) => {
+	const name = node.nodeName.toLowerCase();
+	return !parts.has(node) && (BLOCKS.has(name) || (LINES.has(name) && name !== 'br'));
+};
 
 /** Where lines end: only where the text says so, or at the width of the page, or at one that can be much smaller. */
 export type Lines = 'as written' | 'wide' | 'narrow';
@@ -442,6 +487,13 @@ export class LayoutCost {
 	/** In how many elements the text is that can make it narrow. */
 	private narrow = 0;
 	private readonly line = new LineCost();
+	/** In how many elements the text is that say something about directions, and how many blocks are open. */
+	private turned = 0;
+	private boxes = 0;
+	private directions: { all: Turned; root: Node } | null = null;
+	/** The work of letters that are slow there. It counts for columns only, as the line stays whole. */
+	private readonly wholeLine = new LineCost();
+	private more = 0;
 
 	/** Of the line that goes on, and the lines that take longer than they may. */
 	private inLine = 0;
@@ -475,7 +527,8 @@ export class LayoutCost {
 	 * Counts all that is in `root`, with pauses. The result has the work of those nodes that are more than they look. What
 	 * comes in the next call goes on in the same line.
 	 */
-	async count(root: Node, pause: () => Promise<void>): Promise<Map<Node, number>> {
+	async count(root: ParentNode & Node, pause: () => Promise<void>): Promise<Map<Node, number>> {
+		this.directions = { all: new Turned(root), root };
 		const works = new Map<Node, number>();
 		let node: Node | null = root.firstChild;
 		for (let count = 1; node; count += 1) {
@@ -487,7 +540,8 @@ export class LayoutCost {
 			if (own + added > usual) works.set(node, own + added);
 			// A block comes into the page in stretches, but a table does not.
 			this.all += added;
-			this.columns.add(node, own);
+			this.columns.add(node, own + this.more);
+			this.more = 0;
 			if (this.tables > 0) this.block += added;
 			this.add(own);
 			if (node.firstChild) {
@@ -532,7 +586,9 @@ export class LayoutCost {
 		const levels = this.columns.level;
 		const isAnew = this.anew > 0 || (this.unsure > 0 && levels > 0);
 		const look = isAnew ? 'slow' : this.unsure > 0 ? 'unsure' : this.others > 0 ? 'other' : 'usual';
-		const work = start + slow + this.line.add(data, 0, data.length, this.most, lines, look).work;
+		const isTurned = this.boxes === 0 ? !!this.directions?.all.has(this.directions.root) : this.turned > 0;
+		const work = start + slow + this.line.add(data, 0, data.length, this.most, lines, isTurned ? withoutSlow(look) : look).work;
+		if (isTurned && isAnew && levels > 0) this.more = this.wholeLine.add(data, 0, data.length, Infinity, lines, 'slow').work;
 		this.kerning += (this.line.kerning - before) * IN_COLUMNS.kerning[levels];
 		this.lineStart ??= text;
 		this.levels = Math.max(this.levels, levels);
@@ -544,6 +600,8 @@ export class LayoutCost {
 	private start(element: Element): number {
 		const { localName: name } = element;
 		this.newLine(name);
+		if (this.directions?.all.startsAt(element)) this.turned += 1;
+		if (isLineBox(element)) this.boxes += 1;
 		if (name === 'table') this.tables += 1;
 		if (WHOLE.has(name) || WIDTHS.has(name)) this.wholes += 1;
 		if (name === 'pre') this.pres += 1;
@@ -564,6 +622,8 @@ export class LayoutCost {
 
 	private end(element: Element) {
 		const { localName: name } = element;
+		if (this.directions?.all.startsAt(element)) this.turned -= 1;
+		if (isLineBox(element)) this.boxes -= 1;
 		if (name === 'table') this.tables -= 1;
 		if (WHOLE.has(name) || WIDTHS.has(name)) this.wholes -= 1;
 		if (name === 'pre') this.pres -= 1;
@@ -594,6 +654,7 @@ export class LayoutCost {
 	/** Also at the end of all, where no element ends the line. */
 	endLine() {
 		this.line.end();
+		this.wholeLine.end();
 		if ((this.inLine > LONG_LINE / IN_COLUMNS.line[this.levels] || this.textsInLine > MANY_TEXTS) && this.lineStart) this.long.push(this.lineStart);
 		this.inLine = 0;
 		this.textsInLine = 0;

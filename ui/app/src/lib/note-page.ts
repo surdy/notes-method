@@ -19,7 +19,7 @@
 import createDOMPurify, { type Config, type DOMPurify } from 'dompurify';
 import { API_BASE } from './api/core';
 import { BLOCKS, directionOfText, hasColumns, HEAVY, LayoutCost, LETTERS, WHOLE } from './layout-cost';
-import { autos, partLongLines, stretches, type Line } from './long-lines';
+import { partLongLines, stretches, type Line } from './long-lines';
 import { pauses } from './pauses';
 import { localLink } from './safe-html';
 
@@ -644,9 +644,7 @@ class PageBuilder {
 			for (const element of cleaned.body.querySelectorAll<HTMLElement>('[dir="auto"]')) {
 				element.removeAttribute('dir');
 				// The others are only there once more.
-				if (cleaned.starts.includes(element)) continue;
-				this.autos.push(element);
-				autos.add(element);
+				if (!cleaned.starts.includes(element)) this.autos.push(element);
 			}
 			this.made += cleaned.nodes;
 			this.work += cleaned.nodes + cleaned.length / 150;
