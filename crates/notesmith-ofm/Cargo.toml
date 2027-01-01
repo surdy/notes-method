@@ -9,6 +9,8 @@ repository.workspace = true
 
 # The parser itself has none, also for YAML, and none on `regex` in particular (ADR 0027).
 [dependencies]
+# For the colour profile of a PNG, which is packed, in a copy for other programs.
+miniz_oxide = { version = "0.8.9", default-features = false, features = ["with-alloc"] }
 # For links and paths, which Obsidian compares in form C. comrak needs it too.
 unicode-normalization = "0.1"
 
