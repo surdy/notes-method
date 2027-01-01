@@ -1693,6 +1693,54 @@ mod tests {
         assert_eq!(ran_for("a folder").await, none);
     }
 
+    /// As many at once as the channel of the events holds, and files that are no notes with them.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn files_push_no_note_out_of_the_queue_for_hooks() {
+        let mut vault = Vault::read(&[("block.md", "word")]);
+        let at = vault.dir.path().to_path_buf();
+        let (began, go, ran) = (at.join("began"), at.join("go"), at.join("ran"));
+        let script = format!(
+            "touch '{}'; until [ -e '{}' ]; do sleep 0.05; done; echo >> '{}'\n",
+            began.display(),
+            go.display(),
+            ran.display()
+        );
+        write(&vault.root, ".notesmith/hook.sh", &script);
+        {
+            let hook = Some(".notesmith/hook.sh".to_string());
+            let mut config = VaultConfig::default();
+            config.hooks.on_note_update = hook;
+            let state = vault.state.read().await;
+            state.vaults["v"].vault_config.store(Arc::new(config));
+        }
+        let runner = notesmith_hooks::HookRunner::default();
+        let _listener = crate::hooks::start_vault_hooks(vault.state.clone(), runner).await;
+        vault.watch().await;
+        let wait_for = async |is_so: &dyn Fn() -> bool| {
+            let started = Instant::now();
+            while !is_so() && started.elapsed() < Duration::from_secs(25) {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            assert!(is_so());
+        };
+        write(&vault.root, "block.md", "other word");
+        wait_for(&|| began.exists()).await;
+        for (folder, notes) in [("a", 99), ("b", 99), ("c", 57)] {
+            for note in 0..notes {
+                write(&at.join(folder), &format!("{note}.md"), "word");
+            }
+            write(&at.join(folder), "a.png", "");
+            fs::rename(at.join(folder), vault.root.join(folder)).unwrap();
+            vault.wait_until_indexed(folder).await;
+        }
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        fs::write(&go, "").unwrap();
+        let runs = || fs::read_to_string(&ran).unwrap_or_default().len();
+        wait_for(&|| runs() >= 256).await;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(runs(), 256);
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn folders_changed_on_the_disk_are_indexed() {
         let mut vault = Vault::watched(&[
