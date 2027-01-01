@@ -1072,7 +1072,7 @@ test('a link to a place finds it in a text that is not saved, or stays at the to
 			await expect(link).toBeVisible();
 			const kept = (text: string | null) =>
 				page.evaluate((text) => {
-					const keys = Object.keys(localStorage).filter((key) => key.startsWith('notesmith:kept-text:'));
+					const keys = Object.keys(localStorage).filter((key) => key.startsWith('notesmith:kept:'));
 					if (text !== null) for (const key of keys) localStorage.setItem(key, JSON.stringify({ ...JSON.parse(localStorage.getItem(key)!), text }));
 					return keys.map((key) => JSON.parse(localStorage.getItem(key)!).text);
 				}, text);

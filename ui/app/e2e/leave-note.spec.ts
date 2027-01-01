@@ -229,7 +229,7 @@ test('a save that arrives when its page is gone is no change by someone else', a
 	await expect(editor(page)).toContainText('first changed');
 	await expect(notice(page)).toHaveCount(0);
 	expect(daemon.text('made-up/First.md')).toBe('first changed');
-	expect(await page.evaluate(() => Object.keys(localStorage).join())).not.toContain('kept-text');
+	expect(await page.evaluate(() => Object.keys(localStorage).join())).not.toContain('kept');
 });
 
 test('changes are saved before a note is archived', async ({ page }) => {
@@ -623,7 +623,7 @@ for (const isSavedAlready of [false, true]) {
 		await type(page, ' newer');
 		const kept = () =>
 			second.evaluate(() => {
-				const keys = Object.keys(localStorage).filter((key) => key.startsWith('notesmith:kept-text:'));
+				const keys = Object.keys(localStorage).filter((key) => key.startsWith('notesmith:kept:'));
 				return keys.map((key) => JSON.parse(localStorage.getItem(key)!).text);
 			});
 		await expect.poll(kept).toEqual(['first older newer']);
@@ -637,6 +637,87 @@ for (const isSavedAlready of [false, true]) {
 		await second.evaluate(() => new Promise((resolve) => setTimeout(resolve)));
 		expect(await kept()).toEqual(['first older newer']);
 		expect(daemon.texts.slice(sent)).not.toContain('first older');
+	});
+}
+
+/** So often both windows start at the same moment. Each window is a process of its own, so a few times are not enough to see it. */
+const ROUNDS = Number(process.env.KEPT_ROUNDS ?? 10);
+
+for (const how of ['refused', 'discarded', 'saved already'] as const) {
+	test(`a newer text stays when the older one is ${how} in another window at the same moment`, async ({ page, context }) => {
+		await open(page);
+		const second = await context.newPage();
+		await second.goto('/app/?vault=made-up');
+		await expect(editor(second)).toHaveText('first');
+
+		const newer: string[][] = [];
+		for (let round = 0; round < ROUNDS; round += 1) {
+			const path = `${how}-${round}.md`;
+			const start = Date.now() + 250;
+			const writes = page.evaluate(
+				async ({ path, start }) => {
+					const { NoteTexts } = await import('/app/src/lib/note-text.ts' as string);
+					const texts = new NoteTexts({ queue: { hasQueued: async () => false, forget: async () => {}, save: () => new Promise(() => {}) } });
+					const text = texts.openNote('v', path, 'v0');
+					text.changed('first draft');
+					text.keep();
+					text.changed('first draft newer');
+					while (Date.now() < start);
+					text.keep();
+				},
+				{ path, start }
+			);
+			const meanwhile = second.evaluate(
+				async ({ path, start, how }) => {
+					const { NoteTexts } = await import('/app/src/lib/note-text.ts' as string);
+					const wait = () => {
+						while (Date.now() < start);
+					};
+					const queue = { hasQueued: async () => false, forget: async () => {}, save: () => new Promise(() => {}) };
+					const body = how === 'saved already' ? 'first draft' : 'old';
+					const getNote = async () => {
+						if (how === 'saved already') wait();
+						return { path, body, frontmatter: null, hash: 'v0' };
+					};
+					const texts = new NoteTexts({ queue, getNote });
+					const { kept } = texts.deps;
+					const find = () => kept.of('v', (it: string) => it === path)[0];
+					while (!find() && Date.now() < start) await new Promise((resolve) => setTimeout(resolve, 5));
+					const shown = find();
+					if (!shown) return false;
+					if (how === 'saved already') await texts.saveKept(shown);
+					else if (how === 'discarded') {
+						wait();
+						await texts.discardKept(shown);
+					} else {
+						// This window sends what the other one left in the queue.
+						const { SaveQueue } = await import('/app/src/lib/save-queue.ts' as string);
+						const { ApiError } = await import('/app/src/lib/api/core.ts' as string);
+						const save = { id: 1, vault: 'v', path, content: shown.text, timestamp: 0, retryCount: 0, expectedHash: 'v0' };
+						const stored = { getAll: async () => [save], getCount: async () => 1, get: async () => save, update: async () => {}, dequeue: async () => {} };
+						const putNote = async () => {
+							wait();
+							throw new ApiError('refused', 422);
+						};
+						await new SaveQueue({ autoInit: false, queue: stored, putNote }).flushOnReconnect();
+					}
+					return shown.text === 'first draft';
+				},
+				{ path, start, how }
+			);
+			await writes;
+			// Else the other window came too late to see the older one, and this round says nothing.
+			if (!(await meanwhile)) continue;
+			await page.waitForTimeout(50);
+			newer.push(
+				await page.evaluate(async (path) => {
+					const { keptTexts } = await import('/app/src/lib/kept-texts.ts' as string);
+					return keptTexts.of('v', (it: string) => it === path).map(({ text }: { text: string }) => text);
+				}, path)
+			);
+		}
+		expect(newer.length).toBeGreaterThan(ROUNDS / 2);
+		expect(newer.filter((texts) => !texts.includes('first draft newer'))).toEqual([]);
 	});
 }
 

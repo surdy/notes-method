@@ -273,7 +273,7 @@ describe('what the queue sends', () => {
 
 	it('keeps a refused save of an earlier version as one that may replace nothing', async () => {
 		for (const { id } of await offlineQueue.getAll()) await offlineQueue.dequeue(id);
-		for (const { id, text } of keptTexts.all()) keptTexts.remove(id, text);
+		for (const { id } of keptTexts.all()) keptTexts.remove(id);
 		const queue = new SaveQueue({
 			autoInit: false,
 			getNote: async () => ({ hash: 'v0', body: 'old' }) as NoteDetail
@@ -282,7 +282,7 @@ describe('what the queue sends', () => {
 		await offlineQueue.enqueue(old);
 		await queue.flushOnReconnect();
 		expect(keptTexts.all()).toMatchObject([{ text: 'mine', hash: '', failed: { kind: 'changed' } }]);
-		for (const { id, text } of keptTexts.all()) keptTexts.remove(id, text);
+		for (const { id } of keptTexts.all()) keptTexts.remove(id);
 	});
 
 	it('gives the text of a page that is gone to the user, once', async () => {
@@ -299,7 +299,7 @@ describe('what the queue sends', () => {
 		await offlineQueue.enqueue({ ...save, path: 'b.md', content: 'mine too' });
 		await offlineQueue.enqueue({ ...save, path: 'c.md', content: 'of an older app' });
 		// The page that is gone wrote this one down as well.
-		keptTexts.put({ id: 'known', vault: 'v', path: 'b.md', text: 'mine too', hash: 'v0' });
+		keptTexts.put({ vault: 'v', path: 'b.md', text: 'mine too', hash: 'v0' });
 		await queue.flushOnReconnect();
 		const kept = keptTexts.all().map(({ path, text, hash, failed }) => [path, text, hash, failed]);
 		const failed = { kind: 'other', message: 'a.md is read-only' };

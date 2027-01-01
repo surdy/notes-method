@@ -9,6 +9,9 @@ import { SaveQueue, type SaveOptions, type SaveResult } from './save-queue.ts';
 
 /** `seen` is what this window sees of the entries, which can be a moment behind. */
 function memoryStorage(entries = new Map<string, string>(), isFull = () => false, seen = entries) {
+	const size = () => [...entries].reduce((sum, [key, value]) => sum + key.length + value.length, 0);
+	/** While it is full, it takes as much as it had when it became full. */
+	let limit: number | null = null;
 	return {
 		get length() {
 			return seen.size;
@@ -20,11 +23,18 @@ function memoryStorage(entries = new Map<string, string>(), isFull = () => false
 			entries.delete(key);
 		},
 		setItem: (key: string, value: string) => {
-			if (isFull()) throw new Error('full');
+			limit = isFull() ? (limit ?? size()) : null;
+			const before = entries.has(key) ? key.length + entries.get(key)!.length : 0;
+			if (limit !== null && size() - before + key.length + value.length > limit) throw new Error('full');
 			seen.set(key, value);
 			entries.set(key, value);
 		}
 	};
+}
+
+function storedTexts(entries: Map<string, string>): string[] {
+	const keys = [...entries.keys()].filter((key) => key.startsWith('notesmith:kept:'));
+	return keys.map((key) => JSON.parse(entries.get(key)!).text);
 }
 
 /** Pages of one browser, with a daemon that has one note. */
@@ -104,11 +114,10 @@ describe('the text of a note', () => {
 		text.changed('new');
 		await text.leave();
 		expect(kept.all()).toMatchObject([{ text: 'new', isExact: true }]);
-		kept.remove(text.id, 'new');
+		kept.remove(text.id!);
 		// An older app did not say it, and a new try to save the text does not make it exact.
-		kept.put({ id: 'older', vault: 'v', path: 'a.md', text: 'mine', hash: 'v0' });
-		await texts.saveKept({ id: 'older', text: 'mine' });
-		expect(kept.all()).toMatchObject([{ text: 'mine', isExact: false }]);
+		await texts.saveKept({ id: kept.put({ vault: 'v', path: 'a.md', text: 'mine', hash: 'v0' }) });
+		expect(kept.all().map(({ text, isExact }) => [text, isExact ?? false])).toEqual([['mine', false]]);
 		expect(sent.map(({ options }) => options.isExact)).toEqual([true, false]);
 	});
 
@@ -595,14 +604,14 @@ describe('the text of a note', () => {
 		expect(await queue.hasQueued('v', isA)).toBe(true);
 
 		// What the queue has can also be the text of another window.
-		kept.put({ id: 'other', vault: 'v', path: 'a.md', text: 'other', hash: 'v0' });
+		const other = kept.put({ vault: 'v', path: 'a.md', text: 'other', hash: 'v0' });
 		await queue.save('v', 'a.md', 'other', { expectedHash: 'v0' });
-		await texts.discardKept({ id: text.id, text: 'mine' });
-		expect(kept.all().map(({ id }) => id)).toEqual(['other']);
+		await texts.discardKept({ id: text.id! });
+		expect(kept.all().map(({ id }) => id)).toEqual([other]);
 		expect(await queue.hasQueued('v', isA)).toBe(true);
 		expect(get(queue.saveState)).toBe('failed-retrying');
 
-		await texts.discardKept({ id: 'other', text: 'other' });
+		await texts.discardKept({ id: other });
 		expect(await queue.hasQueued('v', isA)).toBe(false);
 		// Nothing is left that a click on "retry" could send.
 		expect(get(queue.saveState)).toBe('idle');
@@ -610,13 +619,12 @@ describe('the text of a note', () => {
 
 	/** Another window goes on with the same kept text, at each moment at which this one waits. */
 	describe('of which another window has a newer one', () => {
-		const ID = 'shared';
 		function shared(failed = true) {
 			const all = setup();
 			const { kept } = all;
-			kept.put({ id: ID, vault: 'v', path: 'a.md', text: 'older', hash: 'v0' });
-			if (failed) kept.fail(ID, 'older', { kind: 'other', message: '' });
-			const shown = kept.get(ID)!;
+			const id = kept.put({ vault: 'v', path: 'a.md', text: 'older', hash: 'v0' });
+			if (failed) kept.fail(id, { kind: 'other', message: '' });
+			const shown = kept.get(id)!;
 			const other = all.page();
 			/** What the other window does when its user types. */
 			const typeThere = (page = other) => {
@@ -726,9 +734,35 @@ describe('the text of a note', () => {
 			expectNewer('mine: waiting');
 		});
 
+		it.each(['refused', 'discarded', 'saved already'])('is left alone by what comes late: %s', async (how) => {
+			const { page, entries, state, hold, server, kept, failed } = setup();
+			state.queue = true;
+			const writer = page();
+			const text = writer.texts.openNote('v', 'a.md', 'v0');
+			text.changed('older');
+			text.keep();
+			// The other window does not see yet what happens from now on.
+			const other = page(new Map(entries));
+			const [shown] = other.kept.all();
+			state.queue = false;
+			if (how === 'refused') state.refuse = 422;
+			if (how === 'saved already') server.body = 'older';
+			const release = hold();
+			if (how !== 'refused') release();
+			const late = how === 'discarded' ? () => other.texts.discardKept(shown) : () => other.texts.saveKept(shown);
+			const done = how === 'refused' ? late() : null;
+			await vi.advanceTimersByTimeAsync(0);
+			text.changed('older newer');
+			text.keep();
+			release();
+			await (done ?? late());
+			expect(storedTexts(entries)).toContain('older newer');
+			expect(failed(kept)).toContain('older newer: waiting');
+		});
+
 		it('stays in the storage until that takes the text that goes on from it', async () => {
 			const { texts, state, entries, kept, shown, failed } = shared();
-			const stored = () => [...entries.values()].map((entry) => JSON.parse(entry).text);
+			const stored = () => storedTexts(entries);
 			const text = texts.openNote('v', 'a.md', 'v0', {}, shown);
 			state.isFull = true;
 			text.changed('mine');
@@ -755,7 +789,7 @@ describe('the text of a note', () => {
 			expect((await back)?.text).not.toBe('older');
 			expect(await texts.saveKept(shown)).toBe(false);
 			expect(await texts.discardKept(shown)).toBe(false);
-			expect(kept.fail(ID, 'older', { kind: 'other', message: '' })).toBe(false);
+			kept.fail(shown.id, { kind: 'other', message: '' });
 			expect(sent.map(({ text }) => text)).toEqual(['mine']);
 			expect(kept.all().map(({ text }) => text)).toEqual(['mine']);
 		});
@@ -767,16 +801,6 @@ describe('the text of a note', () => {
 			if (how === 'saved') await text.flush();
 			else text.discard();
 			expect(kept.all()).toEqual([]);
-		});
-
-		it('is not taken for another text that is there under its id', async () => {
-			const { texts, kept, shown } = shared();
-			// An app of the version before writes what it goes on with under the same id.
-			kept.put({ ...shown, text: 'newer' });
-			expect(await texts.discardKept(shown)).toBe(false);
-			expect(kept.remove(ID, 'older')).toBe(false);
-			expect(kept.fail(ID, 'older', { kind: 'other', message: '' })).toBe(false);
-			expect(kept.get(ID)).toMatchObject({ text: 'newer' });
 		});
 
 		it('goes on from its own save when the answer comes after that', async () => {
@@ -812,7 +836,7 @@ describe('the text of a note', () => {
 				if (how === 'is discarded') text.discard();
 				if (how === 'is refused') state.refuse = 403;
 				if (how === 'is refused') await text.leave();
-				const stored = [...entries.values()].map((entry) => JSON.parse(entry).text);
+				const stored = storedTexts(entries);
 				const own = { 'goes on': ['mine too'], 'is refused': ['mine'] }[how] ?? [];
 				expect(stored).toEqual(['newer', ...own]);
 				expect(texts.deps.kept.outliveThisPage()).toBe(true);
@@ -884,6 +908,23 @@ describe('the text of a note', () => {
 		release();
 		await again;
 		expect(failed(kept)).toEqual(['new: other']);
+	});
+
+	it('belongs to the page that goes on with it, also before something is typed', () => {
+		const { texts, kept, page } = setup();
+		const text = page().texts.openNote('v', 'a.md', 'v0');
+		text.changed('new');
+		text.keep();
+		const [left] = kept.all();
+		const next = texts.openNote('v', 'a.md', 'v0', {}, left);
+		next.changed(left.text);
+		next.keep();
+		expect(left.page).not.toBe(kept.page);
+		expect(kept.all()).toMatchObject([{ text: 'new', page: kept.page }]);
+		// Nothing changed since, so nothing is written.
+		const { id } = next;
+		next.keep();
+		expect(next.id).toBe(id);
 	});
 
 	it('tells when it would go with the page', async () => {

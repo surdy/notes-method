@@ -129,11 +129,10 @@ function keepRefused({ vault, path, content, isExact, expectedHash }: QueuedSave
 	const same = keptTexts
 		.of(vault, (candidate) => candidate === path)
 		.find(({ text }) => text === content);
-	const id = same?.id ?? keptTexts.newId();
 	// Without a version nobody knows what it would replace.
 	const hash = expectedHash ?? '';
-	if (!same) keptTexts.put({ id, vault, path, text: content, isExact, hash });
-	keptTexts.fail(id, content, failureOf(error));
+	const id = same?.id ?? keptTexts.put({ vault, path, text: content, isExact, hash });
+	keptTexts.fail(id, failureOf(error));
 }
 
 /** Whether the same save can succeed later. All others would only hold up those behind them. */

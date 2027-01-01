@@ -8,11 +8,13 @@ import type { SaveOptions, SaveResult } from './save-queue.ts';
 
 /**
  * One note in one or two windows that do things in a random order, with each answer held back for a random time. Nothing that somebody
- * typed may be lost. Each text goes on from the one before it, so a text is still there if one that starts with it is.
+ * typed may be lost. Each text goes on from the one before it, so a text is still there if one that starts with it is. A page can also end
+ * between two changes of the storage.
  */
 
 const SEEDS = 1600;
 const STEPS = 30;
+const ENTRY = 'notesmith:kept:';
 
 /** The same numbers for the same seed (mulberry32). */
 function numbers(seed: number) {
@@ -44,6 +46,8 @@ interface Page {
 	/** Which opening of the note is the last one. An answer to an older one does nothing. */
 	opening: number;
 	isOpening: boolean;
+	/** After so many changes of the storage the page ends. */
+	changesLeft: number;
 }
 
 class Model {
@@ -58,9 +62,12 @@ class Model {
 	private readonly discarded = new Set<string>();
 	private readonly typed = new Set<string>();
 	private readonly stored = new Set<string>();
+	/** What each entry that was ever stored goes on from, by its key. */
+	private readonly goesOnFrom = new Map<string, string>();
 	/** Settled once the page with this id is gone. */
 	private readonly ended = new Map<string, PromiseWithResolvers<void>>();
-	private isFull = false;
+	/** How much the storage takes. */
+	private limit = Infinity;
 	private refuse: number | null = null;
 	private count = 0;
 	private turn = 0;
@@ -71,14 +78,18 @@ class Model {
 		// Often a text already waits for the user, which each window can go on with.
 		if (this.random(3) === 0) return;
 		const { kept } = this.pages[0];
-		kept.put({ id: 'first', vault: 'v', path: 'a.md', text: 'start.0', isExact: true, hash: 'v0' });
-		kept.fail('first', 'start.0', { kind: 'other', message: '' });
+		const id = kept.put({ vault: 'v', path: 'a.md', text: 'start.0', isExact: true, hash: 'v0' });
+		kept.fail(id, { kind: 'other', message: '' });
 		for (const page of this.pages) this.seeAll(page);
 	}
 
 	private newPage(): Page {
 		const { entries } = this;
-		const isLive = () => !page.isGone;
+		const isLive = () => {
+			// A page that ends while a full storage has neither the old nor the new text loses it. That is known.
+			if (this.limit === Infinity && (page.changesLeft -= 1) < 0) page.isGone = true;
+			return !page.isGone;
+		};
 		const kept = new KeptTexts({
 			get length() {
 				return page.seen.size;
@@ -92,10 +103,13 @@ class Model {
 			},
 			setItem: (key, value) => {
 				if (!isLive()) return;
-				if (this.isFull) throw new Error('full');
+				if (this.size() + key.length + value.length > this.limit) throw new Error('full');
 				page.seen.set(key, value);
 				entries.set(key, value);
-				this.stored.add(JSON.parse(value).text);
+				if (!key.startsWith(ENTRY)) return;
+				const { text, from } = JSON.parse(value);
+				this.stored.add(text);
+				if (from) this.goesOnFrom.set(key, ENTRY + from);
 			}
 		});
 		const later = <T>(what: string, work: () => T) => this.hold(page, what, work);
@@ -110,8 +124,12 @@ class Model {
 			}
 		});
 		this.ended.set(kept.page, Promise.withResolvers());
-		const page: Page = { isGone: false, seen: new Map(entries), kept, texts, note: null, shown: '', opening: 0, isOpening: false };
+		const page: Page = { isGone: false, seen: new Map(entries), kept, texts, note: null, shown: '', opening: 0, isOpening: false, changesLeft: Infinity };
 		return page;
+	}
+
+	private size(): number {
+		return [...this.entries].reduce((sum, [key, value]) => sum + key.length + value.length, 0);
 	}
 
 	private seeAll(page: Page) {
@@ -186,7 +204,11 @@ class Model {
 
 	private reload(page: Page) {
 		// Else the user is warned, and stays.
-		if (!page.texts.keepAll()) return;
+		if (page.texts.keepAll() && !page.isGone) this.replace(page);
+	}
+
+	/** The page is gone, and the app starts again in its window. */
+	private replace(page: Page) {
 		page.isGone = true;
 		// Until others hear that it is gone, they see all that it wrote.
 		for (const other of this.pages) this.seeAll(other);
@@ -227,6 +249,7 @@ class Model {
 		[3, 'open', (page) => this.open(page)],
 		[1, 'close', (page) => this.close(page)],
 		[1, 'reload', (page) => this.reload(page)],
+		[1, 'crash soon', (page) => (page.changesLeft = this.random(8))],
 		[
 			10,
 			'save again',
@@ -259,7 +282,7 @@ class Model {
 		],
 		[1, 'refuse', () => (this.refuse = this.pick([403, 422, 503]) ?? null)],
 		[2, 'accept', () => (this.refuse = null)],
-		[1, 'full', () => (this.isFull = !this.isFull)],
+		[1, 'full', () => (this.limit = this.limit === Infinity ? this.size() : Infinity)],
 		[1, 'others', () => this.refuse ?? this.write(`other${(this.count += 1)}`)]
 	];
 
@@ -283,14 +306,26 @@ class Model {
 		this.log.push(`${this.pages.indexOf(page)} ${name}`);
 		void run(page);
 		await vi.advanceTimersByTimeAsync(0);
+		this.startAgain();
 		this.look();
+	}
+
+	private startAgain() {
+		for (const page of this.pages.filter(({ isGone }) => isGone)) {
+			this.log.push(`${this.pages.indexOf(page)} ended`);
+			// What was typed since it was written down last is lost.
+			const { safe, here } = this.places(this.pages.filter(({ isGone }) => !isGone));
+			for (const text of this.lostFrom(this.typed, [...safe, ...here])) this.typed.delete(text);
+			this.replace(page);
+		}
 	}
 
 	/** All answers come, and nobody does anything any more. */
 	async end() {
 		this.log.push('end');
 		this.refuse = null;
-		this.isFull = false;
+		this.limit = Infinity;
+		for (const page of this.pages) page.changesLeft = Infinity;
 		for (const page of this.pages) this.close(page);
 		for (let round = 0; round < 200; round += 1) {
 			for (const page of this.pages) this.seeAll(page);
@@ -312,16 +347,24 @@ class Model {
 		return [...texts].filter((text) => !isIn(text));
 	}
 
-	private look() {
-		const inStorage = [...this.entries.values()].map((entry): string => JSON.parse(entry).text);
-		const safe = [...inStorage, ...this.saved, ...this.discarded];
-		const here = this.pages.flatMap(({ kept, note, shown }) => [
+	private places(pages: Page[]) {
+		const entries = [...this.entries].filter(([key]) => key.startsWith(ENTRY));
+		const safe = [...entries.map(([, entry]): string => JSON.parse(entry).text), ...this.saved, ...this.discarded];
+		const here = pages.flatMap(({ kept, note, shown }) => [
 			...kept.all().map(({ text }) => text),
 			...(note ? [shown] : [])
 		]);
+		return { safe, here };
+	}
+
+	private look() {
+		const { safe, here } = this.places(this.pages);
 		// What was once in the storage has to outlive a crash, also while an editor still shows it.
 		const lost = { stored: this.lostFrom(this.stored, safe), typed: this.lostFrom(this.typed, [...safe, ...here]) };
-		expect(lost, this.log.join('\n')).toEqual({ stored: [], typed: [] });
+		// A text that another one went on from is never there without one that does.
+		const isHidden = (key: string) => [...this.goesOnFrom].some(([next, from]) => from === key && this.entries.has(next));
+		const back = [...new Set(this.goesOnFrom.values())].filter((key) => this.entries.has(key) && !isHidden(key));
+		expect({ ...lost, back }, this.log.join('\n')).toEqual({ stored: [], typed: [], back: [] });
 	}
 }
 
