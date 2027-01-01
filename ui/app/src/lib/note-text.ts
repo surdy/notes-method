@@ -64,15 +64,16 @@ export class NoteTexts {
 		};
 	}
 
-	/** `id` is that of a kept text which this one goes on with. */
+	/** `id` and `isExact` are those of a kept text which this one goes on with. */
 	openNote(
 		vault: string,
 		path: string,
 		hash: string,
 		events: NoteTextEvents = {},
-		id?: string
+		id?: string,
+		isExact = true
 	): NoteText {
-		const text = new NoteText(this, vault, path, hash, events, id);
+		const text = new NoteText(this, vault, path, hash, events, id, isExact);
 		this.open.add(text);
 		return text;
 	}
@@ -178,7 +179,7 @@ export class NoteTexts {
 				kept.fail(id, CHANGED);
 				return false;
 			}
-			const again = this.openNote(vault, path, note.hash, {}, id);
+			const again = this.openNote(vault, path, note.hash, {}, id, text.isExact ?? false);
 			again.changed(text.text);
 			await again.leave();
 		} catch (error) {
@@ -242,6 +243,8 @@ export class NoteText {
 	readonly path: string;
 	/** The version that the text was made from. Only that one is replaced. */
 	hash: string;
+	/** As in `KeptText`. */
+	private readonly isExact: boolean;
 	private readonly texts: NoteTexts;
 	private readonly events: NoteTextEvents;
 	private text: string | null = null;
@@ -257,8 +260,10 @@ export class NoteText {
 		path: string,
 		hash: string,
 		events: NoteTextEvents,
-		id = texts.deps.kept.newId()
+		id = texts.deps.kept.newId(),
+		isExact = true
 	) {
+		this.isExact = isExact;
 		this.texts = texts;
 		this.vault = vault;
 		this.path = path;
@@ -312,6 +317,7 @@ export class NoteText {
 			vault: this.vault,
 			path: this.path,
 			text: this.text,
+			isExact: this.isExact,
 			hash: this.hash,
 			...(older === undefined ? {} : { sending: older })
 		});
@@ -427,6 +433,7 @@ export class NoteText {
 		this.rememberSent(content);
 		const result = await this.texts.deps.queue.save(this.vault, this.path, content, {
 			expectedHash: this.hash,
+			isExact: this.isExact,
 			fallbackHash: this.hash,
 			keepalive: this.texts.pageIsLeaving,
 			isWanted: () => this.isWanted(),
@@ -445,7 +452,8 @@ export class NoteText {
 		});
 		// The queue lives longer than this page, but does not show its texts to anyone.
 		if (result.queued) {
-			if (!this.texts.deps.kept.get(this.id)) this.keep();
+			// What was written down can be older, and from now on this text does not count as unsaved.
+			if (this.texts.deps.kept.get(this.id)?.text !== this.text) this.keep();
 		} else {
 			this.arrived(content, result.hash);
 		}

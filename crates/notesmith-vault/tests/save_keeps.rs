@@ -121,6 +121,38 @@ fn only_the_two_dates_are_written() {
     }
 }
 
+/// The app has the same cases in `note-source.test.ts`, as it has to know these notes again.
+#[test]
+fn signs_that_look_like_spaces_are_part_of_a_name_or_a_value() {
+    for sign in ['\u{a0}', '\u{feff}', '\u{2003}', '\u{3000}'] {
+        for own in [
+            format!("updated{sign}: x"),
+            format!("up{sign}dated: x"),
+            format!("a: {sign}b{sign}"),
+            format!("a: b{sign}# c"),
+            format!("a{sign}# b: c"),
+            format!("a:{sign}b: c"),
+        ] {
+            let note = format!("---\n{own}\n---\nhere");
+            let saved = format!("---\n{own}\ncreated: {NOW}\nupdated: {NOW}\n---\nhere");
+            assert_eq!(save(&note), saved, "{own:?}");
+        }
+        for (value, saved) in [
+            (format!("{sign}x"), NOW.to_string()),
+            (format!("x{sign}"), NOW.to_string()),
+            (format!("x{sign}# c"), NOW.to_string()),
+            (
+                format!("x # {sign}c{sign}"),
+                format!("{NOW} # {sign}c{sign}"),
+            ),
+            (format!("\"{sign}x{sign}\""), format!("\"{NOW}\"")),
+        ] {
+            let note = |value| format!("---\ncreated: {sign}\nupdated: {value}\n---\nhere");
+            assert_eq!(save(&note(&value)), note(&saved), "{value:?}");
+        }
+    }
+}
+
 #[test]
 fn notes_without_dates_that_can_be_set_are_saved_as_they_are() {
     for note in [
