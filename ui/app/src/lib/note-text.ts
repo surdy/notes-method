@@ -290,11 +290,14 @@ export class NoteText {
 		this.keep();
 	}
 
-	/** Not once the note was left and someone else goes on with the text, or discarded it. */
+	/**
+	 * Not once the note was left and someone else goes on with the text, or discarded it. That can also be another window. What is
+	 * written down then is newer than what this one has, as the last that this one wrote is its whole text.
+	 */
 	private isWanted(): boolean {
 		if (!this.isLeft) return true;
 		const opened = this.texts.opened(this.id) ?? this;
-		return opened === this && this.texts.deps.kept.get(this.id) !== null;
+		return opened === this && this.texts.deps.kept.get(this.id)?.text === this.text;
 	}
 
 	isUnsaved(): boolean {
@@ -453,7 +456,7 @@ export class NoteText {
 		// The queue lives longer than this page, but does not show its texts to anyone.
 		if (result.queued) {
 			// What was written down can be older, and from now on this text does not count as unsaved.
-			if (this.texts.deps.kept.get(this.id)?.text !== this.text) this.keep();
+			if (this.isWanted() && this.texts.deps.kept.get(this.id)?.text !== this.text) this.keep();
 		} else {
 			this.arrived(content, result.hash);
 		}

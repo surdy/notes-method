@@ -120,6 +120,46 @@ describe('the text of a note', () => {
 		expect(kept.all()).toMatchObject([{ text: 'new' }]);
 	});
 
+	it('does not take the place of a newer one of another window when its save has to wait', async () => {
+		const { texts, kept, state, page, hold } = setup();
+		state.refuse = 403;
+		const first = texts.openNote('v', 'a.md', 'v0');
+		first.changed('older');
+		await first.leave();
+		expect(kept.all()).toMatchObject([{ text: 'older', failed: { kind: 'other' } }]);
+
+		// The other window shows it too, and tries again, while this one goes on with it.
+		state.refuse = null;
+		state.queue = true;
+		const other = page();
+		const release = hold();
+		const again = other.texts.saveKept(first.id);
+		await vi.advanceTimersByTimeAsync(0);
+		const next = texts.openNote('v', 'a.md', 'v0', {}, first.id);
+		next.changed('newer');
+		next.keep();
+		release();
+		await again;
+		expect(kept.all()).toMatchObject([{ id: first.id, text: 'newer' }]);
+	});
+
+	it.each([
+		['saved', undefined],
+		['refused', new ApiError('refused', 403)]
+	])('does not take away a newer one of another window when it is %s later', async (_, error) => {
+		const { texts, kept, sent, state, page } = setup();
+		state.queue = true;
+		const first = texts.openNote('v', 'a.md', 'v0');
+		first.changed('older');
+		await first.leave();
+		const { later } = sent[0].options;
+		page().kept.put({ id: first.id, vault: 'v', path: 'a.md', text: 'newer', hash: 'v0' });
+		if (error) later?.onGivenUp?.(error);
+		else later?.onSent('v1');
+		expect(kept.all()).toMatchObject([{ id: first.id, text: 'newer' }]);
+		expect(kept.all()[0].failed).toBeUndefined();
+	});
+
 	it('is not sent again when nothing changed', async () => {
 		const { texts, sent } = setup();
 		await texts.openNote('v', 'a.md', 'v0').leave();
