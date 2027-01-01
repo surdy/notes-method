@@ -8,6 +8,8 @@ export interface NoteSummary {
 	updated_at?: string;
 	mtime_unix?: number;
 	frontmatter?: Record<string, unknown> | null;
+	/** Files such as `a.png` if this is `a.png.md` or has that title: a link with this name leads to them first. Mostly left out. */
+	other_files?: string[];
 }
 
 export interface NoteDetail {

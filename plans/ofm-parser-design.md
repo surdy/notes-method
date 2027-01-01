@@ -993,7 +993,10 @@ The third step of #326, `resolve.rs` in `notesmith-index`:
 - **The answer stands beside each link** (`resolved_path`), because SQL cannot have the rules. It depends on all other notes: a new one can take over the links of another. But a link can only lead to a note whose name, or the end of whose title, is its own last part. So the index keeps
   this part of links, names and titles in one form (`name_key`, `title_key`). After a change it asks again for the links in the changed notes, and for those with the name or title of a note that came, went or got another title. `Files` is only made of the notes with that name, which gives the same answer as all.
   `after_each_change_the_links_are_those_of_a_new_index` compares this with a new index after each of many random changes.
-- The index knows no other files than notes. So nobody can say whether a link to a picture leads somewhere.
+- **Files that are no notes** count, because `[[chart.png]]` and `![a](chart.png)` lead to the picture, and only without it to a note `chart.png.md` or to one with this title. So the index has the paths of all files that a link can lead to (`other_files`), from the same look at the disk as the notes. The watcher keeps them as it keeps the notes: single files that came or went, whole folders, and everything that it missed. A change asks again only for the links with the name. `is_to_other` says that a link leads to such a file, but not to which, since nobody asks.
+- **The editor** resolves links by its list of notes. Each note in that list has the files that are like it (`other_files` in the answer of `GET /notes`), mostly none. If one comes or goes, `note.updated` is sent for the note, so that the app asks for the list again.
+- **Names that only the disk tells apart**, such as two forms of `ü`, are one name for Obsidian. Then it is the file that is written as the library does (form C, no U+00A0), or else the first by the alphabet: the same in the index, the reading view and the editor, whatever the order in which the files came.
+- `links_lead_to_the_notes_that_obsidian_says` in `notesmith-parity` compares where the links of the captures lead with `resolvedLinks`.
 - **The app** has the rules once more, in `wikilink-resolver.ts`, because the editor marks links at each key. Both read the same cases, `test-fixtures/link-resolution`.
 
 ### Tags

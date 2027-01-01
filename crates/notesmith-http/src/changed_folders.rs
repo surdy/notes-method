@@ -15,8 +15,8 @@ use notesmith_config::VaultConfig;
 use notesmith_core::{Note, NotesmithError, VaultEngine, VaultName, VaultPath};
 use notesmith_index::{SearchIndex, VaultCache};
 use notesmith_vault::{
-    FileStamp, InFolder, NativeVaultEngine, is_gone, note_paths, notes_in_folder, parse_note,
-    real_folder,
+    FileStamp, InFolder, NativeVaultEngine, can_be_other_file, is_gone, note_paths,
+    notes_in_folder, parse_note, real_folder,
 };
 use tokio::sync::OwnedMutexGuard;
 
@@ -35,6 +35,8 @@ const MAX_EVENTS: usize = EVENT_BUFFER_CAPACITY;
 pub(crate) struct Changed {
     pub folders: BTreeSet<String>,
     pub notes: BTreeSet<String>,
+    /// Files that are no notes. Links lead to them as well.
+    pub others: BTreeSet<String>,
 }
 
 impl Changed {
@@ -42,8 +44,13 @@ impl Changed {
     fn everything_at(paths: Vec<String>) -> Self {
         Self {
             folders: paths.iter().cloned().collect(),
-            notes: paths.into_iter().collect(),
+            notes: paths.iter().cloned().collect(),
+            others: paths.into_iter().collect(),
         }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.folders.is_empty() && self.notes.is_empty() && self.others.is_empty()
     }
 
     pub fn contains(&self, path: &str) -> bool {
@@ -125,13 +132,12 @@ impl Follower {
         })
     }
 
-    /// Whether there is a folder at `path`, or the cache has notes from one.
+    /// Whether there is a folder at `path`, or the cache has files from one.
     pub fn is_folder(&self, path: &str) -> anyhow::Result<bool> {
+        let (cache, vault) = (&self.cache, &self.vault_name);
         Ok(real_folder(&self.root, path)?.is_some()
-            || !self
-                .cache
-                .hashes_in_folder(&self.vault_name, path)?
-                .is_empty())
+            || !cache.hashes_in_folder(vault, path)?.is_empty()
+            || !cache.other_files_in_folder(vault, path)?.is_empty())
     }
 
     /// An error if the folder of the vault is not there, cannot be read, or seems to be only
@@ -146,10 +152,14 @@ impl Follower {
         self.watcher_state.writing()
     }
 
-    /// The notes that are only on the disk or only in the cache. After the vault was loaded also
-    /// those that changed since it was read, which can be long ago.
-    pub fn missed(&self) -> anyhow::Result<BTreeSet<String>> {
-        let InFolder { found, unreadable } = note_paths(&self.root);
+    /// The files that are only on the disk or only in the cache. After the vault was loaded also
+    /// the notes that changed since it was read, which can be long ago.
+    pub fn missed(&self) -> anyhow::Result<Changed> {
+        let InFolder {
+            found,
+            unreadable,
+            others,
+        } = note_paths(&self.root);
         self.check_there()?;
         let unreadable = Changed::everything_at(unreadable);
         let at_load = self.watcher_state.at_load().unwrap_or_default();
@@ -170,7 +180,15 @@ impl Follower {
             }
         }
         missed.extend(changed);
-        Ok(missed)
+        let others: BTreeSet<_> = others.into_iter().collect();
+        let cached = self.cache.other_files_in_folder(&self.vault_name, "")?;
+        let others = others.symmetric_difference(&cached);
+        let others = others.filter(|path| !cached.contains(*path) || !unreadable.contains(path));
+        Ok(Changed {
+            folders: BTreeSet::new(),
+            notes: missed,
+            others: others.cloned().collect(),
+        })
     }
 
     pub fn follow(&self, changed: &Changed) -> anyhow::Result<()> {
@@ -193,6 +211,7 @@ impl Follower {
         let mut before = HashMap::new();
         let mut now = Vec::new();
         let mut unreadable = Vec::new();
+        let (mut others_before, mut others_now) = (BTreeSet::new(), BTreeSet::new());
         for folder in &changed.folders {
             if !folder.is_empty() && changed.has_folder_of(folder) {
                 continue;
@@ -201,6 +220,21 @@ impl Follower {
             let notes = notes_in_folder(&self.root, folder);
             now.extend(notes.found);
             unreadable.extend(notes.unreadable);
+            others_before.extend(self.cache.other_files_in_folder(&self.vault_name, folder)?);
+            others_now.extend(notes.others);
+        }
+        for path in &changed.others {
+            if changed.has_folder_of(path) || !can_be_other_file(path) {
+                continue;
+            }
+            if self.cache.has_other_file(&self.vault_name, path)? {
+                others_before.insert(path.clone());
+            }
+            match std::fs::metadata(self.root.join(path)) {
+                Ok(file) if file.is_file() => _ = others_now.insert(path.clone()),
+                Err(error) if !is_gone(&error) => unreadable.push(path.clone()),
+                _ => {}
+            }
         }
         for path in &changed.notes {
             if changed.has_folder_of(path) {
@@ -271,6 +305,12 @@ impl Follower {
             self.cache
                 .apply(&self.vault_name, &paths, &now, &self.config.periodic)?;
         }
+        let others_gone = others_before.difference(&others_now);
+        let others_gone = others_gone.filter(|path| !unreadable.contains(path));
+        let others_gone: Vec<_> = others_gone.cloned().collect();
+        let others_new: Vec<_> = others_now.difference(&others_before).cloned().collect();
+        let like_others =
+            (self.cache).change_other_files(&self.vault_name, &others_gone, &others_new)?;
         drop(writing);
         #[cfg(test)]
         (self.meanwhile)(Step::Applied);
@@ -306,6 +346,13 @@ impl Follower {
                 None => self.event(EventType::NoteDeleted, path),
             });
             announced.insert(path, hash.map(String::as_str));
+        }
+        // Their text is the same, but links lead elsewhere. The list of notes says so, and the clients have to ask for it again.
+        for (path, hash) in &like_others {
+            if !announced.contains_key(path.as_str()) {
+                let event = self.event(EventType::NoteUpdated, path);
+                events.push(event.with_hash(hash.clone()));
+            }
         }
         // If this fails, some are announced twice.
         if let Err(error) = self.cache.announced(&self.vault_name, &announced) {
@@ -466,8 +513,10 @@ mod tests {
             for (path, text) in files {
                 write(&root, path, text);
             }
-            let notes = NativeVaultEngine.scan(&root).unwrap();
+            let notes = notes_in_folder(&root, "");
             let cache = VaultCache::open_in_memory().unwrap();
+            cache.set_other_files("v", &notes.others, &[]).unwrap();
+            let notes = notes.found;
             cache.reindex("v", &notes).unwrap();
             let search_index = SearchIndex::open_in_memory().unwrap();
             search_index.reindex("v", &notes).unwrap();
@@ -541,8 +590,10 @@ mod tests {
 
         /// The same, if the vault were opened now.
         fn expected(&self) -> Vec<String> {
-            let notes = NativeVaultEngine.scan(&self.root).unwrap();
+            let notes = notes_in_folder(&self.root, "");
             let cache = VaultCache::open_in_memory().unwrap();
+            cache.set_other_files("v", &notes.others, &[]).unwrap();
+            let notes = notes.found;
             cache.reindex("v", &notes).unwrap();
             let search_index = SearchIndex::open_in_memory().unwrap();
             search_index.reindex("v", &notes).unwrap();
@@ -603,7 +654,8 @@ mod tests {
         let mut contents = Vec::new();
         for select in [
             "SELECT path || '|' || title || '|' || content_hash FROM notes",
-            "SELECT source_path || '|' || raw_target FROM links",
+            "SELECT source_path || '|' || raw_target || '|' || coalesce(resolved_path, is_to_other) FROM links",
+            "SELECT path FROM other_files",
             "SELECT source_path || '|' || raw_target || '|dangling' FROM v_dangling_links",
             "SELECT note_path || '|' || tag FROM tags",
             "SELECT note_path || '|' || text FROM v_tasks",
@@ -1380,7 +1432,7 @@ mod tests {
             };
             let follower = Follower::new(&vault.state, "v").await.unwrap();
             (
-                follower.missed().map(|missed| missed.len()),
+                follower.missed().map(|missed| missed.notes.len()),
                 follower.follow(&changed),
             )
         };
@@ -1431,7 +1483,8 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
-        assert_eq!(missed, ["stays.md".to_string()].into());
+        assert_eq!(missed.notes, ["stays.md".to_string()].into());
+        assert!(missed.others.is_empty());
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -1474,6 +1527,69 @@ mod tests {
         assert_eq!(dangling().await, "new/b");
         assert!(vault.rename_by_request("old", "new").await);
         assert_eq!(dangling().await, "old/b");
+    }
+
+    /// A picture comes before a note whose name is that of the picture and `.md`.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn files_that_are_no_notes_change_where_links_lead() {
+        let mut vault = Vault::watched(&[
+            ("a/n.md", "![c](../s/c.png) ![[c.png]]"),
+            ("s/c.png.md", "word"),
+            ("s/d.pdf", ""),
+        ])
+        .await;
+        let in_list = async || {
+            let list = crate::routes::notes::list_notes(
+                State(vault.state.clone()),
+                UrlPath("v".to_string()),
+            );
+            let notes = list.await.unwrap().0;
+            let files = notes.into_iter().flat_map(|note| note.other_files);
+            files.collect::<Vec<_>>()
+        };
+        let links = async || {
+            let state = vault.state.read().await;
+            let conn = state.vaults["v"].cache.connection();
+            conn.query_row("SELECT count(resolved_path) FROM links", [], |row| {
+                row.get::<_, i64>(0)
+            })
+            .unwrap()
+        };
+        assert_eq!((links().await, in_list().await.len()), (2, 0));
+        let told = ["note.updated s/c.png.md"];
+
+        write(&vault.root, "s/c.png", "");
+        vault.wait_until_indexed("a new file").await;
+        assert_eq!((links().await, in_list().await), (0, vec!["s/c.png".to_string()]));
+        drop((links, in_list));
+        assert_eq!(vault.events_after(1).await, told);
+
+        // Nobody is interested in the others, nor in what is written to this one.
+        write(&vault.root, "s/c.png", "other");
+        write(&vault.root, "s/e.png", "");
+        fs::remove_file(vault.root.join("s/d.pdf")).unwrap();
+        vault.wait_until_indexed("others").await;
+        assert_eq!(vault.events().await, [""; 0]);
+
+        vault.rename("s/c.png", "s/x.png");
+        vault.wait_until_indexed("another name").await;
+        assert_eq!(vault.events_after(1).await, told);
+
+        // A folder without notes.
+        fs::create_dir(vault.root.join("p")).unwrap();
+        vault.rename("s/x.png", "p/c.png");
+        vault.wait_until_indexed("in a folder").await;
+        assert_eq!(vault.events_after(1).await, told);
+        fs::rename(vault.root.join("p"), vault.dir.path().join("p")).unwrap();
+        vault.wait_until_indexed("out of the vault").await;
+        assert_eq!(vault.events_after(1).await, told);
+
+        // The watcher was not there.
+        vault.watcher = None;
+        write(&vault.root, "s/c.png", "");
+        vault.watch().await;
+        vault.wait_until_indexed("without the watcher").await;
+        assert_eq!(vault.events_after(1).await, told);
     }
 
     #[tokio::test(flavor = "multi_thread")]

@@ -5,7 +5,7 @@ use serde_yaml::Value;
 use std::collections::HashSet;
 use tracing::warn;
 
-use crate::resolve::{Affected, key_of, name_key, resolve_vault};
+use crate::resolve::{Affected, change_other_files, key_of, name_key, resolve_vault};
 use crate::stop::{IsWanted, check_not_stopping};
 
 pub struct CacheIndexer<'a> {
@@ -119,6 +119,22 @@ impl<'a> CacheIndexer<'a> {
             self.fit_groups(vault_name)?;
             affected.resolve(self.conn, vault_name)
         })
+    }
+
+    /// See [`VaultCache::change_other_files`](crate::VaultCache::change_other_files).
+    pub(crate) fn change_other_files(
+        &self,
+        vault_name: &str,
+        removed: &[String],
+        added: &[String],
+    ) -> anyhow::Result<Vec<(String, String)>> {
+        self.conn.execute_batch("BEGIN IMMEDIATE TRANSACTION;")?;
+        let mut notes = Vec::new();
+        self.commit(|| {
+            notes = change_other_files(self.conn, vault_name, removed, added)?;
+            Ok(())
+        })?;
+        Ok(notes)
     }
 
     /// Ends the transaction that the caller began, after `work`, or takes everything back.

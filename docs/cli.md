@@ -292,7 +292,7 @@ To see the notes and lines, add --notes.
 Nothing was changed: this command only reads.
 ```
 
-- "Where they lead" is about [the one note that a link leads to](sql-views.md#where-a-link-leads). Before, a link counted for all notes with the name, so the others lose a backlink. A link to its own note led nowhere before.
+- "Where they lead" is about [the one note that a link leads to](sql-views.md#where-a-link-leads). Before, a link counted for all notes with the name, so the others lose a backlink. A link to its own note led nowhere before. Links to other files that are there, such as `![[chart.png]]`, were among those that lead nowhere, and are not any more. "Leads to another file now" is for a name such as `chart.png`, if there is a note `chart.png.md` and a picture `chart.png`.
 - There is one such part each for links, embeds, Markdown links to files, links to elsewhere, tags and inline fields in the text, and for properties, links in them, and tags that are only there. What is in the properties has the number 1 as its line.
 - A tag counts once in each note, as in the index. If a note has it in another place too, in the text or in the properties, it is not lost. So a tag of the text can become one that is only in the properties without a change in the list.
 - If Obsidian reads no properties in a note, for example because a name is there twice, all of them are lost, and the daemon has a warning for the note.

@@ -12,8 +12,10 @@ use crate::VaultCache;
 /// How it is another one. A link has one of these at most.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum LeadsElsewhere {
-    /// It led to notes, and leads to none now. There should not be any.
+    /// It led to notes, and leads to none now: there is another file with its name.
     Nowhere,
+    /// It leads to a file that is no note, and was among the links that lead nowhere.
+    OtherFile,
     /// It counted for several notes, and leads to one of them.
     OneOfSeveral,
     /// It leads to a note that it did not count for.
@@ -30,7 +32,10 @@ impl LeadsElsewhere {
     /// For people.
     pub fn text(self) -> &'static str {
         match self {
-            Self::Nowhere => "led to a note, and to none now",
+            Self::Nowhere => "led to a note, and leads to another file now",
+            Self::OtherFile => {
+                "leads to a file that is no note, and counted as leading nowhere"
+            }
             Self::OneOfSeveral => "counted for several notes, and leads to one of them now",
             Self::Another => "leads to another note",
             Self::Somewhere => "led to no note, and leads to one now",
@@ -52,21 +57,28 @@ pub struct LinkChange {
     pub how: LeadsElsewhere,
 }
 
-/// How many links there are that could lead to a note, and which of them lead elsewhere, by note and line.
-pub fn link_changes(notes: &[Note]) -> anyhow::Result<(usize, Vec<LinkChange>)> {
+/// How many links there are that could lead to a note, and which of them lead elsewhere, by note and line. `other_files` are those that are
+/// no notes.
+pub fn link_changes(
+    notes: &[Note],
+    other_files: &[String],
+) -> anyhow::Result<(usize, Vec<LinkChange>)> {
     const VAULT: &str = "v";
     let cache = VaultCache::open_in_memory()?;
+    cache.set_other_files(VAULT, other_files, &[])?;
     cache.reindex(VAULT, notes)?;
     let conn = cache.connection();
     let mut select = conn.prepare("SELECT path, title FROM notes")?;
     let rows = select.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
     let before = Before::of(rows.collect::<rusqlite::Result<Vec<_>>>()?);
     let mut select = conn.prepare(
-        "SELECT l.source_path, l.line_number, l.target_path, l.is_markdown, l.resolved_path,
+        "SELECT l.source_path, l.line_number, l.target_path, l.is_markdown, l.resolved_path, l.is_to_other,
                 EXISTS (SELECT 1 FROM v_dangling_links d WHERE d.source_path = l.source_path AND d.raw_target = l.raw_target)
          FROM links l WHERE l.target_path IS NOT NULL ORDER BY l.source_path, l.line_number",
     )?;
     let mut rows = select.query([])?;
+    // Many links say the same, and a name can be that of thousands of notes.
+    let mut known: HashMap<String, BTreeSet<&str>> = HashMap::new();
     let mut count = 0;
     let mut changes = Vec::new();
     while let Some(row) = rows.next()? {
@@ -77,11 +89,19 @@ pub fn link_changes(notes: &[Note]) -> anyhow::Result<(usize, Vec<LinkChange>)> 
         let how = if row.get(3)? {
             match now {
                 Some(_) => Some(LeadsElsewhere::Markdown),
-                None if row.get(5)? => Some(LeadsElsewhere::NoNoteInMarkdown),
+                None if row.get(6)? => Some(LeadsElsewhere::NoNoteInMarkdown),
                 None => None,
             }
         } else {
-            how(&before.leads(&path, &target), now.as_deref())
+            let led = known.get(&target);
+            let led = match led {
+                Some(led) => led,
+                None => known.entry(target.clone()).or_insert(before.leads(&target)),
+            };
+            match how(led, &path, now.as_deref()) {
+                None if row.get(5)? => Some(LeadsElsewhere::OtherFile),
+                how => how,
+            }
         };
         if let Some(how) = how {
             changes.push(LinkChange {
@@ -94,13 +114,15 @@ pub fn link_changes(notes: &[Note]) -> anyhow::Result<(usize, Vec<LinkChange>)> 
     Ok((count, changes))
 }
 
-fn how(before: &BTreeSet<&str>, now: Option<&str>) -> Option<LeadsElsewhere> {
+/// `before` are the notes with the name. The `source` of the link did not count.
+fn how(before: &BTreeSet<&str>, source: &str, now: Option<&str>) -> Option<LeadsElsewhere> {
+    let count = before.len() - usize::from(before.contains(source));
     match now {
-        None if before.is_empty() => None,
+        None if count == 0 => None,
         None => Some(LeadsElsewhere::Nowhere),
-        Some(_) if before.is_empty() => Some(LeadsElsewhere::Somewhere),
-        Some(now) if !before.contains(now) => Some(LeadsElsewhere::Another),
-        Some(_) if before.len() > 1 => Some(LeadsElsewhere::OneOfSeveral),
+        Some(_) if count == 0 => Some(LeadsElsewhere::Somewhere),
+        Some(now) if now == source || !before.contains(now) => Some(LeadsElsewhere::Another),
+        Some(_) if count > 1 => Some(LeadsElsewhere::OneOfSeveral),
         Some(_) => None,
     }
 }
@@ -130,14 +152,14 @@ impl Before {
         before
     }
 
-    fn leads(&self, source: &str, target: &str) -> BTreeSet<&str> {
+    fn leads(&self, target: &str) -> BTreeSet<&str> {
         let file = format!("{target}.md");
         let whole = [target, &file].map(|it| self.paths.get_key_value(it));
         let whole = whole.into_iter().flatten().map(|(path, ())| path);
         let titles = self.titles.get(target).into_iter().flatten();
         let ends = self.ends.get(&file.to_ascii_lowercase());
         let all = whole.chain(titles).chain(ends.into_iter().flatten());
-        all.map(String::as_str).filter(|it| *it != source).collect()
+        all.map(String::as_str).collect()
     }
 }
 
@@ -154,7 +176,7 @@ mod tests {
         let notes = [
             (
                 "a/n.md",
-                "---\nup: '[[m]]'\n---\n[[m]]\n[[only]]\n[[n]]\n[[gone]]\n[[t]]\n[x](only.md)\n[x](gone.md)\n[x](c.pdf)\n[[a/m#x]]\n![[STRA\u{df}E]]\n",
+                "---\nup: '[[m]]'\n---\n[[m]]\n[[only]]\n[[n]]\n[[gone]]\n[[t]]\n[x](only.md)\n[x](gone.md)\n[x](c.pdf)\n[[a/m#x]]\n![[STRA\u{df}E]]\n[[t.png]]\n![[c.pdf]]\n![[d.pdf]]\n",
             ),
             ("a/m.md", ""),
             ("b/m.md", ""),
@@ -162,10 +184,11 @@ mod tests {
             ("c/T.md", ""),
             ("d/x.md", "---\ntitle: t\n---\n"),
             ("stra\u{df}e.md", ""),
+            ("t.png.md", ""),
         ]
         .map(note);
-        let (count, changes) = link_changes(&notes).unwrap();
-        assert_eq!(count, 11);
+        let (count, changes) = link_changes(&notes, &["T.png".to_string(), "c.pdf".to_string()]).unwrap();
+        assert_eq!(count, 14);
         let found: Vec<_> = changes.iter().map(|it| (it.line, it.how)).collect();
         use LeadsElsewhere::*;
         assert_eq!(
@@ -178,6 +201,8 @@ mod tests {
                 (Some(9), Markdown),
                 (Some(10), NoNoteInMarkdown),
                 (Some(13), Somewhere),
+                (Some(14), Nowhere),
+                (Some(15), OtherFile),
             ]
         );
         assert!(changes.iter().all(|it| it.path == "a/n.md"));

@@ -46,9 +46,13 @@ function keyOf(text: string): string {
 	return normal(text).toLowerCase();
 }
 
-/** The shortest first, then by the alphabet. */
-function byLength(a: string, b: string): number {
-	return a.length - b.length || compare(a, b);
+/**
+ * The shortest first, then by the alphabet. Only the disk tells some apart, and then the one that is written as the library does comes
+ * first. `resolve.rs` in `notesmith-index` has the same order.
+ */
+function byPlace(a: string, b: string): number {
+	const [left, right] = [normal(a), normal(b)];
+	return left.length - right.length || compare(left, right) || Number(a !== left) - Number(b !== right) || compare(a, b);
 }
 
 /** By code points, as the daemon does. */
@@ -59,9 +63,15 @@ function compare(a: string, b: string): number {
 	return left[at].codePointAt(0)! - (right[at]?.codePointAt(0) ?? -1);
 }
 
+interface File {
+	path: string;
+	key: string;
+	isNote: boolean;
+}
+
 interface Names {
-	/** The notes by the key of the name of their file, the best first. */
-	files: Map<string, { path: string; key: string }[]>;
+	/** The files by the key of their name, the best first. Of those that are no notes, only the ones with the name of a note. */
+	files: Map<string, File[]>;
 	/** The notes by the key of their title, the best first. */
 	titles: Map<string, { path: string; title: string }[]>;
 }
@@ -78,9 +88,14 @@ function namesOf(notes: NoteSummary[]): Names {
 		if (all) all.push(value);
 		else map.set(key, [value]);
 	};
-	for (const { path, title } of [...notes].sort((a, b) => byLength(normal(a.path), normal(b.path)))) {
+	const others = new Set(notes.flatMap((it) => it.other_files ?? []));
+	const files = [
+		...notes.map(({ path, title }) => ({ path, title, isNote: true })),
+		...[...others].map((path) => ({ path, title: '', isNote: false }))
+	];
+	for (const { path, title, isNote } of files.sort((a, b) => byPlace(a.path, b.path))) {
 		const key = keyOf(path);
-		add(names.files, key.slice(key.lastIndexOf('/') + 1), { path, key });
+		add(names.files, key.slice(key.lastIndexOf('/') + 1), { path, key, isNote });
 		if (title) add(names.titles, keyOf(title), { path, title });
 	}
 	known.set(notes, names);
@@ -104,7 +119,7 @@ function withoutDots(link: string, folder: string): string {
 }
 
 /** The rules of Obsidian, as `resolver.rs` in `notesmith-ofm` has them. */
-function fileFor(name: string, names: Names, from: string): string | null {
+function fileFor(name: string, names: Names, from: string): File | null {
 	const key = keyOf(name);
 	const source = keyOf(from);
 	const folder = source.slice(0, source.lastIndexOf('/') + 1);
@@ -113,11 +128,11 @@ function fileFor(name: string, names: Names, from: string): string | null {
 	for (const wanted of [link, `${link}.md`]) {
 		const files = names.files.get(wanted.slice(wanted.lastIndexOf('/') + 1)) ?? [];
 		const whole = files.find((it) => it.key === wanted);
-		if (whole) return whole.path;
+		if (whole) return whole;
 		if (isWhole) continue;
 		const ends = files.filter((it) => it.key.endsWith(wanted));
 		const best = ends.find((it) => folder && it.key.startsWith(folder)) ?? ends[0];
-		if (best) return best.path;
+		if (best) return best;
 	}
 	return null;
 }
@@ -147,7 +162,9 @@ export function resolveWikilink(target: string, notes: NoteSummary[], from: stri
 	if (!name) return { path: null, candidates: [], name: '' };
 
 	const names = namesOf(notes);
-	const path = fileFor(name, names, from ?? '') ?? titleFor(name, names);
+	const file = fileFor(name, names, from ?? '');
+	// Another file is nothing to open here, but the link does not mean a note either.
+	const path = file ? file.isNote && file.path : titleFor(name, names);
 	if (path) return { path, candidates: [], name };
 
 	const lower = name.toLowerCase();

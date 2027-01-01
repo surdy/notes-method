@@ -161,7 +161,7 @@ impl Report {
                 Err(_) => report.unreadable.push(path),
             }
         }
-        (report.links, report.leads) = link_changes(&parsed)?;
+        (report.links, report.leads) = link_changes(&parsed, &notes.others)?;
         Ok(report)
     }
 

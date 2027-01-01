@@ -42,6 +42,7 @@ fn create_schema_in(conn: &Connection) -> rusqlite::Result<()> {
             DROP VIEW IF EXISTS v_streams;
             DROP TABLE IF EXISTS notes;
             DROP TABLE IF EXISTS note_suffixes;
+            DROP TABLE IF EXISTS other_files;
             DROP TABLE IF EXISTS fields;
             DROP TABLE IF EXISTS field_values;
             DROP TABLE IF EXISTS tags;
@@ -79,6 +80,16 @@ fn create_schema_in(conn: &Connection) -> rusqlite::Result<()> {
 
         CREATE INDEX IF NOT EXISTS idx_notes_name_key ON notes(vault_name, name_key);
         CREATE INDEX IF NOT EXISTS idx_notes_title_key ON notes(vault_name, title_key);
+
+        -- The files that are no notes. A link leads to one of them before it leads to a note with the same name and `.md` behind it.
+        CREATE TABLE IF NOT EXISTS other_files (
+            vault_name TEXT NOT NULL,
+            path TEXT NOT NULL,
+            name_key TEXT NOT NULL,
+            PRIMARY KEY (vault_name, path)
+        ) WITHOUT ROWID;
+
+        CREATE INDEX IF NOT EXISTS idx_other_files_name_key ON other_files(vault_name, name_key);
 
         CREATE TABLE IF NOT EXISTS fields (
             vault_name TEXT NOT NULL,
@@ -153,7 +164,9 @@ fn create_schema_in(conn: &Connection) -> rusqlite::Result<()> {
             -- The last part of `target_path`, as `name_key` of the notes.
             name_key TEXT,
             -- The note that the link leads to, if there is one.
-            resolved_path TEXT
+            resolved_path TEXT,
+            -- Whether it leads to a file that is no note.
+            is_to_other INTEGER NOT NULL DEFAULT 0
         );
 
         CREATE INDEX IF NOT EXISTS idx_links_name_key ON links(vault_name, name_key);
@@ -238,7 +251,7 @@ fn create_schema_in(conn: &Connection) -> rusqlite::Result<()> {
         JOIN notes n ON l.vault_name = n.vault_name AND l.source_path = n.path
         WHERE l.target_path IS NOT NULL;
 
-        -- The cache only knows the notes and not the other files. So a link in Markdown to one with another ending may well be good.
+        -- A link in Markdown to something with another ending can also mean a place out of the vault.
         DROP VIEW IF EXISTS v_dangling_links;
         CREATE VIEW v_dangling_links AS
         SELECT l.vault_name, l.source_path, n.title AS source_title,
@@ -247,6 +260,7 @@ fn create_schema_in(conn: &Connection) -> rusqlite::Result<()> {
         JOIN notes n ON l.vault_name = n.vault_name AND l.source_path = n.path
         WHERE l.target_path IS NOT NULL
           AND l.resolved_path IS NULL
+          AND NOT l.is_to_other
           AND (NOT l.is_markdown OR l.name_key LIKE '%.md' OR instr(l.name_key, '.') = 0);
 
         DROP VIEW IF EXISTS v_periodic;

@@ -29,6 +29,20 @@ fn resolved(cache: &VaultCache) -> Resolved {
     rows.unwrap().map(Result::unwrap).collect()
 }
 
+/// All links that lead to a file that is no note, by what they say.
+fn to_others(cache: &VaultCache) -> BTreeSet<(String, String)> {
+    let conn = cache.connection();
+    let mut select = conn
+        .prepare("SELECT source_path, raw_target FROM links WHERE is_to_other")
+        .unwrap();
+    let rows = select.query_map([], |row| Ok((row.get(0)?, row.get(1)?)));
+    rows.unwrap().map(Result::unwrap).collect()
+}
+
+fn strings(paths: &[&str]) -> Vec<String> {
+    paths.iter().map(ToString::to_string).collect()
+}
+
 fn dangling(cache: &VaultCache) -> Vec<String> {
     let conn = cache.connection();
     let mut select = conn
@@ -45,6 +59,8 @@ fn links_lead_where_the_app_says() {
     struct Group {
         about: String,
         notes: Vec<Vec<String>>,
+        #[serde(default)]
+        files: Vec<String>,
         links: Vec<(String, String, Option<String>)>,
     }
     let cases = concat!(
@@ -53,7 +69,7 @@ fn links_lead_where_the_app_says() {
     );
     let groups: Vec<Group> =
         serde_json::from_str(&std::fs::read_to_string(cases).unwrap()).unwrap();
-    assert_eq!(groups.len(), 5);
+    assert_eq!(groups.len(), 7);
     for group in groups {
         let mut texts: BTreeMap<&str, String> = BTreeMap::new();
         for note in &group.notes {
@@ -66,7 +82,23 @@ fn links_lead_where_the_app_says() {
         let notes: Vec<_> = texts.iter().map(|(path, text)| note(path, text)).collect();
         // The library writes what a link says in Unicode's form C.
         let wanted: Resolved = group.links.into_iter().collect();
-        assert_eq!(resolved(&cache(&notes)), wanted, "{}", group.about);
+        for is_first in [true, false] {
+            let cache = VaultCache::open_in_memory().unwrap();
+            let set = || cache.set_other_files(VAULT, &group.files, &[]).unwrap();
+            if is_first {
+                set();
+            }
+            // One by one, and the last first, which is no order that anything may depend on.
+            for note in notes.iter().rev() {
+                cache.update_note(VAULT, note).unwrap();
+            }
+            if !is_first {
+                set();
+            }
+            assert_eq!(resolved(&cache), wanted, "{}", group.about);
+            cache.reindex(VAULT, &notes).unwrap();
+            assert_eq!(resolved(&cache), wanted, "{}, anew", group.about);
+        }
     }
 }
 
@@ -120,6 +152,66 @@ fn links_in_markdown_and_in_properties_lead_somewhere_too() {
     assert_eq!(dangling(&cache), ["gone", "gone.md"]);
 }
 
+/// A picture comes before a note whose name is that of the picture and `.md`.
+#[test]
+fn other_files_come_and_go() {
+    let cache = cache(&[
+        note("a/n.md", "![c](<../s/c d.png>) ![[c d.png]] [[x.pdf]] ![[none.png]]"),
+        note("s/c d.png.md", ""),
+        note("t.md", "---\ntitle: x.pdf\n---\n"),
+        note("x.md", "[[s/c d.png]]"),
+    ]);
+    let leads = || {
+        let all = resolved(&cache).into_iter().filter_map(|it| it.2);
+        all.collect::<Vec<_>>()
+    };
+    let (chart, title) = ("s/c d.png.md", "t.md");
+    assert_eq!(leads(), [chart, chart, title, chart]);
+    assert_eq!(dangling(&cache), ["none.png"]);
+
+    let hash = |path: &str| cache.hash_of_note(VAULT, path).unwrap().unwrap();
+    let change = |gone: &[&str], new: &[&str]| {
+        let notes = cache.change_other_files(VAULT, &strings(gone), &strings(new));
+        let notes = notes.unwrap().into_iter();
+        notes.inspect(|(path, its)| assert_eq!(*its, hash(path))).map(|it| it.0).collect::<Vec<_>>()
+    };
+    assert_eq!(change(&[], &["s/C d.PNG", "s/other.png"]), [chart]);
+    assert_eq!(leads(), [title]);
+    assert_eq!(to_others(&cache).len(), 3);
+    assert_eq!(dangling(&cache), ["none.png"]);
+    let like = cache.files_like_notes(VAULT).unwrap();
+    assert_eq!(like, [(chart.to_string(), ["s/C d.PNG".to_string()].into())].into());
+
+    // In another folder it only has the name.
+    assert_eq!(change(&["s/C d.PNG"], &["y/c d.png", "x.pdf"]), [chart, title]);
+    assert_eq!(leads(), [chart, chart]);
+    assert_eq!(change(&["y/c d.png", "x.pdf"], &["none.png"]), [chart, title]);
+    assert_eq!(leads(), [chart, chart, title, chart]);
+    assert!(dangling(&cache).is_empty());
+}
+
+#[test]
+fn other_files_that_could_not_be_looked_at_stay() {
+    let cache = cache(&[]);
+    let set = |files: &[&str], unreadable: &[&str]| {
+        let unreadable = strings(unreadable);
+        cache.set_other_files(VAULT, &strings(files), &unreadable).unwrap();
+        cache.other_files_in_folder(VAULT, "").unwrap().into_iter().collect::<Vec<_>>()
+    };
+    let all = ["a/b.png", "a0.png", "ab/c.png", "d.png"];
+    assert_eq!(set(&all, &[]), all);
+    assert_eq!(set(&["e.png"], &["a"]), ["a/b.png", "e.png"]);
+    assert_eq!(set(&[], &[""]), ["a/b.png", "e.png"]);
+    assert_eq!(set(&all, &[]), all);
+    let below = cache.other_files_in_folder(VAULT, "a").unwrap();
+    assert_eq!(below, ["a/b.png".to_string()].into());
+    assert!(cache.has_other_file(VAULT, "d.png").unwrap());
+    assert!(!cache.has_other_file(VAULT, "D.png").unwrap());
+    // The notes are others.
+    cache.reindex(VAULT, &[note("n.md", "")]).unwrap();
+    assert_eq!(set(&all, &[]), all);
+}
+
 /// Changes a vault at random, and compares it with one that was made anew.
 #[test]
 fn after_each_change_the_links_are_those_of_a_new_index() {
@@ -128,7 +220,8 @@ fn after_each_change_the_links_are_those_of_a_new_index() {
         state = state.wrapping_mul(1_103_515_245).wrapping_add(12_345);
         (state >> 16) as usize % below
     };
-    const PATHS: [&str; 12] = [
+    const OTHERS: [&str; 5] = ["k", "a/k.png", "x/K.png", "u\u{308}.png", "\u{fc}.png"];
+    const PATHS: [&str; 15] = [
         "n.md",
         "N.md",
         "a/n.md",
@@ -141,9 +234,12 @@ fn after_each_change_the_links_are_those_of_a_new_index() {
         "a/\u{fc}.md",
         "k.md",
         "b/k.md",
+        "k.png.md",
+        "b/\u{fc}.png.md",
+        "u\u{308}.png.md",
     ];
-    const TITLES: [&str; 6] = ["m", "M", "x/y", "n", "Title", "\u{fc}"];
-    const LINKS: [&str; 14] = [
+    const TITLES: [&str; 7] = ["m", "M", "x/y", "n", "Title", "\u{fc}", "k.png"];
+    const LINKS: [&str; 18] = [
         "[[n]]",
         "[[N.md]]",
         "[[a/n]]",
@@ -158,10 +254,15 @@ fn after_each_change_the_links_are_those_of_a_new_index() {
         "[l](../n)",
         "[[b/k]]",
         "[[/m]]",
+        "![[k.png]]",
+        "![l](a/k.png)",
+        "[[/k.png]]",
+        "[[\u{fc}.png]]",
     ];
     let cache = cache(&[]);
     let mut texts: BTreeMap<&str, String> = BTreeMap::new();
-    let mut found = 0;
+    let mut others = BTreeSet::new();
+    let (mut found, mut found_others) = (0, 0);
     for step in 0..600 {
         let mut changed = Vec::new();
         let mut removed = Vec::new();
@@ -204,10 +305,26 @@ fn after_each_change_the_links_are_those_of_a_new_index() {
                     .unwrap();
             }
         }
+        if random(4) == 0 {
+            let other = OTHERS[random(OTHERS.len())].to_string();
+            let is_new = others.insert(other.clone());
+            if !is_new {
+                others.remove(&other);
+            }
+            let (new, gone) = if is_new { (vec![other], vec![]) } else { (vec![], vec![other]) };
+            cache.change_other_files(VAULT, &gone, &new).unwrap();
+        }
         let all: Vec<_> = texts.iter().map(|(path, text)| note(path, text)).collect();
-        let anew = resolved(&self::cache(&all));
+        let new = VaultCache::open_in_memory().unwrap();
+        let files: Vec<_> = others.iter().cloned().collect();
+        new.set_other_files(VAULT, &files, &[]).unwrap();
+        new.reindex(VAULT, &all).unwrap();
+        assert_eq!(to_others(&cache), to_others(&new), "step {step}: {texts:?}");
+        found_others += to_others(&new).len();
+        let anew = resolved(&new);
         found += anew.iter().filter(|it| it.2.is_some()).count();
         assert_eq!(resolved(&cache), anew, "step {step}: {texts:?}");
     }
     assert!(found > 1000, "{found}");
+    assert!(found_others > 100, "{found_others}");
 }

@@ -462,6 +462,7 @@ pub async fn reindex_vault(
     let InFolder {
         found: notes,
         unreadable,
+        others,
     } = in_place(|| notes_in_folder(&root, ""));
     // Again, because it can go while the notes are read.
     check().await?;
@@ -484,6 +485,9 @@ pub async fn reindex_vault(
         let unread = vault.cache.unread(&vault_name, &unreadable, &notes)?;
         if !query.search_only {
             let periodic = &vault.vault_config.load().periodic;
+            vault
+                .cache
+                .set_other_files(&vault_name, &others, &unreadable)?;
             vault
                 .cache
                 .reindex_except(&vault_name, &unread, &notes, periodic)?;

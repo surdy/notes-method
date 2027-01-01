@@ -72,16 +72,18 @@ describe('resolveWikilink — confident matches', () => {
 });
 
 describe('resolveWikilink — the cases that the index has too', () => {
-	type Group = { about: string; notes: [string, string?][]; links: [string, string, string | null][] };
+	type Group = { about: string; notes: [string, string?][]; files?: string[]; links: [string, string, string | null][] };
 	const groups: Group[] = JSON.parse(
 		readFileSync(resolve(process.cwd(), '../../test-fixtures/link-resolution/cases.json'), 'utf8')
 	);
 
-	it('has them', () => expect(groups.length).toBe(5));
-	for (const { about, notes, links } of groups) {
+	it('has them', () => expect(groups.length).toBe(7));
+	for (const { about, notes, files, links } of groups) {
 		it(about, () => {
 			// The daemon gives the name of the file as the title of a note that has none.
 			const all = notes.map(([path, title]) => note(path, title ?? path.replace(/^.*\//, '').replace(/\.md$/, '')));
+			// The daemon gives each to the notes that are like it.
+			all[0].other_files = files;
 			const found = links.map(([from, link]) => [from, link, resolveWikilink(link, all, from).path]);
 			expect(found).toEqual(links);
 			const reversed = [...all].reverse();

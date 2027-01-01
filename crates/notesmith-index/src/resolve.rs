@@ -4,6 +4,9 @@
 //! The answer stands beside each link, and depends on all other notes. A link can only lead to a note with its last part as the name of
 //! the file or as the end of the title. So after a change only the links with these names are asked for again, and the library only needs to know the notes
 //! with that name.
+//!
+//! Files that are no notes count as well: `[[chart.png]]` leads to the picture, and only without it to a note `chart.png.md`. So the
+//! cache has their paths, and no link leads to a note as long as one of them fits.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -131,36 +134,136 @@ fn named(conn: &Connection, vault_name: &str, path: &str) -> rusqlite::Result<Op
     found.optional()
 }
 
-/// The notes to whose file a link with this key can lead.
+/// Takes files that are no notes out of the cache and puts others in. In a transaction of the caller. The notes to which links may lead
+/// now that led elsewhere before, or the other way round, with their hashes.
+pub(crate) fn change_other_files(
+    conn: &Connection,
+    vault_name: &str,
+    removed: &[String],
+    added: &[String],
+) -> anyhow::Result<Vec<(String, String)>> {
+    let mut keys = BTreeSet::new();
+    let mut remove =
+        conn.prepare_cached("DELETE FROM other_files WHERE vault_name = ?1 AND path = ?2")?;
+    for path in removed {
+        remove.execute([vault_name, path])?;
+        keys.insert(name_key(path));
+    }
+    let mut add = conn.prepare_cached(
+        "INSERT OR REPLACE INTO other_files (vault_name, path, name_key) VALUES (?1, ?2, ?3)",
+    )?;
+    for path in added {
+        let key = name_key(path);
+        add.execute([vault_name, path, &key])?;
+        keys.insert(key);
+    }
+    let mut is_linked = conn.prepare_cached(
+        "SELECT EXISTS (SELECT 1 FROM links WHERE vault_name = ?1 AND name_key = ?2)",
+    )?;
+    for key in &keys {
+        check_not_stopping()?;
+        if is_linked.query_row([vault_name, key], |row| row.get(0))? {
+            Notes::with(conn, vault_name, key)?.resolve_all()?;
+        }
+    }
+    let mut notes = Vec::new();
+    for_each_like_a_file(conn, vault_name, |note, hash, key| {
+        if keys.contains(key) {
+            notes.push((note.to_string(), hash.to_string()));
+        }
+        Ok(())
+    })?;
+    notes.dedup();
+    Ok(notes)
+}
+
+/// For each note that some links find by a name that a file can have as well, such as `chart.png`: its path, its hash and the key of the
+/// name.
+fn for_each_like_a_file(
+    conn: &Connection,
+    vault_name: &str,
+    mut with: impl FnMut(&str, &str, &str) -> rusqlite::Result<()>,
+) -> rusqlite::Result<()> {
+    let mut select = conn.prepare_cached(
+        "SELECT path, content_hash, name_key, title_key FROM notes
+         WHERE vault_name = ?1 AND (name_key LIKE '%.%.md' OR title_key LIKE '%.%')
+         ORDER BY path",
+    )?;
+    let mut rows = select.query([vault_name])?;
+    while let Some(row) = rows.next()? {
+        let (path, hash): (String, String) = (row.get(0)?, row.get(1)?);
+        let file: String = row.get(2)?;
+        let title: Option<String> = row.get(3)?;
+        let file = file.strip_suffix(".md").unwrap_or_default();
+        let title = title.as_deref().map(name_key).unwrap_or_default();
+        for key in [file, title.as_str()] {
+            if !key.is_empty() {
+                with(&path, &hash, key)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The other files with the name of a note or its title, by the path of the note. Whoever resolves links on his own has to know them,
+/// and needs no others.
+pub(crate) fn files_like_notes(
+    conn: &Connection,
+    vault_name: &str,
+) -> rusqlite::Result<HashMap<String, BTreeSet<String>>> {
+    let mut all: HashMap<String, BTreeSet<String>> = HashMap::new();
+    let mut select = conn
+        .prepare_cached("SELECT path FROM other_files WHERE vault_name = ?1 AND name_key = ?2")?;
+    for_each_like_a_file(conn, vault_name, |note, _, key| {
+        for file in select.query_map([vault_name, key], |row| row.get(0))? {
+            all.entry(note.to_string()).or_default().insert(file?);
+        }
+        Ok(())
+    })?;
+    Ok(all)
+}
+
+/// The files to which a link with this key can lead.
 struct Notes<'a> {
     conn: &'a Connection,
     vault_name: &'a str,
     key: &'a str,
     files: Files,
-    /// The paths in the vault, by how [`Files`] writes them.
-    paths: HashMap<String, String>,
+    /// The paths in the vault, by how [`Files`] writes them, and whether it is a note.
+    paths: HashMap<String, (String, bool)>,
 }
 
 struct Row {
     id: i64,
     source: String,
     target: String,
-    resolved: Option<String>,
+    to: To,
+}
+
+/// Where a link leads.
+#[derive(Clone, PartialEq)]
+enum To {
+    Note(String),
+    OtherFile,
+    Nowhere,
 }
 
 impl<'a> Notes<'a> {
     fn with(conn: &'a Connection, vault_name: &'a str, key: &'a str) -> rusqlite::Result<Self> {
         let mut select = conn.prepare_cached(
-            "SELECT path FROM notes WHERE vault_name = ?1 AND name_key IN (?2, ?2 || '.md')",
+            "SELECT path, 1 FROM notes WHERE vault_name = ?1 AND name_key IN (?2, ?2 || '.md')
+             UNION ALL SELECT path, 0 FROM other_files WHERE vault_name = ?1 AND name_key = ?2
+             ORDER BY path",
         )?;
-        let found = select.query_map([vault_name, key], |row| row.get::<_, String>(0))?;
+        let found = select.query_map([vault_name, key], |row| Ok((row.get(0)?, row.get(1)?)))?;
         let mut paths = HashMap::new();
-        for path in found {
-            let path = path?;
+        for found in found {
+            let (path, is_note): (String, bool) = found?;
             let normal = normal_path(&path);
-            // Two files can have names that only the disk tells apart. Then it is the one that is written as the library does.
+            // Two files can have names that only the disk tells apart. Then it is the one that is written as the library does, or else the
+            // first by the alphabet. The reading view and the app do the same.
             if normal == path || !paths.contains_key(&normal) {
-                paths.insert(normal, path);
+                paths.insert(normal, (path, is_note));
             }
         }
         Ok(Self {
@@ -174,7 +277,7 @@ impl<'a> Notes<'a> {
 
     fn resolve_all(&self) -> rusqlite::Result<()> {
         self.resolve(
-            "SELECT rowid, source_path, target_path, resolved_path FROM links
+            "SELECT rowid, source_path, target_path, resolved_path, is_to_other FROM links
              WHERE vault_name = ?1 AND name_key = ?2",
             params![self.vault_name, self.key],
         )
@@ -182,7 +285,7 @@ impl<'a> Notes<'a> {
 
     fn resolve_in(&self, source: &str) -> rusqlite::Result<()> {
         self.resolve(
-            "SELECT rowid, source_path, target_path, resolved_path FROM links
+            "SELECT rowid, source_path, target_path, resolved_path, is_to_other FROM links
              WHERE vault_name = ?1 AND name_key = ?2 AND source_path = ?3",
             params![self.vault_name, self.key, source],
         )
@@ -195,29 +298,42 @@ impl<'a> Notes<'a> {
                 id: row.get(0)?,
                 source: row.get(1)?,
                 target: row.get(2)?,
-                resolved: row.get(3)?,
+                to: match (row.get(3)?, row.get(4)?) {
+                    (Some(note), _) => To::Note(note),
+                    (None, true) => To::OtherFile,
+                    (None, false) => To::Nowhere,
+                },
             })
         })?;
         // By what the link says. It is the same for all notes that have it.
         let mut titles: HashMap<String, Option<String>> = HashMap::new();
         let mut update = self
             .conn
-            .prepare_cached("UPDATE links SET resolved_path = ?2 WHERE rowid = ?1")?;
+            .prepare_cached("UPDATE links SET resolved_path = ?2, is_to_other = ?3 WHERE rowid = ?1")?;
         for row in rows.collect::<rusqlite::Result<Vec<_>>>()? {
             let file = self.files.file(&row.source, &row.target);
-            let resolved = match file {
-                Some(file) => self.paths.get(&file).cloned(),
-                None => match titles.get(&row.target) {
-                    Some(known) => known.clone(),
-                    None => {
-                        let found = self.by_title(&row.target)?;
-                        titles.insert(row.target, found.clone());
-                        found
-                    }
-                },
+            let to = match file.and_then(|file| self.paths.get(&file)) {
+                Some((note, true)) => To::Note(note.clone()),
+                Some((_, false)) => To::OtherFile,
+                None => {
+                    let titled = match titles.get(&row.target) {
+                        Some(known) => known.clone(),
+                        None => {
+                            let found = self.by_title(&row.target)?;
+                            titles.insert(row.target, found.clone());
+                            found
+                        }
+                    };
+                    titled.map_or(To::Nowhere, To::Note)
+                }
             };
-            if resolved != row.resolved {
-                update.execute(params![row.id, resolved])?;
+            if to != row.to {
+                let (note, is_to_other) = match to {
+                    To::Note(note) => (Some(note), false),
+                    To::OtherFile => (None, true),
+                    To::Nowhere => (None, false),
+                };
+                update.execute(params![row.id, note, is_to_other])?;
             }
         }
         Ok(())
@@ -235,7 +351,10 @@ impl<'a> Notes<'a> {
         let wanted = normal_path(title);
         let best = best.into_iter().min_by_key(|(path, title)| {
             let is_other = normal_path(title) != wanted;
-            (is_other, path.encode_utf16().count(), path.clone())
+            let normal = normal_path(path);
+            let length = normal.encode_utf16().count();
+            let is_not_normal = normal != *path;
+            (is_other, length, normal, is_not_normal, path.clone())
         });
         Ok(best.map(|(path, _)| path))
     }

@@ -69,5 +69,33 @@
       ["n.md", "Hard space", "Hard\u00a0space.md"],
       ["n.md", "Caf\u00e9 list", "n.md"]
     ]
+  },
+  {
+    "about": "names that only the disk tells apart: the one that is written as the library does, or else the first by the alphabet",
+    "notes": [
+      ["x/Bu\u0308cher list.md"], ["x/B\u00fccher\u00a0list.md"], ["Bu\u0308cher.md"], ["B\u00fccher.md"],
+      ["u\u0308.md", "Same"], ["aa.md", "Same"], ["xo\u0308.md", "Both"], ["x\u00f6.md", "Both"]
+    ],
+    "links": [
+      ["aa.md", "B\u00fccher list", "x/Bu\u0308cher list.md"],
+      ["aa.md", "B\u00fccher", "B\u00fccher.md"],
+      ["aa.md", "same", "u\u0308.md"],
+      ["aa.md", "Both", "x\u00f6.md"]
+    ]
+  },
+  {
+    "about": "another file with the name comes before a note with `.md` behind it, and before a title",
+    "notes": [["a/n.md"], ["shared/Sea chart.png.md"], ["b/only.png.md"], ["pics.zip.md"], ["t.md", "plan.pdf"], ["s.md", "either/or.png"]],
+    "files": ["shared/Sea chart.png", "a/pics.zip", "x/plan.pdf", "x/or.png"],
+    "links": [
+      ["a/n.md", "Sea chart.png", null],
+      ["a/n.md", "../shared/sea CHART.png", null],
+      ["a/n.md", "Sea chart.png.md", "shared/Sea chart.png.md"],
+      ["a/n.md", "only.png", "b/only.png.md"],
+      ["a/n.md", "pics.zip", null],
+      ["a/n.md", "/pics.zip", "pics.zip.md"],
+      ["a/n.md", "plan.pdf", null],
+      ["a/n.md", "either/or.png", "s.md"]
+    ]
   }
 ]

@@ -275,6 +275,75 @@ fn yaml(value: &Value) -> Json {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::corpus;
+    use notesmith_index::VaultCache;
+    use notesmith_ofm::normal_path;
+    use notesmith_vault::can_be_other_file;
+    use std::path::Path;
+
+    /// `unresolvedLinks` only tells whether links lead somewhere. This is about where, for those to notes: the index does not say to which
+    /// other file one leads.
+    #[test]
+    fn links_lead_to_the_notes_that_obsidian_says() {
+        let repository = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let mut wrong = Vec::new();
+        let (mut count, mut to_others) = (0, 0);
+        for vault in corpus::load(&repository).unwrap() {
+            let name = VaultName::new(&vault.name);
+            let texts = vault.documents.iter();
+            let texts = texts.filter_map(|it| Some((&it.path, text(it).ok()?)));
+            let made = vault.made.iter().map(|(path, text)| (path, text.as_str()));
+            let notes = texts.chain(made).map(|(path, text)| {
+                notesmith_vault::parse_note(&name, &VaultPath::new(path), text)
+            });
+            let notes: Vec<_> = notes.collect();
+            let others = vault.files.iter().filter(|path| can_be_other_file(path));
+            let others: Vec<_> = others.cloned().collect();
+            let cache = VaultCache::open_in_memory().unwrap();
+            cache.set_other_files(&vault.name, &others, &[]).unwrap();
+            cache.reindex(&vault.name, &notes).unwrap();
+
+            let index = cache.connection();
+            let mut select = index
+                .prepare("SELECT resolved_path, is_to_other FROM links WHERE source_path = ?1")
+                .unwrap();
+            for document in &vault.documents {
+                let Ok(metadata) = &document.metadata else {
+                    continue;
+                };
+                let metadata: serde_json::Value = serde_json::from_str(metadata).unwrap();
+                let (mut wanted, mut wanted_others) = (BTreeMap::new(), 0);
+                for (path, times) in metadata["resolvedLinks"].as_object().into_iter().flatten() {
+                    let times = times.as_u64().unwrap();
+                    if can_be_other_file(path) {
+                        wanted_others += times;
+                    } else {
+                        wanted.insert(path.clone(), times);
+                    }
+                }
+                let (mut found, mut found_others) = (BTreeMap::new(), 0);
+                let rows = select.query_map([&document.path], |row| {
+                    Ok((row.get::<_, Option<String>>(0)?, row.get::<_, bool>(1)?))
+                });
+                for (note, is_to_other) in rows.unwrap().map(Result::unwrap) {
+                    if let Some(note) = note {
+                        *found.entry(normal_path(&note)).or_default() += 1;
+                    }
+                    found_others += u64::from(is_to_other);
+                }
+                count += wanted.values().sum::<u64>();
+                to_others += wanted_others;
+                if (&found, found_others) != (&wanted, wanted_others) {
+                    let (vault, path) = (&vault.name, &document.path);
+                    wrong.push(format!(
+                        "{vault}/{path}: {found:?} {found_others}, but {wanted:?} {wanted_others}"
+                    ));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{} of {count}: {wrong:#?}", wrong.len());
+        assert!(count > 500 && to_others > 20, "{count} {to_others}");
+    }
 
     /// Notes that git cannot hold were there for Obsidian.
     #[test]

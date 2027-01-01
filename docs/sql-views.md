@@ -187,6 +187,9 @@ Each link leads to one note at most, by these rules, which are those of Obsidian
    shortest path, then the alphabet.
 4. If no file fits, a note with this `title`. Of several, one with the same capitals comes first, then the shortest path.
 
+Files that are no notes count in 2 and 3 as well: `[[chart.png]]` leads to the picture `chart.png`, and only without it to a note `chart.png.md`. `resolved_path`
+is NULL then, as it is always a note.
+
 Links in Markdown, `[a](b.md)`, follow the same rules. The app opens the same note when a link is clicked.
 
 A note with `links_unknown` in [`v_notes`](#v_notes) can have links that are not here:
@@ -200,9 +203,9 @@ SELECT path, links_unknown FROM v_notes WHERE links_unknown IS NOT NULL;
 Links
 whose target does not resolve to any note in the vault — i.e. concepts referenced
 but with no page. This is the **dangling-links lint signal** (issue #265): the
-rows of `v_backlinks` without a `resolved_path`, see [Where a link leads](#where-a-link-leads).
-A link to its own note is not dangling. External links never are. The index knows only the notes, so for other files it cannot say: a link or an image in Markdown to one,
-such as `![a](b.png)`, is never here, and an embed of one, `![[b.png]]`, always is.
+rows of `v_backlinks` that lead nowhere, see [Where a link leads](#where-a-link-leads).
+A link to its own note is not dangling. External links never are. Nor is a link or an embed that leads to another file of the vault, such as `![[b.png]]` if there is a `b.png`. If there is none,
+it is in the list, but a link or an image in Markdown, `![a](b.png)`, is not.
 
 | Column | Type | Description |
 |--------|------|-------------|

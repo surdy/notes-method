@@ -401,6 +401,8 @@ List all notes in a vault from the SQLite cache.
 
 `tags` are all tags of the note, as in the `tags` table: those in its properties, also if they are called `Tags`, and those in its text. `frontmatter.tags` has the same, and is empty if nothing that the note has there is a tag. It is not there if the note has neither.
 
+`other_files` is mostly not there. A note `chart.png.md`, or one with the title `chart.png`, has there the paths of the files `chart.png` in the vault, because `[[chart.png]]` leads to one of these and not to the note.
+
 ### `GET /api/v/{vault}/notes/{path...}`
 
 Fetch a single note with full metadata (body, links, tags, tasks, inline fields, blocks).
