@@ -13,7 +13,7 @@ use std::{
 use anyhow::Context;
 use notesmith_config::{VaultConfig, migration};
 use notesmith_core::VaultPath;
-use notesmith_vault::FileStamp;
+use notesmith_vault::{FileStamp, can_be_other_file};
 use notify::{
     Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher,
     event::{CreateKind, ModifyKind, RemoveKind},
@@ -486,10 +486,10 @@ async fn run_canary_check_once(
     let Some((follower, missed)) = find_missed(state, vault_name).await? else {
         return Ok(());
     };
-    let diff = missed.len();
+    let diff = missed.notes.len() + missed.others.len();
 
     tracing::warn!(
-        "canary check for {vault_name}: {diff} notes are only on the disk or only in the cache; triggering rescan"
+        "canary check for {vault_name}: {diff} files are only on the disk or only in the cache; triggering rescan"
     );
 
     let previous_health = watcher_state.health();
@@ -641,6 +641,8 @@ struct Pending {
     configs: HashMap<ConfigKey, ConfigChange>,
     /// Relative to the vault. Whether they are there now shows the disk.
     notes: BTreeSet<String>,
+    /// Other files that may have come or gone.
+    others: BTreeSet<String>,
     /// What can be a folder that was renamed, moved, deleted or that appeared, relative to the
     /// vault. The system does not tell of the notes in it, and not always that it is a folder.
     folders: BTreeSet<String>,
@@ -706,6 +708,9 @@ impl Pending {
                 // The system does not tell of what is in it.
                 self.configs.insert(ConfigKey::Vault, action.into());
             }
+            if is_move(&event.kind) && can_be_other_file(&relative_path) {
+                self.others.insert(relative_path.clone());
+            }
             if can_be_folder && !is_reserved() {
                 self.folders.insert(relative_path);
             }
@@ -726,11 +731,16 @@ fn can_change_list(root: &Path, event: &notify::Result<Event>) -> bool {
                 .any(|name| notesmith_core::is_reserved_folder(&name.to_string_lossy()))
         })
     };
-    let moves = matches!(
-        event.kind,
+    event.need_rescan()
+        || is_move(&event.kind) && (event.paths.is_empty() || !event.paths.iter().all(is_reserved))
+}
+
+/// Whether something may have come, gone or got another name.
+fn is_move(kind: &EventKind) -> bool {
+    matches!(
+        kind,
         EventKind::Create(_) | EventKind::Remove(_) | EventKind::Modify(ModifyKind::Name(_))
-    );
-    event.need_rescan() || moves && (event.paths.is_empty() || !event.paths.iter().all(is_reserved))
+    )
 }
 
 fn is_change(event: &Event) -> bool {
@@ -770,7 +780,7 @@ async fn follow_notes(
     vault_name: &str,
     pending: &mut Pending,
 ) -> anyhow::Result<()> {
-    if pending.notes.is_empty() && pending.folders.is_empty() {
+    if pending.notes.is_empty() && pending.others.is_empty() && pending.folders.is_empty() {
         return Ok(());
     }
     let Some(follower) = Follower::new(state, vault_name).await else {
@@ -778,6 +788,7 @@ async fn follow_notes(
     };
     let mut changed = Changed {
         notes: pending.notes.clone(),
+        others: pending.others.clone(),
         ..Changed::default()
     };
     for path in &pending.folders {
@@ -788,15 +799,16 @@ async fn follow_notes(
     }
     follower.follow(&changed)?;
     pending.notes.clear();
+    pending.others.clear();
     pending.folders.clear();
     Ok(())
 }
 
-/// The notes that came or went without the watcher, and what can update them.
+/// The files that came or went without the watcher, and what can update them.
 pub(crate) async fn find_missed(
     state: &SharedAppState,
     vault_name: &str,
-) -> anyhow::Result<Option<(Follower, BTreeSet<String>)>> {
+) -> anyhow::Result<Option<(Follower, Changed)>> {
     let mut waited = false;
     loop {
         let Some(follower) = Follower::new(state, vault_name).await else {
@@ -823,11 +835,8 @@ async fn follow_missed(
     vault_name: &str,
     loaded_state: &WatcherState,
 ) -> anyhow::Result<()> {
-    if let Some((follower, notes)) = find_missed(state, vault_name).await? {
-        follower.follow(&Changed {
-            notes,
-            ..Changed::default()
-        })?;
+    if let Some((follower, missed)) = find_missed(state, vault_name).await? {
+        follower.follow(&missed)?;
     }
     loaded_state.set_at_load(None);
     Ok(())

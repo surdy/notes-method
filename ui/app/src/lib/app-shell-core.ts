@@ -60,6 +60,8 @@ export interface AppShellWindowTarget {
 }
 
 export interface AppShellEventSource {
+	/** When it is time to load what the events tell about. */
+	ready?: Promise<void>;
 	close: () => void;
 }
 
@@ -104,7 +106,8 @@ export interface AppShellDependencies {
 	logger?: Pick<Console, 'error'>;
 }
 
-function changeOf({ type, path, from, hash }: VaultEvent): VaultChange | null {
+function changeOf({ type, path, from, hash, paths }: VaultEvent): VaultChange | null {
+	if (type === 'file.changed') return paths ? { files: paths } : 'any';
 	// Without `from` nobody knows which note is gone.
 	if (type === 'cache.rebuilt' || (type === 'note.moved' && !from)) return 'any';
 	if (type === 'note.updated' || type === 'task.updated') return { paths: [path], hash, hasNewNames: false };
@@ -117,6 +120,8 @@ export function classifyAppShellEvent(event: VaultEvent): AppShellEvent {
 		event.type.startsWith('note.') ||
 		event.type === 'note.captured' ||
 		event.type === 'daily.created' ||
+		// The list names some of them.
+		event.type === 'file.changed' ||
 		event.type === 'cache.rebuilt';
 
 	let sidebarConfigChanged = false;
@@ -283,9 +288,26 @@ export function createAppShell(callbacks: AppShellCallbacks, dependencies: AppSh
 		}
 	}
 
-	function connectToVault(vault: string) {
+	/**
+	 * Listens to a vault, and only then shows it and loads its notes. So nothing changes in between unheard. It ends early if another one is
+	 * shown meanwhile.
+	 */
+	async function openVault(vault: string, show: () => void) {
 		sseConnection?.close();
-		sseConnection = dependencies.connectSSE(vault, handleEvent, () => performResync(true));
+		let early: VaultEvent[] | null = [];
+		const onEvent = (event: VaultEvent) => void (early ? early.push(event) : handleEvent(event));
+		const connection = dependencies.connectSSE(vault, onEvent, () => performResync(true));
+		sseConnection = connection;
+		// Such as after the settings: the window has shown its note at once.
+		const wasShown = dependencies.vaultStore.currentVault === vault;
+		await connection.ready;
+		if (sseConnection !== connection) return;
+		show();
+		const heard = early;
+		early = null;
+		heard.forEach(handleEvent);
+		await Promise.resolve(dependencies.vaultStore.loadNotes());
+		if (wasShown) callbacks.onVaultChange('any');
 	}
 
 	async function refreshVaultRegistrations() {
@@ -336,11 +358,11 @@ export function createAppShell(callbacks: AppShellCallbacks, dependencies: AppSh
 		}
 
 		vaultProblem = problemOf(registrations, nextVault);
-		dependencies.vaultStore.currentVault = nextVault;
-		dependencies.vaultStore.clearError();
-		await Promise.resolve(dependencies.vaultStore.loadNotes());
+		await openVault(nextVault, () => {
+			dependencies.vaultStore.currentVault = nextVault;
+			dependencies.vaultStore.clearError();
+		});
 		callbacks.onNotesChanged();
-		connectToVault(nextVault);
 	}
 
 	async function init(vaultParam: string | null, vaults: string[]) {
@@ -368,11 +390,10 @@ export function createAppShell(callbacks: AppShellCallbacks, dependencies: AppSh
 			}
 
 			vaultProblem = problemOf(registrations, vault);
-			dependencies.vaultStore.currentVault = vault;
-			dependencies.tabStore.restoreTabs();
-			await dependencies.vaultStore.loadNotes();
-
-			connectToVault(vault);
+			await openVault(vault, () => {
+				dependencies.vaultStore.currentVault = vault;
+				dependencies.tabStore.restoreTabs();
+			});
 		} catch (error) {
 			logger.error('Failed to initialize Notesmith app shell', error);
 		}

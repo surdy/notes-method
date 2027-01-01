@@ -284,17 +284,22 @@ Tags, once for each note: 830 so far, 842 as in Obsidian: 2 lost, 14 new, 0 not 
       2  lost: in a formula (in 1 note)
      14  new: with letters beyond A to Z, or a digit at its start (in 9 notes)
 …
+Where they lead: 5611 links could lead to a note, 58 otherwise than so far
+     41  counted for several notes, and leads to one of them now (in 20 notes)
+     17  led to no note, and leads to one now (in 12 notes)
+
 To see the notes and lines, add --notes.
 Nothing was changed: this command only reads.
 ```
 
+- "Where they lead" is about [the one note that a link leads to](sql-views.md#where-a-link-leads). Before, a link counted for all notes with the name, so the others lose a backlink. A link to its own note led nowhere before. Links to other files that are there, such as `![[chart.png]]`, were among those that lead nowhere, and are not any more. "Leads to another file now" is for a name such as `chart.png`, if there is a note `chart.png.md` and a picture `chart.png`.
 - There is one such part each for links, embeds, Markdown links to files, links to elsewhere, tags and inline fields in the text, and for properties, links in them, and tags that are only there. What is in the properties has the number 1 as its line.
 - A tag counts once in each note, as in the index. If a note has it in another place too, in the text or in the properties, it is not lost. So a tag of the text can become one that is only in the properties without a change in the list.
 - If Obsidian reads no properties in a note, for example because a name is there twice, all of them are lost, and the daemon has a warning for the note.
 - "Too large" are notes that Notesmith cannot read as Obsidian does. All that they had is lost, and the index says that it is unknown.
 - "Nested too deep" are notes with a part that has [more levels](obsidian-differences.md) than Notesmith reads. The index has the rest, and says that something may be missing.
 - A note can be a symbolic link to a file outside of the folder. Such a note is counted, because the index has it too, and the output says how many there are. Folders that are links are not entered.
-- `--format json` has the same numbers, and with `--notes` also `changes`, `too_large_notes`, `too_deep_paths`, `outside_paths`, `unreadable_paths` and `missing_paths`.
+- `--format json` has the same numbers, and with `--notes` also `changes`, `too_large_notes`, `links_that_lead_elsewhere`, `too_deep_paths`, `outside_paths`, `unreadable_paths` and `missing_paths`.
 
 ---
 

@@ -26,14 +26,14 @@ const PAGE = {
 	tasks: [task(6), task(20, 'done')]
 };
 
-type Answers = { html?: string; copy?: object; body?: (path: string) => string; page?: (route: Route, count: number) => Promise<void>; toggle?: (route: Route) => Promise<void> };
+type Answers = { html?: string; notes?: () => Promise<void>; copy?: object; body?: (path: string) => string; page?: (route: Route, count: number) => Promise<void>; toggle?: (route: Route) => Promise<void> };
 
 /** The app with an answer for each question, as the daemon gives it (`plans/viewer-switch.md`). */
 async function open(page: Page, { notePage = 1, isNew = true, isShown = true, ...answers }: Answers & { notePage?: number; isNew?: boolean; isShown?: boolean } = {}) {
 	// The dev server compiles the whole app for the first page that needs it.
 	test.setTimeout(90_000);
 	const asked: string[] = [];
-	await page.route(/^https?:\/\/[^/]+\/api\//, (route) => {
+	await page.route(/^https?:\/\/[^/]+\/api\//, async (route) => {
 		const path = new URL(route.request().url()).pathname;
 		asked.push(path);
 		if (path.endsWith('/api/app/vaults')) {
@@ -59,6 +59,7 @@ async function open(page: Page, { notePage = 1, isNew = true, isShown = true, ..
 			return route.fulfill({ json });
 		}
 		if (path.endsWith('/sidebar-config')) return route.fulfill({ json: { views: [] } });
+		if (path.endsWith('/notes')) await answers.notes?.();
 		const notes = ['Note', 'Other', 'Third'].map((title) => ({ path: `${title}.md`, title, tags: [] }));
 		return route.fulfill({ json: path.endsWith('/notes') ? notes : [] });
 	});
@@ -683,6 +684,94 @@ test('a key or a button that was pressed on the page before does not count for t
 	expect(sent).toEqual([]);
 	await page.keyboard.press('Space');
 	await expect.poll(() => sent).toHaveLength(1);
+});
+
+test.describe('a page is loaded again when a file that it embeds comes or goes', () => {
+	const picture = '<p>a picture <span class="internal-embed image-embed is-loaded" src="in/chart.png"><img src="in/chart.png"></span></p>';
+	const none = '<p>no picture <span class="internal-embed file-embed mod-empty" src="in/chart.png">gone</span></p>';
+	const answer = (isThere: boolean) => ({ json: { ...PAGE, parts: [{ file: 'Note.md', frame: '', html: isThere ? picture : none }], tasks: [] } });
+	const files = (page: Page, paths?: string[]) => tell(page, 'file.changed', '', { paths });
+
+	test('whatever the list of notes does', async ({ page }) => {
+		let isThere = true;
+		const asked = await openWithEvents(page, { page: (route) => route.fulfill(answer(isThere)) });
+		const image = page.locator('.note-html img');
+		await expect(image).toHaveCount(1);
+		await page.route(/\/notes$/, (route) => route.fulfill({ status: 503, json: { error: 'made up' } }));
+		const loads = loadsOf(asked);
+		for (const [at, now] of [false, true, false, true].entries()) {
+			isThere = now;
+			await files(page, at === 2 ? undefined : ['x.png', 'Else/Chart.PNG']);
+			await expect(image).toHaveCount(now ? 1 : 0);
+			expect(loadsOf(asked)).toBe(loads + at + 1);
+		}
+		await files(page, ['in/other.png', 'chart.png/x.pdf']);
+		await tell(page, 'note.updated', 'chart.png.md', { hash: 'x' });
+		await page.waitForTimeout(1500);
+		expect(loadsOf(asked)).toBe(loads + 4);
+	});
+
+	test('also while the first page is on its way', async ({ page }) => {
+		let isThere = true;
+		const asked = await openWithEvents(page, {
+			async page(route, count) {
+				const now = answer(isThere);
+				if (count === 1) {
+					await expect.poll(() => page.evaluate(() => (window as unknown as { streams: unknown[] }).streams.length)).toBeGreaterThan(0);
+					await files(page, ['in/other.png']);
+					isThere = false;
+					await files(page, ['in/chart.png']);
+					await page.waitForTimeout(1000);
+				}
+				await route.fulfill(now);
+			}
+		});
+		await expect(page.locator('.note-html')).toContainText('no picture');
+		await page.waitForTimeout(1500);
+		expect(loadsOf(asked)).toBe(2);
+	});
+});
+
+test.describe('what changes at the start is on the page', () => {
+	const picture = (isNew: boolean) =>
+		`<span class="internal-embed ${isNew ? 'file-embed mod-empty' : 'image-embed is-loaded'}" src="in/chart.png">${isNew ? 'new text' : 'old text'}</span>`;
+	const changes = {
+		'a picture goes': { event: ['file.changed', '', { paths: ['in/chart.png'] }], parts: (isNew: boolean) => [{ file: 'Note.md', frame: '', html: `<p>${picture(isNew)}</p>` }] },
+		'an embedded note changes': { event: ['note.updated', 'Other.md', { hash: 'x' }], parts: (isNew: boolean) => [PAGE.parts[0], { ...PAGE.parts[1], html: `<p>${isNew ? 'new text' : 'old text'}</p>` }] }
+	} as const;
+	for (const [name, { event, parts }] of Object.entries(changes)) {
+		for (const [late, list, stream] of [['the list', 2500, 0], ['the events', 0, 2500], ['both', 2500, 2500], ['nothing', 0, 0]] as const) {
+			test(`${name}, and ${late} comes late`, async ({ page }) => {
+				let [isNew, lists] = [false, 0];
+				await fakeEvents(page, stream);
+				const asked = await open(page, {
+					async notes() {
+						lists += 1;
+						if (lists === 1) await new Promise((done) => setTimeout(done, list));
+					},
+					page: (route) => route.fulfill({ json: { ...PAGE, parts: parts(isNew), tasks: [] } })
+				});
+				const note = page.locator('.note-html');
+				await expect(note).toContainText('old text');
+				expect(loadsOf(asked)).toBe(1);
+				isNew = true;
+				// The daemon tells only those who listen.
+				const isHeard = await page.evaluate(() => (window as unknown as { streams: unknown[] }).streams.length > 0);
+				expect(isHeard).toBe(stream === 0);
+				if (isHeard) await tell(page, ...(event as unknown as [string, string, object]));
+				await expect(note).toContainText('new text');
+				await page.waitForTimeout(3000);
+				expect(loadsOf(asked)).toBe(2);
+			});
+		}
+	}
+
+	test('and if nothing does, everything is loaded once', async ({ page }) => {
+		const asked = await openWithEvents(page, {});
+		await page.waitForTimeout(1500);
+		expect(loadsOf(asked)).toBe(1);
+		expect(asked.filter((path) => path.endsWith('/notes'))).toHaveLength(1);
+	});
 });
 
 test('a change of an embedded note counts also while the page is loaded after a click', async ({ page }) => {

@@ -1,5 +1,5 @@
-//! `v_dangling_links` and `vault_stats` both resolve the targets of links to notes. This
-//! compares them with the rules written out in Rust, and sees that the work they take
+//! `v_dangling_links` and `vault_stats` both go by where the links lead. This
+//! compares them with the rules written out in another way, and sees that the work they take
 //! grows with the vault and not with links times notes.
 
 mod common;
@@ -41,17 +41,42 @@ fn dangling(cache: &VaultCache) -> BTreeSet<(String, String)> {
         .unwrap()
 }
 
-/// Whether a link to `target` means the note: by its title, by its path with or without
-/// `.md`, or by the end of its path in any case.
-fn means(target: &str, path: &str, title: Option<&str>) -> bool {
-    let stem = path.rsplit('/').next().unwrap().trim_end_matches(".md");
-    let file = format!("{target}.md");
-    title.unwrap_or(stem) == target
-        || path == target
-        || path == file
-        || path
-            .to_ascii_lowercase()
-            .ends_with(&format!("/{}", file.to_ascii_lowercase()))
+/// The path of the note that a link to `target` in `source` leads to. By the whole path or its end, in any case, with or without `.md`:
+/// first in or below the folder of `source`, then the shortest path, then by the alphabet. If there is none, by the title.
+fn lead<'a>(
+    source: &str,
+    target: &str,
+    notes: &'a [(String, Option<String>, Vec<String>)],
+) -> Option<&'a str> {
+    let lower = str::to_lowercase;
+    let folder = lower(source.rsplit_once('/').map_or("", |(folder, _)| folder));
+    let order = |path: &str| (path.encode_utf16().count(), path.to_string());
+    for link in [lower(target), lower(target) + ".md"] {
+        let paths = notes.iter().map(|(path, ..)| path.as_str());
+        let whole = paths.clone().filter(|path| lower(path) == link);
+        if let Some(path) = whole.min_by_key(|path| order(path)) {
+            return Some(path);
+        }
+        // With a folder in it, that can be the end of a longer name.
+        let end = if link.contains('/') {
+            link
+        } else {
+            format!("/{link}")
+        };
+        let ends = paths.filter(|path| lower(path).ends_with(&end));
+        let best = ends.min_by_key(|path| {
+            let is_near = !folder.is_empty() && lower(path).starts_with(&format!("{folder}/"));
+            (!is_near, order(path))
+        });
+        if best.is_some() {
+            return best;
+        }
+    }
+    let titles = notes.iter().filter_map(|(path, title, _)| {
+        let title = title.as_deref()?;
+        (lower(title) == lower(target)).then_some((title != target, order(path), path.as_str()))
+    });
+    titles.min().map(|(.., path)| path)
 }
 
 #[test]
@@ -95,17 +120,16 @@ fn links_find_their_notes_by_the_same_rules_everywhere() {
         let mut edges = BTreeSet::new();
         for (source, _, targets) in &notes {
             for target in targets {
-                let found = notes
-                    .iter()
-                    .filter(|(path, title, _)| {
-                        path != source && means(target, path, title.as_deref())
-                    })
-                    .map(|(path, ..)| (source.clone(), path.clone()))
-                    .collect::<Vec<_>>();
-                if found.is_empty() {
-                    expected_dangling.insert((source.clone(), target.clone()));
+                match lead(source, target, &notes) {
+                    None => {
+                        expected_dangling.insert((source.clone(), target.clone()));
+                    }
+                    // A link to the note itself is a good one, but connects nothing.
+                    Some(path) if path == source => {}
+                    Some(path) => {
+                        edges.insert((source.clone(), path.to_string()));
+                    }
                 }
-                edges.extend(found);
             }
         }
         let linked = edges

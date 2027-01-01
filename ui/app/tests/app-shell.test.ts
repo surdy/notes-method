@@ -658,3 +658,51 @@ timestamp: new Date().toISOString()
 assert.equal(updated.externalNotePath, 'Inbox/Refactor.md');
 assert.equal(updated.externalNoteHash, null);
 });
+
+test('createAppShell loads what the events tell about only when it hears them', { concurrency: false }, async () => {
+	stubSvelteRunes();
+
+	const vaultStore = createVaultStoreStub();
+	const tabStore = createTabStoreStub();
+	const { calls, callbacks } = createCallbacks();
+	const connections: { vault: string; tell: (event: object) => void; setReady: () => void }[] = [];
+	const { createAppShell } = await import('../src/lib/app-shell-core.ts');
+	const shell = createAppShell(callbacks, {
+		connectSSE: (vault, onEvent) => {
+			let setReady = () => {};
+			const ready = new Promise<void>((resolve) => (setReady = resolve));
+			connections.push({ vault, tell: onEvent, setReady });
+			return { ready, close() {} };
+		},
+		listVaults: async () => [{ name: 'work', is_default: true }],
+		registerHotkeys: () => () => {},
+		vaultStore,
+		tabStore,
+		targetWindow: createWindowStub().window
+	});
+	const event = { vault: 'work', type: 'file.changed', path: '', paths: ['a.png'], timestamp: '' };
+
+	const first = shell.init('work', []);
+	await settleAsyncWork();
+	connections[0].tell(event);
+	assert.deepEqual([vaultStore.currentVault, tabStore.restoreTabsCalls, vaultStore.loadNotesCalls], ['', 0, 0]);
+	assert.deepEqual(calls.vaultChanges, []);
+	connections[0].setReady();
+	await first;
+	assert.deepEqual([vaultStore.currentVault, tabStore.restoreTabsCalls, vaultStore.loadNotesCalls], ['work', 1, 2]);
+	assert.deepEqual(calls.vaultChanges, [{ files: ['a.png'] }]);
+
+	// The window is shown again, and the page was there before the connection.
+	const second = shell.init('work', []);
+	await settleAsyncWork();
+	connections[1].setReady();
+	await second;
+	assert.deepEqual(calls.vaultChanges.slice(1), ['any']);
+
+	const third = shell.init('work', []);
+	await settleAsyncWork();
+	shell.teardown();
+	connections[2].setReady();
+	await third;
+	assert.equal(tabStore.restoreTabsCalls, 2);
+});

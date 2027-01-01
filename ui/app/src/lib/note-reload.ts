@@ -1,7 +1,9 @@
 /** When the page of a note is loaded again after changes in the vault. */
 
-/** What is new in a vault. `'any'`: nobody knows, or the daemon has started again. */
-export type VaultChange = 'any' | { paths: string[]; hash?: string; hasNewNames: boolean };
+import { fileKeyOf, stripAnchor } from './editor/wikilink-resolver.ts';
+
+/** What is new in a vault. `'any'`: nobody knows, or the daemon has started again. `files` are no notes, and came, went or got another name. */
+export type VaultChange = 'any' | { paths: string[]; hash?: string; hasNewNames: boolean } | { files: string[] };
 
 export interface PageFiles {
 	path: string;
@@ -11,10 +13,17 @@ export interface PageFiles {
 	files: ReadonlySet<string>;
 	/** Whether something is embedded that is not there. */
 	isMissingSome: boolean;
+	/** What is embedded, as the links say it. */
+	embeds: readonly string[];
 }
 
-export function isAffected({ path, hash, files, isMissingSome }: PageFiles, change: VaultChange): boolean {
+export function isAffected({ path, hash, files, isMissingSome, embeds }: PageFiles, change: VaultChange): boolean {
 	if (change === 'any') return true;
+	if ('files' in change) {
+		// Which of several files with one name is shown can be another one now.
+		const names = new Set(change.files.map(fileKeyOf));
+		return embeds.some((link) => names.has(fileKeyOf(stripAnchor(link))));
+	}
 	// Such as after a click on a task: the page has it already.
 	const isKnown = (changed: string) => changed === path && change.hash !== undefined && change.hash === hash;
 	return (change.hasNewNames && isMissingSome) || change.paths.some((changed) => files.has(changed) && !isKnown(changed));

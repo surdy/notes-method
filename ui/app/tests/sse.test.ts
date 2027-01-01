@@ -267,3 +267,38 @@ test('an answer that is no stream of events is not read on', () =>
 		assert.equal(isCancelled, true);
 		connection.close();
 	}));
+
+test('connectSSE is ready when it is open, or soon if it does not open', () =>
+	withStreams(async (streams) => {
+		const start = () => {
+			const seen = { ready: false, reconnects: 0 };
+			const connection = connectSSE('work', () => {}, () => (seen.reconnects += 1));
+			void connection.ready.then(() => (seen.ready = true));
+			return { seen, connection, stream: streams.at(-1)! };
+		};
+		const fast = start();
+		await settled();
+		assert.equal(fast.seen.ready, false);
+		await fast.stream.open();
+		mock.timers.tick(600);
+		await settled();
+		assert.deepEqual(fast.seen, { ready: true, reconnects: 0 });
+
+		// What was loaded meanwhile can be old.
+		const slow = start();
+		mock.timers.tick(600);
+		await settled();
+		assert.deepEqual(slow.seen, { ready: true, reconnects: 0 });
+		await slow.stream.open();
+		assert.deepEqual(slow.seen, { ready: true, reconnects: 1 });
+
+		const refused = start();
+		await refused.stream.open(new Response('', { status: 503 }));
+		assert.deepEqual(refused.seen, { ready: true, reconnects: 0 });
+
+		const closed = start();
+		closed.connection.close();
+		await settled();
+		assert.equal(closed.seen.ready, true);
+		for (const { connection } of [fast, slow, refused]) connection.close();
+	}));

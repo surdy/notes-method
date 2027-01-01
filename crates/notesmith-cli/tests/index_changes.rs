@@ -89,6 +89,9 @@ Links in properties: 0 so far, 1 as in Obsidian: 0 lost, 1 new, 0 not the same
 Tags only in properties, once for each note: 0 so far, 1 as in Obsidian: 0 lost, 1 new, 0 not the same
       1  new: tags that are written in another way than as a list called `tags` (in 1 note)
 
+Where they lead: 6 links could lead to a note, 2 otherwise than so far
+      2  a link in Markdown to a note that is not there, for which nobody asked (in 1 note)
+
 Another line number: 3 links, because the lines of the properties count too
 
 Notes and lines:
@@ -100,6 +103,8 @@ Notes and lines:
   n.md:7: tag new, with letters beyond A to Z, or a digit at its start
   n.md:8: external link other, of another kind
   n.md:8: markdown link other, says something else
+  n.md:1: a link in Markdown to a note that is not there, for which nobody asked
+  n.md:8: a link in Markdown to a note that is not there, for which nobody asked
 
 Nothing was changed: this command only reads.
 ";
