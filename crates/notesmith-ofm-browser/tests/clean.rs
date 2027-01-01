@@ -1292,7 +1292,7 @@ fn shape_without_x(html: &str) -> Vec<Node> {
                 .is_some_and(|(Node::Element(it, ..) | Node::Text(it, _))| *it > depth)
         };
         let is_empty = matches!(&node, Node::Element(depth, name, _)
-            if matches!(name.as_str(), "a" | "b" | "i") && !is_in(*depth));
+            if matches!(name.as_str(), "b" | "i" | "u") && !is_in(*depth));
         if !is_empty {
             shown.push(node);
         }
@@ -1321,7 +1321,7 @@ const PLACES: [&str; 26] = [
     "<div><table><i>b<tbody><x></x>F<tr><td>a</table></div>",
     "<div><table><i>b<tbody><p><x>F</x></p><tr><td>a</table></div>",
     "<div><table><i>b<b>c<tbody><x></b>F<tr><td>a</table></div>",
-    "<div><table><i>b<b>c<a>d<tbody><x></b>F<tr><td>a</table></div>",
+    "<div><table><i>b<b>c<u>d<tbody><x></b>F<tr><td>a</table></div>",
     "<div><table><b>b<tbody><x>q</b>F<tr><td>a</table></div>",
     "<div><table><b>b<tbody><x><br></b>F<tr><td>a</table></div>",
     "<div><table><i>b<tbody><p>F</p><tr><td>a</table></div>",
@@ -1415,11 +1415,12 @@ fn hidden_fields_behind_what_is_left_out() {
 }
 
 /// Around them, what is not on our page and what starts again. Something is right behind each `x`, as a block there would be in the formats
-/// that start again before the `x`, and they are in the block for us. That has nothing to do with the fields.
+/// that start again before the `x`, and they are in the block for us. And without links, which go into one another only for a browser. Both
+/// have nothing to do with the fields.
 #[test]
 fn hidden_fields_among_others_are_where_a_browser_has_them() {
     const TAGS: [&str; 10] = [
-        "i", "b", "a", "p", "div", "table", "tbody", "tr", "td", "caption",
+        "i", "b", "u", "p", "div", "table", "tbody", "tr", "td", "caption",
     ];
     const X: [&str; 6] = [
         "<x><input type=hidden>",
@@ -1449,9 +1450,7 @@ fn hidden_fields_among_others_are_where_a_browser_has_them() {
         let page = page(&source);
         check_balance(&page);
         let expected = shape_without_x(&source);
-        if !has_link_in_link(&expected) {
-            assert_eq!(shape_without_x(&page), expected, "{source}\n{page}");
-        }
+        assert_eq!(shape_without_x(&page), expected, "{source}\n{page}");
     }
 }
 
@@ -1463,6 +1462,21 @@ fn what_stays_in_a_table_stays_in_the_inner_one() {
     check_balance(&page);
     assert_eq!(shape(&page), shape(source), "{page}");
     assert!(page.contains("<table><li"), "{page}");
+}
+
+/// White space before a text stays between the columns, which end with the text.
+#[test]
+fn white_space_between_columns_stays_there() {
+    for source in [
+        "<table><col> x</table><wbr>",
+        "<table><col> <!-- c --> x y <tr><td>a</table><wbr>",
+        "<table><col> < x</table><wbr>",
+        "<table><colgroup> x<col> </table><wbr>",
+    ] {
+        let page = page(source);
+        check_balance(&page);
+        assert_eq!(shape(&page), shape(source), "{source}\n{page}");
+    }
 }
 
 /// What leaves each of them is right before it, also if it comes only behind a table in a cell.

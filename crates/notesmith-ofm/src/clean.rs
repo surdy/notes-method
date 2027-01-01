@@ -1648,11 +1648,22 @@ impl<'p> Cleaner<'p> {
         } else {
             text
         };
+        // Between columns, the white space before a text stays, and only the text moves.
+        let is_in_columns = self.gone.is_none() && self.open.last_is("colgroup");
+        let rest = text.trim_start_matches(is_space);
+        if is_in_columns && !is_blank && rest.len() < text.len() {
+            let (before, rest) = text.split_at(text.len() - rest.len());
+            self.text(before);
+            self.text(rest);
+            self.last_text = self.at + length;
+            return;
+        }
         // In a table, white space stays, and all else moves before it. That goes for all of the text up to the next tag or comment, and a `<`
         // that starts no tag is a part of it. What is in an element that is gone has moved with that.
         let goes_on = self.last_text == self.at;
         self.last_text = self.at + length;
-        let stays = is_blank && self.gone.is_none() && !goes_on && !self.is_sign(self.last_text);
+        let is_alone = is_in_columns || !goes_on && !self.is_sign(self.last_text);
+        let stays = is_blank && self.gone.is_none() && is_alone;
         let leaves = self.open.is_beside_own_cells() && !stays;
         // White space counts beside a table, but not in it.
         let is_blank = is_blank && !leaves;
