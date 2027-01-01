@@ -175,7 +175,7 @@ fn check_copy(source: &str, path: &str, resolver: &dyn Resolver) -> String {
         scope size span src start style title valign value width ";
     let note = parse(source).unwrap();
     let copy = write_copy(&note, path, &Options::default(), resolver, &|_, _| {
-        Some(b"GIF89a".to_vec())
+        Some(b"GIF89a\x01\0\x01\0\0\0\0,\0\0\0\0\x01\0\x01\0\0\x02\0;".to_vec())
     })
     .unwrap();
     let (_, body) = copy.split_once("<body>").unwrap();
