@@ -112,7 +112,7 @@ The note is also the user's. A changed document does not write its note anew:
   (`source_path`, `source_hash`, `source_mtime`, `ingested_at`, `text_hash`, `reason_hash`). The
   worker takes a value for its own if it looks like one: a `title` that is also the
   heading or the file name, one of the three `status` values, a number as a count, a `reason` with the hash
-  `reason_hash`. A line with a comment is never removed. A `reason` of an older
+  `reason_hash`. A line with a comment is never removed, except for that of `reason_hash`. A `reason` of an older
   version has no hash, so one that names the error of a parser stays.
 - The text is replaced only if its hash is still `text_hash`. The hash is taken
   without regard to line endings and empty lines at the end, which editors change.
@@ -172,7 +172,8 @@ append-only ledger at `raw/log.md`:
 ```
 
 - **Status tokens:** `ingested | reingest | kept | renamed | failed | unsupported`.
-  `kept` (§4a) ends with ` | new_text=` and the path of the second note.
+  `kept` (§4a) ends with ` | new_text=` and the path of the second note. `failed`
+  ends with ` | reason=` and the error if the note could not be saved.
 - **Steady-state no-ops are not logged.** With a periodic scheduler (default 5
   min) an unchanged file recurs every tick; logging it would drown the signal
   and grow the append-only file unboundedly. `Unchanged` outcomes are therefore

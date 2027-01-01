@@ -286,6 +286,16 @@ impl IngestWorker {
         format!("{}/{}", self.raw_dir, LEDGER_FILENAME)
     }
 
+    /// An error on one line, and without the place of the vault: the ledger can be shared with it.
+    fn ledger_reason(&self, error: &str) -> String {
+        let root = self.vault_root.to_string_lossy();
+        let error = match root.as_ref() {
+            "" | "/" | "." => error.to_string(),
+            root => error.replace(root, "<vault>"),
+        };
+        error.replace(['\r', '\n'], " ")
+    }
+
     /// Append one greppable line per state-changing action to the per-vault
     /// ingestion ledger (#264). Steady-state no-ops (`Unchanged`) are skipped so
     /// the append-only log stays a meaningful audit trail rather than a
@@ -311,6 +321,9 @@ impl IngestWorker {
             }
             if let Some(path) = &item.new_text_path {
                 lines.push_str(&format!(" | new_text={path}"));
+            }
+            if let Some(error) = &item.error {
+                lines.push_str(&format!(" | reason={}", self.ledger_reason(error)));
             }
             lines.push('\n');
         }
@@ -553,7 +566,12 @@ impl IngestWorker {
                     (done.flatten(), is_read)
                 }
             };
-            if note.as_ref().is_some_and(|note| *note != old) {
+            let is_done = || self.known_second(engine, document, seconds).is_some();
+            let will_write = match &note {
+                Some(note) => *note != old,
+                None => keeps_text && !is_done(),
+            };
+            if will_write {
                 // Nothing may be written beside a note that must stay as it is.
                 let hash = blake3_of(&old);
                 match check_move(&self.vault_root, &path, &path, &hash, false) {
@@ -608,14 +626,10 @@ impl IngestWorker {
         document: &Document,
         seconds: &[SecondNote],
     ) -> Result<(String, bool), IngestError> {
-        let known = || {
-            let known = seconds.iter().filter(|s| s.from == document.source_path);
-            known.map(|second| VaultPath::new(second.note_path.as_str()))
-        };
-        if let Some(path) = known().find(|path| self.has_text_of(engine, path, document)) {
+        if let Some(path) = self.known_second(engine, document, seconds) {
             return Ok((path.to_string(), false));
         }
-        for path in known() {
+        for path in seconds_of(document, seconds) {
             if self.update_second(engine, &path, note_path, document)? {
                 return Ok((path.to_string(), true));
             }
@@ -641,6 +655,16 @@ impl IngestWorker {
             path = numbered(&wanted, number);
         }
         unreachable!("the numbers do not end")
+    }
+
+    /// The second note with the text of this version of the document, if the scan has seen one.
+    fn known_second(
+        &self,
+        engine: &NativeVaultEngine,
+        document: &Document,
+        seconds: &[SecondNote],
+    ) -> Option<VaultPath> {
+        seconds_of(document, seconds).find(|path| self.has_text_of(engine, path, document))
     }
 
     /// Whether this is a second note with the text of this version of the document.
@@ -894,6 +918,7 @@ impl IngestWorker {
         }
         if let Some(reason) = &document.reason {
             fm_put(&mut fm, "reason", reason.as_str().into());
+            fm_put(&mut fm, "reason_hash", update::hash_text(reason).into());
         }
         fm_put(&mut fm, "text_hash", update::hash_text(&text).into());
         let yaml = serde_yaml::to_string(&serde_yaml::Value::Mapping(fm)).unwrap_or_default();
@@ -993,6 +1018,11 @@ impl IngestWorker {
         files.sort_by(|a, b| a.rel_path.cmp(&b.rel_path));
         files
     }
+}
+
+fn seconds_of(document: &Document, seconds: &[SecondNote]) -> impl Iterator<Item = VaultPath> {
+    let of_document = seconds.iter().filter(|s| s.from == document.source_path);
+    of_document.map(|second| VaultPath::new(second.note_path.as_str()))
 }
 
 fn write_error(path: &VaultPath, error: NotesmithError) -> IngestError {
@@ -1155,6 +1185,16 @@ mod tests {
         let worker = IngestWorker::new("/vault", "raw", "ingested");
         assert_eq!(worker.note_path_for("raw/talk.pdf"), "ingested/talk.md");
         assert_eq!(worker.note_path_for("raw/sub/a.epub"), "ingested/sub/a.md");
+    }
+
+    #[test]
+    fn the_ledger_does_not_say_where_the_vault_is() {
+        let reason = |root: &str| {
+            let worker = IngestWorker::new(root, "raw", "ingested");
+            worker.ledger_reason("no: /a/vault/x.md\nis\r\nread-only")
+        };
+        assert_eq!(reason("/a/vault"), "no: <vault>/x.md is  read-only");
+        assert_eq!(reason("."), "no: /a/vault/x.md is  read-only");
     }
 
     #[test]

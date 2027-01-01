@@ -533,7 +533,8 @@ per-vault append-only ledger at `raw/log.md` (#264):
 ```
 
 Status tokens are `ingested | reingest | kept | renamed | failed | unsupported`. An
-entry with `kept` ends with ` | new_text=` and the path of the second note. The JSON
+entry with `kept` ends with ` | new_text=` and the path of the second note, and one for a
+note that could not be saved with ` | reason=` and the error. The JSON
 output lists these pairs in `new_texts`, and the text output has a line for each. Notes that could not be saved are in `errors`, with the reason.
 Steady-state no-ops (unchanged files) are intentionally **not** logged, so the
 ledger stays a meaningful audit trail rather than a per-tick heartbeat. The

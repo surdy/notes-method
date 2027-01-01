@@ -912,8 +912,27 @@ fn a_note_that_cannot_be_saved_holds_up_no_other_and_nothing_is_written() {
     assert!(error.contains("ingested/talk.md is read-only"), "{error}");
     assert_eq!(note(root, "talk.md"), mine);
     assert_eq!(notes(root), ["talk.md", "z.md"]);
+    let log = fs::read_to_string(root.join("raw/log.md")).unwrap();
+    let line = log.lines().find(|line| line.contains("status=failed"));
+    let line = line.unwrap();
+    assert!(line.ends_with(&format!(" | reason={error}")), "{line}");
+
+    // The same if its properties cannot say which version is done.
+    set_read_only(&path, false);
+    let fixed = "---\nsource_path: raw/talk.pdf\nsource_hash: &h old\nb: *h\n---\nmine";
+    edit(root, "talk.md", |_| fixed.to_string());
+    set_read_only(&path, true);
+    assert_eq!(worker(root).run().unwrap().failed(), 1);
+    assert_eq!(notes(root), ["talk.md", "z.md"]);
+    // With a second note that is there already, there is nothing to write.
+    set_read_only(&path, false);
+    assert_eq!(worker(root).run().unwrap().kept(), 1);
+    set_read_only(&path, true);
+    assert_eq!(worker(root).run().unwrap().unchanged(), 2);
 
     set_read_only(&path, false);
+    fs::remove_file(root.join("ingested/talk (new text).md")).unwrap();
+    edit(root, "talk.md", |_| mine.clone());
     assert_eq!(worker(root).run().unwrap().kept(), 1);
     // A second note that is read-only stays, and a further one is made.
     let second = note(root, "talk (new text).md");
@@ -942,6 +961,30 @@ fn a_note_with_the_name_of_the_second_one_is_not_touched() {
     let report = new_version(root, "version three");
     assert_eq!(report.items[0].new_text_path.as_deref(), second);
     assert_eq!(note(root, "talk (new text).md"), other);
+}
+
+#[test]
+fn a_new_document_that_was_broken_leaves_no_reason_behind() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write_raw(root, "raw/talk.epub", b"broken epub");
+    write_raw(root, "raw/talk2.pdf", b"%PDF broken bytes");
+    let report = worker(root).run().unwrap();
+    assert_eq!(report.failed() + report.unsupported(), 2);
+    assert!(note(root, "talk.md").contains("\nreason: "));
+
+    write_raw(
+        root,
+        "raw/talk.epub",
+        &sample_epub("Talk", "A", "<p>whole</p>"),
+    );
+    write_raw(root, "raw/talk2.pdf", &sample_pdf(&["whole"]));
+    assert_eq!(worker(root).run().unwrap().reingested(), 2);
+    for name in ["talk.md", "talk2.md"] {
+        let found = note(root, name);
+        assert!(found.contains("whole") && found.contains("status: ingested\n"));
+        assert!(!found.contains("reason"), "{found}");
+    }
 }
 
 /// A file that cannot be read is tried in each pass. That must not save the note each time.
