@@ -271,3 +271,36 @@ fn yaml(value: &Value) -> Json {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Notes that git cannot hold were there for Obsidian.
+    #[test]
+    fn a_link_leads_to_a_note_that_is_no_file_of_the_corpus() {
+        let missing = || Err("not captured".to_string());
+        let note = Document {
+            path: "a.md".into(),
+            file: Ok("[[Made]] [[Missing]]".into()),
+            pages: [missing(), missing()],
+            metadata: Err("not captured".into()),
+        };
+        let mut vault = Vault {
+            name: "v".into(),
+            by_feature: false,
+            documents: vec![note],
+            files: vec!["a.md".into()],
+            made: BTreeMap::new(),
+            rejected: Vec::new(),
+            drift: Vec::new(),
+        };
+        let unresolved = |vault: &Vault| {
+            let fields = Current.open(vault).metadata(&vault.documents[0]).unwrap();
+            fields["unresolvedLinks"].as_ref().map(ToString::to_string)
+        };
+        assert_eq!(unresolved(&vault).as_deref(), Some("{Made: 1, Missing: 1}"));
+        vault.made.insert("Made.md".into(), String::new());
+        assert_eq!(unresolved(&vault).as_deref(), Some("{Missing: 1}"));
+    }
+}

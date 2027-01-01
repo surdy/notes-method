@@ -4,7 +4,6 @@ mod common;
 
 use common::Repository;
 use notesmith_parity::candidates::{self, Candidate};
-use notesmith_parity::corpus::Vault;
 use notesmith_parity::metadata::Fields;
 use notesmith_parity::report::{self, Outcome};
 use std::time::{Duration, Instant};
@@ -79,21 +78,6 @@ fn a_note_without_any_of_it_has_nothing() {
         assert_eq!(shown(&fields, name), "nothing");
     }
     assert_eq!(shown(&fields, "unresolvedLinks"), "{}");
-}
-
-/// Notes that git cannot hold were there for Obsidian.
-#[test]
-fn a_link_leads_to_a_note_that_is_no_file_of_the_corpus() {
-    let repository = Repository::with(&["a"], |_| b"[[Made]] [[Missing]]".to_vec());
-    let mut vault = repository.load().remove(0);
-    let unresolved = |vault: &Vault| {
-        let current = current();
-        let fields = current.open(vault).metadata(&vault.documents[0]).unwrap();
-        shown(&fields, "unresolvedLinks")
-    };
-    assert_eq!(unresolved(&vault), "{Made: 1, Missing: 1}");
-    vault.made.insert("Made.md".into(), String::new());
-    assert_eq!(unresolved(&vault), "{Missing: 1}");
 }
 
 #[test]
