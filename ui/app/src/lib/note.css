@@ -32,15 +32,7 @@
 	text-align-last: auto;
 }
 
-/* With `dir="auto"`, browsers give each line of a `pre` the direction of its first letter, but not in blocks in it. The nearest `pre` decides. */
-.note-page pre {
-	--line-bidi: isolate;
-}
-
-.note-page pre[dir='auto'] {
-	--line-bidi: plaintext;
-}
-
+/* With `dir="auto"`, browsers give each line of a `pre` the direction of its first letter, and a style can say other things. `appendParted` asks for it. */
 .note-page .line-code {
 	unicode-bidi: var(--line-bidi);
 }
