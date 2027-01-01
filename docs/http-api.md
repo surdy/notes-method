@@ -836,7 +836,9 @@ A value that is there already stays as it is written, for example `1.0` if 1 is 
 
 `PATCH` with what `GET` has just told in `frontmatter` changes nothing but the dates, also where JSON cannot say all that is in the note: `.inf` is `null` there, and `0x1F` is 31.
 
-In a list, the same goes for each item: one that is there already, or that comes back as `GET` told it, stays as it is written, with its quotes and comments, and only the others are written, added or taken away. A routing rule changes only the tags that it names. If it adds one to a single value, such as `tags: one`, that becomes a list.
+In a list, the same goes for each item: one that is there already, or that comes back as `GET` told it, stays as it is written, also at another place, and only the others are written. A list stays in brackets or on lines, as it was. A routing rule changes only the tags that it names. If it adds one to a single value, such as `tags: one`, that becomes a list.
+
+A comment on the line of an item, or behind a single value, belongs to that item: it moves with it, and goes away only with it. A comment on a line of its own always stays, at its place among the lines, also if all items go. Where a comment would have no place, or would become a part of a text, nothing is saved, and the answer says so.
 
 The memory tools write only the properties that a request names. All others of the fact stay as they are, and none is added.
 
@@ -1683,7 +1685,13 @@ A text that somebody saves at the same moment is never replaced by an older one:
 **Errors:** as for `route/preview`, and
 - `409` — there is a file at the destination already, or the note was saved again each time it was to be filed; it stays as it is
 
-The daemon looks at all notes of the request before it moves the first. If one cannot be read, has no rule, or may not be changed or moved, for example because it or a folder is read-only, or if two would get the same place, none is filed. **It can still stop half way** for reasons that show only when a note is moved: a full disk, a name that is too long for the file system, or another program that changes a note or a folder meanwhile. Then the notes before that one stay filed, and the answer has only the error. A note that is named twice is filed once.
+The daemon gives all notes of the request their places before it moves the first. **If one cannot be filed, none is**: if it cannot be read, has no rule, may not be changed or moved, for example because it or a folder is read-only, or if its place is taken.
+
+- **Two notes of a request never get the same place**, whatever `on_exists` says, also if the rules write it in two ways, such as `Out/n.md` and `Out/./n.md`, or by a folder that is a link. With `rename` the second one gets a number, and otherwise the answer is `409`. `overwrite` only replaces notes that are not in the request.
+- All are checked against the vault as it is before the first move. A note can go where one before it in the request was, but not into a folder that can only be made after another note has left its name. Send two requests for that.
+- A note that is named twice is filed once.
+
+**It can still stop half way** for reasons that show only when a note is moved: a full disk, a name that is too long for the file system, or another program that changes a note or a folder meanwhile. Then the notes before that one stay filed, and the answer has only the error.
 
 ---
 

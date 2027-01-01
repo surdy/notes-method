@@ -170,8 +170,8 @@ fn a_property_that_changes_leaves_the_others() {
         ("z: two", "'one'   #", "'two'   #"),
         ("z: it's", "'one'", "'it''s'"),
         ("z: 3", "'one'", "3"),
-        ("z: [a, b]", " 'one'   # why", "\n- a\n- b   # why"),
-        ("list: [c]", "\n  - a   # first\n  - b\n", "\n- c\n"),
+        ("z: [a, b]", " 'one'   # why", "\n- a\n- b"),
+        ("list: [c]", "\n  - a   # first\n  - b\n", "\n  - c\n"),
         ("list: []", "\n  - a   # first\n  - b\n", " []\n"),
         ("list: c", "\n  - a   # first\n  - b\n", " c\n"),
         ("flow: [a, b, c]", " [a,  b]", " [a,  b,  c]"),
@@ -686,8 +686,8 @@ fn comments_stay_with_the_items_that_stay() {
         (" [a, # of a\n gone]", "gone", " [a, # of a\n new]"),
         (" [a,b,  gone]", "gone", " [a,b,  new]"),
         (" [gone, # of it\n a]", "gone", " [a,\n new]"),
-        (" one # c", "", "\n- one\n- new # c"),
-        (" 0x10 # c", "", "\n- 0x10\n- new # c"),
+        (" one # c", "", "\n- one # c\n- new"),
+        (" 0x10 # c", "", "\n- 0x10 # c\n- new"),
         (" !t 'one'", "", "\n- !t 'one'\n- new"),
         (" {a: -0}", "", "\n- {a: -0}\n- new"),
         (" !t [a, -0]", "", "\n- !t [a, -0]\n- new"),
@@ -697,7 +697,7 @@ fn comments_stay_with_the_items_that_stay() {
         (
             "\n- |\n  a\n\n  b\n\n- gone\n\n",
             "gone",
-            "\n- |\n  a\n\n  b\n- new\n\n\n",
+            "\n- |\n  a\n\n  b\n\n- new\n\n",
         ),
         (
             "\n- - a\n  - -0\n- b: -0\n  c: 1",
@@ -749,7 +749,7 @@ fn items_can_be_changed_more_than_once() {
         all.change_items("k", |_| false, vec!["t".into()]);
         all.change_items("l", |_| true, vec![]);
     });
-    assert_eq!(changed.unwrap(), "---\nk:\n- s\n- t\n---\nb");
+    assert_eq!(changed.unwrap(), "---\nk: [s, t]\n---\nb");
 }
 
 #[test]
@@ -786,8 +786,8 @@ fn of_a_list_that_is_set_only_the_other_items_are_written() {
         (" ['a']", "[a, \"x\\ny\", z]", " ['a', \"x\\ny\", z]"),
         (" [b, 'a' # last\n ]", "[a]", " ['a' # last\n ]"),
         // Nothing of it stays.
-        (block, "[x]", "\n- x # of c"),
-        (" !t ['a', 1.0]", "[a, 1]", "\n- a\n- 1"),
+        (block, "[x]", "\n- x"),
+        (" !t ['a', 1.0]", "[a, 1]", " ['a', 1.0]"),
         ("\n- !t a\n- 'b'", "[a, b]", "\n- a\n- 'b'"),
     ] {
         for end in ["\n", "\r\n"] {
@@ -805,7 +805,7 @@ fn what_somebody_was_told_of_an_item_brings_it_back() {
     let new = yaml("k: [null, 16, a, c]\nl: [null, x]");
     let changed = set_told_properties(note, &new, &told).unwrap();
     // The two lists of `l` do not fit together, so nothing is known.
-    let wanted = "---\nk: [.inf, 0x10, !t a, c]\nl:\n- null\n- x\n---\nb";
+    let wanted = "---\nk: [.inf, 0x10, !t a, c]\nl: [null, x]\n---\nb";
     assert_eq!(changed, wanted);
     let changed = set_properties(note, &yaml("k: [null, 16, a, b]")).unwrap();
     assert_eq!(changed, note.replace(".inf, 0x10, !t a", "null, 16, a"));
@@ -886,6 +886,82 @@ fn minus_zeros_are_told_where_they_are() {
             "{written}"
         );
     }
+}
+
+/// How many of the empty lines above the closing fence belong to a text is a question of the reader. Whatever it tells, it has to be so
+/// after a change too.
+#[test]
+fn a_text_at_the_end_of_the_properties_is_told_the_same_after_each_change() {
+    let told = |note: &str| {
+        let found = Properties::of_note(note);
+        assert_eq!(found.unknown, None, "{note:?}");
+        found.frontmatter.unwrap().fields
+    };
+    let (mut refused, mut all) = (0, 0);
+    for mark in ["|", "|-", "|+", ">", ">-", ">+", "|+2", "|+ # c"] {
+        for (start, text) in [("k:", "k"), ("k:\n- a\n-", "l"), ("k:\n  m:", "m")] {
+            for empty in 0..4 {
+                for end in ["\n", "\r\n"] {
+                    let indent = if text == "m" { "    " } else { "  " };
+                    let lines = "\n".repeat(empty);
+                    let note = format!("---\nz: 1\n{start} {mark}\n{indent}t\n{lines}---\nb")
+                        .replace('\n', end);
+                    let before = told(&note);
+                    let k = before["k"].clone();
+                    let as_told: Mapping = before
+                        .iter()
+                        .map(|(key, value)| (key.as_str().into(), value.clone()))
+                        .collect();
+                    assert_eq!(set_properties(&note, &as_told).as_ref(), Ok(&note));
+
+                    let mut check = |changed: Result<String, NotChangeable>, wanted: &Value| {
+                        all += 1;
+                        let Ok(changed) = changed else {
+                            refused += 1;
+                            return;
+                        };
+                        assert_eq!(
+                            told(&changed).get("k"),
+                            Some(wanted),
+                            "{note:?} to {changed:?}"
+                        );
+                        assert!(changed.ends_with(&format!("---{end}b")), "{changed:?}");
+                    };
+                    check(set_properties(&note, &yaml("new: 2")), &k);
+                    check(set_properties(&note, &yaml("z: [2]")), &k);
+                    check(change_properties(&note, |all| all.remove("z")), &k);
+                    check(Ok(save(&note)), &k);
+                    if let Value::Sequence(items) = &k {
+                        let other: Vec<_> = items.iter().rev().cloned().collect();
+                        let more: Vec<_> = items.iter().cloned().chain(["c".into()]).collect();
+                        for new in [other, more.clone()] {
+                            let new = Value::from(new);
+                            let asked = Mapping::from_iter([("k".into(), new.clone())]);
+                            check(set_properties(&note, &asked), &new);
+                        }
+                        let added = change_properties(&note, |all| {
+                            all.change_items("k", |_| false, vec!["c".into()])
+                        });
+                        check(added, &more.into());
+                    }
+                }
+            }
+        }
+    }
+    assert!(refused * 4 < all, "{refused} of {all} refused");
+}
+
+/// Whoever calls it may have the entries in another order than the note.
+#[test]
+fn minus_zeros_go_by_the_name_and_not_by_the_place() {
+    let note = "---\nk: {1: 5, 2: -0, z: 0}\n---\n";
+    let mut found = Properties::of_note(note).frontmatter.unwrap();
+    found
+        .fields
+        .insert("k".into(), yaml("{z: 0, '1': 5, '2': 0}").into());
+    keep_negative_zeros(note, &mut found);
+    let wanted = Value::from(yaml("{z: 0, '1': 5, '2': -0.0}"));
+    assert_eq!(format!("{:?}", found.fields["k"]), format!("{wanted:?}"));
 }
 
 #[test]
