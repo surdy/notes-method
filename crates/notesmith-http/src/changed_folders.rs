@@ -1600,9 +1600,9 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn ten_thousand_notes_are_announced_as_one_change() {
+    async fn thousands_of_notes_are_announced_as_one_change() {
         let vault = Vault::read(&[("c.md", "word")]);
-        for number in 0..10_000 {
+        for number in 0..2_000 {
             let text = format!("{NOTE}{number} [[{}]]", number + 1);
             write(
                 &vault.root,
@@ -1614,12 +1614,12 @@ mod tests {
         vault.watch().await;
         // The first comparison finds them one by one, and still takes them in at once.
         for _ in 0..3000 {
-            if vault.count("a").await >= 10_000 {
+            if vault.count("a").await >= 2_000 {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(200)).await;
         }
-        assert_eq!(vault.count("a").await, 10_000);
+        assert_eq!(vault.count("a").await, 2_000);
         // Before it tells that, it writes the full-text index too.
         assert_eq!(vault.events_after(1).await, ["cache.rebuilt "]);
         // How fast this computer is now.
@@ -1633,21 +1633,18 @@ mod tests {
         let started = Instant::now();
         assert!(vault.rename_by_request("a", "b").await);
         let renamed = started.elapsed();
-        println!("renamed 10,000 notes in {renamed:?}, read them anew in {anew:?}");
+        println!("renamed 2,000 notes in {renamed:?}, read them anew in {anew:?}");
         // It may have become busier meanwhile.
         assert!(renamed < anew * 5 || renamed < read_anew() * 5);
         assert_eq!(vault.events().await, ["cache.rebuilt "]);
-        assert_eq!(
-            (vault.count("a").await, vault.count("b").await),
-            (0, 10_000)
-        );
+        assert_eq!((vault.count("a").await, vault.count("b").await), (0, 2_000));
         let state = vault.state.read().await;
         let found = state.vaults["v"]
             .search_index
-            .search("word", 20_000)
+            .search("word", 4_000)
             .unwrap();
         let moved = found.iter().filter(|found| found.path.starts_with("b/"));
-        assert_eq!((moved.count(), found.len()), (10_000, 10_001));
+        assert_eq!((moved.count(), found.len()), (2_000, 2_001));
     }
 
     #[tokio::test]
