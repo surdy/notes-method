@@ -87,6 +87,18 @@ describe('NamesOnPage', () => {
 		expect(names.hasOther(links, gone)).toBe(true);
 	});
 
+	it('compares with the first list if the page came before it', () => {
+		for (const isShown of [true, false]) {
+			const names = new NamesOnPage<List>(areSame);
+			const asked = names.ask([]);
+			if (isShown) names.end(asked, true);
+			expect(names.hasOther(isShown ? links : [], old)).toBe(false);
+			names.end(asked, true);
+			expect(names.hasOther(links, same)).toBe(false);
+			expect(names.hasOther(links, gone)).toBe(true);
+		}
+	});
+
 	it('has nothing to say of a page without embeds or that is not there yet', () => {
 		const names = shown();
 		names.miss();

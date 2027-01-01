@@ -742,6 +742,20 @@ test.describe('a page with a picture is loaded again when the picture goes', () 
 		['the list is late', [{ notes: after, hasPage: true, late: 'list', loads: 1, isGone: true }]],
 		['the page is late', [{ notes: after, hasPage: true, late: 'page', loads: 1, isGone: true }, { notes: [...after], hasPage: true, loads: 1, isGone: true }]]
 	];
+	test('but not because the first list comes after the page', async ({ page }) => {
+		const listed = page.waitForResponse(/\/notes$/, { timeout: 90_000 });
+		const asked = await openWithEvents(page, {
+			async notes() {
+				await new Promise((done) => setTimeout(done, 3000));
+				return before;
+			},
+			page: (route) => route.fulfill({ json: { ...PAGE, parts: [{ file: 'Note.md', frame: '', html }], tasks: [] } })
+		});
+		await listed;
+		await page.waitForTimeout(1500);
+		expect(loadsOf(asked)).toBe(1);
+	});
+
 	for (const [name, steps] of answered) {
 		test(name, async ({ page }) => {
 			let step: Step | null = null;

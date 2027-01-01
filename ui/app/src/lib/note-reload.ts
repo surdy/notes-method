@@ -30,7 +30,7 @@ interface Listed<Notes> {
  * a note that is called like it, and that one can be gone as well, or have another title by then. So this compares the lists of notes,
  * whatever comes first: the event, the list or the page. It asks for nothing itself, so each new or failed list leads to one load at most.
  */
-export class NamesOnPage<Notes> {
+export class NamesOnPage<Notes extends { length: number }> {
 	/** Of the page that is shown. One that did not arrive changes nothing here, so the next list asks for it again. */
 	private shown: Listed<Notes> | null = null;
 	/** Of the page that is on its way. */
@@ -64,6 +64,8 @@ export class NamesOnPage<Notes> {
 	/** `links` are those of the embeds that are on the page. */
 	hasOther(links: string[], notes: Notes): boolean {
 		const before = this.asked ?? this.shown;
+		// An empty list is none: at the start the page can be there first. The list that comes then is the one it is compared with.
+		if (before && !before.notes.length) before.notes = notes;
 		if (!before || !links.length) return false;
 		return before.misses !== this.misses || (before.notes !== notes && !this.areSame(links, before.notes, notes));
 	}
