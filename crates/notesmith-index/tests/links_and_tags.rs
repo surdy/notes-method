@@ -40,10 +40,10 @@ fn links_with_their_targets_and_lines() {
         "embed b b#c 4",
         "anchor - d 4",
         "embed - #d 4",
-        "markdown_link - b.md 5",
+        "markdown_link b.md b.md 5",
         "external_link - https://g 5",
         "wikilink h h 6",
-        "embed - k.png 7",
+        "embed k.png k.png 7",
         "embed l.png l.png 7",
     ];
     assert_eq!(rows(&cache, links), wanted);

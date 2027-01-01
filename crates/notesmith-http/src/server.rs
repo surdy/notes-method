@@ -25,12 +25,11 @@ use axum::{
 use chrono::{DateTime, Utc};
 use futures::StreamExt;
 use notesmith_config::{DaemonLockfile, GlobalConfig, VaultConfig, migration};
-use notesmith_core::VaultEngine;
 use notesmith_git::HeldDeletions;
 use notesmith_index::{IsWanted, SearchIndex, VaultCache, WaitBudget, versions, with_advice};
 use notesmith_permission::PermissionGrantStore;
 use notesmith_transcript::TranscriptStore;
-use notesmith_vault::{FileStamp, NativeVaultEngine};
+use notesmith_vault::{FileStamp, InFolder, NativeVaultEngine, notes_in_folder};
 use tokio::{
     net::TcpListener,
     sync::{RwLock, watch},
@@ -877,7 +876,7 @@ fn create_vault_state_within(
 
 /// What a vault is loaded from.
 pub(crate) struct ReadVault {
-    notes: Vec<notesmith_core::Note>,
+    notes: InFolder<notesmith_core::Note>,
     config: VaultConfig,
     stamps: HashMap<String, FileStamp>,
 }
@@ -895,9 +894,7 @@ pub(crate) fn read_vault(
     vault_path: &Path,
     stamps: HashMap<String, FileStamp>,
 ) -> anyhow::Result<ReadVault> {
-    let notes = NativeVaultEngine
-        .scan(vault_path)
-        .with_context(|| format!("failed to scan vault {vault_name}"))?;
+    let notes = notes_in_folder(vault_path, "");
     let config = migration::load_and_migrate(vault_path).unwrap_or_else(|error| {
         tracing::warn!("Failed to load/migrate vault config for {vault_name}: {error}");
         default_vault_config(vault_name)
@@ -930,11 +927,16 @@ pub(crate) fn index_vault(
         vault_name,
         vault_path,
         &cache_path,
-        &notes,
+        &notes.found,
         &vault_config,
         budget,
         is_wanted,
     )?;
+    // Not needed for anything else, and the watcher tries it again.
+    if let Err(error) = cache.set_other_files(vault_name, &notes.others, &notes.unreadable) {
+        tracing::warn!("the files of {vault_name} that are no notes are not indexed: {error:#}");
+    }
+    let notes = notes.found;
     let search_index_path = dirs.search_index_path_for_vault(vault_name)?;
     let search_index =
         open_or_repair_search_index(vault_name, &search_index_path, &notes, budget, is_wanted)

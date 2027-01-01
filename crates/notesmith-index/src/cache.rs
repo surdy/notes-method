@@ -13,6 +13,7 @@ use rusqlite::{Connection, ErrorCode, OpenFlags};
 use crate::indexer::CacheIndexer;
 use crate::memory::prepare_sqlite;
 use crate::open_lock::OpenLock;
+use crate::resolve::files_like_notes;
 use crate::schema::create_schema;
 use crate::stop::IsWanted;
 use crate::user_views::load_user_views;
@@ -483,6 +484,76 @@ impl VaultCache {
             Ok((row.get(0)?, row.get(1)?))
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// The files in a folder and the folders in it that are no notes. No folder is the whole vault.
+    pub fn other_files_in_folder(
+        &self,
+        vault_name: &str,
+        folder: &str,
+    ) -> anyhow::Result<BTreeSet<String>> {
+        let conn = self.connection();
+        // `0` follows `/`, and for SQLite each text comes before `x''`.
+        let mut select = conn.prepare_cached(
+            "SELECT path FROM other_files WHERE vault_name = ?1
+             AND path > iif(?2 = '', '', ?2 || '/') AND path < iif(?2 = '', x'', ?2 || '0')",
+        )?;
+        let rows = select.query_map([vault_name, folder], |row| row.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn has_other_file(&self, vault_name: &str, path: &str) -> anyhow::Result<bool> {
+        let conn = self.connection();
+        let mut select = conn.prepare_cached(
+            "SELECT EXISTS (SELECT 1 FROM other_files WHERE vault_name = ?1 AND path = ?2)",
+        )?;
+        Ok(select.query_row([vault_name, path], |row| row.get(0))?)
+    }
+
+    /// Files that are no notes have come and gone.
+    pub fn change_other_files(
+        &self,
+        vault_name: &str,
+        removed: &[String],
+        added: &[String],
+    ) -> anyhow::Result<()> {
+        if removed.is_empty() && added.is_empty() {
+            return Ok(());
+        }
+        CacheIndexer::new(&self.connection()).change_other_files(vault_name, removed, added)
+    }
+
+    /// [`Self::change_other_files`] for what a look at the whole vault found. What is at `unreadable` or below can still be there.
+    pub fn set_other_files(
+        &self,
+        vault_name: &str,
+        files: &[String],
+        unreadable: &[String],
+    ) -> anyhow::Result<()> {
+        let is_unread = |path: &str| {
+            let is_at = |it: &String| {
+                let rest = path.strip_prefix(it.as_str());
+                it.is_empty() || rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+            };
+            unreadable.iter().any(is_at)
+        };
+        let mut before = self.other_files_in_folder(vault_name, "")?;
+        let added: Vec<_> = (files.iter())
+            .filter(|path| !before.remove(*path))
+            .cloned()
+            .collect();
+        let removed = before.into_iter().filter(|path| !is_unread(path));
+        let removed: Vec<_> = removed.collect();
+        self.change_other_files(vault_name, &removed, &added)
+    }
+
+    /// The other files with the name of a note, without its `.md`, or with its title, by the path of the note. Links lead to them first.
+    /// So whoever resolves links by a list of the notes has to know these as well, and no others.
+    pub fn files_like_notes(
+        &self,
+        vault_name: &str,
+    ) -> anyhow::Result<HashMap<String, BTreeSet<String>>> {
+        Ok(files_like_notes(&self.connection(), vault_name)?)
     }
 
     pub fn hash_of_note(&self, vault_name: &str, path: &str) -> anyhow::Result<Option<String>> {

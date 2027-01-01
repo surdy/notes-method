@@ -2,8 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { isAffected, Reloads, type VaultChange } from './note-reload';
 
 describe('isAffected', () => {
-	const page = { path: 'a.md', hash: 'one', files: new Set(['a.md', 'in/b.md']), isMissingSome: false };
-	const change = (path: string, more: Partial<Exclude<VaultChange, 'any'>> = {}) => ({ paths: [path], hasNewNames: false, ...more });
+	const page = { path: 'a.md', hash: 'one', files: new Set(['a.md', 'in/b.md']), isMissingSome: false, embeds: ['../in/Über.png#x', 'b'] };
+	const change = (path: string, more: { hash?: string; hasNewNames?: boolean } = {}) => ({ paths: [path], hasNewNames: false, ...more });
 
 	it.each([
 		['the note', change('a.md', { hash: 'two' }), true],
@@ -13,6 +13,8 @@ describe('isAffected', () => {
 		['another note', change('b.md', { hash: 'two' }), false],
 		['another note that is new', change('b.md', { hasNewNames: true }), false],
 		['a note that has moved', { paths: ['c.md', 'in/b.md'], hasNewNames: true }, true],
+		['a picture that is embedded', { files: ['x.png', 'new/über.PNG'] }, true],
+		['other files', { files: ['x.png', 'über.png/x', 'my über.png', 'b.md', 'a.md'] }, false],
 		['anything', 'any', true]
 	] as [string, VaultChange, boolean][])('%s', (_, change, expected) => {
 		expect(isAffected(page, change)).toBe(expected);
