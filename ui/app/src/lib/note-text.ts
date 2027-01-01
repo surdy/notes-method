@@ -452,7 +452,8 @@ export class NoteText {
 		});
 		// The queue lives longer than this page, but does not show its texts to anyone.
 		if (result.queued) {
-			if (!this.texts.deps.kept.get(this.id)) this.keep();
+			// What was written down can be older, and from now on this text does not count as unsaved.
+			if (this.texts.deps.kept.get(this.id)?.text !== this.text) this.keep();
 		} else {
 			this.arrived(content, result.hash);
 		}

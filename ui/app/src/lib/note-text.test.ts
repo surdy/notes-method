@@ -107,6 +107,19 @@ describe('the text of a note', () => {
 		expect(sent.map(({ options }) => options.isExact)).toEqual([true, false]);
 	});
 
+	it('is kept with its last change if it goes to the queue before that was written down', async () => {
+		const { texts, kept, state } = setup();
+		state.queue = true;
+		const text = texts.openNote('v', 'a.md', 'v0');
+		text.changed('ne');
+		await vi.advanceTimersByTimeAsync(200);
+		text.changed('new');
+		await text.flush();
+		expect(kept.all()).toMatchObject([{ text: 'new' }]);
+		await vi.advanceTimersByTimeAsync(200);
+		expect(kept.all()).toMatchObject([{ text: 'new' }]);
+	});
+
 	it('is not sent again when nothing changed', async () => {
 		const { texts, sent } = setup();
 		await texts.openNote('v', 'a.md', 'v0').leave();
