@@ -4,6 +4,7 @@
 
 use super::Html;
 use super::details::without_details;
+use std::borrow::Cow;
 use std::collections::HashSet;
 use std::ops::Range;
 
@@ -261,9 +262,15 @@ const NAMESPACE: &str = "http://www.w3.org/2000/svg";
 /// Whatever is not known makes it none, also if it does no harm, so nothing has to be understood here that is not on the list.
 /// It is not checked whether the elements end where they should: a program that reads this either sees these same elements or an error.
 fn plain_drawing(text: &str) -> Option<String> {
+    // Only what is left can use a name: no comment, and nothing else that is gone.
+    let left = drawing_with(text, None)?;
+    drawing_with(text, Some(&Names::in_drawing(&left)))
+}
+
+/// With only the names that are needed, or all.
+fn drawing_with(text: &str, names: Option<&Names>) -> Option<String> {
     let mut rest = text.strip_prefix('\u{feff}').unwrap_or(text);
     let mut drawing = String::with_capacity(rest.len());
-    let names = Names::in_drawing(rest);
     if let Some(inside) = rest.strip_prefix("<?xml ") {
         let (declaration, behind) = inside.split_once("?>")?;
         // In another encoding it would be another text.
@@ -352,7 +359,11 @@ fn plain_drawing(text: &str) -> Option<String> {
         drawing.push('<');
         drawing.push_str(name);
         for (name, value, quote) in attributes {
-            if !is_seen || !names.is_needed(name, value) {
+            let needed = names.map_or(Cow::Borrowed(value), |it| it.needed(name, value));
+            is_other |= needed != value;
+            let is_known =
+                ATTRIBUTES.binary_search(&name).is_ok() || matches!(name, "id" | "class");
+            if !is_seen || !is_known || (needed.is_empty() && !value.is_empty()) {
                 is_other = true;
                 continue;
             }
@@ -360,7 +371,7 @@ fn plain_drawing(text: &str) -> Option<String> {
             drawing.push_str(name);
             drawing.push('=');
             drawing.push(quote);
-            drawing.push_str(value);
+            drawing.push_str(&needed);
             drawing.push(quote);
         }
         drawing.push_str(if is_empty { "/>" } else { ">" });
@@ -378,35 +389,45 @@ fn plain_drawing(text: &str) -> Option<String> {
 
 /// The names in a drawing that something in it uses. Programs write those of layers there, which can say a lot.
 struct Names<'t> {
-    ids: HashSet<&'t str>,
-    /// If one of them is written in a way that has to be read first, as in an address, each one could be it.
-    has_all: bool,
-    has_style: bool,
+    ids: HashSet<Cow<'t, str>>,
+    classes: HashSet<&'t str>,
 }
 
 impl<'t> Names<'t> {
     fn in_drawing(text: &'t str) -> Self {
         let mut ids = HashSet::new();
-        let mut has_all = false;
         for behind in text.split('#').skip(1) {
             let name = start_of_name(behind);
-            has_all |= behind
-                .get(name.len()..)
-                .is_some_and(|it| it.starts_with('%'));
-            ids.insert(name);
+            ids.insert(Cow::Borrowed(name));
+            // As in an address, which a browser also takes for the name that it stands for.
+            let is_end = |it: char| is_space(it) || matches!(it, '"' | '\'' | ')' | '<' | '>');
+            let written = behind.split(is_end).next().unwrap_or_default();
+            if written.contains('%') {
+                let read = percent_decoded(written);
+                let read = String::from_utf8_lossy(&read);
+                ids.insert(Cow::Owned(start_of_name(&read).to_owned()));
+            }
         }
+        let styles = text.split("<style").skip(1);
+        let styles = styles.filter_map(|it| it.split("</style").next());
+        let classes = styles.flat_map(|it| it.split('.').skip(1).map(start_of_name));
         Self {
             ids,
-            has_all,
-            has_style: text.contains("<style"),
+            classes: classes.collect(),
         }
     }
 
-    fn is_needed(&self, name: &str, value: &str) -> bool {
+    /// What has to stay of the value of an attribute.
+    fn needed<'v>(&self, name: &str, value: &'v str) -> Cow<'v, str> {
         match name {
-            "id" => self.has_all || self.ids.contains(start_of_name(value)),
-            "class" => self.has_style,
-            _ => ATTRIBUTES.binary_search(&name).is_ok(),
+            "id" if !self.ids.contains(start_of_name(value)) => Cow::Borrowed(""),
+            "class" => {
+                let all = value.split(is_space);
+                let used =
+                    all.filter(|it| !it.is_empty() && self.classes.contains(start_of_name(it)));
+                Cow::Owned(used.collect::<Vec<_>>().join(" "))
+            }
+            _ => Cow::Borrowed(value),
         }
     }
 }
@@ -705,8 +726,16 @@ mod tests {
                 "><clipPath id=\"a-1\"/><g clip-path=\"url(#a-1)\"/>",
             ),
             (
+                "><clipPath id=\"\u{e4}\"/><g id=\"SECRET\" clip-path=\"url(#%C3%A4)\"/>",
                 "><clipPath id=\"\u{e4}\"/><g clip-path=\"url(#%C3%A4)\"/>",
-                "><clipPath id=\"\u{e4}\"/><g clip-path=\"url(#%C3%A4)\"/>",
+            ),
+            (
+                "><!-- #SECRET --><g id=\"SECRET\" data-a=\"#SECRET\"/><title>#SECRET .SECRET</title>",
+                "><g/><title></title>",
+            ),
+            (
+                "><style>.a, g:not(.b-c){fill:red}</style><g class=\"SECRET a\nb-c\"/><g class=\"SECRET\"/><g class=\"b\"/>",
+                "><style>.a, g:not(.b-c){fill:red}</style><g class=\"a b-c\"/><g/><g/>",
             ),
             (
                 "><style>.a + #b:first-child{fill:red}</style><g class=\"a\"/><g id=\"b\"/><g id=\"c\"/>",
@@ -724,6 +753,7 @@ mod tests {
         for bad in [
             "><style>[id]{fill:red}</style><g id=\"a\"/>",
             "><style>g:empty{fill:red}</style><g>a</g>",
+            "><style>.a[class~=b]{fill:red}</style><g class=\"a b\"/>",
             "><title><style>g{fill:red}</style></title>",
         ] {
             assert_eq!(plain_drawing(&svg(bad)), None, "{bad}");

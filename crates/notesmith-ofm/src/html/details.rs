@@ -6,8 +6,11 @@
 //! **Only what is known stays**, so a new kind of block is gone before anybody knows of it. A picture is none here if it cannot be read
 //! for sure, from the first to the last byte that counts. What is behind its end is gone too.
 //!
-//! **Not found:** what is in the picture itself, such as a watermark, and what somebody hides in the data that draws it. A colour profile stays as it is.
+//! **Not found:** what is in the picture itself, such as a watermark, and what somebody hides on purpose in the data that draws it, in colours that no
+//! point has, or in numbers that a program has to read over. A colour profile stays as it is.
 
+use miniz_oxide::deflate::compress_to_vec_zlib;
+use miniz_oxide::inflate::decompress_to_vec_zlib_with_limit;
 use std::ops::Range;
 
 /// `kind` is that of [`picture`](super::picture). None if it cannot be read for sure. The result can be longer by some bytes.
@@ -217,10 +220,12 @@ fn jpeg(bytes: &[u8]) -> Option<Vec<u8>> {
                     parts.push((*number, *count, part));
                 }
             }
-            // It says which colours the numbers mean.
+            // It says which colours the numbers mean, with its last byte. Nobody reads the flags before that.
             0xee => {
-                if let Some(head) = content.get(..12).filter(|it| it.starts_with(b"Adobe")) {
-                    keep(head);
+                if let Some([b'A', b'd', b'o', b'b', b'e', _, _, _, _, _, _, colours]) =
+                    content.get(..12)
+                {
+                    keep(&[b"Adobe\0\x64\0\0\0\0", &[*colours][..]].concat());
                 }
             }
             0xe3..=0xef | 0xfe => {}
@@ -275,7 +280,9 @@ fn png(bytes: &[u8]) -> Option<Vec<u8>> {
     let mut bare = Vec::with_capacity(bytes.len());
     bare.extend(START);
     let mut up = Up::default();
-    let (mut is_first, mut has_data) = (true, false);
+    let (mut is_first, mut has_data, mut has_profile) = (true, false, false);
+    // What the numbers of a point mean, and how many colours there are at most.
+    let (mut way, mut colours) = (0, 0);
     loop {
         let whole = rest.0;
         let length = rest.four()?;
@@ -288,8 +295,40 @@ fn png(bytes: &[u8]) -> Option<Vec<u8>> {
         }
         is_first = false;
         let is_known = match &kind {
-            b"IHDR" => length == 13,
-            b"PLTE" | b"tRNS" => length <= 768,
+            b"IHDR" => {
+                let depth = *content.get(8)?;
+                colours = 1 << depth.min(8);
+                way = *content.get(9)?;
+                length == 13
+            }
+            b"PLTE" => {
+                // It is only a proposal if the picture has its colours in itself. But it has to be there, as some browsers forget what came before it.
+                let content = match way {
+                    3 => content.get(..length.min(3 * colours))?,
+                    _ => &[0; 3],
+                };
+                colours = content.len() / 3;
+                if !is_right || content.len() % 3 != 0 {
+                    return None;
+                }
+                push_chunk(&mut bare, kind, content)?;
+                continue;
+            }
+            b"tRNS" => {
+                let needed = match way {
+                    0 => 2,
+                    2 => 6,
+                    3 => colours.min(length),
+                    _ => 0,
+                };
+                if let Some(content) = content
+                    .get(..needed)
+                    .filter(|it| is_right && !it.is_empty())
+                {
+                    push_chunk(&mut bare, kind, content)?;
+                }
+                continue;
+            }
             b"IDAT" => {
                 has_data = true;
                 true
@@ -305,11 +344,15 @@ fn png(bytes: &[u8]) -> Option<Vec<u8>> {
             b"fcTL" => length == 26,
             b"fdAT" => length >= 4,
             b"iCCP" => {
-                // It has a name, which can be anything.
+                // It has a name, which can be anything. Then the way in which it is packed, of which there is one.
                 let name = content.iter().take(80).position(|it| *it == 0);
-                let packed = name.and_then(|it| content.get(it + 1..));
-                if let Some(packed) = packed.filter(|_| is_right) {
-                    push_chunk(&mut bare, kind, &[b"ICC profile\0", packed].concat())?;
+                let packed = name.and_then(|it| content.get(it + 1..)?.strip_prefix(&[0]));
+                if let Some(packed) = packed.filter(|_| is_right && !has_profile) {
+                    // A browser takes the first one. And it would take long to read a thousand.
+                    has_profile = true;
+                    if let Some(packed) = packed_profile(packed) {
+                        push_chunk(&mut bare, kind, &[b"ICC profile\0\0", &packed[..]].concat())?;
+                    }
                 }
                 continue;
             }
@@ -331,6 +374,17 @@ fn png(bytes: &[u8]) -> Option<Vec<u8>> {
             return has_data.then_some(bare);
         }
     }
+}
+
+/// How long the colour profile of a PNG may be. Most have some hundred or thousand bytes.
+const MOST_PROFILE: usize = 16 * 1024 * 1024;
+
+/// The profile without what is behind its end, packed anew, so that nothing is behind that either.
+fn packed_profile(packed: &[u8]) -> Option<Vec<u8>> {
+    // What is there is enough for a browser, also if the end is broken.
+    let all =
+        decompress_to_vec_zlib_with_limit(packed, MOST_PROFILE).unwrap_or_else(|it| it.output);
+    profile(&all).map(|it| compress_to_vec_zlib(it, 6))
 }
 
 fn push_chunk(bare: &mut Vec<u8>, kind: [u8; 4], content: &[u8]) -> Option<()> {
@@ -457,16 +511,20 @@ fn webp(bytes: &[u8]) -> Option<Vec<u8>> {
                         has_picture = true;
                         push_riff(&mut bare, kind, content)?;
                     }
-                    b"ALPH" => push_riff(&mut bare, kind, content)?,
+                    b"ALPH" => push_riff(&mut bare, kind, &alpha(content)?)?,
                     b"ANIM" if content.len() == 6 => push_riff(&mut bare, kind, content)?,
                     b"ANMF" => {
                         has_picture = true;
                         let mut inside = Bytes(content);
                         let mut frame = inside.take(16)?.to_vec();
+                        // How it comes on the one before. The other bits say nothing.
+                        *frame.last_mut()? &= 3;
                         while !inside.0.is_empty() {
                             let (kind, content) = riff_chunk(&mut inside)?;
-                            if matches!(&kind, b"VP8 " | b"VP8L" | b"ALPH") {
-                                push_riff(&mut frame, kind, content)?;
+                            match &kind {
+                                b"VP8 " | b"VP8L" => push_riff(&mut frame, kind, content)?,
+                                b"ALPH" => push_riff(&mut frame, kind, &alpha(content)?)?,
+                                _ => {}
                             }
                         }
                         push_riff(&mut bare, kind, &frame)?;
@@ -498,6 +556,13 @@ fn webp(bytes: &[u8]) -> Option<Vec<u8>> {
     let length = u32::try_from(bare.len() - 8).ok()?;
     bare.get_mut(4..8)?.copy_from_slice(&length.to_le_bytes());
     Some(bare)
+}
+
+/// What is transparent, without the two bits that say nothing.
+fn alpha(content: &[u8]) -> Option<Vec<u8>> {
+    let mut content = content.to_vec();
+    *content.first_mut()? &= 0x3f;
+    Some(content)
 }
 
 fn riff_chunk<'a>(rest: &mut Bytes<'a>) -> Option<([u8; 4], &'a [u8])> {
@@ -563,9 +628,22 @@ fn bmp(bytes: &[u8]) -> Option<Vec<u8>> {
         (3 | 6, _) => 0,
         _ => return None,
     };
-    let row = width.checked_mul(bits)?.div_ceil(32).checked_mul(4)?;
+    let drawn = width.checked_mul(bits)?;
+    let row = drawn.div_ceil(32).checked_mul(4)?;
     let length = row.checked_mul(height)?;
-    cut_bmp(bytes, head, (bits, used, masks), start, length)
+    let mut bare = cut_bmp(bytes, head, (bits, used, masks), start, length)?;
+    if head != 12 {
+        let length = u32::try_from(length).ok()?;
+        bare.get_mut(34..38)?.copy_from_slice(&length.to_le_bytes());
+    }
+    // Each row ends at a multiple of four bytes.
+    for row in bare.get_mut(start..)?.chunks_mut(row) {
+        let (_, rest) = row.split_at_mut_checked(drawn / 8)?;
+        for (at, byte) in rest.iter_mut().enumerate() {
+            *byte &= if at == 0 { !(0xff >> (drawn % 8)) } else { 0 };
+        }
+    }
+    Some(bare)
 }
 
 /// With nothing between its head and the picture, nor behind that.
@@ -591,9 +669,24 @@ fn cut_bmp(
     let mut bare = bytes.get(..start.checked_add(length)?)?.to_vec();
     bare.get_mut(6..10)?.fill(0);
     bare.get_mut(end..start)?.fill(0);
-    if head == 124 {
+    let planes = if head == 12 { 22 } else { 26 };
+    bare.get_mut(planes..planes + 2)?.copy_from_slice(&[1, 0]);
+    if head != 12 {
+        // How large it is on paper, how many colours there are, and how many of them matter.
+        bare.get_mut(38..54)?.fill(0);
+        let count = u32::try_from(count).ok()?;
+        bare.get_mut(46..50)?.copy_from_slice(&count.to_le_bytes());
+        for colour in bare.get_mut(end - colours..end)?.chunks_mut(4) {
+            *colour.last_mut()? = 0;
+        }
+    }
+    if head >= 108 {
+        // What the three colours are, if that is not said by a name.
+        if bytes.get(70..74) != Some(&[0; 4]) {
+            bare.get_mut(74..122)?.fill(0);
+        }
         // Where its profile would be.
-        bare.get_mut(14 + 112..14 + 124)?.fill(0);
+        bare.get_mut(122..14 + head)?.fill(0);
     }
     let whole = u32::try_from(bare.len()).ok()?;
     bare.get_mut(2..6)?.copy_from_slice(&whole.to_le_bytes());
@@ -621,6 +714,12 @@ impl Part {
         bare.get_mut(self.start + 4..self.start + 8)?
             .copy_from_slice(b"free");
         bare.get_mut(self.body..self.end)?.fill(0);
+        Some(())
+    }
+
+    /// What is still to be read of it, nobody reads.
+    fn end_at(&self, rest: &Bytes, bare: &mut [u8]) -> Option<()> {
+        bare.get_mut(self.end - rest.0.len()..self.end)?.fill(0);
         Some(())
     }
 }
@@ -681,7 +780,7 @@ fn avif(bytes: &[u8]) -> Option<Vec<u8>> {
     }
     let meta = meta?;
     let (mut first, mut kinds, mut items, mut links) = (None, Vec::new(), Vec::new(), Vec::new());
-    let mut inside = None;
+    let (mut inside, mut groups) = (None, Vec::new());
     for it in boxes(bytes, meta.body + 4..meta.end)? {
         let mut body = it.body(bytes)?;
         match &it.kind {
@@ -689,23 +788,31 @@ fn avif(bytes: &[u8]) -> Option<Vec<u8>> {
                 if body.0.get(8..12)? != b"pict" {
                     return None;
                 }
-                bare.get_mut(it.body + 24..it.end)?.fill(0);
+                bare.get_mut(it.body + 4..it.body + 8)?.fill(0);
+                bare.get_mut(it.body + 12..it.end)?.fill(0);
             }
             b"pitm" => {
                 let is_long = body.four()? >> 24 != 0;
                 first = Some(body.number(if is_long { 4 } else { 2 })?);
+                it.end_at(&body, &mut bare)?;
             }
             b"iinf" => kinds = kinds_of(bytes, &it, &mut bare)?,
-            b"iloc" => items = items_of(body)?,
-            b"iref" => links = links_of(bytes, &it)?,
+            b"iloc" => {
+                items = items_of(&mut body)?;
+                it.end_at(&body, &mut bare)?;
+            }
+            b"iref" => links = links_of(bytes, &it, &mut bare)?,
             b"iprp" => clean_properties(bytes, &it, &mut bare)?,
             b"idat" if inside.is_none() => inside = Some(it.body..it.end),
-            b"grpl" => {}
+            b"grpl" => groups.extend(boxes(bytes, it.body..it.end)?),
             b"idat" => return None,
             _ => it.blank(&mut bare)?,
         }
     }
     let shown = shown(first?, &kinds, &links)?;
+    for it in groups {
+        clean_group(bytes, &it, &shown, &mut bare)?;
+    }
     let inside = inside.unwrap_or(0..0);
     let mut kept = Vec::new();
     let mut blocks = Vec::new();
@@ -793,12 +900,12 @@ fn kinds_of(bytes: &[u8], list: &Part, bare: &mut [u8]) -> Option<Vec<(usize, [u
             return None;
         }
         kinds.push((id, kind));
-        bare.get_mut(it.end - body.0.len()..it.end)?.fill(0);
+        it.end_at(&body, bare)?;
     }
     Some(kinds)
 }
 
-fn items_of(mut body: Bytes) -> Option<Vec<Item>> {
+fn items_of(body: &mut Bytes) -> Option<Vec<Item>> {
     let version = body.four()? >> 24;
     let sizes = body.two()?;
     let [of_place, of_length, of_start, of_index] = [12, 8, 4, 0].map(|it| sizes >> it & 15);
@@ -848,7 +955,7 @@ fn items_of(mut body: Bytes) -> Option<Vec<Item>> {
 }
 
 /// Which item leads to which others, and as what.
-fn links_of(bytes: &[u8], list: &Part) -> Option<Vec<([u8; 4], usize, usize)>> {
+fn links_of(bytes: &[u8], list: &Part, bare: &mut [u8]) -> Option<Vec<([u8; 4], usize, usize)>> {
     let length = if list.body(bytes)?.four()? >> 24 == 0 {
         2
     } else {
@@ -864,6 +971,7 @@ fn links_of(bytes: &[u8], list: &Part) -> Option<Vec<([u8; 4], usize, usize)>> {
             }
             links.push((it.kind, from, body.number(length)?));
         }
+        it.end_at(&body, bare)?;
     }
     Some(links)
 }
@@ -897,22 +1005,70 @@ fn shown(
     Some(shown)
 }
 
+/// One of them stays only if it says that one item that is shown is as good as another: a browser takes the one for brighter screens only then.
+fn clean_group(bytes: &[u8], group: &Part, shown: &[usize], bare: &mut [u8]) -> Option<()> {
+    let mut body = group.body(bytes)?;
+    body.take(8)?;
+    let mut is_needed = &group.kind == b"altr";
+    for _ in 0..body.four()? {
+        is_needed &= shown.contains(&body.four()?);
+    }
+    if is_needed {
+        group.end_at(&body, bare)
+    } else {
+        group.blank(bare)
+    }
+}
+
+/// Which of the properties each item has.
+fn read_places(body: &mut Bytes) -> Option<()> {
+    let head = body.four()?;
+    let of_id = if head >> 24 == 0 { 2 } else { 4 };
+    let of_place = if head & 1 == 0 { 1 } else { 2 };
+    for _ in 0..body.four()? {
+        body.take(of_id)?;
+        let count = usize::from(body.byte()?);
+        body.take(count * of_place)?;
+    }
+    Some(())
+}
+
 /// What the file says of the items: how large they are, their colours and the like.
 fn clean_properties(bytes: &[u8], list: &Part, bare: &mut [u8]) -> Option<()> {
     for it in boxes(bytes, list.body..list.end)? {
         match &it.kind {
-            b"ipma" => continue,
+            b"ipma" => {
+                let mut body = it.body(bytes)?;
+                read_places(&mut body)?;
+                it.end_at(&body, bare)?;
+                continue;
+            }
             b"ipco" => {}
             _ => return None,
         }
         for it in boxes(bytes, it.body..it.end)? {
             let body = it.body(bytes)?.0;
-            match &it.kind {
-                b"ispe" | b"pixi" | b"av1C" | b"irot" | b"imir" | b"clap" | b"pasp" | b"clli"
-                | b"mdcv" | b"cclv" | b"amve" | b"a1lx" | b"a1op" | b"lsel" => {}
+            let first = usize::from(body.first().copied().unwrap_or_default());
+            // How much of it says something.
+            let length = match &it.kind {
+                b"av1C" => body.len(),
+                b"irot" | b"imir" | b"a1op" => 1,
+                b"lsel" => 2,
+                b"clli" => 4,
+                b"pasp" | b"amve" => 8,
+                b"ispe" => 12,
+                b"mdcv" => 24,
+                b"clap" => 32,
+                b"pixi" => 5 + usize::from(*body.get(4)?),
+                b"a1lx" => 1 + 3 * if first & 1 == 0 { 2 } else { 4 },
+                // The three colours, and how bright it is at least, at most and mostly, each only if a bit says so.
+                b"cclv" => {
+                    let has = |bit: usize| usize::from(first & bit != 0);
+                    1 + 24 * has(0x20) + 4 * (has(0x10) + has(0x08) + has(0x04))
+                }
                 b"colr" => match body.split_at_checked(4)? {
-                    (b"nclx", _) => {}
-                    (b"prof" | b"rICC", inside) if profile(inside)?.len() == inside.len() => {}
+                    (b"nclx", _) => 11,
+                    (b"prof" | b"rICC", inside) => 4 + profile(inside)?.len(),
                     _ => return None,
                 },
                 // What is transparent, and how bright it is. Not how far away things are, or whatever else can be there.
@@ -927,10 +1083,15 @@ fn clean_properties(bytes: &[u8], list: &Part, bare: &mut [u8]) -> Option<()> {
                     if !known.contains(&kind) {
                         return None;
                     }
+                    5 + kind.len()
                 }
                 // The others go by their numbers, so it has to be there.
-                _ => it.blank(bare)?,
-            }
+                _ => {
+                    it.blank(bare)?;
+                    continue;
+                }
+            };
+            it.end_at(&Bytes(body.get(length..).unwrap_or_default()), bare)?;
         }
     }
     Some(())
@@ -1047,7 +1208,7 @@ mod tests {
                 of_profile(2, two),
                 of_profile(1, one),
                 segment(0xed, b"Photoshop 3.0\0SECRET"),
-                segment(0xee, b"Adobe\0\x64\0\0\0\0\x01SECRET"),
+                segment(0xee, b"AdobeSECRET\x01SECRET"),
                 segment(0xfe, HIDDEN),
                 first.clone(),
                 segment(0xfe, HIDDEN),
@@ -1154,7 +1315,11 @@ mod tests {
     fn png_pictures() {
         assert_eq!(chunk(b"IEND", b""), b"\0\0\0\0IEND\xae\x42\x60\x82");
         let start = b"\x89PNG\r\n\x1a\n".to_vec();
-        let head = chunk(b"IHDR", &[0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0]);
+        let head = chunk(b"IHDR", &[0, 0, 0, 1, 0, 0, 0, 1, 8, 2, 0, 0, 0]);
+        let profile = |name: &[u8], inside: &[&[u8]], behind: &[u8]| {
+            let packed = compress_to_vec_zlib(&inside.concat(), 6);
+            chunk(b"iCCP", &[name, b"\0\0", &packed, behind].concat())
+        };
         let mut wrong = chunk(b"eXIf", &camera(Some(3), false));
         let last = wrong.len() - 1;
         wrong[last] ^= 1;
@@ -1175,7 +1340,8 @@ mod tests {
         let picture = [
             start.clone(),
             head.clone(),
-            chunk(b"iCCP", b"SECRET\0\0packed"),
+            profile(HIDDEN, &[&icc(), HIDDEN], HIDDEN),
+            profile(HIDDEN, &[&icc()], b""),
             wrong,
             chunk(b"eXIf", &camera(Some(8), false)),
             chunk(b"tEXt", b"Author\0SECRET"),
@@ -1183,7 +1349,9 @@ mod tests {
             chunk(b"iTXt", b"XML:com.adobe.xmp\0SECRET"),
             chunk(b"tIME", &[0; 7]),
             chunk(b"caBX", HIDDEN),
-            drawn.clone(),
+            chunk(b"PLTE", HIDDEN),
+            drawn[..drawn.len() - 18].to_vec(),
+            chunk(b"tRNS", b"\0\0\0\0\0\0SECRET"),
             data.clone(),
             HIDDEN.to_vec(),
         ]
@@ -1191,8 +1359,9 @@ mod tests {
         let expected = [
             start.clone(),
             head.clone(),
-            chunk(b"iCCP", b"ICC profile\0\0packed"),
+            profile(b"ICC profile", &[&icc()], b""),
             chunk(b"eXIf", &only_orientation(8)),
+            chunk(b"PLTE", &[0; 3]),
             drawn,
             data.clone(),
         ]
@@ -1218,6 +1387,43 @@ mod tests {
             [start, head, chunk(b"IEND", b"")].concat(),
         ] {
             assert!(without_details("image/png", &bad).is_none());
+        }
+    }
+
+    #[test]
+    fn colours_of_a_png() {
+        let png = |way: u8, chunks: &[Vec<u8>]| {
+            let head = chunk(b"IHDR", &[0, 0, 0, 1, 0, 0, 0, 1, 1, way, 0, 0, 0]);
+            let end = [chunk(b"IDAT", b"x"), chunk(b"IEND", b"")].concat();
+            [b"\x89PNG\r\n\x1a\n", &head[..], &chunks.concat(), &end].concat()
+        };
+        let bare = |way, chunks: &[Vec<u8>]| without_details("image/png", &png(way, chunks));
+        let palette = chunk(b"PLTE", b"abcdefSECRET");
+        let transparent = chunk(b"tRNS", b"12SECRET");
+        let all = [palette.clone(), transparent.clone()];
+        let left = [chunk(b"PLTE", b"abcdef"), chunk(b"tRNS", b"12")];
+        let nothing = chunk(b"PLTE", &[0; 3]);
+        assert!(bare(3, &all) == Some(png(3, &left)));
+        assert!(bare(0, &all) == Some(png(0, &[nothing.clone(), chunk(b"tRNS", b"12")])));
+        for way in [4, 6] {
+            assert!(bare(way, &all) == Some(png(way, &[nothing.clone()])));
+        }
+        // Nobody takes one that is too short. Some take what is there before the colours, of which there are two at most.
+        assert!(bare(2, &[chunk(b"tRNS", b"12345")]) == Some(png(2, &[])));
+        assert!(
+            bare(3, &[transparent, palette]) == Some(png(3, &[left[1].clone(), left[0].clone()]))
+        );
+        assert!(bare(3, &[chunk(b"PLTE", b"abcd")]).is_none());
+        // A profile that is whole counts also if what follows is broken, and a broken one does not.
+        let packed = compress_to_vec_zlib(&icc(), 6);
+        let of = |packed: &[u8]| chunk(b"iCCP", &[b"a\0\0", packed].concat());
+        let whole = chunk(b"iCCP", &[b"ICC profile\0\0", &packed[..]].concat());
+        let without_sum = &packed[..packed.len() - 4];
+        assert!(
+            bare(3, &[left[0].clone(), of(without_sum)]) == Some(png(3, &[left[0].clone(), whole]))
+        );
+        for broken in [&packed[..10], b"SECRET", b""] {
+            assert!(bare(2, &[of(broken)]) == Some(png(2, &[])));
         }
     }
 
@@ -1285,7 +1491,13 @@ mod tests {
         let long = [&icc()[..], HIDDEN].concat();
         let frame = |rest: &[u8]| {
             let mut frame = vec![0; 16];
-            push_riff(&mut frame, *b"ALPH", b"a").unwrap();
+            frame[15] = if rest.is_empty() { 3 } else { 0xff };
+            push_riff(
+                &mut frame,
+                *b"ALPH",
+                if rest.is_empty() { b"!" } else { b"a" },
+            )
+            .unwrap();
             push_riff(&mut frame, *b"VP8 ", b"picture").unwrap();
             frame.extend(rest);
             frame
@@ -1313,10 +1525,11 @@ mod tests {
         let still = riff(&[
             (b"VP8X", &head(0x2c)),
             (b"ICCP", HIDDEN),
+            (b"ALPH", b"\xffb"),
             (b"VP8L", b"abc"),
             (b"EXIF", HIDDEN),
         ]);
-        let expected = riff(&[(b"VP8X", &head(0)), (b"VP8L", b"abc")]);
+        let expected = riff(&[(b"VP8X", &head(0)), (b"ALPH", b"\x3fb"), (b"VP8L", b"abc")]);
         assert!(without_details("image/webp", &still) == Some(expected));
         let simple = riff(&[(b"VP8 ", b"abc"), (b"EXIF", HIDDEN)]);
         assert!(without_details("image/webp", &simple) == Some(riff(&[(b"VP8 ", b"abc")])));
@@ -1334,10 +1547,10 @@ mod tests {
             all[14] = head as u8;
             (all[18], all[22], all[26], all[28]) = (3, 2, 1, bits);
             all[46] = if bits == 8 { 2 } else { 0 };
-            if head == 124 {
+            if head >= 108 {
                 all[70..74].copy_from_slice(space);
             }
-            all.extend(vec![5; colours]);
+            all.extend([5, 5, 5, 0].repeat(colours / 4));
             all.extend(gap);
             all.extend(vec![9; if bits == 8 { 8 } else { 24 }]);
             all.extend(end);
@@ -1346,6 +1559,15 @@ mod tests {
         for (head, bits) in [(40, 24), (40, 8), (108, 24), (124, 8)] {
             let picture = bmp(head, b" niW", bits, HIDDEN, HIDDEN);
             let mut expected = bmp(head, b" niW", bits, &[0; 6], b"");
+            let start = usize::from(expected[10]);
+            if bits == 8 {
+                (expected[start + 3], expected[start + 7]) = (0, 0);
+                expected[34] = 8;
+            } else {
+                expected[start + 9..start + 12].fill(0);
+                expected[start + 21..start + 24].fill(0);
+                expected[34] = 24;
+            }
             let length = (expected.len() as u32).to_le_bytes();
             expected[2..6].copy_from_slice(&length);
             assert!(
@@ -1354,6 +1576,57 @@ mod tests {
             );
             check_broken(&picture, "image/bmp");
         }
+        // Nothing where nobody reads it: in the head, behind each row, and with each colour.
+        for (head, bits, space) in [
+            (40, 24, b"    "),
+            (124, 8, b" niW"),
+            (124, 8, &[0; 4]),
+            (108, 24, b" niW"),
+        ] {
+            let picture = bmp(head, space, bits, b"", b"");
+            let mut full = picture.clone();
+            full[6..10].fill(0xee);
+            full[26] = 0xee;
+            full[34..46].fill(0xee);
+            full[50..54].fill(0xee);
+            let start = usize::from(picture[10]);
+            if bits == 24 {
+                full[46..50].fill(0xee);
+            } else {
+                (full[start - 5], full[start - 1]) = (0xee, 0xee);
+            }
+            let bare = without_details("image/bmp", &full).unwrap();
+            assert_eq!(bare[26..28], [1, 0]);
+            assert_eq!(bare[34..38], [if bits == 8 { 8 } else { 24 }, 0, 0, 0]);
+            assert_eq!(bare[38..46], [0; 8]);
+            assert_eq!(
+                bare[46..54],
+                [if bits == 8 { 2 } else { 0 }, 0, 0, 0, 0, 0, 0, 0]
+            );
+            let drawn: &[u8] = if bits == 8 {
+                &[9, 9, 9, 0]
+            } else {
+                &[9, 9, 9, 9, 9, 9, 9, 9, 9, 0, 0, 0]
+            };
+            assert_eq!(bare[start..], drawn.repeat(2));
+            if bits == 8 {
+                assert_eq!(bare[start - 8..start], [5, 5, 5, 0, 5, 5, 5, 0]);
+            }
+            if head >= 108 {
+                full[74..14 + head].fill(0xee);
+                let bare = without_details("image/bmp", &full).unwrap();
+                let kept = if space == &[0; 4] { 0xee } else { 0 };
+                assert!(bare[74..122].iter().all(|it| *it == kept));
+                assert!(bare[122..14 + head].iter().all(|it| *it == 0));
+            }
+        }
+        // Three points of one bit each are a part of a byte.
+        let mut one = bmp(40, b"    ", 8, b"", b"");
+        one[28] = 1;
+        let start = one.len() - 8;
+        one[start..].fill(0xff);
+        let bare = without_details("image/bmp", &one).unwrap();
+        assert_eq!(bare[start..], [0xe0, 0, 0, 0, 0xe0, 0, 0, 0]);
         assert!(without_details("image/bmp", &bmp(124, b"KNIL", 24, b"", b"")).is_none());
         assert!(without_details("image/bmp", &bmp(40, b"    ", 24, b"", b"")[..70]).is_none());
     }
@@ -1386,14 +1659,17 @@ mod tests {
                 places.extend((data.len() as u32).to_be_bytes());
                 at += data.len();
             }
-            let link = |kind, from: u8, to: u8| part(kind, &[&[0, from, 0, 1, 0, to]]);
+            let link = |kind, from: u8, to: u8| part(kind, &[&[0, from, 0, 1, 0, to], HIDDEN]);
             let meta = part(
                 b"meta",
                 &[
                     &[0; 4],
-                    &part(b"hdlr", &[&[0; 8], b"pict", &[0; 12], b"SECRET\0"]),
-                    &part(b"pitm", &[&[0, 0, 0, 0, 0, 1]]),
-                    &part(b"iloc", &[&[0, 0, 0, 0, 0x44, 0, 0, 5], &places]),
+                    &part(
+                        b"hdlr",
+                        &[&[0; 4], b"GPS!", b"pict", HIDDEN, HIDDEN, b"SECRET\0"],
+                    ),
+                    &part(b"pitm", &[&[0, 0, 0, 0, 0, 1], HIDDEN]),
+                    &part(b"iloc", &[&[0, 0, 0, 0, 0x44, 0, 0, 5], &places, HIDDEN]),
                     &part(
                         b"iinf",
                         &[
@@ -1421,13 +1697,26 @@ mod tests {
                             &part(
                                 b"ipco",
                                 &[
-                                    &part(b"ispe", &[&[0; 12]]),
+                                    &part(b"ispe", &[&[0; 12], HIDDEN]),
+                                    &part(b"pixi", &[&[0, 0, 0, 0, 3, 8, 8, 8], HIDDEN]),
+                                    &part(b"colr", &[b"nclx", &[1; 7], HIDDEN]),
                                     &part(b"udes", &[&[0; 4], HIDDEN]),
-                                    &part(b"colr", &[b"prof", &icc()]),
-                                    &part(b"auxC", &[&[0; 4], auxiliary, &[0]]),
+                                    &part(b"colr", &[b"prof", &icc(), HIDDEN]),
+                                    &part(b"auxC", &[&[0; 4], auxiliary, &[0], HIDDEN]),
                                 ],
                             ),
-                            &part(b"ipma", &[&[0; 8]]),
+                            &part(b"ipma", &[&[0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 2, 1, 2], HIDDEN]),
+                        ],
+                    ),
+                    &part(
+                        b"grpl",
+                        &[
+                            &part(
+                                b"altr",
+                                &[&[0; 7], b"\x09\0\0\0\x02\0\0\0\x02\0\0\0\x01", HIDDEN],
+                            ),
+                            &part(b"altr", &[&[0; 7], b"\x0a\0\0\0\x01\0\0\0\x05"]),
+                            &part(b"ster", &[&[0; 7], b"\x0b\0\0\0\x01\0\0\0\x01"]),
                         ],
                     ),
                 ],
@@ -1459,7 +1748,10 @@ mod tests {
             b"PICTUREALPHA\0\0\0\0MM\0*",
             &icc()[..],
             b"ispe",
-            b"ipma",
+            b"ipma\0\0\0\0\0\0\0\x01\0\x01\x02\x01\x02",
+            b"pixi\0\0\0\0\x03\x08\x08\x08",
+            b"nclx\x01\x01\x01\x01\x01\x01\x01",
+            b"altr\0\0\0\0\0\0\0\x09\0\0\0\x02\0\0\0\x02\0\0\0\x01",
             b"auxl",
             ALPHA,
         ] {
@@ -1467,7 +1759,15 @@ mod tests {
             assert!(at.is_some() && at == place(&bare_one, kept), "{kept:?}");
         }
         assert!(place(&bare_one, &only_orientation(6)).is_some());
-        for gone in [&b"SMALL"[..], b"xmpmeta", b"udes", b"uuid"] {
+        for gone in [
+            &b"SMALL"[..],
+            b"xmpmeta",
+            b"udes",
+            b"uuid",
+            b"GPS!",
+            b"ster",
+            b"altr\0\0\0\0\0\0\0\x0a",
+        ] {
             assert!(place(&picture, gone).is_some() && place(&bare_one, gone).is_none());
         }
         check_broken(&picture, "image/avif");
@@ -1502,13 +1802,68 @@ mod tests {
         assert!(without_details("image/avif", &elsewhere).is_none());
     }
 
+    /// The data of the second item now begins in the middle of what nobody reads.
+    #[test]
+    fn nothing_is_left_between_the_parts_of_an_avif() {
+        let picture = photo(ALPHA, b"");
+        let at = picture.windows(5).position(|it| it == b"ALPHA").unwrap() as u32;
+        let old = [&[0, 2, 0, 0, 0, 1], &at.to_be_bytes()[..], &[0, 0, 0, 5]].concat();
+        let to = picture.windows(5).position(|it| it == b"SMALL").unwrap() as u32 + 1;
+        let new = [&[0, 2, 0, 0, 0, 1], &to.to_be_bytes()[..], &[0, 0, 0, 4]].concat();
+        let bare = without_details("image/avif", &with(&picture, &old, &new)).unwrap();
+        assert!(bare.windows(4).any(|it| it == b"MALL"));
+        for gone in [&b"ALPHA"[..], b"xmpmeta", HIDDEN] {
+            assert!(!bare.windows(gone.len()).any(|it| it == gone), "{gone:?}");
+        }
+    }
+
+    #[test]
+    fn properties_have_only_what_they_need() {
+        for (kind, start, length) in [
+            (b"irot", 1, 1),
+            (b"imir", 1, 1),
+            (b"a1op", 1, 1),
+            (b"lsel", 1, 2),
+            (b"clli", 1, 4),
+            (b"pasp", 1, 8),
+            (b"amve", 1, 8),
+            (b"mdcv", 1, 24),
+            (b"clap", 1, 32),
+            (b"a1lx", 2, 7),
+            (b"a1lx", 1, 13),
+            (b"cclv", 0, 1),
+            (b"cclv", 0x20, 25),
+            (b"cclv", 0x14, 9),
+            (b"cclv", 0x3c, 37),
+        ] {
+            let content = [&[start][..], &[7; 49]].concat();
+            let list = part(b"iprp", &[&part(b"ipco", &[&part(kind, &[&content])])]);
+            let mut bare = list.clone();
+            let all = boxes(&list, 0..list.len()).unwrap();
+            clean_properties(&list, &all[0], &mut bare).unwrap();
+            let mut expected = list.clone();
+            expected[24 + length..].fill(0);
+            assert!(bare == expected, "{kind:?} {start}");
+        }
+        // Which item has which of them, with numbers of one byte and of two.
+        for places in [
+            &b"\0\0\0\0\0\0\0\x01\0\x01\x02\x01\x02"[..],
+            b"\x01\0\0\x01\0\0\0\x01\0\0\0\x01\x02\0\x01\0\x02",
+        ] {
+            let list = part(b"iprp", &[&part(b"ipma", &[places, HIDDEN])]);
+            let mut bare = list.clone();
+            clean_properties(&list, &boxes(&list, 0..list.len()).unwrap()[0], &mut bare).unwrap();
+            assert!(bare == part(b"iprp", &[&part(b"ipma", &[places, &[0; 6]])]));
+        }
+    }
+
     #[test]
     fn avif_pictures_have_a_bound_for_their_parts() {
         let count = |parts: u16| {
             let mut list = vec![0, 0, 0, 0, 0x01, 0, 0, 1, 0, 1, 0, 0];
             list.extend(parts.to_be_bytes());
             list.extend(vec![1; usize::from(parts)]);
-            items_of(Bytes(&list)).map(|it| it[0].parts.len())
+            items_of(&mut Bytes(&list)).map(|it| it[0].parts.len())
         };
         assert_eq!(count(2_000), Some(2_000));
         assert_eq!(count(2_001), None);
