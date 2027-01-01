@@ -28,6 +28,7 @@ import ErrorBanner from '$lib/components/ErrorBanner.svelte';
 import { countWords, editorStatus, getCursorPosition } from '$lib/editor-status.svelte';
 import { registerOpenEditor } from '$lib/open-editor';
 import { DiskChanges, type DiskNotice } from '$lib/editor/disk-changes';
+import { fileText, openFile, replaceFile } from '$lib/editor/file-text';
 import { followLine, followText, type TextPlace } from '$lib/editor/follow-line';
 import { findActiveHeadingIndex, parseHeadings } from '$lib/editor/headings';
 import { createLineNumberExtensions } from '$lib/editor/line-numbers';
@@ -53,7 +54,7 @@ import TitleHeader from '$lib/components/TitleHeader.svelte';
 import WorkspaceStart from '$lib/components/WorkspaceStart.svelte';
 import { headingStore } from '$lib/heading-store.svelte';
 import { shouldLoadSelectedNote } from '$lib/note-loading';
-import { lineBefore, noteSource } from '$lib/note-source';
+import { lineBefore, linesAsHere, noteSource } from '$lib/note-source';
 import { noteTexts, type NoteText } from '$lib/note-text';
 import { isDashboardNote } from '$lib/right-rail';
 import { saveQueue } from '$lib/save-queue';
@@ -162,7 +163,7 @@ async function retryCurrentSave() {
 		return;
 	}
 
-	await openNote.flush(view.state.doc.toString());
+	await openNote.flush(fileText(view.state));
 }
 
 function handleLoadErrorAction() {
@@ -325,10 +326,11 @@ return;
 
 currentTaskHashes = buildTaskHashes(note);
 currentTaskGroups = buildTaskGroups(note);
-const documentText = noteSource(note);
+const file = openFile(noteSource(note));
 const state = EditorState.create({
-doc: documentText,
+doc: file.doc,
 extensions: [
+file.extension,
 readOnlyCompartment.of(EditorState.readOnly.of(isLocked())),
 lineNumbersCompartment.of(createLineNumberExtensions(showLineNumbers())),
 highlightActiveLine(),
@@ -355,7 +357,7 @@ indentWithTab,
 key: 'Mod-s',
 run: () => {
 if (view) {
-void openNote?.flush(view.state.doc.toString()).catch(() => {});
+void openNote?.flush(fileText(view.state)).catch(() => {});
 }
 return true;
 }
@@ -397,7 +399,7 @@ EditorView.updateListener.of((update) => {
 			tabStore.markDirty(currentPath, true);
 		}
 		gitCheckpoint.activity();
-		openNote?.changed(update.state.doc.toString());
+		openNote?.changed(fileText(update.state));
 		scheduleWordCountUpdate();
 		clearHeadingTimer();
 		headingTimer = window.setTimeout(() => {
@@ -418,7 +420,7 @@ view.dom.addEventListener('keydown', () => (pressed = null), { capture: true });
 activeEditorStore.register(view);
 syncDuplicateH1Title();
 updateEditorWordCount(state);
-updateHeadings(documentText);
+updateHeadings(state.doc.toString());
 updateActiveHeading(state.selection.main.head);
 }
 
@@ -497,7 +499,7 @@ tabStore.noteRead(path, note.frontmatter ?? null);
 const saved = view?.state.doc;
 if (kept && view) {
 	// As a change, so that undo leads to what is saved.
-	view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: kept.text } });
+	view.dispatch(replaceFile(view.state, kept.text, kept.isExact ?? false));
 	openNote.keep();
 }
 diskChanges.opened();
@@ -553,7 +555,7 @@ async function goToPlace(at: NotePlace, file: Text) {
 	const { hash } = note;
 	const move = ++moves;
 	const isLast = () => move === moves && note === openNote && view === editor && editor.scrollDOM.scrollTop === 0;
-	await findPlace(note, at, isLast, () => ({ hash, lines: file.lines }), (line, column) => {
+	await findPlace(note, at, isLast, () => ({ hash, lines: file.lines, mark: markOf(fileText(editor.state)) }), (line, column) => {
 		const { doc } = editor.state;
 		if (typeof at !== 'string') return followText(file, doc, line, column, at.text);
 		const now = followLine(file, doc, line, at);
@@ -580,7 +582,7 @@ async function goToPlaceHere(path: string) {
 		// The daemon adds to a text that it saves, so this is not that of the editor.
 		const saved = await getNote(note.vault, path);
 		file = noteSource(saved);
-		return { hash: saved.hash, lines: linesOf(file) };
+		return { hash: saved.hash, lines: linesOf(file), mark: markOf(file) };
 	};
 	await findPlace(note, at, isLast, read, (fileLine, column) => {
 		const { doc } = editor.state;
@@ -592,15 +594,19 @@ async function goToPlaceHere(path: string) {
 	});
 }
 
-const linesAsHere = (text: string) => text.replace(/\r\n?/g, '\n');
 const linesOf = (text: string) => linesAsHere(text).split('\n').length;
+
+/** What the daemon counts in a file. `mark` is the length of its byte order mark, which the editor does not have in the first line. */
+type ReadFile = { hash: string; lines: number; mark: number };
+
+const markOf = (file: string) => /^\uFEFF*/.exec(file)![0].length;
 
 /** Asks the daemon, and goes there if that `isLast`. `read` tells of the text of the file, and `follow` where a line of that is now. */
 async function findPlace(
 	note: NoteText,
 	at: NotePlace,
 	isLast: () => boolean,
-	read: () => Promise<{ hash: string; lines: number }> | { hash: string; lines: number },
+	read: () => Promise<ReadFile> | ReadFile,
 	follow: (line: number, column: number | null) => TextPlace | null
 ) {
 	try {
@@ -610,7 +616,9 @@ async function findPlace(
 		const below = await getLinesBelow(note.vault, note.path, at);
 		if (!below || below.hash !== file.hash || !isLast()) return;
 		// From the end, as the properties can have fewer lines here than in the file.
-		const place = follow(file.lines - below.lines, below.column);
+		const line = file.lines - below.lines;
+		const column = line === 1 && below.column !== null ? below.column - file.mark : below.column;
+		const place = follow(line, column);
 		if (!place || !view) return;
 		if (place.from !== null && typeof at !== 'string') scrollTo(place.from, place.from + at.text.length);
 		else scrollTo(view.state.doc.line(place.line).from);

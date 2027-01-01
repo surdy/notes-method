@@ -863,7 +863,7 @@ A comment on the line of an item, or behind a single value, belongs to that item
 
 The memory tools write only the properties that a request names. All others of the fact stay as they are, and none is added.
 
-**The editor of the app** still changes more: a note with Windows line endings (CR LF) gets LF in all lines when it is saved there, and blank lines at the end of the properties are lost.
+**The editor of the app** follows the same rule: a note is different only where something was typed, and in its dates. Every line keeps its ending, LF, CR LF or a CR alone, and a new line gets that of the line it was typed in, but never a CR alone. A byte order mark, blank lines anywhere and the end of the file stay as they are.
 
 `POST /notes-section/{path...}` sets no date at all, so that nothing outside of the markers changes. See [managed sections](managed-sections.md).
 

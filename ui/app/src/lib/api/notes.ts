@@ -17,6 +17,8 @@ export interface NoteDetail {
 	body: string;
 	frontmatter: Record<string, unknown> | null;
 	raw_frontmatter?: string | null;
+	/** The file up to the start of `body`, byte for byte. Older daemons do not say. */
+	before_body?: string;
 	tasks?: NoteTask[];
 	hash: string;
 }
