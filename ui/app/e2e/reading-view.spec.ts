@@ -686,8 +686,8 @@ test('a key or a button that was pressed on the page before does not count for t
 });
 
 test('a page with a picture is loaded again when the daemon tells of a note with the name of the picture', async ({ page }) => {
-	const picture = '<p><span class="internal-embed image-embed is-loaded" src="in/Chart 1.png"><img src="in/Chart 1.png"></span></p>';
-	const asked = await open(page, {
+	const picture = '<p>a picture <span class="internal-embed image-embed is-loaded" src="in/Chart 1.png"><img src="in/Chart 1.png"></span></p>';
+	const asked = await openWithEvents(page, {
 		page: (route) => route.fulfill({ json: { ...PAGE, parts: [{ file: 'Note.md', frame: '', html: picture }], tasks: [] } })
 	});
 	const loads = loadsOf(asked);
