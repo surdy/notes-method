@@ -51,6 +51,7 @@ mod link;
 mod marks;
 mod maths;
 pub mod metadata;
+mod moved;
 mod open;
 mod part;
 pub mod properties;

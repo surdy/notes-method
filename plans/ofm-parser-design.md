@@ -626,15 +626,19 @@ a browser does and writes a new one:
     One attempt to end them earlier (2026-12-28) showed text that has to go: such an end tag can be in a value or a comment, or behind a `select` or a cell that keeps it from ending anything. A right way needs the rules of `open.rs` for what is not written, too.
 - **On the page each end tag belongs to the last start tag that has none yet, and at the end none is left.** `open.rs` follows
   what a browser does with the tags, and the page says all of it: `</p>` where a block ends a paragraph, `<tbody>` where a row has none,
-  `<b>` once more in the next block. So nothing is left to repair, with one exception: a browser puts what is in a table but in no cell
-  before the table. Therefore a document that has the page in it must not be written as HTML and read again (below, `<div><h1><table><h1>x`). Also there, nothing around the page can be closed, and nothing of
+  `<b>` once more in the next block. So nothing is left to repair, with one exception: something in a table but in no cell
+  that cannot be written before the table (next point). Therefore a document that has the page in it must not be written as HTML and read again (below, `<div><h1><table><h1>x`). Also there, nothing around the page can be closed, and nothing of
   it is open behind it, also if the page is put into a longer text, with the limit in the next point. That holds whether or not `open.rs` is right about a browser. If it is wrong, a page looks different.
-- **White space beside text in a table (#323).** A browser moves text out of a table, but not white space, and decides that for all of a text up to the next tag or comment. In
-  `<table><tr><td>a</td></tr>`, line ending, `<!-- c -->b</table>` the line ending stays and `b` moves. The comment is not on our page, so there the two would be one text that moves. Therefore text that moves is written
-  where it ends up, right before the table, and white space that stays in the table. A text that is looked for (#325) is found there, and what is before it is counted as the page has it. White space in an element that is not on our page, such as `<x>`, moves with that.
-  **Known, and not as in Obsidian:** behind an element that moves out of the same table, such as a `<b>`, text is still left to the browser, because before the table it would come before that element. So white space beside
-  it can move with it, or the other way round. All text is there and in the right order.
-  An end tag without a start between the two texts, such as `</col>`, was tried and given up: that all tags have their partner is what makes a page safe inside another one.
+- **What is in a table but in no cell and no caption** goes before the table (#323), elements with all that is in them and texts, in their order. A browser does that, and `moved.rs` does it for it, so that what reads the page after that has it where the
+  reader sees it. White space stays in the table. A browser decides that for all of a text up to the next tag or comment: in `<table><tr><td>a</td></tr>`, line ending, `<!-- c -->b</table>` the line ending stays and `b` moves. The comment is not on
+  our page, so there the two would be one text that moves. So only the cleaner knows which text moves, and puts it into an element without a name, `<>b</>`, which is gone at the end. White space in an element that is not on our page, such as `<x>`, moves with that.
+  - It is a step over the finished page, as an end tag can still put tags before a block that is written already. It is before the step for scrolling and the directions of cells, which goes by the order that Obsidian has.
+  - A text that is looked for (#325) moves along, and what is before it is counted on the page that is done. If something stays in a table (below), that is not counted, as the browser has it elsewhere.
+  - An embedded note is done alone, before the page around it has it. What had to stay in a table there can go when the page around it is done.
+  - It keeps a list of what moves, with neighbours as one, and writes each part of the page once, however deep the tables are in one another.
+  - **What stays in the table:** what would end something around it if it were before it, as a page cannot say that: `<h1><table><h1>`, `<li><table><li>`, and so with `dd`, `dt`, `option`, `rt`, `rp` and `button`. In an embedded note also an item without a list, which could end one around the note. All behind it
+    in the same table stays too, or it would come before it. The browser moves these, with the white space right beside such a text.
+  - An end tag without a start between two texts, such as `</col>`, was tried before and given up: that all tags have their partner is what makes a page safe inside another one.
 - **Where a page can go (#325).** It can begin with `<li>x`, as in Obsidian. So whoever puts it somewhere has a rule to keep, which the docs of
   `html::write` have too:
   - into the tree of an element, by `innerHTML` or as a fragment: always safe

@@ -8,7 +8,7 @@ mod parts;
 
 use notesmith_ofm::html::{Options, write};
 use notesmith_ofm::{NoFiles, Resolver, parse};
-use notesmith_ofm_browser::{Node, tree};
+use notesmith_ofm_browser::{Node, tree, tree_of_note};
 
 fn page(source: &str) -> String {
     let note = parse(source).unwrap();
@@ -182,6 +182,89 @@ fn check_balance(page: &str) {
         );
     }
     assert!(open.is_empty(), "{open:?}\n{page}");
+    check_tables(page);
+}
+
+/// Right in a table there are only its parts and white space, and nothing for a browser to move. But an element stays there that would end
+/// something around the table if it were before it, and all behind that.
+fn check_tables(page: &str) {
+    let is_beside = |name: &str| {
+        matches!(
+            name,
+            "table" | "tbody" | "thead" | "tfoot" | "tr" | "colgroup"
+        )
+    };
+    let mut open: Vec<&str> = Vec::new();
+    // Of each open table, what is right in it, and what could not leave it.
+    let mut tables: Vec<(Option<&str>, Option<&str>)> = Vec::new();
+    for tag in page.split('<').skip(1) {
+        let (tag, text) = tag.split_once('>').expect(page);
+        let name = tag.split(' ').next().unwrap();
+        if let Some(name) = name.strip_prefix('/') {
+            open.pop();
+            if name == "table" {
+                let (inside, held) = tables.pop().unwrap();
+                assert!(inside.is_none() || held.is_some(), "{inside:?}\n{page}");
+            }
+        } else {
+            let is_part = is_beside(name) || matches!(name, "td" | "th" | "caption" | "col");
+            let is_right_in = open.last().is_some_and(|it| is_beside(it));
+            // What is open around it without the tables that it is in, but in no cell of them.
+            let mut around: Vec<&str> = Vec::new();
+            let mut is_out = false;
+            let mut held = false;
+            for name in open.iter().rev() {
+                if is_beside(name) || is_out {
+                    is_out = *name != "table";
+                    held = true;
+                } else {
+                    around.insert(0, name);
+                }
+            }
+            if held
+                && !is_part
+                && (ended_by(name, &around).is_some()
+                    || page.contains("markdown-preview-view") && could_end_more(name, &around))
+            {
+                // It can be deeper in what is right in there, so the innermost table that it is not in a cell of has it.
+                tables.last_mut().unwrap().1 = Some(tag);
+            }
+            if name == "table" {
+                tables.push((None, None));
+            } else if is_right_in && !is_part {
+                tables.last_mut().unwrap().0 = Some(tag);
+            }
+            if !matches!(
+                name,
+                "br" | "col" | "hr" | "img" | "input" | "source" | "wbr"
+            ) {
+                open.push(name);
+            }
+        }
+        let is_blank = text
+            .trim_matches([' ', '\t', '\n', '\r', '\u{c}'])
+            .is_empty();
+        if open.last().is_some_and(|it| is_beside(it)) && !is_blank {
+            tables.last_mut().unwrap().0 = Some(text);
+        }
+    }
+}
+
+/// In an embedded note it could end something around that.
+fn could_end_more(name: &str, open: &[&str]) -> bool {
+    let has = |names: &[&str]| open.iter().any(|it| names.contains(it));
+    let is_implied = |it: &&str| {
+        matches!(
+            *it,
+            "rp" | "rt" | "p" | "li" | "dd" | "dt" | "option" | "optgroup"
+        )
+    };
+    let is_it = match name {
+        "li" | "dd" | "dt" => !has(&["ul", "ol", "dl", "menu", "dir"]),
+        "rp" | "rt" => open.last().is_some_and(is_implied),
+        _ => false,
+    };
+    is_it && !has(&["td", "th", "caption"])
 }
 
 /// What a browser would end, or wants to be there, before this starts. By the HTML standard, 13.2.6.4.7 and on.
@@ -1160,6 +1243,50 @@ fn around_notes(page: &str) -> Vec<Node> {
     around
 }
 
+/// An embedded note keeps an item in its table that could end one around it. The page around it can let that go, and then all behind it goes too.
+#[test]
+fn what_stays_in_a_table_of_an_embedded_note_stays_in_order() {
+    let note =
+        "<table><li>a</li>b<b>c</b> <!-- x -->d<tr><td>e</td></tr> <br>f</table>".to_string();
+    for (source, is_held) in [
+        ("<i>x</i> ![[n0]]", false),
+        ("<i>x</i>\n\n![[n0]]", false),
+        ("<h1>x</h1><ul><li>\n\n![[n0]]\n\n</li></ul>", true),
+        ("<ul><li><ul></ul>\n\n![[n0]]\n\n</li></ul>", true),
+    ] {
+        let page = page_with_notes(source, std::slice::from_ref(&note));
+        check_safe(&page);
+        let texts = tree(&page).into_iter().filter_map(|it| match it {
+            Node::Text(_, text) => Some(text),
+            Node::Element(..) => None,
+        });
+        let text: String = texts.collect();
+        assert!(
+            text.split_whitespace()
+                .collect::<String>()
+                .ends_with("abcdfe"),
+            "{source:?}: {page}"
+        );
+        assert_eq!(page.contains("<table><li"), is_held, "{source:?}: {page}");
+    }
+    // An `rt` ends the item that it is right in, if a `ruby` is anywhere around. What an embedded note is in is not known.
+    let note = "<ul><li><table><rt>a</rt><tr><td>b</td></tr></table></li></ul>".to_string();
+    assert!(page(&note).contains("<rt>a</rt><table>"));
+    let page = page_with_notes("x ![[n0]]", &[note]);
+    check_safe(&page);
+    assert!(page.contains("<table><rt"), "{page}");
+}
+
+/// What would end an item around a table stays in the innermost one, and what is around that leaves the outer one.
+#[test]
+fn what_stays_in_a_table_stays_in_the_inner_one() {
+    let source = "<ul><li><table><div><table><li>a</li></table></div><tr><td>b</td></tr></table></li></ul><wbr>";
+    let page = page(source);
+    check_balance(&page);
+    assert_eq!(shape(&page), shape(source), "{page}");
+    assert!(page.contains("<table><li"), "{page}");
+}
+
 /// What is embedded ends nothing around it, starts nothing that goes on, and what is around it does not end in it.
 #[test]
 fn embedded_notes_are_closed() {
@@ -1757,7 +1884,7 @@ fn shape(page: &str) -> Vec<Node> {
         Node::Element(depth, name, _) => Node::Element(depth, name, Default::default()),
         text => text,
     };
-    tree(page).into_iter().map(without).collect()
+    tree_of_note(page).into_iter().map(without).collect()
 }
 
 /// The page is the same on both sides of each bound of a browser too: 8 blocks, 3 elements between two, 3 of the same.
@@ -2360,10 +2487,12 @@ fn the_page_is_repaired_as_a_browser_does() {
                 0..4 => format!("<{}>", TAGS[from + next(count)]),
                 4..7 => format!("</{}>", TAGS[from + next(count)]),
                 7 => ["<br>", "<hr>", "<img>", "<input>", "</br>", "<wbr>"][next(6)].to_string(),
-                // White space in a table goes where the text right before it goes, which a tag that is gone can change.
-                _ => "x".to_string(),
+                // Half of them have no white space and no comments, so that more elements meet.
+                _ => ["x", "x", " ", "<!-- c -->"][next(1 + round % 4 / 2 * 3)].to_string(),
             };
         }
+        // White space at the end of a note is not on its page.
+        source += "<wbr>";
         let page = page(&source).replace(BUTTON, "");
         let expected = shape(&source);
         check_balance(&page);

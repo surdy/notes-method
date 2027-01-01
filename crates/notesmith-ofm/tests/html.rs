@@ -2117,12 +2117,12 @@ fn directions_by_parents() {
     ] {
         assert_eq!(page(source, false), expected, "{source:?}");
     }
-    // A browser moves it before the table, into the quote.
+    // It moves before the table, into the quote.
     let found = page("> <table>\n>\n> a", false);
-    assert!(found.contains("<table>\n<p>a</p>"), "{found}");
+    assert!(found.contains("\n<p>a</p><table>\n"), "{found}");
     let found = page("<table dir=\"rtl\">\n\na", false);
     assert!(
-        found.contains("<table dir=\"rtl\">\n<p dir=\"auto\">a</p>"),
+        found.starts_with("<p dir=\"auto\">a</p><table dir=\"rtl\">\n"),
         "{found}"
     );
     // The empty paragraph is there because of a table or something else.
@@ -5656,11 +5656,16 @@ fn white_space_beside_text_that_moves_out_of_a_table() {
         ("b\n<!-- c -->d", "b\nd", ""),
         ("b <!-- c --> d", "b  d", ""),
         (" <!-- c --> ", "", "  "),
-        // An element moves by itself, and what comes behind it cannot be written before it.
-        ("\n<!-- c --><b>b</b>", "", "\n<b>b</b>"),
-        ("c<!-- c -->\n<b>b</b> d", "c", "\n<b>b</b> d"),
-        ("</p>\n<!-- c -->b", "", "<p dir=\"auto\"></p>\nb"),
-        ("<b>b</td></b>\n<!-- c -->d", "", "<b>b</b>\nd"),
+        // Elements move too, and all stays in order.
+        ("\n<!-- c --><b>b</b>", "<b>b</b>", "\n"),
+        ("c<!-- c -->\n<b>b</b> d", "c<b>b</b> d", "\n"),
+        ("</p>\n<!-- c -->b", "<p dir=\"auto\"></p>b", "\n"),
+        ("<b>b</td></b>\n<!-- c -->d", "<b>b</b>d", "\n"),
+        (
+            "<br>\n<img>\n<select><option>b\n</select>\n<!-- c -->d",
+            "<br><img referrerpolicy=\"no-referrer\"><select><option>b\n</option></select>d",
+            "\n\n\n",
+        ),
         // A `<` that starts no tag is text.
         (" < b", " &lt; b", ""),
         (" <!-- c --> < b", " &lt; b", " "),
@@ -5699,6 +5704,15 @@ fn white_space_beside_text_that_moves_out_of_a_table() {
             "<table><tr><x>\nb</x>\n<td>a</td></tr></table>",
             "\nb<table><tbody><tr>\n<td>a</td></tr></tbody></table>",
         ),
+        // Then the table is not alone any more, so its cells have no direction.
+        (
+            "<table><tr><td>a</td></tr><foo>\n</foo></table>",
+            "\n<table><tbody><tr><td>a</td></tr></tbody></table>",
+        ),
+        (
+            "<table><tr><td>a</td></tr>\n</foo></table>",
+            "<table><tbody><tr><td dir=\"ltr\">a</td></tr>\n</tbody></table>",
+        ),
         // Another row ends what does not belong there.
         (
             "<table><tr><x>b</tr>\n</td>c<tr><td>a</td></tr></table>",
@@ -5722,20 +5736,20 @@ fn white_space_beside_text_that_moves_out_of_a_table() {
         // Something else in one of them says nothing of the other.
         (
             "<table><tr><td><table><i>a</i></table></td></tr>\n<!-- c -->b</table>",
-            "b<table><tbody><tr><td><table><i>a</i></table></td></tr>\n</tbody></table>",
+            "b<table><tbody><tr><td><i>a</i><table></table></td></tr>\n</tbody></table>",
         ),
-        // What starts again before a text is an element, too.
+        // Where something starts again before a text.
         (
             "<p><b>a</p><table>c</b>d<tr><td>e</td></tr></table>",
-            "<p dir=\"auto\"><b>a</b></p><table><b>c</b>d<tbody><tr><td>e</td></tr></tbody></table>",
+            "<p dir=\"auto\"><b>a</b></p><b>c</b>d<table><tbody><tr><td>e</td></tr></tbody></table>",
         ),
         (
             "<table><b>b</b><tr><td><table><i>a</i></table><table><i>a</i></table></td></tr>\n<!-- c -->d</table>",
-            "<table><b>b</b><tbody><tr><td><table><i>a</i></table><table><i>a</i></table></td></tr>\nd</tbody></table>",
+            "<b>b</b>d<table><tbody><tr><td><i>a</i><table></table><i>a</i><table></table></td></tr>\n</tbody></table>",
         ),
         (
             "<table><tr><td><table><i>a</i></table><table><i>a</i></table></td></tr><b>b</b>\n<!-- c -->d</table>",
-            "<table><tbody><tr><td><table><i>a</i></table><table><i>a</i></table></td></tr><b>b</b>\nd</tbody></table>",
+            "<b>b</b>d<table><tbody><tr><td><i>a</i><table></table><i>a</i><table></table></td></tr>\n</tbody></table>",
         ),
         // An empty paragraph in a cell stays there.
         (
@@ -5749,6 +5763,22 @@ fn white_space_beside_text_that_moves_out_of_a_table() {
         ),
     ] {
         assert_eq!(page(source, false), expected, "{source:?}");
+    }
+}
+
+/// White space that moves out of a table is something beside it, so its cells have no direction.
+#[test]
+fn a_table_with_white_space_that_moves_is_not_alone() {
+    for source in [
+        "<table>\n<tr>\n<td>a</td>\n<td<img src=\"lamp.png\"/></td>\n</tr>\n</table>",
+        "<table>\n<tr>\n<tha b</th>\n<th>c</th>\n</tr>\n</table>",
+        "<table>\n<caption&copy; a</caption>\n<tr><td>a</td></tr>\n</table>",
+    ] {
+        let found = page(source, false);
+        assert!(
+            found.contains("<t") && !found.contains("dir="),
+            "{source:?}: {found}"
+        );
     }
 }
 

@@ -14,7 +14,6 @@
 //! MathML, which a page does not have but for the writer's icons, and what a second and later `<body>` or `<html>` adds.
 
 use crate::Refusal;
-use crate::source::offset;
 
 /// What the rules ask about an element.
 #[derive(Debug)]
@@ -180,6 +179,11 @@ impl Element {
         self.is(PART) || self.name == "table"
     }
 
+    /// Whether nothing in it closes what is around it.
+    pub(crate) fn is_scope(&self) -> bool {
+        self.is(SCOPE)
+    }
+
     fn is(&self, kind: u8) -> bool {
         self.kind & kind != 0
     }
@@ -206,7 +210,7 @@ impl Element {
         self.is_cell() || matches!(self.name, "caption" | "marquee")
     }
 
-    fn is_heading(&self) -> bool {
+    pub(crate) fn is_heading(&self) -> bool {
         matches!(self.name, "h1" | "h2" | "h3" | "h4" | "h5" | "h6")
     }
 
@@ -251,8 +255,6 @@ pub(crate) enum Tag {
     /// The same as one that is there.
     Copy(u32, u32),
     End(&'static Element),
-    /// No tag, but a text of [`Elements::moved`].
-    Text(u32, u32),
 }
 
 /// A tag at a place that is written already.
@@ -266,7 +268,7 @@ pub(crate) struct Insertion {
 }
 
 /// Whether an item in it does not end one that is around it.
-fn stops_items(element: &Element) -> bool {
+pub(crate) fn stops_items(element: &Element) -> bool {
     element.is(SPECIAL) && !matches!(element.name, "address" | "div" | "p")
 }
 
@@ -303,10 +305,6 @@ pub(crate) struct Elements {
     /// What comes before the tag that was asked about, or instead of it.
     pub(crate) tags: Vec<Tag>,
     pub(crate) insertions: Vec<Insertion>,
-    /// The texts of insertions, one behind the other.
-    pub(crate) moved: String,
-    /// Where the tags of the tables start in which something is that a browser moves before them. The last one is the innermost.
-    leaving: Vec<u32>,
     copied: usize,
     pub(crate) refusal: Option<Refusal>,
 }
@@ -367,23 +365,6 @@ impl Elements {
         let part = self.find_any(Element::is_part, |_| false);
         let part = part.and_then(|at| self.open.get(at));
         part.is_some_and(|it| !(it.element.is(PART) && it.element.is(SCOPE)))
-    }
-
-    /// Whether a browser moves the element that has just started before a table, so that what the table has comes behind it.
-    pub(crate) fn has_left_table(&self, element: &Element) -> bool {
-        if element.is_void() {
-            return self.is_among_cells();
-        }
-        let mut around = self.open.iter().rev().skip(1).map(|it| it.element);
-        let part = around.find(|it| it.is_part());
-        let is_part = element.is_part() && element.name != "table";
-        !is_part && part.is_some_and(|it| !(it.is(PART) && it.is(SCOPE)))
-    }
-
-    /// Where the tag of the first open table is on the page.
-    pub(crate) fn outermost_table(&self) -> Option<usize> {
-        let table = self.open.iter().find(|it| it.element.name == "table");
-        table.map(|it| it.tag.0 as usize)
     }
 
     pub(crate) fn is_in_button(&self) -> bool {
@@ -849,61 +830,6 @@ impl Elements {
     pub(crate) fn is_beside_own_cells(&self) -> bool {
         let last = self.open.last().map(|it| it.element);
         last.is_some_and(|it| it.is_part() && !it.is(SCOPE) || it.name == "table")
-    }
-
-    /// Where the tag of the innermost table starts.
-    fn table(&self) -> Option<u32> {
-        let table = self.open.iter().rev().find(|it| it.element.name == "table");
-        table.map(|it| it.tag.0)
-    }
-
-    pub(crate) fn innermost_table(&self) -> Option<usize> {
-        self.table().map(|it| it as usize)
-    }
-
-    /// Something comes in the innermost table that a browser moves before it.
-    pub(crate) fn leaves_table(&mut self) {
-        let Some(table) = self.table() else {
-            return;
-        };
-        // Those that start behind it have ended. It can be there itself.
-        let around = self.leaving.partition_point(|it| *it < table);
-        self.leaving.truncate(around);
-        if self.leaving.try_reserve(1).is_err() {
-            self.refusal = Some(Refusal::OutOfMemory);
-            return;
-        }
-        self.leaving.push(table);
-    }
-
-    /// Whether a text right in a table can be written before it, where a browser would have it. Behind something else that a browser
-    /// moves it cannot, as it would come before that.
-    pub(crate) fn can_move_text(&self) -> bool {
-        self.is_beside_own_cells()
-            && self
-                .table()
-                .is_some_and(|it| self.leaving.binary_search(&it).is_err())
-    }
-
-    /// Writes a text before the innermost table.
-    pub(crate) fn move_text(&mut self, text: &str) {
-        let Some(table) = self.table() else {
-            return;
-        };
-        let start = self.moved.len();
-        if self.moved.try_reserve(text.len()).is_err() {
-            self.refusal = Some(Refusal::OutOfMemory);
-            return;
-        }
-        self.moved.push_str(text);
-        let end = offset(self.moved.len());
-        if let Some(last) = self.insertions.last_mut().filter(|it| it.at == table) {
-            if let Tag::Text(_, last) = &mut last.tag {
-                *last = end;
-                return;
-            }
-        }
-        self.insert(table, false, Tag::Text(offset(start), end));
     }
 
     /// The innermost element that a table here would be in, if that is in a paragraph, or is one, and where its tag ends on the page.
