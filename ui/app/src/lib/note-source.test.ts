@@ -136,7 +136,17 @@ describe('the text of the file', () => {
 		'a:\n  ? "\nupdated: N\n  b"\n  : c\ncreated: x',
 		'# c\ra: "\nupdated: N\n  b"\ncreated: x',
 		// The daemon leaves such notes as they are.
-		'created: x\nupdated: x\nupdated: N'
+		'created: x\nupdated: x\nupdated: N',
+		// Not all programs want the lines of such a text further in.
+		'a: "\nupdated: N\nd: b"\ncreated: x',
+		"a: 'b\nupdated: N\nd: c'\ncreated: x",
+		'a: "b" "\nupdated: N\nd: c"\ncreated: x',
+		'a: [c,\nupdated: N\nd: b]\ncreated: x',
+		'a: [[c]\nupdated: N\nd: b]\ncreated: x',
+		'a: ["c]\nupdated: N\nd: b"]\ncreated: x',
+		'a:\n  - b: |\n      t\n    c: "\nupdated: N\nd: e"\ncreated: x',
+		'a:\n  ? "\nupdated: N\nd: b"\n  : c\ncreated: x',
+		'# c\ra: "\nupdated: N\nd: b"\ncreated: x',
 	])('does not take a line for the date that may be a part of a text, as in %j', (properties) => {
 		const of = (time: string) => `---\n${properties.replace('N', time)}\n---\nhere`;
 		expect(isSavedAs(of(OLD), as(of(NEW)))).toBe(false);

@@ -440,3 +440,16 @@ it('saves any file as it should be, also with changes by others, undo between th
 	expect(Math.min(seen.undo, seen.redo, seen.others, seen.reload, seen.same, seen.two, seen.joined)).toBeGreaterThan(500);
 	expect(seen.unclear).toBeLessThan(1000);
 });
+
+it('gives back the endings of far lines that are undone at once in the right order', () => {
+	const file = 'abcd\r\nefghi\nz\r\n\r\n';
+	const { doc, extension } = openFile(file);
+	let state = EditorState.create({ doc, extensions: [extension, history()] });
+	// The history joins all that comes from an input method.
+	for (const changes of [{ from: 10, to: 11 }, { from: 0, insert: '12345678' }, { from: 12, to: 13 }]) {
+		state = state.update({ changes, userEvent: 'input.type.compose' }).state;
+	}
+	expect(fileText(state)).toBe('12345678abcdefghiz\r\n\r\n');
+	expect(undoDepth(state)).toBe(1);
+	expect(fileText(run(state, undo))).toBe(file);
+});
