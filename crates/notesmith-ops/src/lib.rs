@@ -19,6 +19,7 @@ use notesmith_config::{PeriodicConfig, VaultConfig};
 use notesmith_core::{
     Note, NotesmithError, PeriodKind, VaultEngine, VaultName, VaultPath, WriteResult,
 };
+use notesmith_index::note_properties::note_properties;
 use notesmith_index::{SearchIndex, VaultCache};
 use notesmith_query::execute_sql;
 use notesmith_routing::{RoutingEngine, RoutingError};
@@ -26,11 +27,11 @@ use notesmith_tasks::toggle_task;
 use notesmith_templates::TemplateEngine;
 use notesmith_vault::managed_section::update_managed_section as splice_managed_section;
 use notesmith_vault::{
-    NativeVaultEngine, append_text, apply_save_pipeline, apply_save_pipeline_with_timestamp,
-    change_note, create_note_at, delete_unchanged, ends_with_line, line_ending, note_with,
-    parse_note, set_properties,
+    NativeVaultEngine, Properties, append_text, apply_save_pipeline,
+    apply_save_pipeline_with_timestamp, change_note, create_note_at, delete_unchanged,
+    ends_with_line, line_ending, note_with, parse_note, set_properties,
 };
-use rusqlite::{Connection, params};
+use rusqlite::params;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use serde_yaml::{Mapping, Value as YamlValue};
@@ -1006,11 +1007,7 @@ impl LocalOps {
                     continue;
                 }
             };
-            if loaded
-                .tags
-                .iter()
-                .any(|tag| tag.eq_ignore_ascii_case("example"))
-            {
+            if has_example_tag(&loaded.note) {
                 continue;
             }
             if let Some(scope_filter) = scope {
@@ -1068,8 +1065,8 @@ impl LocalOps {
             .filter(|value| !value.trim().is_empty())
             .unwrap_or_else(|| first_fact_paragraph(&note.body).unwrap_or_else(|| title.clone()));
         let claim = first_fact_paragraph(&note.body).unwrap_or_else(|| description.clone());
-        let tags = parsed_frontmatter.tags();
-        if for_change && tags.iter().any(|tag| tag.eq_ignore_ascii_case("example")) {
+        let tags = note.property_tags.clone();
+        if for_change && has_example_tag(&note) {
             anyhow::bail!("memory tools do not delete or mutate example facts");
         }
         let scope = parsed_frontmatter.get_string("scope");
@@ -2046,7 +2043,8 @@ impl Ops for LocalOps {
 
         let mut rows = Vec::new();
         for (path, title, created_at, updated_at, mtime_unix) in base_rows {
-            let frontmatter = load_note_frontmatter(&conn, &self.vault_name, &path)?;
+            let properties = note_properties(&conn, &self.vault_name, &path)?;
+            let frontmatter = Value::Object(properties.fields);
             let resolved_type = frontmatter_string(&frontmatter, "type")
                 .or_else(|| frontmatter_string(&frontmatter, "kind"))
                 .unwrap_or_else(|| "note".to_string());
@@ -2714,7 +2712,8 @@ impl Ops for LocalOps {
             }
         }
         if asked_for.contains(&"tags") {
-            asked.insert("tags".into(), yaml_list(&draft.tags));
+            let known = Properties::of_note(&current.content);
+            asked.insert(known.tags_name().into(), yaml_list(&draft.tags));
         }
         let next_content = update_fact(&current, &asked, &next_body)?;
         let proposed_content =
@@ -2808,6 +2807,14 @@ impl Ops for LocalOps {
             Some(&replacement_body),
             &mutation_timestamp,
         )?;
+        // The old fact can refuse to be changed. The preview says so already, and then there is no new one.
+        let old_body = append_lifecycle_note(
+            &current.note.body,
+            &format!("Superseded by [[{}]].", draft.title),
+        );
+        let superseded = Mapping::from_iter([("status".into(), "superseded".into())]);
+        let old_content = update_fact(&current, &superseded, &old_body)?;
+        let old_content = apply_save_pipeline_with_timestamp(&old_content, &mutation_timestamp);
         let candidates = self.build_review_candidates(&draft.claim, &draft.scope, None)?;
         let preview = self.apply_fact_preview(
             "memory_supersede",
@@ -2823,14 +2830,6 @@ impl Ops for LocalOps {
             return Ok(preview);
         }
 
-        let old_body = append_lifecycle_note(
-            &current.note.body,
-            &format!("Superseded by [[{}]].", draft.title),
-        );
-        // Before the new fact is there, because the old one can refuse it.
-        let superseded = Mapping::from_iter([("status".into(), "superseded".into())]);
-        let old_content = update_fact(&current, &superseded, &old_body)?;
-        let old_content = apply_save_pipeline_with_timestamp(&old_content, &mutation_timestamp);
         let new_hash = create_note_at(
             &self.vault_root,
             &VaultPath::new(new_path.clone()),
@@ -3344,59 +3343,6 @@ fn json_frontmatter_to_mapping(frontmatter: &Map<String, Value>) -> Result<Mappi
     }
 }
 
-fn load_note_frontmatter(conn: &Connection, vault_name: &str, path: &str) -> Result<Value> {
-    let mut fields_stmt = conn.prepare(
-        "SELECT key, value, value_type FROM fields WHERE vault_name = ?1 AND note_path = ?2 ORDER BY key",
-    )?;
-    let mut field_rows = fields_stmt.query(params![vault_name, path])?;
-    let mut frontmatter = Map::new();
-    while let Some(row) = field_rows.next()? {
-        let key: String = row.get(0)?;
-        let value: String = row.get(1)?;
-        let value_type: String = row.get(2)?;
-        frontmatter.insert(key, parse_field_json_value(&value, &value_type));
-    }
-    drop(field_rows);
-    drop(fields_stmt);
-
-    let mut tags_stmt =
-        conn.prepare("SELECT tag FROM tags WHERE vault_name = ?1 AND note_path = ?2 ORDER BY tag")?;
-    let mut tag_rows = tags_stmt.query(params![vault_name, path])?;
-    let mut tags = Vec::new();
-    while let Some(row) = tag_rows.next()? {
-        tags.push(row.get::<_, String>(0)?);
-    }
-    if !tags.is_empty() {
-        frontmatter.insert(
-            "tags".to_string(),
-            Value::Array(tags.into_iter().map(Value::String).collect()),
-        );
-    }
-
-    Ok(Value::Object(frontmatter))
-}
-
-fn parse_field_json_value(value: &str, value_type: &str) -> Value {
-    match value_type {
-        "boolean" => Value::Bool(value == "true"),
-        "number" => value
-            .parse::<i64>()
-            .map(|number| Value::Number(number.into()))
-            .or_else(|_| {
-                value
-                    .parse::<f64>()
-                    .ok()
-                    .and_then(serde_json::Number::from_f64)
-                    .map(Value::Number)
-                    .ok_or(())
-            })
-            .unwrap_or_else(|_| Value::String(value.to_string())),
-        "list" => serde_yaml::from_str::<Value>(value)
-            .unwrap_or_else(|_| Value::String(value.to_string())),
-        _ => Value::String(value.to_string()),
-    }
-}
-
 fn frontmatter_string(frontmatter: &Value, key: &str) -> Option<String> {
     frontmatter.get(key).and_then(|value| match value {
         Value::String(text) if !text.is_empty() => Some(text.clone()),
@@ -3464,6 +3410,12 @@ fn stem_of(path: &str) -> String {
     } else {
         file.to_string()
     }
+}
+
+/// Whether it has the tag of an example, in its properties or its text. That is what `memory_recall` asks the index.
+fn has_example_tag(note: &Note) -> bool {
+    let mut tags = note.property_tags.iter().chain(&note.text_tags);
+    tags.any(|tag| tag.eq_ignore_ascii_case("example"))
 }
 
 fn is_example_fact_path(path: &str) -> bool {
@@ -6350,6 +6302,73 @@ mod tests {
         assert!(done > 150, "{done}");
     }
 
+    /// Obsidian and the index read this one, but the YAML parser that writes does not.
+    #[test]
+    fn a_fact_with_half_of_a_sign_is_superseded_and_updated() {
+        let dir = TempDir::new().unwrap();
+        let (ops, _) = own_fact(dir.path());
+        let fact = "---\ntype: fact\nscope: user\na: \"\\ud83d\"\nTags: ['2024', project x]\n---\nCoffee claim.\n";
+        let path = dir.path().join("facts/Half.md");
+        let read = |path| std::fs::read_to_string(path).unwrap();
+        for tags in [None, Some(vec!["new".to_string()])] {
+            std::fs::write(&path, fact).unwrap();
+            let hash = blake3::hash(fact.as_bytes()).to_hex().to_string();
+            let claim = Some("Tea claim.");
+            let update = |token: Option<&str>| {
+                ops.memory_update(
+                    "facts/Half.md",
+                    &hash,
+                    None,
+                    claim,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    tags.clone(),
+                    token.is_some(),
+                    token,
+                    false,
+                )
+                .unwrap()
+            };
+            update(update(None)["preview_token"].as_str());
+            let changed = read(&path);
+            let own_tags = "Tags: ['2024', project x]\n";
+            assert!(changed.contains("a: \"\\ud83d\"\n"), "{changed}");
+            assert!(changed.ends_with("Tea claim.\n"), "{changed}");
+            assert!(!changed.contains("\ntags:"), "{changed}");
+            assert_eq!(changed.contains(own_tags), tags.is_none(), "{changed}");
+        }
+        std::fs::write(&path, fact).unwrap();
+        let hash = blake3::hash(fact.as_bytes()).to_hex().to_string();
+        let supersede = |token: Option<&str>| {
+            ops.memory_supersede(
+                "facts/Half.md",
+                &hash,
+                "Replacement",
+                "Coffee replacement claim",
+                None,
+                "user",
+                None,
+                "explicit",
+                None,
+                None,
+                None,
+                false,
+                token.is_some(),
+                token,
+            )
+            .unwrap()
+        };
+        supersede(supersede(None)["preview_token"].as_str());
+        assert!(read(&path).contains("status: superseded\n"));
+        assert!(dir.path().join("facts/Replacement.md").exists());
+    }
+
     #[test]
     fn a_fact_that_cannot_be_changed_stays_and_gets_no_successor() {
         let dir = TempDir::new().unwrap();
@@ -6375,11 +6394,10 @@ mod tests {
                 token,
             )
         };
-        let preview = supersede(None).unwrap();
-        let error = supersede(preview["preview_token"].as_str())
-            .unwrap_err()
-            .to_string();
-        assert!(error.contains("nothing was changed"), "{error}");
+        for token in [None, Some("x:2026-05-09 14:30")] {
+            let error = supersede(token).unwrap_err().to_string();
+            assert!(error.contains("nothing was changed"), "{error}");
+        }
         assert_eq!(
             std::fs::read_to_string(dir.path().join("facts/Tea.md")).unwrap(),
             fact

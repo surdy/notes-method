@@ -347,6 +347,18 @@ mod tests {
     }
 
     #[test]
+    fn the_bytes_of_the_properties_stay() {
+        for top in [
+            "\u{feff}---\r\na: 1 # b\r\n\r\n--- \t\r\n",
+            "---\n---\n",
+            "---\ra: [\r---\r",
+        ] {
+            let (found, count) = rewrite_content(&format!("{top}[[Foo]]"), "Foo", "Bar");
+            assert_eq!((found, count), (format!("{top}[[Bar]]"), 1));
+        }
+    }
+
+    #[test]
     fn skips_frontmatter() {
         let content = "---\ntitle: Foo\nrelated: \"[[Foo]]\"\n---\nbody [[Foo]]";
         let (out, n) = rewrite_content(content, "Foo", "Bar");

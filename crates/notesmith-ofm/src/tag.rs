@@ -9,11 +9,18 @@ pub(crate) fn length(text: &str, steps: &mut Steps) -> Option<usize> {
     let name = text.strip_prefix('#')?;
     let end = name.find(ends).unwrap_or(name.len());
     steps.add(end + 1);
-    let name = name.get(..end)?;
+    is_no_number(name.get(..end)?).then_some(1 + end)
+}
+
+/// Whether all of this could be a tag behind a `#`.
+pub(crate) fn is_name(text: &str) -> bool {
+    is_no_number(text) && !text.contains(ends)
+}
+
+fn is_no_number(name: &str) -> bool {
     // Only those of ASCII, by `tags/unicode-other-digits`. With a `/` it is a tag, by `tags/boundary-digits-nested`.
     // It has these when it is empty, too.
-    let is_number = name.bytes().all(|byte| byte.is_ascii_digit());
-    (!is_number).then_some(1 + end)
+    !name.bytes().all(|byte| byte.is_ascii_digit())
 }
 
 /// All of General Punctuation and of Supplemental Punctuation, of which seven characters and one are captured, but not the
