@@ -1,8 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { describe, it, expect } from 'vitest';
+import { afterEach, describe, it, expect, vi } from 'vitest';
 import type { NoteSummary } from '$lib/api';
-import { anchorOf, resolveWikilink, stripAnchor, splitWikilinkTarget } from './wikilink-resolver.ts';
+import { anchorOf, haveSameNames, noteFor, resolveWikilink, stripAnchor, splitWikilinkTarget } from './wikilink-resolver.ts';
 
 function note(path: string, title = ''): NoteSummary {
 	return { path, title, tags: [] };
@@ -94,6 +94,58 @@ describe('resolveWikilink — the cases that the index has too', () => {
 	it('goes by the notes that are there now', () => {
 		expect(resolveWikilink('b', [note('b.md')]).path).toBe('b.md');
 		expect(resolveWikilink('b', [note('a/b.md')]).path).toBe('a/b.md');
+	});
+});
+
+describe('noteFor', () => {
+	afterEach(() => void vi.restoreAllMocks());
+
+	it('does not look at all files again for each link', () => {
+		const count = 2000;
+		const all = Array.from({ length: count }, (_, at) => ({
+			...note(`n${at}/chart.png.md`, 'chart.png'),
+			other_files: [`f${at}/chart.png`]
+		}));
+		const links = ['chart.png', '5/chart.png', 'none/chart.png', 'chart.png.md', 'nothing', 'f7/chart.png', '../n9/chart.png.md'];
+		const ask = () => links.map((link) => noteFor(link, all, 'a/b.md'));
+		// Makes the names, for which each note is looked at.
+		noteFor('x', all);
+		const looks = (['endsWith', 'startsWith', 'includes'] as const).map((name) => vi.spyOn(String.prototype, name));
+		const looked = () => looks.reduce((sum, { mock }) => sum + mock.calls.length, 0);
+		const first = ask();
+		expect(looked()).toBeLessThan(links.length * 6 * count);
+		const before = looked();
+		for (let i = 0; i < 1000; i += 1) ask();
+		// Each link is looked at for what stands at its start, but no file.
+		expect(looked() - before).toBeLessThan(1000 * links.length * 3);
+		vi.restoreAllMocks();
+		expect(ask()).toEqual(first);
+		expect(first).toEqual([null, null, null, 'n0/chart.png.md', null, null, 'n9/chart.png.md']);
+	});
+
+	it('tells notes in other folders apart, also after many links', () => {
+		const all = [note('a/x.md'), note('b/x.md')];
+		const both = () => [noteFor('x', all, 'a/n.md'), noteFor('x', all, 'b/n.md')];
+		expect(both()).toEqual(['a/x.md', 'b/x.md']);
+		for (let i = 0; i < 20_001; i += 1) noteFor(`link ${i}`, all);
+		expect(both()).toEqual(['a/x.md', 'b/x.md']);
+	});
+});
+
+describe('haveSameNames', () => {
+	const like = { ...note('Fallback.md', 'chart.png'), other_files: ['in/Chart.png'] };
+	const before = [note('n.md'), like, note('a/b.md')];
+	const isSame = (after: NoteSummary[], ...links: string[]) => haveSameNames(links.length ? links : ['../in/chart.png#x'], before, after);
+
+	it('sees what comes and goes, by name and by title', () => {
+		expect(isSame([...before].reverse().map((it) => ({ ...it })))).toBe(true);
+		expect(isSame([note('n.md')])).toBe(false);
+		expect(isSame([{ ...like, other_files: undefined }])).toBe(false);
+		expect(isSame([{ ...like, title: 'other' }])).toBe(false);
+		expect(isSame([...before, note('chart.png.md')])).toBe(false);
+		expect(isSame([...before, note('c/B.md'), note('chart.md')])).toBe(true);
+		expect(isSame([...before, note('c/B.md')], 'chart.png', 'b')).toBe(false);
+		expect(isSame([note('n.md'), like, note('c/b.md')], 'b')).toBe(false);
 	});
 });
 

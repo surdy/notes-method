@@ -26,14 +26,14 @@ const PAGE = {
 	tasks: [task(6), task(20, 'done')]
 };
 
-type Answers = { html?: string; copy?: object; body?: (path: string) => string; page?: (route: Route, count: number) => Promise<void>; toggle?: (route: Route) => Promise<void> };
+type Answers = { html?: string; notes?: () => object[] | Promise<object[]>; copy?: object; body?: (path: string) => string; page?: (route: Route, count: number) => Promise<void>; toggle?: (route: Route) => Promise<void> };
 
 /** The app with an answer for each question, as the daemon gives it (`plans/viewer-switch.md`). */
 async function open(page: Page, { notePage = 1, isNew = true, isShown = true, ...answers }: Answers & { notePage?: number; isNew?: boolean; isShown?: boolean } = {}) {
 	// The dev server compiles the whole app for the first page that needs it.
 	test.setTimeout(90_000);
 	const asked: string[] = [];
-	await page.route(/^https?:\/\/[^/]+\/api\//, (route) => {
+	await page.route(/^https?:\/\/[^/]+\/api\//, async (route) => {
 		const path = new URL(route.request().url()).pathname;
 		asked.push(path);
 		if (path.endsWith('/api/app/vaults')) {
@@ -59,6 +59,7 @@ async function open(page: Page, { notePage = 1, isNew = true, isShown = true, ..
 			return route.fulfill({ json });
 		}
 		if (path.endsWith('/sidebar-config')) return route.fulfill({ json: { views: [] } });
+		if (path.endsWith('/notes') && answers.notes) return route.fulfill({ json: await answers.notes() });
 		const notes = ['Note', 'Other', 'Third'].map((title) => ({ path: `${title}.md`, title, tags: [] }));
 		return route.fulfill({ json: path.endsWith('/notes') ? notes : [] });
 	});
@@ -685,17 +686,47 @@ test('a key or a button that was pressed on the page before does not count for t
 	await expect.poll(() => sent).toHaveLength(1);
 });
 
-test('a page with a picture is loaded again when the daemon tells of a note with the name of the picture', async ({ page }) => {
-	const picture = '<p>a picture <span class="internal-embed image-embed is-loaded" src="in/Chart 1.png"><img src="in/Chart 1.png"></span></p>';
-	const asked = await openWithEvents(page, {
-		page: (route) => route.fulfill({ json: { ...PAGE, parts: [{ file: 'Note.md', frame: '', html: picture }], tasks: [] } })
-	});
-	const loads = loadsOf(asked);
-	await tell(page, 'note.updated', 'in/Chart 2.png.md', { hash: 'x' });
-	await page.waitForTimeout(700);
-	expect(loadsOf(asked)).toBe(loads);
-	await tell(page, 'note.updated', 'in/Chart 1.png.md', { hash: 'x' });
-	await expect.poll(() => loadsOf(asked)).toBe(loads + 1);
+test.describe('a page with a picture is loaded again when the picture goes', () => {
+	const html = '<p>a picture <span class="internal-embed image-embed is-loaded" src="in/chart.png"><img src="in/chart.png"></span></p>';
+	const list = (title: string, other_files?: string[]) => [
+		{ path: 'Note.md', title: 'Note', tags: [] },
+		{ path: 'Like.md', title, tags: [], other_files }
+	];
+	const picture = ['in/chart.png'];
+	const cases: [string, object[], object[], string][] = [
+		['alone', list('chart.png', picture), list('chart.png'), 'note.updated'],
+		['with the note that has its title', list('chart.png', picture), list('').slice(0, 1), 'note.deleted'],
+		['and the title as well', list('chart.png', picture), list('other'), 'note.updated'],
+		['and a note gets its name as the title', list('other'), list('chart.png'), 'note.updated']
+	];
+	for (const [name, before, after, type] of cases) {
+		for (const order of ['the list comes first', 'the event comes first']) {
+			test(`${name}, ${order}`, async ({ page }) => {
+				let notes: object[] | Promise<object[]> = before;
+				const asked = await openWithEvents(page, {
+					notes: () => notes,
+					page: (route) => route.fulfill({ json: { ...PAGE, parts: [{ file: 'Note.md', frame: '', html }], tasks: [] } })
+				});
+				const loads = loadsOf(asked);
+				await tell(page, 'note.updated', 'Another.md', { hash: 'x' });
+				await page.waitForTimeout(700);
+				expect(loadsOf(asked)).toBe(loads);
+
+				if (order === 'the list comes first') {
+					notes = after;
+					// Any event brings the list.
+					await tell(page, 'note.updated', 'Another.md', { hash: 'y' });
+					await expect.poll(() => loadsOf(asked)).toBe(loads + 1);
+				} else {
+					notes = new Promise((done) => setTimeout(() => done(after), 1000));
+				}
+				await tell(page, type, 'Like.md', { hash: 'x' });
+				await expect.poll(() => loadsOf(asked)).toBe(loads + 1);
+				await page.waitForTimeout(700);
+				expect(loadsOf(asked)).toBe(loads + 1);
+			});
+		}
+	}
 });
 
 test('a change of an embedded note counts also while the page is loaded after a click', async ({ page }) => {

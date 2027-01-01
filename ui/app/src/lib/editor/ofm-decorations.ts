@@ -4,7 +4,7 @@ import type { NoteSummary, TaskMutationStatus } from '$lib/api';
 import { taskBox, type TaskGroup } from '../task-box';
 import { uniqueTaskHashes } from './task-hashes';
 import { nextTaskStatus, TASK_MARKER_PATTERN, taskMarkerToStatus, taskStatusClass } from './task-markers';
-import { anchorOf, resolveWikilink } from './wikilink-resolver';
+import { anchorOf, noteFor, resolveWikilink } from './wikilink-resolver';
 
 const WIKILINK_RE = /\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g;
 const TAG_RE = /(^|[\s([{])#([A-Za-z0-9/_-]+)/g;
@@ -271,7 +271,7 @@ for (const match of text.matchAll(WIKILINK_RE)) {
 const raw = match[0];
 const target = match[1]?.trim();
 if (!target || match.index === undefined) continue;
-const unresolved = resolveWikilink(target, notesForLinks, notePath).path === null;
+const unresolved = noteFor(target, notesForLinks, notePath) === null;
 const className = unresolved
 ? 'cm-ofm-wikilink cm-ofm-wikilink-unresolved'
 : 'cm-ofm-wikilink';

@@ -13,6 +13,7 @@
 	import { daemonHasNewPage, forgetDaemon } from '$lib/new-page';
 	import { dressNote, foldCallout, startsWithTitle, unfoldAround } from '$lib/note-dress';
 	import { copyWhole } from '$lib/long-lines';
+	import { haveSameNames } from '$lib/editor/wikilink-resolver';
 	import { focusIn, keepReader, type Click, type Kept } from '$lib/note-keep';
 	import { readPage, samePage, showPage, type PageAnswer, type PageTask, type ShownPage } from '$lib/note-page';
 	import { isAffected, Reloads, type VaultChange } from '$lib/note-reload';
@@ -55,6 +56,8 @@
 	/** A click on a task that is on its way. */
 	let toggling: Promise<void> = Promise.resolve();
 	let changes: VaultChange[] = [];
+	/** The notes that there were when the page was asked for. */
+	let listed: typeof vaultStore.notes | null = null;
 	const isInFullscreen = () => !!document.fullscreenElement && !!noteElement?.contains(document.fullscreenElement);
 	const reloads = new Reloads(reload, () => !document.hidden && !isInFullscreen());
 
@@ -107,18 +110,35 @@
 		const parts = page && 'parts' in page.answer ? page.answer.parts : [];
 		const files = new Set([path!, ...parts.map(({ file }) => file)]);
 		const isMissingSome = !!noteElement?.querySelector('.internal-embed.mod-empty');
-		const embeds = noteElement?.querySelectorAll('.internal-embed:not(.markdown-embed):not(.mod-empty)') ?? [];
-		const others = Array.from(embeds, (it) => it.getAttribute('src') ?? '');
-		const titleOf = (changed: string) => vaultStore.notes.find((it) => it.path === changed)?.title;
-		return isAffected({ path: path!, hash: page?.hash ?? '', files, isMissingSome, others }, change, titleOf);
+		return isAffected({ path: path!, hash: page?.hash ?? '', files, isMissingSome }, change);
 	}
+
+	/**
+	 * Whether a file with the name of an embedded one has come or gone. The daemon tells of a picture only by a note that is called like it, and
+	 * that one can be gone as well, or have another title. So this looks at the lists of before and after, whatever comes first.
+	 */
+	function hasOtherNames(): boolean {
+		const { notes } = vaultStore;
+		if (!noteElement || !listed || listed === notes) return false;
+		const embeds = Array.from(noteElement.querySelectorAll('.internal-embed'), (it) => it.getAttribute('src') ?? '');
+		return embeds.length > 0 && !haveSameNames(embeds, listed, notes);
+	}
+
+	function followNames() {
+		if (hasOtherNames()) reloads.ask();
+	}
+
+	$effect(() => {
+		void vaultStore.notes;
+		untrack(followNames);
+	});
 
 	async function reload() {
 		const [element, notePath] = [noteElement, path];
 		await toggling;
 		if (!element || !notePath || element !== noteElement || notePath !== path) return;
 		// The page can have it by now.
-		const isNew = changes.splice(0).some(isOnPage);
+		const isNew = changes.splice(0).some(isOnPage) || hasOtherNames();
 		if (isNew) await load(element, notePath, { isByItself: true });
 	}
 
@@ -138,13 +158,14 @@
 			}
 			// The new page has them.
 			changes = [];
+			listed = vaultStore.notes;
 			const [answer, note] = await Promise.all([
 				getNotePage(vault, notePath, signal, at).then((response) => readPage(response)),
 				getNote(vault, notePath)
 			]);
 			signal.throwIfAborted();
 			const isSame = at === null && page && !page.isUsed && samePage(page.answer, answer) && ('hash' in answer || page.hash === note.hash);
-			if (isSame && stage === 'shown') return;
+			if (isSame && stage === 'shown') return followNames();
 			frontmatter = note.frontmatter ?? {};
 			stage = 'shown';
 			const groups = new Map('tasks' in answer ? answer.tasks.map((task) => [task.status_char, task.group]) : []);
@@ -178,6 +199,8 @@
 			});
 			page = { ...shown, path: notePath, hash: 'hash' in answer ? answer.hash : note.hash, answer, isUsed: false };
 			kept?.end();
+			// The list can have changed before its embeds were there.
+			followNames();
 			if (!kept) await applySyntaxHighlighting(element, { signal, most: MOST_CODE });
 			const isWanted = wanted !== null;
 			wanted = null;

@@ -46,26 +46,28 @@ function keyOf(text: string): string {
 	return normal(text).toLowerCase();
 }
 
-/** The name of the file in a link or a path, for comparing. */
-export function nameKey(link: string): string {
-	return keyOf(stripAnchor(link)).split('/').pop() ?? '';
-}
-
 /**
  * The shortest first, then by the alphabet. Only the disk tells some apart, and then the one that is written as the library does comes
  * first. `resolve.rs` in `notesmith-index` has the same order.
  */
-function byPlace(a: string, b: string): number {
-	const [left, right] = [normal(a), normal(b)];
-	return left.length - right.length || compare(left, right) || Number(a !== left) - Number(b !== right) || compare(a, b);
+function byPlace(a: Placed, b: Placed): number {
+	const isOther = (it: Placed) => Number(it.path !== it.normal);
+	return a.normal.length - b.normal.length || compare(a.normal, b.normal) || isOther(a) - isOther(b) || compare(a.path, b.path);
 }
 
 /** By code points, as the daemon does. */
 function compare(a: string, b: string): number {
+	if (a === b) return 0;
 	const [left, right] = [Array.from(a), Array.from(b)];
 	const at = left.findIndex((it, index) => it !== right[index]);
 	if (at < 0) return left.length - right.length;
 	return left[at].codePointAt(0)! - (right[at]?.codePointAt(0) ?? -1);
+}
+
+interface Placed {
+	path: string;
+	/** How the library writes it. */
+	normal: string;
 }
 
 interface File {
@@ -74,11 +76,18 @@ interface File {
 	isNote: boolean;
 }
 
+/** The answers that are kept for one list of notes. A note has fewer links, but one can write new ones for a whole day. */
+const MOST_ANSWERS = 10_000;
+
 interface Names {
 	/** The files by the key of their name, the best first. Of those that are no notes, only the ones with the name of a note. */
 	files: Map<string, File[]>;
+	/** The best for each whole path. */
+	byKey: Map<string, File>;
 	/** The notes by the key of their title, the best first. */
 	titles: Map<string, { path: string; title: string }[]>;
+	/** Where a link leads, by the folder of its note and what it says. Thousands of files can have one name. */
+	answers: Map<string, string | null>;
 }
 
 /** Made once for each list of notes, as the editor asks for all links of a note at every change. */
@@ -87,7 +96,7 @@ const known = new WeakMap<NoteSummary[], Names>();
 function namesOf(notes: NoteSummary[]): Names {
 	let names = known.get(notes);
 	if (names) return names;
-	names = { files: new Map(), titles: new Map() };
+	names = { files: new Map(), byKey: new Map(), titles: new Map(), answers: new Map() };
 	const add = <T>(map: Map<string, T[]>, key: string, value: T) => {
 		const all = map.get(key);
 		if (all) all.push(value);
@@ -95,12 +104,14 @@ function namesOf(notes: NoteSummary[]): Names {
 	};
 	const others = new Set(notes.flatMap((it) => it.other_files ?? []));
 	const files = [
-		...notes.map(({ path, title }) => ({ path, title, isNote: true })),
-		...[...others].map((path) => ({ path, title: '', isNote: false }))
+		...notes.map(({ path, title }) => ({ path, normal: normal(path), title, isNote: true })),
+		...[...others].map((path) => ({ path, normal: normal(path), title: '', isNote: false }))
 	];
-	for (const { path, title, isNote } of files.sort((a, b) => byPlace(a.path, b.path))) {
-		const key = keyOf(path);
-		add(names.files, key.slice(key.lastIndexOf('/') + 1), { path, key, isNote });
+	for (const { path, normal, title, isNote } of files.sort(byPlace)) {
+		const key = normal.toLowerCase();
+		const file = { path, key, isNote };
+		add(names.files, key.slice(key.lastIndexOf('/') + 1), file);
+		if (!names.byKey.has(key)) names.byKey.set(key, file);
 		if (title) add(names.titles, keyOf(title), { path, title });
 	}
 	known.set(notes, names);
@@ -124,19 +135,17 @@ function withoutDots(link: string, folder: string): string {
 }
 
 /** The rules of Obsidian, as `resolver.rs` in `notesmith-ofm` has them. */
-function fileFor(name: string, names: Names, from: string): File | null {
+function fileFor(name: string, names: Names, folder: string): File | null {
 	const key = keyOf(name);
-	const source = keyOf(from);
-	const folder = source.slice(0, source.lastIndexOf('/') + 1);
 	const isWhole = key.startsWith('/');
 	const link = isWhole ? key.slice(1) : withoutDots(key, folder);
 	for (const wanted of [link, `${link}.md`]) {
-		const files = names.files.get(wanted.slice(wanted.lastIndexOf('/') + 1)) ?? [];
-		const whole = files.find((it) => it.key === wanted);
+		const whole = names.byKey.get(wanted);
 		if (whole) return whole;
 		if (isWhole) continue;
-		const ends = files.filter((it) => it.key.endsWith(wanted));
-		const best = ends.find((it) => folder && it.key.startsWith(folder)) ?? ends[0];
+		const files = names.files.get(wanted.slice(wanted.lastIndexOf('/') + 1)) ?? [];
+		const isIt = ({ key }: File) => key.endsWith(wanted);
+		const best = (folder && files.find((it) => it.key.startsWith(folder) && isIt(it))) || files.find(isIt);
 		if (best) return best;
 	}
 	return null;
@@ -161,15 +170,55 @@ export function splitWikilinkTarget(name: string): { folder?: string; title: str
 	return folder ? { folder, title } : { title };
 }
 
-/** `from` is the path of the note that has the link, as notes near it come first. */
+/**
+ * The note that a link leads to. `from` is the path of the note that has the link, as notes near it come first. The editor asks for each link
+ * at every change, so this may not look at all notes each time.
+ */
+export function noteFor(target: string, notes: NoteSummary[], from: string | null = null): string | null {
+	const name = stripAnchor(target);
+	if (!name) return null;
+	const names = namesOf(notes);
+	const source = keyOf(from ?? '');
+	const folder = source.slice(0, source.lastIndexOf('/') + 1);
+	// No path has this character.
+	const asked = `${folder}\0${name}`;
+	const known = names.answers.get(asked);
+	if (known !== undefined) return known;
+	const file = fileFor(name, names, folder);
+	// Another file is nothing to open here, but the link does not mean a note either.
+	const path = file ? (file.isNote ? file.path : null) : titleFor(name, names);
+	if (names.answers.size >= MOST_ANSWERS) names.answers.clear();
+	names.answers.set(asked, path);
+	return path;
+}
+
+/**
+ * Whether the same files and notes have the names of these links in both lists. Where a link leads, and what the page of a note has of an
+ * embedded file, can only be something else if not.
+ */
+export function haveSameNames(links: Iterable<string>, before: NoteSummary[], after: NoteSummary[]): boolean {
+	const [old, now] = [namesOf(before), namesOf(after)];
+	const isSame = <T extends { path: string }>(a: T[] = [], b: T[] = []) => a.length === b.length && a.every(({ path }, at) => path === b[at].path);
+	const wanted = new Set<string>();
+	for (const link of links) {
+		const key = keyOf(stripAnchor(link));
+		// A title is that of the whole link, but the daemon tells of a file by the notes that have its name as their title.
+		wanted.add(key).add(key.slice(key.lastIndexOf('/') + 1));
+	}
+	return [...wanted].every(
+		(name) =>
+			isSame(old.files.get(name), now.files.get(name)) &&
+			isSame(old.files.get(`${name}.md`), now.files.get(`${name}.md`)) &&
+			isSame(old.titles.get(name), now.titles.get(name))
+	);
+}
+
+/** Like `noteFor`, and if there is none, what the user can have meant. Only for a click, as this looks at all notes. */
 export function resolveWikilink(target: string, notes: NoteSummary[], from: string | null = null): WikilinkResolution {
 	const name = stripAnchor(target);
 	if (!name) return { path: null, candidates: [], name: '' };
 
-	const names = namesOf(notes);
-	const file = fileFor(name, names, from ?? '');
-	// Another file is nothing to open here, but the link does not mean a note either.
-	const path = file ? file.isNote && file.path : titleFor(name, names);
+	const path = noteFor(target, notes, from);
 	if (path) return { path, candidates: [], name };
 
 	const lower = name.toLowerCase();
