@@ -312,8 +312,7 @@ impl Follower {
         let others_gone = others_gone.filter(|path| !unreadable.contains(path));
         let others_gone: Vec<_> = others_gone.cloned().collect();
         let others_new: Vec<_> = others_now.difference(&others_before).cloned().collect();
-        let like_others =
-            (self.cache).change_other_files(&self.vault_name, &others_gone, &others_new)?;
+        (self.cache).change_other_files(&self.vault_name, &others_gone, &others_new)?;
         drop(writing);
         #[cfg(test)]
         (self.meanwhile)(Step::Applied);
@@ -350,25 +349,18 @@ impl Follower {
             });
             announced.insert(path, hash.map(String::as_str));
         }
-        // Their text is the same, but links lead elsewhere. The list of notes says so, and the clients have to ask for it again.
-        for (path, hash) in &like_others {
-            if !announced.contains_key(path.as_str()) {
-                let event = self.event(EventType::NoteUpdated, path);
-                events.push(event.with_hash(hash.clone()));
-            }
-        }
         // If this fails, some are announced twice.
         if let Err(error) = self.cache.announced(&self.vault_name, &announced) {
             tracing::warn!(reason = %error, "could not look up the notes that were touched");
+        }
+        if events.len() > MAX_EVENTS {
+            events = vec![self.event(EventType::CacheRebuilt, "")];
         }
         if !others_gone.is_empty() || !others_new.is_empty() {
             // The pages are asked for again at once, and the watcher may have missed the files.
             self.files.mark_old();
             let paths = others_gone.into_iter().chain(others_new).collect();
             events.push(VaultEvent::files_changed(&self.vault_name, paths));
-        }
-        if events.len() > MAX_EVENTS {
-            events = vec![self.event(EventType::CacheRebuilt, "")];
         }
         for event in events {
             events::emit(&self.event_tx, &self.event_buffer, event);
@@ -1567,12 +1559,8 @@ mod tests {
             .unwrap()
         };
         assert_eq!((links().await, in_list().await.len()), (2, 0));
-        let told = |paths: &str| {
-            [
-                format!("file.changed {paths}"),
-                "note.updated s/c.png.md".to_string(),
-            ]
-        };
+        // Nothing about the note with its name: that has not changed.
+        let told = |paths: &str| [format!("file.changed {paths}")];
 
         write(&vault.root, "s/c.png", "");
         vault.wait_until_indexed("a new file").await;
@@ -1580,7 +1568,7 @@ mod tests {
             (links().await, in_list().await),
             (0, vec!["s/c.png".to_string()])
         );
-        assert_eq!(vault.events_after(2).await, told("s/c.png"));
+        assert_eq!(vault.events_after(1).await, told("s/c.png"));
 
         // No link leads to the others, and nobody asks what is in this one. Links never lead to the last three.
         write(&vault.root, "s/c.png", "other");
@@ -1603,23 +1591,23 @@ mod tests {
 
         vault.rename("s/c.png", "s/x.png");
         vault.wait_until_indexed("another name").await;
-        assert_eq!(vault.events_after(2).await, told("s/c.png, s/x.png"));
+        assert_eq!(vault.events_after(1).await, told("s/c.png, s/x.png"));
 
         // A folder without notes.
         fs::create_dir(vault.root.join("p")).unwrap();
         vault.rename("s/x.png", "p/c.png");
         vault.wait_until_indexed("in a folder").await;
-        assert_eq!(vault.events_after(2).await, told("s/x.png, p/c.png"));
+        assert_eq!(vault.events_after(1).await, told("s/x.png, p/c.png"));
         fs::rename(vault.root.join("p"), vault.dir.path().join("p")).unwrap();
         vault.wait_until_indexed("out of the vault").await;
-        assert_eq!(vault.events_after(2).await, told("p/c.png"));
+        assert_eq!(vault.events_after(1).await, told("p/c.png"));
 
         // The watcher was not there.
         vault.watcher = None;
         write(&vault.root, "s/c.png", "");
         vault.watch().await;
         vault.wait_until_indexed("without the watcher").await;
-        assert_eq!(vault.events_after(2).await, told("s/c.png"));
+        assert_eq!(vault.events_after(1).await, told("s/c.png"));
 
         // Whoever hears of it asks for a page, and has to get one with it.
         vault.watcher = None;
@@ -1633,6 +1621,76 @@ mod tests {
         follower.follow(&changed).unwrap();
         drop(follower);
         assert!(has("s/new.png").await);
+    }
+
+    /// A hook is a program of the user, and runs for a note only if its file changed, however many links lead elsewhere then.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn hooks_run_only_for_notes_that_changed() {
+        let mut vault = Vault::read(&[
+            (
+                "links.md",
+                "![[c.png]] [[c.png.md]] [[Same]] [[new]] [[f/in]]",
+            ),
+            ("s/c.png.md", "word"),
+            ("like.md", "---\ntitle: c.png\n---\n"),
+            ("same.md", "---\ntitle: Same title\n---\n"),
+            ("titled.md", "---\ntitle: new\n---\n"),
+            ("f/in.md", "word"),
+        ]);
+        let ran = vault.dir.path().join("ran");
+        let script = format!("cat >> '{0}'; echo >> '{0}'\n", ran.display());
+        write(&vault.root, ".notesmith/hook.sh", &script);
+        {
+            let hook = Some(".notesmith/hook.sh".to_string());
+            let mut config = VaultConfig::default();
+            config.hooks.on_note_create = hook.clone();
+            config.hooks.on_note_update = hook;
+            let state = vault.state.read().await;
+            state.vaults["v"].vault_config.store(Arc::new(config));
+        }
+        let runner = notesmith_hooks::HookRunner::default();
+        let _listener = crate::hooks::start_vault_hooks(vault.state.clone(), runner).await;
+        vault.watch().await;
+        let root = vault.root.clone();
+        let rename = |from: &str, to: &str| fs::rename(root.join(from), root.join(to)).unwrap();
+        let mut ran_for = async |what: &str| {
+            vault.wait_until_indexed(what).await;
+            vault.events_after(1).await;
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            let text = fs::read_to_string(&ran).unwrap_or_default();
+            _ = fs::remove_file(&ran);
+            let runs = text.lines().filter(|line| !line.is_empty());
+            let path = |line: &str| {
+                let run: serde_json::Value = serde_json::from_str(line).unwrap();
+                run["path"].as_str().unwrap().to_string()
+            };
+            runs.map(path).collect::<Vec<_>>()
+        };
+        let none = [""; 0];
+
+        write(&root, "s/c.png", "");
+        assert_eq!(ran_for("a picture comes").await, none);
+        rename("s/c.png", "s/d.png");
+        assert_eq!(ran_for("it is renamed").await, none);
+        rename("s/d.png", "c.png");
+        assert_eq!(ran_for("and again").await, none);
+        fs::remove_file(root.join("c.png")).unwrap();
+        assert_eq!(ran_for("it goes").await, none);
+
+        write(&root, "other.md", "---\ntitle: Same title\n---\n");
+        assert_eq!(ran_for("a title twice").await, ["other.md"]);
+        write(&root, "other.md", "---\ntitle: c.png\n---\n");
+        assert_eq!(ran_for("another title").await, ["other.md"]);
+        fs::remove_file(root.join("other.md")).unwrap();
+        assert_eq!(ran_for("one of them goes").await, none);
+
+        write(&root, "new.md", "word");
+        assert_eq!(ran_for("a note that links lead to").await, ["new.md"]);
+        fs::remove_file(root.join("new.md")).unwrap();
+        assert_eq!(ran_for("it goes as well").await, none);
+
+        rename("f", "g");
+        assert_eq!(ran_for("a folder").await, none);
     }
 
     #[tokio::test(flavor = "multi_thread")]

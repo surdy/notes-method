@@ -53,8 +53,12 @@ const EVENT_TYPES: readonly string[] = [
 const INITIAL_RETRY_MS = 1000;
 const MAX_RETRY_MS = 30000;
 const BACKOFF_FACTOR = 2;
+/** Nobody has to look at an empty window for long because the events do not come. */
+const MOST_WAIT_MS = 500;
 
 export interface SSEConnection {
+	/** Whoever loads something after this hears of each change of it, or `onReconnect` is called once it is so. */
+	ready: Promise<void>;
 	close: () => void;
 }
 
@@ -72,6 +76,16 @@ export function connectSSE(
 	let closed = false;
 	let lastEventId: string | undefined;
 	let isFirstOpen = true;
+	let setReady = () => {};
+	const ready = new Promise<void>((resolve) => (setReady = resolve));
+	const waiting = setTimeout(() => stopWaiting(false), MOST_WAIT_MS);
+
+	function stopWaiting(isOpen: boolean) {
+		clearTimeout(waiting);
+		// What is loaded before the connection opens may fail, or change without a word.
+		if (!isOpen) isFirstOpen = false;
+		setReady();
+	}
 
 	const handleMessage = (e: StreamMessage) => {
 		if (!EVENT_TYPES.includes(e.type)) {
@@ -129,6 +143,7 @@ export function connectSSE(
 
 		if (isFirstOpen) {
 			isFirstOpen = false;
+			stopWaiting(true);
 		} else if (onReconnect) {
 			void Promise.resolve(onReconnect());
 		}
@@ -137,8 +152,7 @@ export function connectSSE(
 	function handleEnd() {
 		current?.abort();
 		current = null;
-		// Whatever was loaded before the connection opens may have failed too.
-		isFirstOpen = false;
+		stopWaiting(false);
 
 		if (closed || retryTimer) {
 			return;
@@ -155,8 +169,10 @@ export function connectSSE(
 	connect();
 
 	return {
+		ready,
 		close() {
 			closed = true;
+			stopWaiting(false);
 			if (retryTimer) {
 				clearTimeout(retryTimer);
 				retryTimer = null;

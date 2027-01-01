@@ -510,16 +510,15 @@ impl VaultCache {
         Ok(select.query_row([vault_name, path], |row| row.get(0))?)
     }
 
-    /// Files that are no notes have come and gone. The result is the notes whose name or title one of them has, with their hashes: links
-    /// may lead to them now, or not any more.
+    /// Files that are no notes have come and gone.
     pub fn change_other_files(
         &self,
         vault_name: &str,
         removed: &[String],
         added: &[String],
-    ) -> anyhow::Result<Vec<(String, String)>> {
+    ) -> anyhow::Result<()> {
         if removed.is_empty() && added.is_empty() {
-            return Ok(Vec::new());
+            return Ok(());
         }
         CacheIndexer::new(&self.connection()).change_other_files(vault_name, removed, added)
     }
@@ -545,8 +544,7 @@ impl VaultCache {
             .collect();
         let removed = before.into_iter().filter(|path| !is_unread(path));
         let removed: Vec<_> = removed.collect();
-        self.change_other_files(vault_name, &removed, &added)?;
-        Ok(())
+        self.change_other_files(vault_name, &removed, &added)
     }
 
     /// The other files with the name of a note, without its `.md`, or with its title, by the path of the note. Links lead to them first.

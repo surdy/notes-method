@@ -172,16 +172,11 @@ fn other_files_come_and_go() {
     assert_eq!(leads(), [chart, chart, title, chart]);
     assert_eq!(dangling(&cache), ["none.png"]);
 
-    let hash = |path: &str| cache.hash_of_note(VAULT, path).unwrap().unwrap();
     let change = |gone: &[&str], new: &[&str]| {
-        let notes = cache.change_other_files(VAULT, &strings(gone), &strings(new));
-        let notes = notes.unwrap().into_iter();
-        notes
-            .inspect(|(path, its)| assert_eq!(*its, hash(path)))
-            .map(|it| it.0)
-            .collect::<Vec<_>>()
+        let changed = cache.change_other_files(VAULT, &strings(gone), &strings(new));
+        changed.unwrap();
     };
-    assert_eq!(change(&[], &["s/C d.PNG", "s/other.png"]), [chart]);
+    change(&[], &["s/C d.PNG", "s/other.png"]);
     assert_eq!(leads(), [title]);
     assert_eq!(to_others(&cache).len(), 3);
     assert_eq!(dangling(&cache), ["none.png"]);
@@ -192,15 +187,9 @@ fn other_files_come_and_go() {
     );
 
     // In another folder it only has the name.
-    assert_eq!(
-        change(&["s/C d.PNG"], &["y/c d.png", "x.pdf"]),
-        [chart, title]
-    );
+    change(&["s/C d.PNG"], &["y/c d.png", "x.pdf"]);
     assert_eq!(leads(), [chart, chart]);
-    assert_eq!(
-        change(&["y/c d.png", "x.pdf"], &["none.png"]),
-        [chart, title]
-    );
+    change(&["y/c d.png", "x.pdf"], &["none.png"]);
     assert_eq!(leads(), [chart, chart, title, chart]);
     assert!(dangling(&cache).is_empty());
 }

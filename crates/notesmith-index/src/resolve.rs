@@ -134,14 +134,13 @@ fn named(conn: &Connection, vault_name: &str, path: &str) -> rusqlite::Result<Op
     found.optional()
 }
 
-/// Takes files that are no notes out of the cache and puts others in. In a transaction of the caller. The notes to which links may lead
-/// now that led elsewhere before, or the other way round, with their hashes.
+/// Takes files that are no notes out of the cache and puts others in. In a transaction of the caller.
 pub(crate) fn change_other_files(
     conn: &Connection,
     vault_name: &str,
     removed: &[String],
     added: &[String],
-) -> anyhow::Result<Vec<(String, String)>> {
+) -> anyhow::Result<()> {
     let mut keys = BTreeSet::new();
     let mut remove =
         conn.prepare_cached("DELETE FROM other_files WHERE vault_name = ?1 AND path = ?2")?;
@@ -166,39 +165,29 @@ pub(crate) fn change_other_files(
             Notes::with(conn, vault_name, key)?.resolve_all()?;
         }
     }
-    let mut notes = Vec::new();
-    for_each_like_a_file(conn, vault_name, |note, hash, key| {
-        if keys.contains(key) {
-            notes.push((note.to_string(), hash.to_string()));
-        }
-        Ok(())
-    })?;
-    notes.dedup();
-    Ok(notes)
+    Ok(())
 }
 
-/// For each note that some links find by a name that a file can have as well, such as `chart.png`: its path, its hash and the key of the
-/// name.
+/// For each note that some links find by a name that a file can have as well, such as `chart.png`: its path and the key of the name.
 fn for_each_like_a_file(
     conn: &Connection,
     vault_name: &str,
-    mut with: impl FnMut(&str, &str, &str) -> rusqlite::Result<()>,
+    mut with: impl FnMut(&str, &str) -> rusqlite::Result<()>,
 ) -> rusqlite::Result<()> {
     let mut select = conn.prepare_cached(
-        "SELECT path, content_hash, name_key, title_key FROM notes
+        "SELECT path, name_key, title_key FROM notes
          WHERE vault_name = ?1 AND (name_key LIKE '%.%.md' OR title_key LIKE '%.%')
          ORDER BY path",
     )?;
     let mut rows = select.query([vault_name])?;
     while let Some(row) = rows.next()? {
-        let (path, hash): (String, String) = (row.get(0)?, row.get(1)?);
-        let file: String = row.get(2)?;
-        let title: Option<String> = row.get(3)?;
+        let (path, file): (String, String) = (row.get(0)?, row.get(1)?);
+        let title: Option<String> = row.get(2)?;
         let file = file.strip_suffix(".md").unwrap_or_default();
         let title = title.as_deref().map(name_key).unwrap_or_default();
         for key in [file, title.as_str()] {
             if !key.is_empty() {
-                with(&path, &hash, key)?;
+                with(&path, key)?;
             }
         }
     }
@@ -215,7 +204,7 @@ pub(crate) fn files_like_notes(
     let mut select = conn
         .prepare_cached("SELECT path FROM other_files WHERE vault_name = ?1 AND name_key = ?2")?;
     let mut known = HashSet::new();
-    for_each_like_a_file(conn, vault_name, |note, _, key| {
+    for_each_like_a_file(conn, vault_name, |note, key| {
         if !known.insert(key.to_string()) {
             return Ok(());
         }

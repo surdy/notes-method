@@ -2115,8 +2115,8 @@ before.
 `paths` and an empty `path`. A file with another name is there with both. If
 there are more than 100, `paths` is missing, and any file can have changed. It
 is not sent for hidden files, for those without an ending such as `.png`, nor if
-only the content of a file is new. If so many notes changed at the same time
-that `cache.rebuilt` is sent, that is the only event:
+only the content of a file is new. Notes that are called like one of the files
+are not announced, but their `other_files` in the list of notes can be different:
 
 ```json
 {

@@ -199,6 +199,7 @@ describe('classifyAppShellEvent', () => {
 		expect(changeOf('cache.rebuilt')).toBe('any');
 		expect(changeOf('file.changed', { path: '', paths: ['a.png'] })).toEqual({ files: ['a.png'] });
 		expect(changeOf('file.changed', { path: '' })).toBe('any');
+		expect(classifyAppShellEvent({ vault: 'v', path: '', timestamp: '', type: 'file.changed' }).refreshNotes).toBe(true);
 		for (const type of ['job.started', 'search.reindexed', 'config.changed', 'shutting_down']) expect(changeOf(type)).toBeNull();
 	});
 });

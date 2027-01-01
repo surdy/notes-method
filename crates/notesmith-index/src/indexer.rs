@@ -127,14 +127,9 @@ impl<'a> CacheIndexer<'a> {
         vault_name: &str,
         removed: &[String],
         added: &[String],
-    ) -> anyhow::Result<Vec<(String, String)>> {
+    ) -> anyhow::Result<()> {
         self.conn.execute_batch("BEGIN IMMEDIATE TRANSACTION;")?;
-        let mut notes = Vec::new();
-        self.commit(|| {
-            notes = change_other_files(self.conn, vault_name, removed, added)?;
-            Ok(())
-        })?;
-        Ok(notes)
+        self.commit(|| change_other_files(self.conn, vault_name, removed, added))
     }
 
     /// Ends the transaction that the caller began, after `work`, or takes everything back.
