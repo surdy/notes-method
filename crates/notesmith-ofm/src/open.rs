@@ -215,7 +215,7 @@ impl Element {
     }
 
     /// Whether what [`Elements::again`] says comes before it.
-    fn is_in_text(&self) -> bool {
+    pub(crate) fn is_in_text(&self) -> bool {
         !self.is(BLOCK | PART | TEXT) && !matches!(self.name, "rp" | "rt" | "source")
     }
 
@@ -497,9 +497,10 @@ impl Elements {
         }
     }
 
-    /// A field that nobody sees, in a table and in no cell of it. A browser leaves it there, and nothing starts again for it.
-    pub(crate) fn start_hidden(&mut self) {
+    /// A field that nobody sees, in a table and in no cell of it. Nothing starts again for it, but so many have done that before.
+    pub(crate) fn start_hidden(&mut self, started: usize) {
         self.close_columns();
+        self.start_waiting(started);
     }
 
     /// A start tag. It has to go if it does not count.
@@ -863,16 +864,34 @@ impl Elements {
         self.again();
     }
 
+    /// The elements that are still open though their block has ended.
+    fn waiting(&self) -> &[Format] {
+        let is_done = |it: &Format| it.element.is_none() || it.is_open;
+        let last = self.formats.iter().rposition(is_done);
+        let first = last.map_or(0, |at| at + 1);
+        self.formats.get(first..).unwrap_or_default()
+    }
+
+    /// How many start again with what is next.
+    pub(crate) fn count_waiting(&self) -> usize {
+        self.waiting().len()
+    }
+
+    /// How many of them are around the last one of this kind, if there is one.
+    pub(crate) fn count_waiting_around(&self, element: &Element) -> Option<usize> {
+        let is_it = |it: &Format| it.element.is_some_and(|it| it.name == element.name);
+        self.waiting().iter().rposition(is_it)
+    }
+
     /// Before text, or an element in it: the elements that are still open though their block has ended start again.
     fn again(&mut self) {
-        let is_done = |it: &Format| it.element.is_none() || it.is_open;
-        let first = self
-            .formats
-            .iter()
-            .rposition(is_done)
-            .map_or(0, |at| at + 1);
-        let mut index = first;
-        while index < self.formats.len() {
+        self.start_waiting(self.count_waiting());
+    }
+
+    /// The first ones of them.
+    fn start_waiting(&mut self, count: usize) {
+        let mut index = self.formats.len() - self.count_waiting();
+        for _ in 0..count {
             if self.again >= MOST_AGAIN || self.of_note >= DEEPEST {
                 self.formats.truncate(index);
                 return;

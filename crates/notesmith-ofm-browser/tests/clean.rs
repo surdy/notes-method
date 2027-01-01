@@ -1262,6 +1262,199 @@ fn hidden_fields_stay_in_a_table() {
     assert!(!page("<table><input><td>a</table>").contains("<td dir"));
 }
 
+/// The same tree without the `x`, which are not on our page, and without what nobody sees: white space, and formats with nothing in them.
+/// Of these a browser starts some again right before an `x`, and we only before something that is there.
+fn shape_without_x(html: &str) -> Vec<Node> {
+    let mut nodes: Vec<Node> = Vec::new();
+    let mut gone: Vec<usize> = Vec::new();
+    for node in tree_of_note(html) {
+        let (Node::Element(depth, ..) | Node::Text(depth, _)) = node;
+        while gone.last().is_some_and(|it| *it >= depth) {
+            gone.pop();
+        }
+        let at = depth - gone.len();
+        match node {
+            Node::Element(_, name, _) if name == "x" => gone.push(depth),
+            Node::Element(_, name, _) => nodes.push(Node::Element(at, name, Default::default())),
+            Node::Text(_, text) => match nodes.last_mut() {
+                Some(Node::Text(it, last)) if *it == at => *last += &text,
+                _ => nodes.push(Node::Text(at, text)),
+            },
+        }
+    }
+    nodes.retain(|it| !matches!(it, Node::Text(_, text) if text.trim().is_empty()));
+    let mut shown: Vec<Node> = Vec::new();
+    // Backwards, what is in one comes first.
+    for node in nodes.into_iter().rev() {
+        let is_in = |depth: usize| {
+            shown
+                .last()
+                .is_some_and(|(Node::Element(it, ..) | Node::Text(it, _))| *it > depth)
+        };
+        let is_empty = matches!(&node, Node::Element(depth, name, _)
+            if matches!(name.as_str(), "a" | "b" | "i") && !is_in(*depth));
+        if !is_empty {
+            shown.push(node);
+        }
+    }
+    shown.reverse();
+    shown
+}
+
+/// Where a hidden field can be, as `F`.
+const PLACES: [&str; 26] = [
+    "<div>F</div>",
+    "<div><x>F</x></div>",
+    "<p><b>a</p>F",
+    "<div><table>F<tr><td>a</table></div>",
+    "<div><table><tbody>F<tr><td>a</table></div>",
+    "<div><table><tr>F<td>a</table></div>",
+    "<div><table><tr><td>aF</table></div>",
+    "<div><table><caption>aF</caption></table></div>",
+    "<div><table><colgroup>F<tr><td>a</table></div>",
+    "<div><table><b>F</b><tr><td>a</table></div>",
+    "<div><table><div>F</div><tr><td>a</table></div>",
+    "<div><table><x>F</x><tr><td>a</table></div>",
+    "<div><table><x></x>F<tr><td>a</table></div>",
+    "<div><table><i>b<tbody>F<tr><td>a</table></div>",
+    "<div><table><i>b<tbody><x>F</x><tr><td>a</table></div>",
+    "<div><table><i>b<tbody><x></x>F<tr><td>a</table></div>",
+    "<div><table><i>b<tbody><p><x>F</x></p><tr><td>a</table></div>",
+    "<div><table><i>b<b>c<tbody><x></b>F<tr><td>a</table></div>",
+    "<div><table><i>b<b>c<a>d<tbody><x></b>F<tr><td>a</table></div>",
+    "<div><table><b>b<tbody><x>q</b>F<tr><td>a</table></div>",
+    "<div><table><b>b<tbody><x><br></b>F<tr><td>a</table></div>",
+    "<div><table><i>b<tbody><p>F</p><tr><td>a</table></div>",
+    "<div><table><i>b<tbody><x><tr>F<td>a</table></div>",
+    "<div><table><i>b<tbody><p><x></p>F<tr><td>a</table></div>",
+    "<div><table><tr><td><table>F<tr><td>a</table></table></div>",
+    "<div><table><tr><td><table><i>b<tr><x>F</x><td>a</table></table></div>",
+];
+
+/// How much longer than the page the limit has to be, for what is on it only for a while.
+fn room_for_a_while(source: &str) -> usize {
+    let note = parse(source).unwrap();
+    let fits = |most_html: &usize| {
+        let options = Options {
+            most_html: *most_html,
+            ..Options::default()
+        };
+        write_parts(&note, "a.md", &options, 0xAB, &NoFiles).is_ok()
+    };
+    let length = page(source).len();
+    (length..).find(fits).unwrap() - length
+}
+
+#[test]
+fn hidden_fields_are_where_a_browser_has_them() {
+    for place in PLACES {
+        let with = |kind: &str| place.replace('F', &format!("<input type=\"{kind}\">")) + "<wbr>";
+        for kind in ["hidden", "HIDDEN", "hidden ", "number"] {
+            let source = with(kind);
+            let page = page(&source);
+            check_balance(&page);
+            let expected = shape_without_x(&source);
+            assert_eq!(shape_without_x(&page), expected, "{source}\n{page}");
+            // What tells `moved.rs` that one stays is not on the page, and does not count for its length.
+            assert!(!page.contains("<!") && !page.contains("&#"), "{page}");
+            let other = with(&kind.to_lowercase().replace("hidden", "number"));
+            assert_eq!(
+                room_for_a_while(&source),
+                room_for_a_while(&other),
+                "{source}"
+            );
+        }
+    }
+}
+
+/// What is not on our page for other reasons. Before most of it a browser starts again what is still open, and then the field is in that.
+#[test]
+fn hidden_fields_behind_what_is_left_out() {
+    let with = |before: &str| {
+        let source = format!(
+            "<div><table><i>b<tbody>{before}<input type=hidden><tr><td>a</table></div><wbr>"
+        );
+        page(&source)
+    };
+    let (again, not) = (with("<x></x>"), with(""));
+    assert!(
+        again.contains("<i>b</i><i><input type=\"hidden\"></i><table>"),
+        "{again}"
+    );
+    assert!(not.contains("<table><tbody><input"), "{not}");
+    for left_out in [
+        "<svg></svg>",
+        "<svg/>",
+        "<math></math>",
+        "<embed>",
+        "<b is=x>c</b>",
+    ] {
+        assert_eq!(with(left_out), again, "{left_out}");
+    }
+    for left_out in [
+        "<form>",
+        "<script></script>",
+        "<link>",
+        "<div is=x>c</div>",
+        "<!-- c -->",
+    ] {
+        assert_eq!(with(left_out), not, "{left_out}");
+    }
+    // Nothing starts again in a block behind it. For a browser it is around the block.
+    let page = with("<x></x><p>");
+    assert!(
+        page.contains("<i>b</i><p") && !page.contains("<i><input"),
+        "{page}"
+    );
+    // This one moves, and is a block.
+    let page = with("<dialog>");
+    assert!(
+        page.contains("<i>b</i><input type=\"hidden\"><table>"),
+        "{page}"
+    );
+}
+
+/// Around them, what is not on our page and what starts again. Something is right behind each `x`, as a block there would be in the formats
+/// that start again before the `x`, and they are in the block for us. That has nothing to do with the fields.
+#[test]
+fn hidden_fields_among_others_are_where_a_browser_has_them() {
+    const TAGS: [&str; 10] = [
+        "i", "b", "a", "p", "div", "table", "tbody", "tr", "td", "caption",
+    ];
+    const X: [&str; 6] = [
+        "<x><input type=hidden>",
+        "<x></x><input type=hidden>",
+        "<x></b><input type=hidden>",
+        "<x><input type=\"hidden \">",
+        "<x><tr><input type=hidden>",
+        "<x>q</x>",
+    ];
+    let mut next = random(0x1234_5678_9ABC_DEF1);
+    for _ in 0..if cfg!(debug_assertions) {
+        30_000
+    } else {
+        1_000_000
+    } {
+        let mut source = "<div><table>".to_string();
+        for _ in 0..next(9) {
+            source += &match next(10) {
+                8.. => X[next(6)].to_string(),
+                0..4 => format!("<{}>", TAGS[next(10)]),
+                4..6 => format!("</{}>", TAGS[next(10)]),
+                6 => "<input type=hidden>".to_string(),
+                _ => ["q", "<br>", " ", "<input type=\"hidden \">"][next(4)].to_string(),
+            };
+        }
+        source += "<input type=hidden><wbr>";
+        let page = page(&source);
+        check_balance(&page);
+        let expected = shape_without_x(&source);
+        if !has_link_in_link(&expected) {
+            assert_eq!(shape_without_x(&page), expected, "{source}\n{page}");
+        }
+    }
+}
+
 /// What would end an item around a table stays in the innermost one, and what is around that leaves the outer one.
 #[test]
 fn what_stays_in_a_table_stays_in_the_inner_one() {

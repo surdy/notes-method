@@ -637,9 +637,11 @@ a browser does and writes a new one:
   - It keeps a list of what moves, with neighbours as one, and writes each part of the page once, however deep the tables are in one another.
   - **What stays in the table:** what would end something around it if it were before it, as a page cannot say that: `<h1><table><h1>`, `<li><table><li>`, and so with `dd`, `dt`, `option`, `rt`, `rp` and `button`. All behind it
     in the same table stays too, or it would come before it. The browser moves these, with the white space right beside such a text.
-  - **What a browser leaves in the table too:** a hidden field (`<input type=hidden>`), and only if its type is exactly that. The rules for a table count for it, also in something that moves out of the table: nothing that is still
-    open starts again for it. The standard has more of that, which our page never has: `style`, `script`, `template`, `form` and comments. A `caption`, a `col` and a `colgroup` are parts of the table, see `open.rs`. Obsidian drops the white space in
-    the type afterwards. So `type="hidden "` moves and is hidden too; for `moved.rs` it is `hidde&#110;`. One in an element that is not on our page, such as `<x>`, is the same, as it moves with that.
+  - **What a browser leaves in the table too:** a hidden field (`<input type=hidden>`), and only if its type is exactly that: Obsidian drops the white space in `type="hidden "` afterwards, so that one moves, and is hidden too. Only the cleaner knows
+    which ones stay, and writes `<!>` before them, which is gone at the end and does not count for the limit, as `<>`. The standard has more that stays, which our page never has: `style`, `script`, `template`, `form` and comments. A `caption`, a `col`
+    and a `colgroup` are parts of the table, see `open.rs`.
+  - **Nothing that is still open starts again for a hidden field** in a table, also in something that moves out of it. But it can have started again before something that is not on our page: of `<table><i>a<tbody><x><input type=hidden>` a browser
+    has an `i` around the `x`, and the field is in there. Everything else would start it again itself, so only for these fields the cleaner keeps how many that were (`Cleaner::started`).
   - An end tag without a start between two texts, such as `</col>`, was tried before and given up: that all tags have their partner is what makes a page safe inside another one.
 - **Where a page can go (#325).** It can begin with `<li>x`, as in Obsidian. So whoever puts it somewhere has a rule to keep, which the docs of
   `html::Part` have too:

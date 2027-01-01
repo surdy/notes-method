@@ -572,7 +572,7 @@ fn is_own_class(name: &str) -> bool {
 
 /// Where the value of this attribute is in a tag that the cleaner wrote: a space is before each name, and each value is in double
 /// quotes, with none in it. One after the other, because a value can end with ` dir=` too.
-pub(crate) fn value_of(tag: &str, name: &str) -> Option<(usize, usize)> {
+fn value_of(tag: &str, name: &str) -> Option<(usize, usize)> {
     let mut at = tag.find(' ')?;
     loop {
         let rest = tag.get(at..)?.strip_prefix(' ')?;
@@ -1179,8 +1179,8 @@ fn with_directions_by_parents(page: String) -> Result<String, Refusal> {
             at = find(&page, start, b"</svg>").map_or(page.len(), |it| start + it);
             continue;
         }
-        if matches!(tag, b"" | b"/") {
-            // Around a text, for [`moved`].
+        if matches!(tag, b"" | b"/" | b"!") {
+            // For [`moved`].
             move_back(&mut page, from..start, to);
             to += start - from;
             from = at;
@@ -1332,6 +1332,9 @@ struct Cleaner<'p> {
     /// The name of an element of the note that is right in a table and does not go on the page, and how deep it is. A browser moves
     /// it before the table with all that is in it, white space too. Of others in it only those with the same name count: how many are open.
     gone: Option<(Range<usize>, usize, usize)>,
+    /// How deep the last start tag was that does not go on the page, and how many elements a browser starts again before it. They come on
+    /// our page with what is next, and the only thing that does not do it by itself is a hidden field in a table.
+    started: Option<(usize, usize)>,
     /// Where the tags of all code with a language start that is on the page, in order.
     coloured: Vec<u32>,
     /// The tables that are in a paragraph for Obsidian and may be all that is in there, the innermost last.
@@ -1472,6 +1475,7 @@ impl<'p> Cleaner<'p> {
             others: 0,
             last_text: 0,
             gone: None,
+            started: None,
             coloured: Vec::new(),
             in_paragraph: Vec::new(),
         }
@@ -1741,6 +1745,9 @@ impl<'p> Cleaner<'p> {
 
     fn before_text(&mut self, is_blank: bool) {
         self.is_in_head = false;
+        if !is_blank {
+            self.start_again();
+        }
         self.open.text(is_blank);
         self.write_tags();
     }
@@ -1946,10 +1953,13 @@ impl<'p> Cleaner<'p> {
         // Also if it is in something that moves out of the table: how a browser reads a tag is by the table then.
         let is_by_table = is_of_note && self.open.is_among_cells() && !self.open.is_in_select();
         if is_by_table && self.is_hidden(element) {
-            self.open.start_hidden();
-            self.write_tags();
+            self.start_hidden(element);
             return true;
         }
+        if element.is_in_text() {
+            self.start_again();
+        }
+        self.started = None;
         self.others += usize::from(self.open.is_before_cells() && !element.is_part());
         self.before_start(element);
         let is_table = is_of_note && element.name == "table";
@@ -1980,6 +1990,37 @@ impl<'p> Cleaner<'p> {
         true
     }
 
+    /// After the start tag of something that does not go on the page, if a browser starts others again before it.
+    fn leave_out(&mut self) {
+        self.started = Some((self.open.depth(), self.open.count_waiting()));
+    }
+
+    /// Before something with which these come on our page: what does not go there is in them. Returns how many.
+    fn start_again(&mut self) -> usize {
+        let Some((depth, count)) = self.started.take() else {
+            return 0;
+        };
+        if let Some((_, at, _)) = self.gone.as_mut().filter(|it| it.1 == depth) {
+            *at += count;
+        }
+        count
+    }
+
+    /// A hidden field in a table and in no cell of it, which goes where it is: in the table, or in what moves out of it. Also in
+    /// something that is not on the page.
+    fn start_hidden(&mut self, element: &'static Element) {
+        let started = self.start_again();
+        self.open.start_hidden(started);
+        let stays = self.gone.is_none() && self.open.is_beside_own_cells();
+        if !stays {
+            self.others += usize::from(self.open.is_before_cells());
+            self.before_start(element);
+        }
+        self.write_tags();
+        self.html
+            .push_for_now(if stays { moved::STAYS } else { "" });
+    }
+
     /// A table has started there, as the first thing in this element.
     fn start_in_paragraph(&mut self, element: &'static str) {
         if self.in_paragraph.try_reserve(1).is_err() {
@@ -2003,6 +2044,15 @@ impl<'p> Cleaner<'p> {
             // It makes a paragraph, which goes before the table.
             self.lone_in_paragraph(false);
         }
+        // It would have started again before what is gone, and that would end with it.
+        if let Some((_, count)) = &mut self.started {
+            if let Some(around) = self.open.count_waiting_around(element) {
+                if around < *count {
+                    *count = around;
+                    self.gone = None;
+                }
+            }
+        }
         let end = self.open.end(element, is_of_note);
         self.end_gone(false);
         self.write_tags();
@@ -2022,6 +2072,7 @@ impl<'p> Cleaner<'p> {
     fn end_gone(&mut self, is_part: bool) {
         let depth = self.open.depth();
         self.gone = self.gone.take().filter(|it| !is_part && it.1 <= depth);
+        self.started = self.started.filter(|it| !is_part && it.0 <= depth);
     }
 
     /// What starts with a `<` of the note.
@@ -2228,6 +2279,9 @@ impl<'p> Cleaner<'p> {
                 self.frame();
             }
             let is_drawing = matches!(*name, "svg" | "math");
+            if is_drawing || *name == "xmp" {
+                self.leave_out();
+            }
             if !(is_drawing && tag.is_closed) {
                 self.skip(name, *can_nest, is_drawing);
             }
@@ -2247,6 +2301,10 @@ impl<'p> Cleaner<'p> {
             {
                 self.gone = Some((tag.name.clone(), self.open.depth(), 1));
             }
+            let is_any = !is_of_head && left_out(name).is_none();
+            if is_any && (is("embed") || is("keygen") || !EMPTY.iter().any(|it| is(it))) {
+                self.leave_out();
+            }
             if let Some(name) = left_out(name).filter(|_| !self.open.is_in_select()) {
                 self.open.leave_out(name);
             }
@@ -2254,6 +2312,9 @@ impl<'p> Cleaner<'p> {
         };
         // By `raw-html/boundary-tag-is-attribute`.
         if self.attributes.find(page, "is").is_some() {
+            if element.is_in_text() {
+                self.leave_out();
+            }
             if !element.is_void() {
                 self.skip(name, true, false);
             }
@@ -2450,7 +2511,6 @@ impl<'p> Cleaner<'p> {
         let Some(kind) = allowed(element.name, name) else {
             return false;
         };
-        let as_written = value;
         let value = if name == "value" {
             value
         } else {
@@ -2490,13 +2550,6 @@ impl<'p> Cleaner<'p> {
                 let value = values.find(|it| it.eq_ignore_ascii_case(value));
                 if name == "dir" {
                     self.own_direction = value.copied();
-                    return false;
-                }
-                // For a browser that reads the note it is none that stays in a table, or it is in an element that moves and is not
-                // on the page. So it is not for `moved.rs` either. On the page it is the same.
-                let stays = self.gone.is_none() && as_written.eq_ignore_ascii_case("hidden");
-                if value == Some(&"hidden") && !stays {
-                    self.html.push(" type=\"hidde&#110;\"");
                     return false;
                 }
                 value.is_some()
