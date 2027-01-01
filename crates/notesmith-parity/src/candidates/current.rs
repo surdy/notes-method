@@ -279,12 +279,18 @@ mod tests {
     use notesmith_index::VaultCache;
     use notesmith_ofm::normal_path;
     use notesmith_vault::can_be_other_file;
+    use serde_json::value::RawValue;
     use std::path::Path;
 
     /// `unresolvedLinks` only tells whether links lead somewhere. This is about where, for those to notes: the index does not say to which
     /// other file one leads.
     #[test]
     fn links_lead_to_the_notes_that_obsidian_says() {
+        const IN_TEXTS: [&str; 3] = [
+            "link-properties/embed.md",
+            "link-properties/text-with-more.md",
+            "properties/boundary-link-in-list.md",
+        ];
         let repository = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let mut wrong = Vec::new();
         let (mut count, mut to_others) = (0, 0);
@@ -305,20 +311,26 @@ mod tests {
 
             let index = cache.connection();
             let mut select = index
-                .prepare("SELECT resolved_path, is_to_other FROM links WHERE source_path = ?1")
+                .prepare(
+                    // One that says no more than `#Heading` leads to its own note, and the index has no target for it.
+                    "SELECT iif(target_path IS NULL, source_path, resolved_path), is_to_other
+                     FROM links WHERE source_path = ?1 AND kind <> 'external_link'",
+                )
                 .unwrap();
             for document in &vault.documents {
                 let Ok(metadata) = &document.metadata else {
                     continue;
                 };
-                let metadata: serde_json::Value = serde_json::from_str(metadata).unwrap();
+                // Others of the fields can be nested too deep for a `Value`.
+                let metadata: BTreeMap<&str, &RawValue> = serde_json::from_str(metadata).unwrap();
+                let resolved = metadata.get("resolvedLinks").map_or("{}", |it| it.get());
+                let resolved: BTreeMap<String, u64> = serde_json::from_str(resolved).unwrap();
                 let (mut wanted, mut wanted_others) = (BTreeMap::new(), 0);
-                for (path, times) in metadata["resolvedLinks"].as_object().into_iter().flatten() {
-                    let times = times.as_u64().unwrap();
-                    if can_be_other_file(path) {
+                for (path, times) in resolved {
+                    if can_be_other_file(&path) {
                         wanted_others += times;
                     } else {
-                        wanted.insert(path.clone(), times);
+                        wanted.insert(path, times);
                     }
                 }
                 let (mut found, mut found_others) = (BTreeMap::new(), 0);
@@ -333,7 +345,9 @@ mod tests {
                 }
                 count += wanted.values().sum::<u64>();
                 to_others += wanted_others;
-                if (&found, found_others) != (&wanted, wanted_others) {
+                // Difference 29: these have a link inside a longer text of a property.
+                let has_more = IN_TEXTS.contains(&document.path.as_str());
+                if has_more == ((&found, found_others) == (&wanted, wanted_others)) {
                     let (vault, path) = (&vault.name, &document.path);
                     wrong.push(format!(
                         "{vault}/{path}: {found:?} {found_others}, but {wanted:?} {wanted_others}"

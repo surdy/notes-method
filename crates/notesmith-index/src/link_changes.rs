@@ -33,9 +33,7 @@ impl LeadsElsewhere {
     pub fn text(self) -> &'static str {
         match self {
             Self::Nowhere => "led to a note, and leads to another file now",
-            Self::OtherFile => {
-                "leads to a file that is no note, and counted as leading nowhere"
-            }
+            Self::OtherFile => "leads to a file that is no note, and counted as leading nowhere",
             Self::OneOfSeveral => "counted for several notes, and leads to one of them now",
             Self::Another => "leads to another note",
             Self::Somewhere => "led to no note, and leads to one now",
@@ -187,7 +185,8 @@ mod tests {
             ("t.png.md", ""),
         ]
         .map(note);
-        let (count, changes) = link_changes(&notes, &["T.png".to_string(), "c.pdf".to_string()]).unwrap();
+        let (count, changes) =
+            link_changes(&notes, &["T.png".to_string(), "c.pdf".to_string()]).unwrap();
         assert_eq!(count, 14);
         let found: Vec<_> = changes.iter().map(|it| (it.line, it.how)).collect();
         use LeadsElsewhere::*;

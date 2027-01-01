@@ -252,13 +252,14 @@ impl<'a> Notes<'a> {
     fn with(conn: &'a Connection, vault_name: &'a str, key: &'a str) -> rusqlite::Result<Self> {
         let mut select = conn.prepare_cached(
             "SELECT path, 1 FROM notes WHERE vault_name = ?1 AND name_key IN (?2, ?2 || '.md')
-             UNION ALL SELECT path, 0 FROM other_files WHERE vault_name = ?1 AND name_key = ?2
-             ORDER BY path",
+             UNION ALL SELECT path, 0 FROM other_files WHERE vault_name = ?1 AND name_key = ?2",
         )?;
         let found = select.query_map([vault_name, key], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        // Not by SQLite, which would go through all notes for that.
+        let mut found = found.collect::<rusqlite::Result<Vec<(String, bool)>>>()?;
+        found.sort_unstable();
         let mut paths = HashMap::new();
-        for found in found {
-            let (path, is_note): (String, bool) = found?;
+        for (path, is_note) in found {
             let normal = normal_path(&path);
             // Two files can have names that only the disk tells apart. Then it is the one that is written as the library does, or else the
             // first by the alphabet. The reading view and the app do the same.
@@ -307,9 +308,9 @@ impl<'a> Notes<'a> {
         })?;
         // By what the link says. It is the same for all notes that have it.
         let mut titles: HashMap<String, Option<String>> = HashMap::new();
-        let mut update = self
-            .conn
-            .prepare_cached("UPDATE links SET resolved_path = ?2, is_to_other = ?3 WHERE rowid = ?1")?;
+        let mut update = self.conn.prepare_cached(
+            "UPDATE links SET resolved_path = ?2, is_to_other = ?3 WHERE rowid = ?1",
+        )?;
         for row in rows.collect::<rusqlite::Result<Vec<_>>>()? {
             let file = self.files.file(&row.source, &row.target);
             let to = match file.and_then(|file| self.paths.get(&file)) {

@@ -1429,6 +1429,7 @@ mod tests {
             let changed = Changed {
                 folders: [folder.to_string()].into(),
                 notes: ["a/n.md".to_string(), "b.md".to_string()].into(),
+                ..Changed::default()
             };
             let follower = Follower::new(&vault.state, "v").await.unwrap();
             (
@@ -1560,8 +1561,10 @@ mod tests {
 
         write(&vault.root, "s/c.png", "");
         vault.wait_until_indexed("a new file").await;
-        assert_eq!((links().await, in_list().await), (0, vec!["s/c.png".to_string()]));
-        drop((links, in_list));
+        assert_eq!(
+            (links().await, in_list().await),
+            (0, vec!["s/c.png".to_string()])
+        );
         assert_eq!(vault.events_after(1).await, told);
 
         // Nobody is interested in the others, nor in what is written to this one.
@@ -1786,7 +1789,11 @@ mod tests {
             (set(&["a"]), set(&[])),
             (set(&[]), set(&["a/n.md", "m.md"])),
         ] {
-            let changed = Changed { folders, notes };
+            let changed = Changed {
+                folders,
+                notes,
+                ..Changed::default()
+            };
             assert!(follower.follow(&changed).is_err(), "{changed:?}");
         }
         assert_eq!(vault.indexed().await, before);

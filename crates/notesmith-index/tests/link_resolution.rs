@@ -156,7 +156,10 @@ fn links_in_markdown_and_in_properties_lead_somewhere_too() {
 #[test]
 fn other_files_come_and_go() {
     let cache = cache(&[
-        note("a/n.md", "![c](<../s/c d.png>) ![[c d.png]] [[x.pdf]] ![[none.png]]"),
+        note(
+            "a/n.md",
+            "![c](<../s/c d.png>) ![[c d.png]] [[x.pdf]] ![[none.png]]",
+        ),
         note("s/c d.png.md", ""),
         note("t.md", "---\ntitle: x.pdf\n---\n"),
         note("x.md", "[[s/c d.png]]"),
@@ -173,19 +176,31 @@ fn other_files_come_and_go() {
     let change = |gone: &[&str], new: &[&str]| {
         let notes = cache.change_other_files(VAULT, &strings(gone), &strings(new));
         let notes = notes.unwrap().into_iter();
-        notes.inspect(|(path, its)| assert_eq!(*its, hash(path))).map(|it| it.0).collect::<Vec<_>>()
+        notes
+            .inspect(|(path, its)| assert_eq!(*its, hash(path)))
+            .map(|it| it.0)
+            .collect::<Vec<_>>()
     };
     assert_eq!(change(&[], &["s/C d.PNG", "s/other.png"]), [chart]);
     assert_eq!(leads(), [title]);
     assert_eq!(to_others(&cache).len(), 3);
     assert_eq!(dangling(&cache), ["none.png"]);
     let like = cache.files_like_notes(VAULT).unwrap();
-    assert_eq!(like, [(chart.to_string(), ["s/C d.PNG".to_string()].into())].into());
+    assert_eq!(
+        like,
+        [(chart.to_string(), ["s/C d.PNG".to_string()].into())].into()
+    );
 
     // In another folder it only has the name.
-    assert_eq!(change(&["s/C d.PNG"], &["y/c d.png", "x.pdf"]), [chart, title]);
+    assert_eq!(
+        change(&["s/C d.PNG"], &["y/c d.png", "x.pdf"]),
+        [chart, title]
+    );
     assert_eq!(leads(), [chart, chart]);
-    assert_eq!(change(&["y/c d.png", "x.pdf"], &["none.png"]), [chart, title]);
+    assert_eq!(
+        change(&["y/c d.png", "x.pdf"], &["none.png"]),
+        [chart, title]
+    );
     assert_eq!(leads(), [chart, chart, title, chart]);
     assert!(dangling(&cache).is_empty());
 }
@@ -195,8 +210,14 @@ fn other_files_that_could_not_be_looked_at_stay() {
     let cache = cache(&[]);
     let set = |files: &[&str], unreadable: &[&str]| {
         let unreadable = strings(unreadable);
-        cache.set_other_files(VAULT, &strings(files), &unreadable).unwrap();
-        cache.other_files_in_folder(VAULT, "").unwrap().into_iter().collect::<Vec<_>>()
+        cache
+            .set_other_files(VAULT, &strings(files), &unreadable)
+            .unwrap();
+        cache
+            .other_files_in_folder(VAULT, "")
+            .unwrap()
+            .into_iter()
+            .collect::<Vec<_>>()
     };
     let all = ["a/b.png", "a0.png", "ab/c.png", "d.png"];
     assert_eq!(set(&all, &[]), all);
@@ -311,7 +332,11 @@ fn after_each_change_the_links_are_those_of_a_new_index() {
             if !is_new {
                 others.remove(&other);
             }
-            let (new, gone) = if is_new { (vec![other], vec![]) } else { (vec![], vec![other]) };
+            let (new, gone) = if is_new {
+                (vec![other], vec![])
+            } else {
+                (vec![], vec![other])
+            };
             cache.change_other_files(VAULT, &gone, &new).unwrap();
         }
         let all: Vec<_> = texts.iter().map(|(path, text)| note(path, text)).collect();
