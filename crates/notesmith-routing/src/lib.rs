@@ -332,7 +332,7 @@ impl RoutingEngine {
                         let at = place(&wanted)?;
                         // Nor one that is filed only later.
                         let is_of_another = at != from && sources.contains(&at);
-                        if places.is_taken(&at) || is_of_another {
+                        if is_of_another {
                             return Err(taken(&wanted));
                         }
                         wanted.clone()
@@ -340,6 +340,7 @@ impl RoutingEngine {
                 }
             };
             let at = place(&to)?;
+            // However it was chosen.
             if places.is_taken(&at) {
                 return Err(taken(&to));
             }
@@ -1331,6 +1332,39 @@ tags: [meeting, inbox]
             let changed = format!("---\nkind: after\n{wanted}\n---\ntext");
             assert_eq!(plan.updated_content, changed);
         }
+    }
+
+    /// What the others of the request get rests on the plan.
+    #[test]
+    fn a_note_that_belongs_elsewhere_by_now_is_not_filed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let config = "version: 1\nrules:\n  - id: file\n    when:\n      path: \"*.md\"\n    then:\n      move_to: \"{{ to }}/n.md\"\n";
+        let engine = RoutingEngine::from_config(serde_yaml::from_str(config).unwrap());
+        let note = |to: &str, text: &str| {
+            let note = format!("---\nto: {to}\n---\n{text}");
+            std::fs::write(tmp.path().join("n.md"), &note).unwrap();
+            note
+        };
+        note("A", "old");
+        let files = notesmith_vault::NativeVaultEngine;
+        let plan = engine.plan_all(tmp.path(), &["n.md".to_string()], &files);
+        let [filing] = &plan.unwrap()[..] else {
+            panic!("one note has one place");
+        };
+        let new = note("B", "new");
+        let result = engine.apply_planned(tmp.path(), filing, &files);
+        assert!(matches!(result, Err(RoutingError::SavedMeanwhile { .. })));
+        assert_eq!(
+            std::fs::read_to_string(tmp.path().join("n.md")).unwrap(),
+            new
+        );
+        // Another text alone is no reason.
+        let new = note("A", "new");
+        engine.apply_planned(tmp.path(), filing, &files).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(tmp.path().join("A/n.md")).unwrap(),
+            new
+        );
     }
 
     /// The bytes count here: another value can be read as the same.

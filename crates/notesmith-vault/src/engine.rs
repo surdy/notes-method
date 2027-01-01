@@ -742,6 +742,7 @@ mod tests {
             assert_eq!(place(one), place(other), "{one} {other}");
         }
         assert_ne!(place("a/n.md"), place("n.md"));
+        assert_ne!(place("new/a/n.md"), place("new/b/n.md"));
         // On a disk where the case of letters does not matter.
         assert_ne!(place("a/n.md"), place("a/N.md"));
         assert_eq!(
