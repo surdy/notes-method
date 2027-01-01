@@ -134,6 +134,31 @@ export function updateMarkdownTableCell(
 	};
 }
 
+/** Where the text of a cell is in the text of a table, so that no other one has to be written. Null if its row is too short for it. */
+export function markdownTableCellRange(
+	rawText: string,
+	{ section, rowIndex, columnIndex }: Omit<MarkdownTableCellUpdate, 'value'>
+): { from: number; to: number } | null {
+	const wanted = section === 'header' ? 0 : rowIndex + 2;
+	let from = 0;
+	let row = 0;
+	for (const line of rawText.split('\n')) {
+		if (line.trim() && row++ === wanted) {
+			const start = from + line.length - line.trimStart().length;
+			const cells = line.trim().replace(/\|$/, '').split('|');
+			// Nothing is before the first `|`.
+			const first = line.trim().startsWith('|') ? 1 : 0;
+			const cell = cells[first + columnIndex];
+			if (cell === undefined) return null;
+			const before = start + cells.slice(0, first + columnIndex).join('|').length + (first + columnIndex > 0 ? 1 : 0);
+			const space = cell.trim() ? cell.length - cell.trimStart().length : Math.min(1, cell.length);
+			return { from: before + space, to: before + space + cell.trim().length };
+		}
+		from += line.length + 1;
+	}
+	return null;
+}
+
 export function addMarkdownTableRow(table: MarkdownTable): MarkdownTable {
 	return {
 		headers: [...table.headers],

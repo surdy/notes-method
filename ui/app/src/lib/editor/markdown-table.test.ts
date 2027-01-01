@@ -9,6 +9,7 @@ import {
 	duplicateRow,
 	insertColumnAt,
 	insertRowAt,
+	markdownTableCellRange,
 	moveColumn,
 	moveRow,
 	formatTable,
@@ -321,5 +322,33 @@ describe('formatTable', () => {
 
 		expect(formatTable(table)).toBe(`| Name | Role |
 | ---- | :--: |`);
+	});
+});
+
+describe('markdownTableCellRange', () => {
+	const table = '|one|  two |\n\n  |:-|-|\n| a|b\n|  ||\n|c\\|d|';
+	const cell = (section: 'header' | 'body', rowIndex: number, columnIndex: number) => {
+		const range = markdownTableCellRange(table, { section, rowIndex, columnIndex });
+		return range && `${table.slice(0, range.from)}<${table.slice(range.from, range.to)}>${table.slice(range.to)}`;
+	};
+
+	it('is that of the text of the cell only', () => {
+		expect(cell('header', 0, 0)).toBe(table.replace('one', '<one>'));
+		expect(cell('header', 0, 1)).toBe(table.replace('two', '<two>'));
+		expect(cell('body', 0, 0)).toBe(table.replace(' a', ' <a>'));
+		expect(cell('body', 0, 1)).toBe(table.replace('|b', '|<b>'));
+		expect(cell('body', 1, 0)).toBe(table.replace('|  ||', '| <> ||'));
+		expect(cell('body', 1, 1)).toBe(table.replace('|  ||', '|  |<>|'));
+		expect(cell('body', 2, 1)).toBe(table.replace('|d|', '|<d>|'));
+	});
+
+	it('is right also if the lines do not start with a bar', () => {
+		const range = (columnIndex: number) => markdownTableCellRange('one | two\n-|-', { section: 'header', rowIndex: 0, columnIndex });
+		expect([range(0), range(1)]).toEqual([{ from: 0, to: 3 }, { from: 6, to: 9 }]);
+	});
+
+	it('is none if the row has no such cell', () => {
+		expect(cell('body', 0, 2)).toBeNull();
+		expect(cell('body', 3, 0)).toBeNull();
 	});
 });

@@ -92,6 +92,34 @@ describe('the text of a note', () => {
 		expect(kept.all()).toEqual([]);
 	});
 
+	it('says with a kept text whether it has the line endings of the file', async () => {
+		const { texts, kept, sent, state } = setup();
+		state.refuse = 403;
+		const text = texts.openNote('v', 'a.md', 'v0');
+		text.changed('new');
+		await text.leave();
+		expect(kept.all()).toMatchObject([{ text: 'new', isExact: true }]);
+		kept.remove(text.id);
+		// An older app did not say it, and a new try to save the text does not make it exact.
+		kept.put({ id: 'older', vault: 'v', path: 'a.md', text: 'mine', hash: 'v0' });
+		await texts.saveKept('older');
+		expect(kept.all()).toMatchObject([{ id: 'older', isExact: false }]);
+		expect(sent.map(({ options }) => options.isExact)).toEqual([true, false]);
+	});
+
+	it('is kept with its last change if it goes to the queue before that was written down', async () => {
+		const { texts, kept, state } = setup();
+		state.queue = true;
+		const text = texts.openNote('v', 'a.md', 'v0');
+		text.changed('ne');
+		await vi.advanceTimersByTimeAsync(200);
+		text.changed('new');
+		await text.flush();
+		expect(kept.all()).toMatchObject([{ text: 'new' }]);
+		await vi.advanceTimersByTimeAsync(200);
+		expect(kept.all()).toMatchObject([{ text: 'new' }]);
+	});
+
 	it('is not sent again when nothing changed', async () => {
 		const { texts, sent } = setup();
 		await texts.openNote('v', 'a.md', 'v0').leave();
