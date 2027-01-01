@@ -183,7 +183,7 @@ fn check_balance(page: &str) {
         }
         last = tag;
         assert!(
-            open.last() != Some(&"colgroup") || text.trim().is_empty(),
+            open.last() != Some(&"colgroup") || text.replace("&#32;", " ").trim().is_empty(),
             "{page}"
         );
     }
@@ -246,6 +246,7 @@ fn check_tables(page: &str) {
             }
         }
         let is_blank = text
+            .replace("&#32;", " ")
             .trim_matches([' ', '\t', '\n', '\r', '\u{c}'])
             .is_empty();
         if open.last().is_some_and(|it| is_beside(it)) && !is_blank {
@@ -1464,18 +1465,120 @@ fn what_stays_in_a_table_stays_in_the_inner_one() {
     assert!(page.contains("<table><li"), "{page}");
 }
 
-/// White space before a text stays between the columns, which end with the text.
+/// A browser goes by all of a text up to the next tag or comment, also if that is not on our page, and a `</>` is nothing for it.
 #[test]
-fn white_space_between_columns_stays_there() {
+fn white_space_in_tables_is_where_a_browser_has_it() {
     for source in [
+        "<table><br>one</> <b>two</b></table><wbr>",
+        "<table><b>one</b> </>two</table><wbr>",
+        "<table><b>one</b> </> <b>two</b></table><wbr>",
+        "<table>one</x> <b>two</b></table><wbr>",
+        "<table>one<!-- c --> <b>two</b></table><wbr>",
+        "<table>one<!x> <b>two</b></table><wbr>",
+        "<table>one<?x> <b>two</b></table><wbr>",
+        "<table>one\0 <b>two</b></table><wbr>",
+        "<table><b>one</b>\0 <b>two</b></table><wbr>",
+        "<table><b>one</b>&#32;<b>two</b></table><wbr>",
+        "<table><b>one</b>&nbsp;<b>two</b></table><wbr>",
+        "<table><b>one</b> <<b>two</b></table><wbr>",
+        "<table><b>one</b> </",
+        "<table><b>one</b>< <b>two</b></table><wbr>",
+        "<table>< <tr><td>a</table><wbr>",
+        "<table><b>one</b><col></x> two</table><wbr>",
+        "<table><b>one</b><col></span> two</table><wbr>",
+        "<table><b>one</b><col></col> two</table><wbr>",
+        "<table><b>one</b><col><!-- c --> two</table><wbr>",
+        "<table><b>one</b><col></> two</table><wbr>",
+        "<table><b>one</b><col>\0 two</table><wbr>",
+        "<table><b>one</b><col>&#32;two</table><wbr>",
+        "<table><col><x></x> two</table><wbr>",
+        "<p><b>one</p>\0</b>two<wbr>",
+        "<table><i>one<tbody><x></x> <b>two</b></table><wbr>",
         "<table><col> x</table><wbr>",
         "<table><col> <!-- c --> x y <tr><td>a</table><wbr>",
         "<table><col> < x</table><wbr>",
         "<table><colgroup> x<col> </table><wbr>",
     ] {
-        let page = page(source);
+        for source in [
+            source.to_string(),
+            source.replacen("<table>", "<table><tbody>", 1),
+            source.replacen("<table>", "<table><tr>", 1),
+        ] {
+            let source = format!("<div>{source}");
+            let page = page(&source);
+            check_balance(&page);
+            // The `<x>` in these are empty, and not on our page.
+            let mut native = shape(&source);
+            native.retain(|it| !matches!(it, Node::Element(_, name, _) if name == "x"));
+            assert_eq!(shape(&page), native, "{source:?}\n{page}");
+        }
+    }
+}
+
+/// It is not on our page, but the space behind it is still between the columns.
+#[test]
+fn white_space_behind_a_template_stays_between_columns() {
+    assert_eq!(
+        page("<div><table><col><template></template> two</table><wbr>"),
+        page("<div><table><col> two</table><wbr>")
+    );
+}
+
+/// The same with what a browser drops, and what is something for it but not on our page, between texts. Without `<!doctype>`: html5ever takes
+/// the texts around it for one, but not the standard.
+#[test]
+fn texts_in_tables_are_where_a_browser_has_them() {
+    const TAGS: [&str; 14] = [
+        "i", "b", "u", "p", "div", "span", "table", "table", "tbody", "tr", "td", "caption", "col",
+        "colgroup",
+    ];
+    const PIECES: [&str; 21] = [
+        "</>",
+        "</>",
+        "</x>",
+        "</col>",
+        "</wbr>",
+        "</br>",
+        "<!-- c -->",
+        "<!x>",
+        "<?x>",
+        "\0",
+        "\r",
+        " ",
+        " ",
+        " ",
+        "1",
+        "2 ",
+        " 6",
+        "&#32;",
+        "<",
+        "<input type=hidden>",
+        "<br>",
+    ];
+    let mut next = random(0x0BAD_5EED_1357_9BDF);
+    for _ in 0..if cfg!(debug_assertions) {
+        30_000
+    } else {
+        1_000_000
+    } {
+        let start = ["<table>", "<table><tr>", "<table><col>", ""][next(4)];
+        let mut source = format!("<div>{start}");
+        for _ in 0..next(12) {
+            source += &match next(9) {
+                0..2 => format!("<{}>", TAGS[next(14)]),
+                2..4 => format!("</{}>", TAGS[next(14)]),
+                _ => PIECES[next(21)].to_string(),
+            };
+        }
+        source += "<wbr>";
+        // An empty line would end the HTML.
+        if let Some(first) = source.find('\r') {
+            let rest = source.split_off(first + 1);
+            source += &rest.replace('\r', "");
+        }
+        let page = page(&source);
         check_balance(&page);
-        assert_eq!(shape(&page), shape(source), "{source}\n{page}");
+        assert_eq!(shape(&page), shape(&source), "{source:?}\n{page}");
     }
 }
 

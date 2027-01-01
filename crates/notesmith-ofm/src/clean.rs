@@ -14,7 +14,7 @@
 
 use crate::Refusal;
 use crate::chars::is_white_space;
-use crate::entity::{Rules, decoded, is_in_entity, open_end};
+use crate::entity::{self, Rules, decoded, is_in_entity, open_end};
 use crate::footnote::Number;
 use crate::html::{
     COPY_BUTTON, Html, is_letter_from_right, is_program, length_shown, move_back, without_blanks,
@@ -22,7 +22,7 @@ use crate::html::{
 use crate::maths;
 use crate::moved;
 use crate::open::{self, Element, Elements, End, Insertion};
-use crate::source::offset;
+use crate::source::{Steps, offset};
 use crate::style::Style;
 use std::borrow::Cow;
 use std::ops::Range;
@@ -1327,8 +1327,8 @@ struct Cleaner<'p> {
     tables: usize,
     own_tables: usize,
     others: usize,
-    /// Where the last text of the note ends: see [`Cleaner::text`].
-    last_text: usize,
+    /// Where the last text right in a table ends, and whether it is only white space: see [`Cleaner::is_blank_run`].
+    run: (usize, bool),
     /// The name of an element of the note that is right in a table and does not go on the page, and how deep it is. A browser moves
     /// it before the table with all that is in it, white space too. Of others in it only those with the same name count: how many are open.
     gone: Option<(Range<usize>, usize, usize)>,
@@ -1473,7 +1473,7 @@ impl<'p> Cleaner<'p> {
             tables: 0,
             own_tables: 0,
             others: 0,
-            last_text: 0,
+            run: (0, false),
             gone: None,
             started: None,
             coloured: Vec::new(),
@@ -1639,8 +1639,8 @@ impl<'p> Cleaner<'p> {
     /// Text without a `<`. That is all that has to be escaped, because it is text of a page already.
     fn text(&mut self, text: &str) {
         let length = text.len();
-        let is_blank = text.chars().all(is_space);
-        if text.is_empty() || (self.is_in_head && is_blank) {
+        let is_blank = || text.chars().all(is_space);
+        if text.is_empty() || (self.is_in_head && is_blank()) {
             return;
         }
         let text = if self.is_in_head {
@@ -1648,29 +1648,44 @@ impl<'p> Cleaner<'p> {
         } else {
             text
         };
+        self.text_at(text, self.at + length - text.len());
+    }
+
+    fn text_at(&mut self, text: &str, at: usize) {
+        let is_blank = text.chars().all(is_space);
         // Between columns, the white space before a text stays, and only the text moves.
-        let is_in_columns = self.gone.is_none() && self.open.last_is("colgroup");
-        let rest = text.trim_start_matches(is_space);
-        if is_in_columns && !is_blank && rest.len() < text.len() {
-            let (before, rest) = text.split_at(text.len() - rest.len());
-            self.text(before);
-            self.text(rest);
-            self.last_text = self.at + length;
+        let is_in_columns = self.open.last_is("colgroup");
+        let (before, rest) = text.split_at(if is_in_columns {
+            start_of_text(text)
+        } else {
+            0
+        });
+        if !rest.is_empty() && is_in_columns {
+            if !before.is_empty() {
+                self.text_at(before, at);
+            }
+            self.open.close_columns();
+            self.write_tags();
+            self.text_at(rest, at + before.len());
             return;
         }
-        // In a table, white space stays, and all else moves before it. That goes for all of the text up to the next tag or comment, and a `<`
-        // that starts no tag is a part of it. What is in an element that is gone has moved with that.
-        let goes_on = self.last_text == self.at;
-        self.last_text = self.at + length;
-        let is_alone = is_in_columns || !goes_on && !self.is_sign(self.last_text);
-        let stays = is_blank && self.gone.is_none() && is_alone;
-        let leaves = self.open.is_beside_own_cells() && !stays;
+        // A browser drops it, and nothing starts again for it.
+        if text.chars().all(|it| it == '\0') {
+            return;
+        }
+        // In a table, white space stays, and all else moves before it. What is in an element that is gone has moved with that, and what is
+        // behind one can be in what started again before it.
+        let is_beside = self.open.is_beside_own_cells();
+        let starts = self.started.is_some_and(|(_, count)| count > 0);
+        let stays =
+            is_beside && self.gone.is_none() && !starts && (is_in_columns || self.is_blank_run(at));
+        let leaves = is_beside && !stays;
         // White space counts beside a table, but not in it.
         let is_blank = is_blank && !leaves;
         if self.is_behind_table() || !is_blank && self.is_beside_table() {
             self.lone_in_paragraph(false);
         }
-        self.before_text(is_blank);
+        self.before_text(is_blank || stays);
         if self.open.depth() == 0 || !is_blank && self.is_outermost() {
             self.others += 1;
         }
@@ -1712,6 +1727,10 @@ impl<'p> Cleaner<'p> {
             self.lone_in_paragraph(false);
         }
         let is_beside_cells = self.open.is_beside_own_cells();
+        if is_beside_cells {
+            // So that what is behind it goes with it.
+            self.is_blank_run(self.at);
+        }
         self.before_text(false);
         self.others += usize::from(self.is_outermost());
         let sign = self.page.get(self.at..).map(|it| it.as_ptr() as usize);
@@ -1725,12 +1744,35 @@ impl<'p> Cleaner<'p> {
         }
     }
 
-    /// Whether here is a `<` of the note that is only a sign, as in [`Cleaner::note_tag`].
-    fn is_sign(&self, at: usize) -> bool {
-        let rest = self.page.get(at..).unwrap_or_default();
-        let starts = |it: char| it.is_ascii_alphabetic() || matches!(it, '!' | '?' | '/');
-        let is_tag = |it: &str| it != "/" && it.starts_with(starts);
-        self.is_in_note(at) && rest.strip_prefix('<').is_some_and(|it| !is_tag(it))
+    /// Right in a table, text goes by all of it up to the next thing that is none, which a browser moves or leaves there as one. This says
+    /// whether it is only white space. A `<` that starts no tag is text, as in [`Cleaner::note_tag`], and a `</>` is nothing at all. Comments
+    /// and all tags are something, also if they are not on the page.
+    fn is_blank_run(&mut self, start: usize) -> bool {
+        if start < self.run.0 {
+            return self.run.1;
+        }
+        let (mut at, mut is_blank) = (start, true);
+        loop {
+            let rest = self.page.get(at..).unwrap_or_default();
+            let length = rest.find('<').unwrap_or(rest.len());
+            is_blank = is_blank && is_blank_text(rest.get(..length).unwrap_or_default());
+            at += length;
+            let after = rest.get(length + 1..).filter(|_| self.is_in_note(at));
+            let Some(after) = after else {
+                break;
+            };
+            let is_tag = |it: char| it.is_ascii_alphabetic() || matches!(it, '!' | '?' | '/');
+            if after.starts_with("/>") {
+                at += "</>".len();
+            } else if after == "/" || !after.starts_with(is_tag) {
+                is_blank = false;
+                at += 1;
+            } else {
+                break;
+            }
+        }
+        self.run = (at, is_blank);
+        is_blank
     }
 
     /// The text that is looked for can be in this one.
@@ -2086,6 +2128,17 @@ impl<'p> Cleaner<'p> {
         self.started = self.started.filter(|it| !is_part && it.0 <= depth);
     }
 
+    /// Each tag ends the columns, but for those of columns themselves, also if it is not on the page.
+    fn close_columns(&mut self, name: &str) {
+        if !["col", "colgroup"]
+            .iter()
+            .any(|it| it.eq_ignore_ascii_case(name))
+        {
+            self.open.close_columns();
+            self.write_tags();
+        }
+    }
+
     /// What starts with a `<` of the note.
     fn note_tag(&mut self) {
         let page = self.page;
@@ -2118,7 +2171,6 @@ impl<'p> Cleaner<'p> {
         } else {
             self.sign("&lt;");
             self.at += 1;
-            self.last_text = self.at;
         }
     }
 
@@ -2260,6 +2312,9 @@ impl<'p> Cleaner<'p> {
             }
             return;
         }
+        if !name.eq_ignore_ascii_case("template") {
+            self.close_columns(name);
+        }
         let Some(element) = Element::find(name) else {
             if let Some((it, _, count)) = &mut self.gone {
                 let is_same = |it: &str| it.eq_ignore_ascii_case(name);
@@ -2285,6 +2340,9 @@ impl<'p> Cleaner<'p> {
         let is_of_head = OF_HEAD.iter().any(|it| is(it)) || is("template") || is("title");
         let was_in_head = self.is_in_head;
         self.is_in_head &= is_of_head;
+        if !is("html") && !is("template") {
+            self.close_columns(name);
+        }
         if let Some((name, can_nest)) = GONE.iter().find(|(it, _)| is(it)) {
             if *name == "iframe" {
                 self.frame();
@@ -2698,6 +2756,33 @@ fn left_out(name: &str) -> Option<&'static str> {
 fn starts_with_data(name: &str) -> Option<&str> {
     let (start, rest) = name.split_at_checked("data-".len())?;
     start.eq_ignore_ascii_case("data-").then_some(rest)
+}
+
+/// How much white space a text has before anything else, also as references.
+fn start_of_text(text: &str) -> usize {
+    let mut at = 0;
+    loop {
+        let rest = text.get(at..).unwrap_or_default();
+        let length = rest.len() - rest.trim_start_matches(is_space).len();
+        at += if length > 0 {
+            length
+        } else {
+            match entity::find(rest, Rules::Text, &mut Steps::default()) {
+                Some((length, meaning)) if meaning.characters().all(is_space) => length,
+                _ => return at,
+            }
+        };
+    }
+}
+
+/// Whether a part of a text has only white space for a browser, which drops a NUL.
+fn is_blank_text(text: &str) -> bool {
+    let is_blank = |it: &str| it.chars().all(|it| is_space(it) || it == '\0');
+    if text.contains('&') {
+        decoded(text, Rules::Text).is_ok_and(|it| is_blank(&it))
+    } else {
+        is_blank(text)
+    }
 }
 
 /// How long it is, from its `<`. `is_of_writer` says so for a place in it, see [`Cleaner::is_in_note`].
