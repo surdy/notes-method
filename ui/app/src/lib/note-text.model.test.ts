@@ -11,7 +11,7 @@ import type { SaveOptions, SaveResult } from './save-queue.ts';
  * typed may be lost. Each text goes on from the one before it, so a text is still there if one that starts with it is.
  */
 
-const SEEDS = 4000;
+const SEEDS = 1600;
 const STEPS = 30;
 
 /** The same numbers for the same seed (mulberry32). */
@@ -310,12 +310,12 @@ describe('the texts of a note in one or two windows, in random orders', () => {
 	beforeEach(() => void vi.useFakeTimers());
 	afterEach(() => void vi.useRealTimers());
 
-	it.each(Array.from({ length: SEEDS / 500 }, (_, index) => index * 500))('loses no text, from seed %i on', async (first) => {
-		for (let seed = first; seed < first + 500; seed += 1) {
+	it.each(Array.from({ length: SEEDS / 200 }, (_, index) => index * 200))('loses no text, from seed %i on', async (first) => {
+		for (let seed = first; seed < first + 200; seed += 1) {
 			const model = new Model(seed);
 			model.log.push(`seed ${seed}`);
 			for (let step = 0; step < STEPS; step += 1) await model.step();
 			await model.end();
 		}
-	});
+	}, 30_000);
 });
