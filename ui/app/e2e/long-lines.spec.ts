@@ -183,6 +183,33 @@ for (const [name, html] of Object.entries(CODE)) {
 	});
 }
 
+/** All that says something about directions, on a `pre` and on one around it. */
+const AROUND = { 'nothing': '', 'auto': 'dir="auto"', 'rtl': 'dir="rtl"', 'ltr': 'dir="ltr"', 'a style': 'dir="auto" style="unicode-bidi: bidi-override; direction: rtl"' };
+const DIRS = ['', 'dir="auto"', 'dir="ltr"', 'dir="rtl"'];
+const ORDERS = ['', 'normal', 'normal !important', 'embed', 'isolate', 'bidi-override', 'isolate-override', 'plaintext', 'inherit', 'initial', 'unset'];
+
+for (const [name, around] of Object.entries(AROUND)) {
+	test(`each line of code has the direction that browsers give it, with this around it: ${name}`, async ({ page }) => {
+		await open(page);
+		test.setTimeout(400_000);
+		const code = `An English heading.\n${LINE.repeat(3)}12 (34)\n${`Some English.\n${LINE.repeat(5)}`.repeat(300)}`;
+		const wrong: string[] = [];
+		for (const dir of DIRS) {
+			for (const order of around ? ORDERS.filter((it) => /^(?:|normal|bidi-override|plaintext|inherit)$/.test(it)) : ORDERS) {
+				for (const direction of ['', 'rtl']) {
+					const style = `${order && `unicode-bidi: ${order};`}${direction && `direction: ${direction}`}`;
+					const pre = `<pre ${dir}${style && ` style="${style}"`}><code>${code}</code></pre>`;
+					const { whole, parted, parts } = await linesOf(page, around ? `<pre ${around}>Title\n${pre}${LINE}</pre>` : pre);
+					const isAway = (it: LineAt, at: number) => Math.abs(it.left - whole[at]?.left) > 1.5 || Math.abs(it.right - whole[at]?.right) > 1.5;
+					const at = parted.findIndex(isAway);
+					if (parts === 0 || parted.length !== whole.length || at >= 0) wrong.push(`${dir} ${style}: ${parts} parts, ${parted.length}/${whole.length} lines, ${at}`);
+				}
+			}
+		}
+		expect(wrong).toEqual([]);
+	});
+}
+
 test('each line before a break is the last one of its text, also in the parts', async ({ page }) => {
 	await open(page);
 	// The first block has many of them, and ends within a line.
