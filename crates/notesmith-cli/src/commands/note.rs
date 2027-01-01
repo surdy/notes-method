@@ -347,7 +347,8 @@ async fn print_json_response(
     if !response.status().is_success() {
         let status = response.status();
         let body = response.text().await.unwrap_or_default();
-        anyhow::bail!("note request failed with {status}: {body}");
+        let reason = crate::daemon_client::reason_in(&body);
+        anyhow::bail!("note request failed with {status}: {reason}");
     }
 
     let json = response.json::<serde_json::Value>().await?;

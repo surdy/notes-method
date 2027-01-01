@@ -4,6 +4,12 @@
 //! a text PDF and a hand-assembled zip builds a minimal valid EPUB, mirroring
 //! `notesmith-document`'s own fixtures.
 
+#[path = "../../notesmith-vault/tests/any_note/mod.rs"]
+mod any_note;
+#[path = "../../notesmith-vault/tests/any_value/mod.rs"]
+mod any_value;
+
+use any_note::{AnyNote, Dice};
 use std::fs;
 use std::io::Write;
 use std::path::Path;
@@ -495,4 +501,177 @@ fn a_note_in_a_linked_folder_is_updated() {
         worker(&root).run().unwrap();
     }
     assert_eq!(notes(&root), ["talk.md"]);
+}
+
+#[test]
+fn a_note_keeps_what_the_user_added_when_its_document_is_renamed() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let bytes = sample_pdf(&["portable content"]);
+    write_raw(root, "raw/original.pdf", &bytes);
+    worker(root).run().unwrap();
+    let old = root.join("ingested/original.md");
+    let note = fs::read_to_string(&old).unwrap();
+    let mine = note.replacen(
+        "---\n",
+        "---\n# mine\nproject: 'a'   # why\ntags: [x,  y]\n",
+        1,
+    ) + "\nMy text  \n\n\n";
+    fs::write(&old, &mine).unwrap();
+
+    for name in ["renamed", "again"] {
+        let from = ["renamed", "original"][usize::from(name == "renamed")];
+        let raw = |name: &str| root.join(format!("raw/{name}.pdf"));
+        fs::rename(raw(from), raw(name)).unwrap();
+        assert_eq!(worker(root).run().unwrap().renamed(), 1);
+        assert!(!root.join(format!("ingested/{from}.md")).exists());
+
+        // The title was the name of the file, until the user writes another one.
+        let note = root.join(format!("ingested/{name}.md"));
+        let text = fs::read_to_string(&note).unwrap();
+        let mut lines = text.split_inclusive('\n');
+        let title = lines.find(|line| line.starts_with("title:")).unwrap();
+        if name == "renamed" {
+            assert!(title.contains("renamed"), "{title}");
+            fs::write(
+                &note,
+                text.replacen(title, "title: \"My title\" # own\n", 1),
+            )
+            .unwrap();
+        } else {
+            assert_eq!(title, "title: \"My title\" # own\n");
+        }
+    }
+
+    let found = fs::read_to_string(root.join("ingested/again.md")).unwrap();
+    // The same lines, except for those about the file and the time.
+    let is_about_file = |line: &&str| {
+        let names = [
+            "source_path:",
+            "source_mtime:",
+            "ingested_at:",
+            "updated:",
+            "title:",
+        ];
+        names.iter().any(|name| line.starts_with(name))
+    };
+    let others = |text: &str| -> Vec<String> {
+        let lines = text.split('\n').filter(|line| !is_about_file(line));
+        lines.map(str::to_string).collect()
+    };
+    assert_eq!(others(&found), others(&mine));
+    assert!(found.contains("\nsource_path: raw/again.pdf\n"));
+    assert!(found.contains("\nsource_type: "));
+}
+
+#[test]
+fn whatever_a_note_has_only_the_lines_about_its_document_change() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write_raw(root, "raw/old.pdf", &sample_pdf(&["portable content"]));
+    worker(root).run().unwrap();
+    let (old, new) = (root.join("ingested/old.md"), root.join("ingested/new.md"));
+    let made = fs::read_to_string(&old).unwrap();
+    let line = |name: &str| {
+        let mut lines = made.lines();
+        format!("{}\n", lines.find(|line| line.starts_with(name)).unwrap())
+    };
+    let (hash, read_at) = (line("source_hash:"), line("ingested_at:"));
+    let own = [
+        "source_path: raw/old.pdf # where\n",
+        "title: Mine\n",
+        "ingested_at: before\n",
+        &line("source_mtime:"),
+        &hash,
+    ];
+    let now = || chrono::Local::now().format("%Y-%m-%d %H:%M").to_string();
+    let mut dice = Dice(0x1465);
+    let mut done = 0;
+    for _ in 0..300 {
+        let note = AnyNote::new(&mut dice, &own, "");
+        fs::write(&old, note.text()).unwrap();
+        fs::rename(root.join("raw/old.pdf"), root.join("raw/new.pdf")).unwrap();
+        let before = now();
+        let report = worker(root).run().unwrap();
+        let found = fs::read_to_string(&new).unwrap();
+        if report.renamed() == 1 {
+            assert!(!old.exists());
+            let is_right = [before, now()].iter().any(|time| {
+                let saved = note.saved(time);
+                let saved = saved.replacen("raw/old.pdf", "raw/new.pdf", 1);
+                let read_at = read_at.trim_end();
+                found == saved.replacen("ingested_at: before", read_at, 1)
+            });
+            assert!(is_right, "{:?}\n{found:?}", note.text());
+            done += 1;
+        } else {
+            assert!(!note.is_read_by_all(), "{:?}", note.text());
+            assert_eq!(fs::read_to_string(&old).unwrap(), note.text());
+        }
+        fs::remove_file(&new).unwrap();
+        fs::rename(root.join("raw/new.pdf"), root.join("raw/old.pdf")).unwrap();
+    }
+    assert!(done > 150, "{done}");
+}
+
+#[test]
+fn whatever_the_value_was_a_note_that_followed_its_document_says_where_it_is() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write_raw(root, "raw/old.pdf", &sample_pdf(&["portable content"]));
+    worker(root).run().unwrap();
+    let (old, new) = (root.join("ingested/old.md"), root.join("ingested/new.md"));
+    let made = fs::read_to_string(&old).unwrap();
+    let text = |name: &str| any_value::value(&made, name).as_str().unwrap().to_string();
+    let hash = text("source_hash");
+    for key in ["ingested_at", "source_mtime", "title"] {
+        for &(value, said) in any_value::OLD {
+            let own = any_value::properties(key, value);
+            let note = format!("---\n{own}source_path: raw/old.pdf\nsource_hash: {hash}\n---\nb");
+            fs::write(&old, &note).unwrap();
+            fs::rename(root.join("raw/old.pdf"), root.join("raw/new.pdf")).unwrap();
+            let report = worker(root).run().unwrap();
+            let found = fs::read_to_string(&new).unwrap();
+            if report.renamed() == 0 {
+                assert!(any_value::may_be_refused((value, said)), "{value:?}");
+                assert_eq!(fs::read_to_string(&old).unwrap(), note);
+            } else {
+                assert_eq!(any_value::value(&found, "source_path"), "raw/new.pdf");
+                match key {
+                    // It is the user's.
+                    "title" => assert_eq!(any_value::lines(&found, key), format!("{key}:{value}")),
+                    _ => {
+                        let wanted = format!("{:?}", text(key));
+                        any_value::assert_is(&found, key, (value, said), &wanted);
+                    }
+                }
+            }
+            fs::remove_file(&new).unwrap();
+            fs::rename(root.join("raw/new.pdf"), root.join("raw/old.pdf")).unwrap();
+        }
+    }
+}
+
+#[test]
+fn a_note_that_cannot_follow_its_document_stays() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let bytes = sample_pdf(&["portable content"]);
+    write_raw(root, "raw/original.pdf", &bytes);
+    worker(root).run().unwrap();
+    let old = root.join("ingested/original.md");
+    let hash = fs::read_to_string(&old).unwrap();
+    let hash = hash
+        .lines()
+        .find(|line| line.starts_with("source_hash"))
+        .unwrap();
+    let mine = format!("---\n{{source_path: raw/original.pdf, {hash}}}\n---\nmine");
+    fs::write(&old, &mine).unwrap();
+    fs::rename(root.join("raw/original.pdf"), root.join("raw/new.pdf")).unwrap();
+
+    let report = worker(root).run().unwrap();
+    assert_eq!((report.renamed(), report.ingested()), (0, 1));
+    assert_eq!(fs::read_to_string(&old).unwrap(), mine);
+    let new = fs::read_to_string(root.join("ingested/new.md")).unwrap();
+    assert!(new.contains("portable content"));
 }

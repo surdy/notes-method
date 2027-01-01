@@ -10,11 +10,12 @@ use axum::{
     http::StatusCode,
     response::{Html, IntoResponse, Response},
 };
-use notesmith_core::{Note, VaultEngine, VaultName, VaultPath};
+use notesmith_core::{Frontmatter, Note, VaultEngine, VaultName, VaultPath};
 use notesmith_index::SearchResult;
 use notesmith_vault::{
-    WikilinkRewriteResult, apply_save_pipeline, parse_note, parse_note_with, rename_new,
-    same_entry, syntax::count_from_body,
+    WikilinkRewriteResult, append_text, apply_save_pipeline, extract_frontmatter,
+    keep_negative_zeros, parse_note_with, rename_new, same_entry, set_told_properties,
+    syntax::count_from_body,
 };
 use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
@@ -25,8 +26,8 @@ use crate::events::{self, EventType, VaultEvent};
 use crate::server::SharedAppState;
 
 use super::helpers::{
-    WriteNoteResponse, build_note_document, build_note_document_from_yaml, change_note,
-    internal_error, merge_frontmatter, note_error, raw_frontmatter_to_mapping, write_note,
+    WriteNoteResponse, build_note_document, change_note, internal_error,
+    json_frontmatter_to_mapping, not_changeable, note_error, write_note,
 };
 use super::note_page::copied_note;
 
@@ -523,10 +524,19 @@ pub async fn create_note(
     ))
 }
 
+/// A note as it was read, and its text byte for byte: `before_body` and then `body`.
+#[derive(Debug, Serialize)]
+pub struct WholeNote {
+    #[serde(flatten)]
+    note: Note,
+    /// The properties with their fences, comments and line endings. Empty without properties.
+    before_body: String,
+}
+
 pub async fn get_note(
     State(state): State<SharedAppState>,
     Path((vault_name, note_path)): Path<(String, String)>,
-) -> Result<Json<Note>, (StatusCode, Json<Value>)> {
+) -> Result<Json<WholeNote>, (StatusCode, Json<Value>)> {
     let state = state.read().await;
     let vault = state.vaults.get(&vault_name).ok_or_else(|| {
         (
@@ -545,7 +555,11 @@ pub async fn get_note(
     let mut note = parse_note_with(&vault_id, &vault_path, &content, &statuses);
     // The editor looks for the lines of the tasks in the body.
     count_from_body(&mut note, &content);
-    Ok(Json(note))
+    if let Some(properties) = &mut note.frontmatter {
+        keep_negative_zeros(&content, properties);
+    }
+    let before_body = content[..content.len() - note.body.len()].to_string();
+    Ok(Json(WholeNote { note, before_body }))
 }
 
 /// The key of the marks on checkboxes. The app takes only those that begin with it.
@@ -649,6 +663,34 @@ pub async fn put_note(
     Ok(Json(response))
 }
 
+/// The properties as [`get_note`] tells them. JSON has no place for all that a note can say, such as `.inf`, the notation of a number or a
+/// tag. So who sends back what they were told does not ask for a change.
+fn told(content: &str) -> Map<String, Value> {
+    let (yaml, _) = extract_frontmatter(content);
+    let told = yaml.and_then(|yaml| serde_yaml::from_str::<Frontmatter>(&yaml).ok());
+    let told = told.and_then(|mut told| {
+        keep_negative_zeros(content, &mut told);
+        serde_json::to_value(told).ok()
+    });
+    match told {
+        Some(Value::Object(told)) => told,
+        _ => Map::new(),
+    }
+}
+
+/// The properties without those that were told just so.
+fn without_told(asked: &Map<String, Value>, told: &Map<String, Value>) -> Map<String, Value> {
+    let is_told = |key: &str, value: &Value| {
+        // -0 and 0 are the same number, but not the same text.
+        let text = Value::to_string;
+        told.get(key).is_some_and(|old| text(old) == text(value))
+    };
+    let asked = asked.iter().filter(|(key, value)| !is_told(key, value));
+    asked
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect()
+}
+
 pub async fn patch_note(
     State(state): State<SharedAppState>,
     Path((vault_name, note_path)): Path<(String, String)>,
@@ -663,15 +705,14 @@ pub async fn patch_note(
     })?;
 
     let note_path = VaultPath::new(note_path);
-    let vault_id = VaultName::new(vault_name.clone());
     let patched = |current_content: &str| {
-        let parsed = parse_note(&vault_id, &note_path, current_content);
-        let mut merged_frontmatter = raw_frontmatter_to_mapping(parsed.raw_frontmatter.as_deref())
-            .map_err(internal_error)?;
-        merge_frontmatter(&mut merged_frontmatter, &request.frontmatter).map_err(internal_error)?;
-        let merged_content = build_note_document_from_yaml(&merged_frontmatter, &parsed.body)
-            .map_err(internal_error)?;
-        Ok(apply_save_pipeline(&merged_content))
+        let told = told(current_content);
+        let updates = without_told(&request.frontmatter, &told);
+        let updates = json_frontmatter_to_mapping(&updates).map_err(internal_error)?;
+        let told = json_frontmatter_to_mapping(&told).map_err(internal_error)?;
+        let merged = set_told_properties(current_content, &updates, &told)
+            .map_err(|reason| not_changeable(&note_path, &reason))?;
+        Ok(apply_save_pipeline(&merged))
     };
     let response = match request.expected_hash.as_deref() {
         // The caller knows the text, so it is for them to look at another one.
@@ -743,13 +784,8 @@ pub async fn append_note(
 
     let note_path = VaultPath::new(note_path);
     let response = change_note(&vault.engine, &vault.root, &note_path, |current_content| {
-        let separator = if current_content.ends_with('\n') {
-            ""
-        } else {
-            "\n"
-        };
-        let appended_content = format!("{current_content}{separator}{}", request.content);
-        Ok(apply_save_pipeline(&appended_content))
+        let appended = append_text(current_content, &request.content);
+        Ok(apply_save_pipeline(&appended))
     })?;
 
     events::emit(

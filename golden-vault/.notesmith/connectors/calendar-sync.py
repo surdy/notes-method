@@ -274,8 +274,8 @@ def graph_event_to_frontmatter(event, corp_domains, domain_to_customer) -> dict:
 
 
 # YAML emission order for a rendered note. Any keys not listed fall to the end
-# in sorted order. (The daemon's save pipeline re-sorts keys alphabetically on
-# write; this order is for human-readable rendering and the self-test.)
+# in sorted order. This order is for human-readable rendering and the self-test:
+# the daemon writes new notes, and keeps the order of those that are there.
 _FRONTMATTER_ORDER = [
     "kind",
     "event_id",
