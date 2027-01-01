@@ -124,7 +124,7 @@ For now, **Settings → Editor → Previous reading view** brings the reading vi
 
 A note can come from anywhere: a web clip, a shared vault, another server. So Reading View only shows HTML that cannot run a script or change the app around it. What stays, and what is different from Obsidian, is in [Differences from Obsidian](obsidian-differences.md#html-written-in-a-note).
 
-**Copy as HTML** and the previous reading view have other rules for now:
+The previous reading view has other rules:
 
 | In a note | Result |
 |-----------|--------|
@@ -138,6 +138,33 @@ A note can come from anywhere: a web clip, a shared vault, another server. So Re
 | Elements with more than 200 attributes, or nested more than 500 deep | the note is shown as text, with the reason |
 | Scripts, event handlers such as `onclick`, and links that run script | dropped |
 | Forms, buttons and other controls, `<object>`, `<embed>`, `<base>`, `<meta>` | dropped; their text stays |
+
+### Copy as HTML
+
+**Copy as HTML** in the command palette, and `notesmith copy-html`, make a page of the note for other programs, such as a mail or a word processor. The app saves the note first; if it cannot, it copies the last saved text and says so. It has the text that Reading View shows, also that of embedded notes, with styles of its own. It is for others, so some things are not as in Reading View:
+
+| In the note | In the copy |
+|-------------|-------------|
+| Links to notes and to headings | only their text |
+| Links to other sites, and `mailto:`, `tel:` and `sms:` | stay, also those into a private network, such as `http://192.168.1.5`, `http://nas` and `http://nas.local`. Those with any other scheme are only text, and so are those that lead to the computer of the reader itself, or could: `http://localhost` and `http://127.0.0.1` in any spelling |
+| Pictures of the vault, and those that the note itself has in a `data:` address | are in the copy, up to 5 MB each and 20 MB together. They are the files as they are, so a photo can still say where it was taken |
+| Larger pictures, those from outside of the vault, files that are no picture inside, and SVG with more than plain shapes, colours and text (such as scripts, animations, pictures in it, or parts that are used again) | their name, or the text that the note has for them |
+| Sound, PDF and other files of the vault | the same |
+| Pictures from the web | stay, and load from there when the copy is shown. As nobody has to click for that, those from a private network are left out too, and only their text is there |
+| Tasks | ☐, or ☑ for every other status |
+| Callouts and `<details>` that are folded | open |
+| Formulas and Mermaid diagrams | their source |
+| Buttons, fields, sound and video | only their text; of sound and video from the web the address |
+| Properties, comments, progress bars, and what is hidden, also by styles that make it too pale or too small to read | left out |
+| Text of which a style may take the colour or the size, because browsers disagree on it | left out in doubt |
+| Pictures, sound and video that surely have no size by the styles of the note: with a width or height under 3 pixels, or in a box with a width of 0 | left out |
+| Text in a field, a table, a block of code or a moving line (`<marquee>`) that has no width by the styles of the note, and no space around its text | left out, as these cut off what does not fit |
+| Pictures that have no room for another reason, such as in a narrow column of a table or beside a wide margin | stay. The copy does not work out how the page is laid out |
+| What only blends in with what is behind it, such as white text on white, and what a picture itself shows in a place that nobody can see | stays: check a note from somebody else before you pass it on |
+
+As plain text, for programs that take no HTML, the copy is the Markdown of the note without its properties. That is the text as it was written, so comments and hidden text are in it.
+
+A copy has no address of Notesmith and no folder of the computer in it, but for what the text of the note says.
 
 ### Links to headings and blocks
 

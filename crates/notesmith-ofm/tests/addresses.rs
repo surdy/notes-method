@@ -1,6 +1,10 @@
 //! Addresses without markers: `https://…`, `www.…` and `a@b.cd`. Names in comments are cases of the parity corpus.
 
-use notesmith_ofm::html::{Options, write};
+#[path = "common/joined.rs"]
+mod joined;
+
+use joined::write;
+use notesmith_ofm::html::Options;
 use notesmith_ofm::{DEEPEST_INLINE, Kind, NoFiles, parse};
 
 /// The inside of the paragraph on the page. An address is `⟨shown⟩`, or `⟨shown → href⟩` if it has an `aria-label`,
