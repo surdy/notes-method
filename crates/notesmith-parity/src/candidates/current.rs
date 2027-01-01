@@ -131,14 +131,9 @@ impl Renderer for Open {
                 Json::Object(fields)
             })
             .collect();
-        // Names only, once each, with those from the frontmatter among them.
-        let tags: Vec<String> = self.query(
-            "SELECT tag FROM tags WHERE vault_name = ?1 AND note_path = ?2 ORDER BY tag",
-            path,
-            |row| row.get(0),
-        )?;
+        // Those of the text, as in the list of Obsidian. It has the tags of the properties only in `frontmatter`. A `Note` does not say where they are.
+        let tags = note.text_tags.iter();
         let tags = tags
-            .into_iter()
             .map(|tag| Json::object([("tag", Json::text(format!("#{tag}")))]))
             .collect();
         let mut unresolved: BTreeMap<String, i128> = BTreeMap::new();

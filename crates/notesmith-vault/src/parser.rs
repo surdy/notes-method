@@ -1,4 +1,5 @@
 use crate::frontmatter::extract_frontmatter;
+use crate::properties::Properties;
 use crate::syntax::{Extracted, References, extract, references};
 use notesmith_core::{
     InlineField, Note, SourcePosition, Task, TaskStatusMap, VaultName, VaultPath,
@@ -19,15 +20,16 @@ pub fn parse_note_with(
     statuses: &TaskStatusMap,
 ) -> Note {
     let (raw_frontmatter, body) = extract_frontmatter(content);
-    let frontmatter = raw_frontmatter
-        .as_deref()
-        .and_then(|yaml| serde_yaml::from_str(yaml).ok());
+    let properties = Properties::of_note(content);
     let found = Found::of(content, path, statuses);
 
     Note {
         vault: vault_name.clone(),
         path: path.clone(),
-        frontmatter,
+        frontmatter: properties.frontmatter,
+        properties_unknown: properties.unknown,
+        property_links: properties.links,
+        property_tags: properties.tags,
         raw_frontmatter,
         body: body.to_string(),
         links: found.references.links,

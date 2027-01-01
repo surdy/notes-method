@@ -29,7 +29,8 @@ pub enum NotChangeable {
 
 /// The note with these properties. Those that have the value already stay as they are written, and so do all others.
 ///
-/// New ones go to the end of the properties. A note without properties gets some if there is a new one.
+/// New ones go to the end of the properties. A note without properties gets some if there is a new one. A name is taken as it is, so
+/// whoever changes the tags asks for their [`Properties::tags_name`](crate::Properties::tags_name).
 ///
 /// Of a list, the items that it has already stay as they are written, also in another order, and only the others are written.
 pub fn set_properties(note: &str, properties: &Mapping) -> Result<String, NotChangeable> {
@@ -85,6 +86,11 @@ impl Changes {
     /// As it is with the changes so far.
     pub fn get(&self, name: &str) -> Option<&Yaml> {
         self.now.get(self.key(name))
+    }
+
+    /// In the order of the note.
+    pub fn names(&self) -> impl Iterator<Item = String> {
+        self.now.keys().filter_map(name_of)
     }
 
     pub fn set(&mut self, name: &str, value: impl Into<Yaml>) {
@@ -163,7 +169,7 @@ pub(crate) fn with_dates(note: &str, time: &str) -> Option<String> {
     apply(note, &changes, &Mapping::new()).ok()
 }
 
-/// Our reader of YAML takes `-0` for 0. Here it becomes -0 again, so that who sends back what we told changes nothing.
+/// [`Properties`](crate::Properties) tells `-0` as 0. Here it becomes -0 again, so that who sends back what we told changes nothing.
 pub fn keep_negative_zeros(note: &str, properties: &mut Frontmatter) {
     let Some(yaml) = yaml_of(note).filter(|yaml| note[yaml.clone()].contains("-0")) else {
         return;
@@ -174,12 +180,12 @@ pub fn keep_negative_zeros(note: &str, properties: &mut Frontmatter) {
     };
     for (key, (_, value)) in known.values() {
         if let Some(told) = properties.fields.get_mut(key) {
-            keep_negative_zero(value, told, note);
+            keep_negative_zero(value, told);
         }
     }
 }
 
-fn keep_negative_zero(found: Value, told: &mut Yaml, note: &str) {
+fn keep_negative_zero(found: Value, told: &mut Yaml) {
     match (found.data(), told) {
         (Data::Number(number), Yaml::Number(told)) => {
             if number == 0.0 && number.is_sign_negative() {
@@ -188,49 +194,21 @@ fn keep_negative_zero(found: Value, told: &mut Yaml, note: &str) {
         }
         (Data::List(found), Yaml::Sequence(told)) => {
             for (found, told) in found.zip(told) {
-                keep_negative_zero(found, told, note);
+                keep_negative_zero(found, told);
             }
         }
         (Data::Mapping(found), Yaml::Mapping(told)) => {
             // By their names, as the two have them in another order.
             let mut found: HashMap<_, _> = found
-                .map(|(key, value)| (Name::found(key, note), value))
+                .map(|(key, value)| (key.text().unwrap_or_default(), value))
                 .collect();
             for (key, told) in told.iter_mut() {
-                if let Some(found) = Name::told(key).and_then(|name| found.remove(&name)) {
-                    keep_negative_zero(found, told, note);
+                if let Some(found) = key.as_str().and_then(|name| found.remove(name)) {
+                    keep_negative_zero(found, told);
                 }
             }
         }
         _ => {}
-    }
-}
-
-/// The name of an entry, so that both parsers have the same for it. `1`, `1.0` and `0x1` are the same number, but not the text `"1"`.
-#[derive(PartialEq, Eq, Hash)]
-enum Name {
-    Text(String),
-    /// The bits of an `f64`.
-    Number(u64),
-}
-
-impl Name {
-    fn found(key: Value, note: &str) -> Self {
-        let written = note.get(key.span()).unwrap_or_default();
-        let text = key.text().unwrap_or_default();
-        // Our own reader says what of it is a number.
-        let read = serde_yaml::from_str::<Yaml>(written).ok();
-        read.filter(Yaml::is_number)
-            .and_then(|number| Self::told(&number))
-            .unwrap_or_else(|| Self::Text(text.to_string()))
-    }
-
-    fn told(key: &Yaml) -> Option<Self> {
-        match key {
-            Yaml::Number(number) => Some(Self::Number(number.as_f64()?.to_bits())),
-            Yaml::Null => Some(Self::Text(String::new())),
-            key => name_of(key).map(Self::Text),
-        }
     }
 }
 

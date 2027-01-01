@@ -10,14 +10,14 @@ use axum::{
     http::StatusCode,
     response::{Html, IntoResponse, Response},
 };
-use notesmith_core::{Frontmatter, Note, VaultEngine, VaultName, VaultPath};
+use notesmith_core::{Note, VaultEngine, VaultName, VaultPath};
 use notesmith_index::SearchResult;
+use notesmith_index::note_properties::note_properties;
 use notesmith_vault::{
-    WikilinkRewriteResult, append_text, apply_save_pipeline, extract_frontmatter,
-    keep_negative_zeros, parse_note_with, rename_new, same_entry, set_told_properties,
-    syntax::count_from_body,
+    Properties, WikilinkRewriteResult, append_text, apply_save_pipeline, keep_negative_zeros,
+    parse_note_with, rename_new, same_entry, set_told_properties, syntax::count_from_body,
 };
-use rusqlite::{Connection, params};
+use rusqlite::params;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
@@ -238,88 +238,19 @@ pub async fn list_notes(
 
     let mut notes = Vec::with_capacity(base_rows.len());
     for (path, title, created_at, updated_at, mtime_unix) in base_rows {
-        let frontmatter =
-            load_note_frontmatter(&conn, &vault_name, &path).map_err(internal_error)?;
-        let tags = extract_tags(&frontmatter);
+        let properties = note_properties(&conn, &vault_name, &path).map_err(internal_error)?;
         notes.push(NoteSummary {
             path,
             title,
-            tags,
+            tags: properties.tags,
             created_at,
             updated_at,
             mtime_unix,
-            frontmatter,
+            frontmatter: Value::Object(properties.fields),
         });
     }
 
     Ok(Json(notes))
-}
-
-fn load_note_frontmatter(
-    conn: &Connection,
-    vault_name: &str,
-    path: &str,
-) -> rusqlite::Result<Value> {
-    let mut fields_stmt = conn.prepare(
-        "SELECT key, value, value_type FROM fields WHERE vault_name = ?1 AND note_path = ?2 ORDER BY key",
-    )?;
-    let mut field_rows = fields_stmt.query(params![vault_name, path])?;
-    let mut frontmatter = Map::new();
-    while let Some(row) = field_rows.next()? {
-        let key: String = row.get(0)?;
-        let value: String = row.get(1)?;
-        let value_type: String = row.get(2)?;
-        frontmatter.insert(key, parse_field_json_value(&value, &value_type));
-    }
-    drop(field_rows);
-    drop(fields_stmt);
-
-    let mut tags_stmt =
-        conn.prepare("SELECT tag FROM tags WHERE vault_name = ?1 AND note_path = ?2 ORDER BY tag")?;
-    let mut tag_rows = tags_stmt.query(params![vault_name, path])?;
-    let mut tags = Vec::new();
-    while let Some(row) = tag_rows.next()? {
-        tags.push(row.get::<_, String>(0)?);
-    }
-    if !tags.is_empty() {
-        frontmatter.insert(
-            "tags".to_string(),
-            Value::Array(tags.into_iter().map(Value::String).collect()),
-        );
-    }
-
-    Ok(Value::Object(frontmatter))
-}
-
-fn parse_field_json_value(value: &str, value_type: &str) -> Value {
-    match value_type {
-        "boolean" => Value::Bool(value == "true"),
-        "number" => value
-            .parse::<i64>()
-            .map(|number| Value::Number(number.into()))
-            .or_else(|_| {
-                value
-                    .parse::<f64>()
-                    .ok()
-                    .and_then(serde_json::Number::from_f64)
-                    .map(Value::Number)
-                    .ok_or(())
-            })
-            .unwrap_or_else(|_| Value::String(value.to_string())),
-        "list" => serde_yaml::from_str::<Value>(value)
-            .unwrap_or_else(|_| Value::String(value.to_string())),
-        _ => Value::String(value.to_string()),
-    }
-}
-
-fn extract_tags(frontmatter: &Value) -> Vec<String> {
-    match frontmatter.get("tags") {
-        Some(Value::Array(arr)) => arr
-            .iter()
-            .filter_map(|v| v.as_str().map(|s| s.to_string()))
-            .collect(),
-        _ => Vec::new(),
-    }
 }
 
 pub async fn get_folders(
@@ -665,10 +596,8 @@ pub async fn put_note(
 
 /// The properties as [`get_note`] tells them. JSON has no place for all that a note can say, such as `.inf`, the notation of a number or a
 /// tag. So who sends back what they were told does not ask for a change.
-fn told(content: &str) -> Map<String, Value> {
-    let (yaml, _) = extract_frontmatter(content);
-    let told = yaml.and_then(|yaml| serde_yaml::from_str::<Frontmatter>(&yaml).ok());
-    let told = told.and_then(|mut told| {
+fn told(known: &Properties, content: &str) -> Map<String, Value> {
+    let told = known.frontmatter.clone().and_then(|mut told| {
         keep_negative_zeros(content, &mut told);
         serde_json::to_value(told).ok()
     });
@@ -679,16 +608,27 @@ fn told(content: &str) -> Map<String, Value> {
 }
 
 /// The properties without those that were told just so.
-fn without_told(asked: &Map<String, Value>, told: &Map<String, Value>) -> Map<String, Value> {
+///
+/// Whoever asks for tags means the property that has them, however it is written. Only who asks for both `tags` and `Tags` means each.
+fn without_told(
+    asked: &Map<String, Value>,
+    known: &Properties,
+    told: &Map<String, Value>,
+) -> Map<String, Value> {
+    let is_tags = |key: &str| key.eq_ignore_ascii_case("tags");
+    let is_one = asked.keys().filter(|key| is_tags(key)).count() == 1;
+    let own_name = |key: &str| match is_one && is_tags(key) {
+        true => known.tags_name().to_string(),
+        false => key.to_string(),
+    };
     let is_told = |key: &str, value: &Value| {
         // -0 and 0 are the same number, but not the same text.
         let text = Value::to_string;
         told.get(key).is_some_and(|old| text(old) == text(value))
     };
-    let asked = asked.iter().filter(|(key, value)| !is_told(key, value));
-    asked
-        .map(|(key, value)| (key.clone(), value.clone()))
-        .collect()
+    let asked = asked.iter().map(|(key, value)| (own_name(key), value));
+    let asked = asked.filter(|(key, value)| !is_told(key, value));
+    asked.map(|(key, value)| (key, value.clone())).collect()
 }
 
 pub async fn patch_note(
@@ -706,8 +646,9 @@ pub async fn patch_note(
 
     let note_path = VaultPath::new(note_path);
     let patched = |current_content: &str| {
-        let told = told(current_content);
-        let updates = without_told(&request.frontmatter, &told);
+        let known = Properties::of_note(current_content);
+        let told = told(&known, current_content);
+        let updates = without_told(&request.frontmatter, &known, &told);
         let updates = json_frontmatter_to_mapping(&updates).map_err(internal_error)?;
         let told = json_frontmatter_to_mapping(&told).map_err(internal_error)?;
         let merged = set_told_properties(current_content, &updates, &told)

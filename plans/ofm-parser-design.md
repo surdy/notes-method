@@ -970,10 +970,24 @@ The first step of #326. `syntax::references` takes from `metadata::extract` what
 - **All places in a `Note` count from the start of the file**, by the same rule for lines as tasks (a CR alone ends one). `count_from_body` moves them for the editor, which has only the text below the properties.
 - `Link::target` is the link as Obsidian has it, so decoded and without a `\` before a `|`. Of a link to a part of a note it is only the note. Of an embed it is all, and the index leaves the part out of `target_path`.
 - `Note::blocks` were all lines of the note. Nobody used them. Now they are the blocks with an id.
-- Links in properties, `tags:` and where the properties end are as before. They come with the second step, and which note a link leads to with the third.
+- Which note a link leads to comes with the third step.
 - **Refusal.** `links_unknown` of a `Note` says why nobody knows. The library can refuse the metadata alone, for links in links, and then the tasks are known. The index keeps the reason in a column, so that statistics and the panel can say it.
 - The tree of a note is read unless it has none of `[`, `#` and `^`. Without one of these there is nothing to find.
 - `index_changes` compares both ways for the user, as `task_changes` does. A link is the same one if it ends at the same place, because `[a [b](c)` began at the first bracket before. A tag counts once in a note. `tests/syntax.rs` sees to it that each difference has a reason, on all notes of the repository and on random ones, and that the numbers add up.
+
+#### Properties in the index
+
+The second step of #326, `properties.rs` in `notesmith-vault`:
+
+- **Where they end** is what `notesmith_ofm::frontmatter` says, for the index and for all that writes. It reads the lines up to the last fence and no tree, by the same two functions as the tree. So there is an answer for a note that is refused. The body stays the exact end of the file, on which searching relies.
+- **They are read alone**: the note up to its last fence is a note of its own. So the properties of a note are known even if its text is too large.
+- The values are the library's. `1.0` is `1`. Only a whole number beyond 2^53, which JavaScript rounds, stays as it is written, because the index is searched for it, such as a long id, difference 30.
+- **Tags** by `metadata::property_tags`, from a vault of 94 notes, for which the public API of Obsidian 1.16.2 was asked (`parseFrontMatterTags`, and the list of all tags of the vault). A key `tags` in any case counts and `tag` does not. There is no split at a comma or a space: `a, b` is one text and no tag. The list of all tags has only those that could be one in a text.
+- **Links** that are all of a text are those of `metadata::extract`. For others `metadata::wikilinks_in` finds each `[[link]]` in a text, difference 29. For `[[a]] [[b]]` Obsidian has one link with the name `a]] [[b`; here there are two.
+- **There is one reader.** `Properties::of_note` gives the properties, tags and links of a note, and `parse_note` has the same in the `Note`. The index, lists, filing and the memory tools ask one of them, and a list asks the index. `Frontmatter` has no `tags()` any more, which had its own rules.
+  `crates/notesmith-cli/tests/one_answer.rs` asks all of them for the same notes. Prompts, skills and templates in the folders of the app and of a vault are no notes. They have formats of their own, and stay with `serde_yaml`.
+- **What changes properties does not write them anew.** `property_edit.rs` takes the places of the properties from the library and replaces the bytes of those that change. Of a list, `list_edit.rs` keeps each item that stays. Then the note is read again, and if anything else changed with it, nothing is saved. `serde_yaml` only writes new values.
+  Renaming still changes links with a program of its own, and copies the bytes of the properties.
 
 ### Tags
 

@@ -45,7 +45,7 @@ fn list_field(fm: &Frontmatter, key: &str) -> Vec<String> {
 fn daily_note_preserves_generic_fields() {
     let fm = read_and_parse("Daily/2025-01-15.md");
     assert_eq!(fm.get_string("date"), Some("2025-01-15".to_string()));
-    assert!(fm.tags().contains(&"daily".to_string()));
+    assert!(list_field(&fm, "tags").contains(&"daily".to_string()));
 }
 
 #[test]

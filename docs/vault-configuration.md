@@ -585,7 +585,7 @@ Fields:
 - `defaults.on_exists` — collision policy for existing destinations (`skip`, `overwrite`, `rename`)
 - `rules[].id` — unique rule identifier
 - `rules[].auto` — opt a rule into auto-routing (defaults to `false`)
-- `rules[].when` — recursive predicate tree using `all`, `any`, `not`, `field.<key>`, `field_exists`, `tags_include`, `tags_exclude`, and `path`
+- `rules[].when` — recursive predicate tree using `all`, `any`, `not`, `field.<key>`, `field_exists`, `tags_include`, `tags_exclude`, and `path`. Tags are those in the properties of the note, as the index has them: without `#`, and also if they are called `Tags` or are one text and no list
 - `rules[].then.move_to` — destination path template
 - `rules[].then.set_fields` / `remove_fields` — frontmatter mutations
 - `rules[].then.add_tags` / `remove_tags` — tag mutations

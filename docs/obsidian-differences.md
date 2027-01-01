@@ -2,7 +2,7 @@
 
 Notesmith has a new parser, `notesmith-ofm`, which is to show and index notes as Obsidian 1.16.2 does ([epic #309](https://github.com/surdy/notes-method/issues/309)). It is compared with the real Obsidian on thousands of notes. This page lists where the two differ **on purpose**. Any other difference is a mistake to be fixed.
 
-The reading view, **Copy as HTML** (which Obsidian does not have, see [what is in it](view-modes.md#copy-as-html)), [tasks](#tasks), and the [links, tags and inline fields](#links-tags-and-inline-fields) that the index has from the text of notes go by it. Not yet the properties, which note a link leads to, renaming, and the editor ([#326](https://github.com/surdy/notes-method/issues/326)): for those this describes what is to come. None of it changes a note on disk.
+The reading view, **Copy as HTML** (which Obsidian does not have, see [what is in it](view-modes.md#copy-as-html)), [tasks](#tasks), and the [links, tags, inline fields and properties](#links-tags-and-inline-fields) that the index has go by it. Not yet which note a link leads to, renaming, and the editor ([#326](https://github.com/surdy/notes-method/issues/326)): for those this describes what is to come. None of it changes a note on disk.
 
 The maintainer decided all of these from 2026-12-26 to 2026-12-30. A new one needs such a decision too. The numbers stay as they are, so new ones are at the end of a table.
 
@@ -62,6 +62,8 @@ These are the cases of 10 that are known:
 | 18 | half of a character in the properties, written as a code, such as `"\ud83d"`, which is the first half of an emoji | keeps the half, which cannot be shown | has the sign `�` in its place |
 | 19 | a task that is not done but has something in its box, such as `- [/]` or `- [?]` | its box has a tick | its box has a dash; done and cancelled ones, `- [x]` and `- [-]`, have the tick |
 | 20 | a Markdown image whose address holds the file itself, `data:`, but does not say that it is an image, such as `![](data:text/html,a)` | keeps the address | no image, only its text; those with `data:image/` stay |
+| 29 | a link inside a longer text of a property, such as `about: see [[A]] and [[B]]` | text; only a property, or an item in one, that is a link as a whole counts | counts as a link, in the index and in lists of links |
+| 30 | a whole number in the properties with more than about 16 digits, beyond 2^53, such as `id: 1234567890123456789` | rounded, to `1234567890123456800` | stays exactly as it is written |
 
 ### Tasks
 
@@ -87,6 +89,15 @@ What is a link or a tag in the text of a note is **as in Obsidian**: in the inde
 - **Another number:** `line_number` of a link counts from the start of the file, as with tasks. Before, the properties did not count.
 
 **A note that is too large to be parsed is not one without links.** The index says that they are unknown: `links_unknown` in [`v_notes`](sql-views.md#v_notes), `unknown` in the [statistics](mcp.md#vault_stats), where it is no orphan, a line in the panel beside a note, and a warning of the daemon. **The same goes for a note with a part that is nested too deep** (number 13 above): the index has what was found, and says that there may be more.
+
+**Properties** are read as Obsidian reads them, too. So there are:
+
+- **New:** the properties of a note with a byte order mark at its start, or with spaces behind the last `---`. A tag in `tags: one`, or under `Tags`, in any case of its letters. A Markdown link to a file, such as `up: "[a](b.md)"`.
+- **Gone:** all properties of a note in which Obsidian cannot read them, for example because a name is there twice. The daemon names the note in its warnings. In `tags`, what is no tag for Obsidian: a text with a space or a comma, or of digits only, such as `project x` or `"2024"`. The text itself stays in the property.
+- **Not the same:** `1.0` is the number `1`, and `010` is `10`, as in Obsidian. Whoever needs the zeros writes quotation marks, `"010"`.
+- **As before:** a link inside a longer text counts (number 29 above), and so do all digits of a large whole number (30). `tag` is not `tags`.
+
+Properties count even if the text of the note is too large to be parsed.
 
 Inline fields, `[key:: value]`, are Notesmith's own and stay. A field no longer counts if its bracket is that of something else, such as the link `[[a:: b]]`, `[a:: b](c)`, or `\[a:: b]`, or if it is in a formula.
 
@@ -188,6 +199,10 @@ Notes come from many places: shared vaults, clipped web pages, agents. Notesmith
 26. **Directions that do not exist.** No browser does anything with such a value, so nothing changes for the reader, and an attribute without an effect is not kept elsewhere either, see 23.
 27. **Columns inside of columns.** With each level the browser has to try the layout of all that is inside several times over, so the time multiplies: twelve levels freeze the window for 40 seconds. Further in only the columns go. This is done by the app and not by the library, so the page of the library still has them all. For the same reason there is a limit for all columns of a page together: every change of the width of the window lays them out again, and that shall take no more than about two seconds. A table counts for much more than text, as the browser of the desktop app lays out each of its cells again and again: 2,100 rows took it about four seconds. Columns that are too high go because Chromium cannot count so many pixels, and never ends. If a page has much text such as `W W W W`, its letters are not moved nearer to one another (kerning): 6 KB of that in columns took Chromium 39 seconds, and now less than a tenth of one. The same goes for much text in columns in a font, a spacing or a case that a style sets, as nobody knows how its letters fit. Small capitals are slow without kerning too: there a long paragraph is parted into several, and the inner columns go sooner. If something says in which order letters are, such as `<bdo>` or `unicode-bidi`, a part could show them in another order than the whole paragraph. So it stays in one piece: all of its columns go if it has more than about 9,000 letters, and without columns a very long one in small capitals takes longer to show.
 28. **Comments and backslashes in styles.** With them a note could try to hide a style that has to go, such as one that loads something. Nobody sees them on the page, and a browser reads the same without them. So the page says plainly what counts, and the note itself keeps them. A single declaration goes, and the others stay, if what it means cannot be written without a `\`: a name with a sign that no name can have otherwise, such as the space in `font-family: a\ b` or the `%` in `width: 50\%`, which is no percentage for a browser; a word that would be a number without it, such as `1\65 3`; and a text in quotation marks that has a `\`, a `;` or a line ending in it, or both kinds of quotation marks. All of these are very rare. `\-a`, `Caf\e9` and `"a\"b"` stay.
+
+29. **Links in the text of a property.** Notesmith has always counted them, and people and agents write sentences into properties, such as a summary that names two notes. Without this, such a note would vanish from the backlinks of the others. When the note is renamed, a link that is not known would lead nowhere from then on. Obsidian reads the same file as ever; only its own list of links is shorter.
+
+30. **Large whole numbers.** A rounded number is a wrong one. Numbers that long are mostly IDs, for which somebody searches, and which lead to nothing or to something else if a digit changes. The note itself is not changed either way, neither here nor in Obsidian.
 
 **Tasks** follow Obsidian because the page and the lists of tasks must agree. Before, a box could be visible that the lists did not know, and a hidden line could count as a task. With one rule for both, each box that can be clicked is a task, and each task can be seen. Whoever uses a vault in both apps finds the same tasks.
 

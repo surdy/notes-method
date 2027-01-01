@@ -1,10 +1,79 @@
-//! How `parse_note` and the index found links, tags and inline fields before #326, with regular expressions. Only what compares both
-//! uses it, and it can go with that. All of it takes a text without its properties, and places count from its start.
+//! How `parse_note` and the index found links, tags and inline fields before #326, with regular expressions, and what it made
+//! of the properties. Only what compares both uses it, and it can go with that. All that finds something in the text takes one without its
+//! properties, and places count from its start.
 
 use crate::parser::{InlineFieldScanner, Positions, find_code_block_ranges, overlaps_excluded};
-use notesmith_core::{InlineField, Link, LinkType, SourcePosition};
+use notesmith_core::{Frontmatter, InlineField, Link, LinkType, SourcePosition};
 use regex::Regex;
+use serde_yaml::Value;
 use std::{ops::Range, sync::OnceLock};
+
+/// Where the properties ended.
+pub fn extract_frontmatter(content: &str) -> (Option<String>, &str) {
+    let mut lines = content.split_inclusive('\n');
+    let Some(first_line) = lines.next() else {
+        return (None, content);
+    };
+    if trim_line_ending(first_line) != "---" {
+        return (None, content);
+    }
+
+    let mut offset = first_line.len();
+    for line in lines {
+        let line_start = offset;
+        offset += line.len();
+        if trim_line_ending(line) == "---" {
+            let raw = content[first_line.len()..line_start]
+                .trim_end_matches(['\r', '\n'])
+                .to_string();
+            return (Some(raw), &content[offset..]);
+        }
+    }
+
+    (None, content)
+}
+
+fn trim_line_ending(line: &str) -> &str {
+    line.trim_end_matches(['\r', '\n'])
+}
+
+/// Those of YAML that could be read.
+pub fn parse_properties(yaml: &str) -> Option<Frontmatter> {
+    serde_yaml::from_str(yaml).ok()
+}
+
+/// Only the texts in a list called `tags` were some.
+pub fn tags_of_properties(properties: &Frontmatter) -> Vec<String> {
+    let tags = properties.fields.get("tags").and_then(Value::as_sequence);
+    let tags = tags.into_iter().flatten();
+    tags.filter_map(|it| Some(it.as_str()?.to_string()))
+        .collect()
+}
+
+/// The file and the text of each link in the texts of a property.
+pub fn links_of_property(value: &Value, found: &mut Vec<[String; 2]>) {
+    match value {
+        Value::String(text) => {
+            static REGEX: OnceLock<Regex> = OnceLock::new();
+            let regex = REGEX
+                .get_or_init(|| Regex::new(r"\[\[([^\]]+)\]\]").expect("valid wikilink regex"));
+            for captures in regex.captures_iter(text) {
+                let inner = captures[1].trim();
+                let (target, alias) = inner.split_once('|').unwrap_or((inner, ""));
+                let target = target.split('#').next().unwrap_or_default().trim();
+                if !target.is_empty() {
+                    found.push([target.to_string(), alias.trim().to_string()]);
+                }
+            }
+        }
+        Value::Sequence(items) => items.iter().for_each(|it| links_of_property(it, found)),
+        Value::Mapping(entries) => {
+            let values = entries.iter().map(|(_, value)| value);
+            values.for_each(|it| links_of_property(it, found));
+        }
+        _ => {}
+    }
+}
 
 /// As the index had them.
 pub fn parse_links(body: &str) -> Vec<Link> {
