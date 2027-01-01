@@ -469,7 +469,10 @@ Each pass is incremental and content-hash driven:
 
 - **new** documents are extracted into a fresh sidecar note (`status: ingested`)
 - **unchanged** documents (same content hash) are skipped
-- **changed** documents are re-extracted (reingested)
+- **changed** documents are re-extracted (reingested). What you wrote into the
+  note stays, see below
+- **kept**: the document changed, and you had changed the text of its note. The
+  note keeps your text, and the new one is in a second note beside it
 - a document's note is named after it, without the extension. If another note has
   that name (one of yours, or the one of `report.docx` next to `report.pdf`), the
   new note gets a number, such as `report (1).md`. It keeps that name in later
@@ -481,6 +484,40 @@ Each pass is incremental and content-hash driven:
   retried while unchanged
 - **orphaned** notes (raw file removed) are reported, never deleted
 
+#### Your additions to the notes
+
+You can write into the notes that are made from documents. If the document
+changes or is renamed, nothing of it is lost:
+
+- **Properties that you add** stay as they are written.
+- **Properties of the ingestion** get the new values. If you have changed the
+  `title` or the `status`, yours stays. The same goes for a `page_count` or
+  `chapter_count` that is not a number, and for a `reason` that you wrote. One
+  that you have taken away does not come back. `source_path`, `source_hash`,
+  `source_mtime`, `ingested_at` and `text_hash` always get the new value, as the
+  next pass needs them to know the document again.
+- **The text** is replaced only if it is still the one that the ingestion wrote.
+  `text_hash` says which one that was. Other line endings, and empty lines at the
+  end, do not count as a change.
+- **If you have changed the text**, the note stays, and the new text goes into a
+  second note beside it: `talk (new text).md` for `talk.md`. Its property
+  `belongs_to` is a link to your note, and `new_text_from` names the document.
+  You can take over what you need and delete it: another one comes only when the
+  document changes again. If you leave the second note as it is, it gets the next
+  text too. If you change it, it stays, and a further one is made.
+- A note from before `text_hash` was written counts as changed, because nobody can
+  say whether it was. So the next version of its document makes a second note.
+- If a changed document cannot be read, your text stays. A text of the ingestion
+  is replaced by the heading and the `reason`. If you have given the note a
+  `status` of your own, the text stays in both cases.
+- If a renamed document takes its note along, a second note stays where it is, and
+  its two properties name the new places.
+
+A note is only replaced or deleted if nobody has saved it since it was read. If
+somebody saves it all the time, the document counts as failed, and the next pass
+tries again. A note whose properties cannot be changed safely, for example because
+all of them are in `{…}`, stays as it is, and the new text goes into a second note.
+
 Each pass also appends one greppable line per **state-changing** action to a
 per-vault append-only ledger at `raw/log.md` (#264):
 
@@ -488,7 +525,9 @@ per-vault append-only ledger at `raw/log.md` (#264):
 ## [2026-07-15T09:12:00Z] ingest | ingested/talk.md | status=ingested | source=raw/talk.pdf | hash=abc123def456
 ```
 
-Status tokens are `ingested | reingest | renamed | failed | unsupported`.
+Status tokens are `ingested | reingest | kept | renamed | failed | unsupported`. An
+entry with `kept` ends with ` | new_text=` and the path of the second note. The JSON
+output lists these pairs in `new_texts`, and the text output has a line for each.
 Steady-state no-ops (unchanged files) are intentionally **not** logged, so the
 ledger stays a meaningful audit trail rather than a per-tick heartbeat. The
 ledger is purely derived observability — deleting `log.md` is always safe (it

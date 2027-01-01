@@ -9,22 +9,28 @@
 //! identity and staleness are derived from `(source_path + source_hash)`, never
 //! from tags (§3, §5).
 //!
+//! What the user writes into a sidecar note is never lost: see [`update`].
+//!
 //! Per [ADR 0009](../../docs/adr/0009-resilience-to-malformed-content.md) every
 //! dropped file is untrusted: extraction is panic-isolated inside
 //! `notesmith-document`, and a per-item failure logs a `WARN` and skips without
 //! aborting the batch (§9).
 
+mod update;
+
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, SecondsFormat, Utc};
-use notesmith_core::{NotesmithError, VaultEngine, VaultName, VaultPath};
+use notesmith_core::{NotesmithError, VaultEngine, VaultPath, WriteResult};
 use notesmith_document::{ChunkOptions, DocumentError, DocumentKind, parse_document};
 use notesmith_vault::{
-    NativeVaultEngine, apply_save_pipeline, change_properties, create_note_at, ends_with_line,
-    numbered, parse_note,
+    CreatedNote, NativeVaultEngine, apply_save_pipeline, change_note, change_properties,
+    create_note_at, delete_unchanged, numbered,
 };
 use sha2::{Digest, Sha256};
+
+use update::{Changed, Document, link_to, properties_of, said, text_of, update_note};
 
 /// Frontmatter `status` for a successfully extracted document.
 pub const STATUS_INGESTED: &str = "ingested";
@@ -62,6 +68,10 @@ pub enum ItemOutcome {
     Unchanged,
     /// The raw file changed (new hash) or previously failed; re-extracted.
     Reingested,
+    /// The raw file changed, and so did the user the text of its note. The note
+    /// keeps its text, and the new one is in a second note beside it, see
+    /// [`IngestItem::new_text_path`].
+    Kept,
     /// Same content re-appeared at a new path; the note was moved without
     /// re-extraction (ADR 0022 §3).
     Renamed,
@@ -85,6 +95,8 @@ pub struct IngestItem {
     pub source_hash: String,
     /// What happened to this item.
     pub outcome: ItemOutcome,
+    /// The note with the new text, if the outcome is [`ItemOutcome::Kept`].
+    pub new_text_path: Option<String>,
 }
 
 /// The result of one ingest pass over a vault.
@@ -113,6 +125,10 @@ impl IngestReport {
     pub fn reingested(&self) -> usize {
         self.count(ItemOutcome::Reingested)
     }
+    /// Changed documents whose new text is in a second note, as the user changed the first.
+    pub fn kept(&self) -> usize {
+        self.count(ItemOutcome::Kept)
+    }
     /// Documents whose note was moved to follow a raw-file rename.
     pub fn renamed(&self) -> usize {
         self.count(ItemOutcome::Renamed)
@@ -135,6 +151,26 @@ struct Sidecar {
     source_hash: String,
     status: String,
 }
+
+/// A note with the new text of a document, beside the one that the user has changed.
+#[derive(Debug, Clone)]
+struct SecondNote {
+    note_path: String,
+    /// The raw file that the text is from.
+    from: String,
+}
+
+/// What became of the note of a renamed document.
+enum Followed {
+    To(String),
+    /// Its properties cannot be changed, or it is gone. The raw file gets a note of its own.
+    No,
+    /// Somebody saves it all the time.
+    Later,
+}
+
+/// How often to try a change of a note that is saved by others each time.
+const MAX_TRIES: usize = 5;
 
 /// One raw file found in the drop folder.
 struct RawFile {
@@ -180,7 +216,7 @@ impl IngestWorker {
                 .map_err(IngestError::Folder)?;
         }
         let engine = NativeVaultEngine;
-        let sidecars = self.scan_sidecars(&engine)?;
+        let (sidecars, seconds) = self.scan_sidecars(&engine)?;
         let by_source_path: HashMap<&str, &Sidecar> = sidecars
             .iter()
             .map(|s| (s.source_path.as_str(), s))
@@ -202,6 +238,7 @@ impl IngestWorker {
                 raw,
                 &by_source_path,
                 &by_hash,
+                &seconds,
                 &raw_set,
                 &mut followed,
                 &mut report,
@@ -252,6 +289,9 @@ impl IngestWorker {
             if !short.is_empty() {
                 lines.push_str(&format!(" | hash={short}"));
             }
+            if let Some(path) = &item.new_text_path {
+                lines.push_str(&format!(" | new_text={path}"));
+            }
             lines.push('\n');
         }
         if lines.is_empty() {
@@ -293,16 +333,27 @@ impl IngestWorker {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn process_raw(
         &self,
         raw: &RawFile,
         by_source_path: &HashMap<&str, &Sidecar>,
         by_hash: &HashMap<&str, &Sidecar>,
+        seconds: &[SecondNote],
         raw_set: &HashSet<&str>,
         followed: &mut HashSet<String>,
         report: &mut IngestReport,
     ) -> Result<(), IngestError> {
         let engine = &NativeVaultEngine;
+        let mut add = |note_path: String, source_hash: &str, outcome, new_text_path| {
+            report.items.push(IngestItem {
+                source_path: raw.rel_path.clone(),
+                note_path,
+                source_hash: source_hash.to_string(),
+                outcome,
+                new_text_path,
+            });
+        };
         let bytes = match std::fs::read(&raw.abs_path) {
             Ok(bytes) => bytes,
             Err(error) => {
@@ -312,12 +363,8 @@ impl IngestWorker {
                     reason = %error,
                     "skipping unreadable raw file"
                 );
-                report.items.push(IngestItem {
-                    source_path: raw.rel_path.clone(),
-                    note_path: self.note_path_for(&raw.rel_path),
-                    source_hash: String::new(),
-                    outcome: ItemOutcome::Failed,
-                });
+                let note_path = self.note_path_for(&raw.rel_path);
+                add(note_path, "", ItemOutcome::Failed, None);
                 return Ok(());
             }
         };
@@ -326,24 +373,15 @@ impl IngestWorker {
 
         // Case 1: a note already tracks this exact raw path.
         if let Some(sidecar) = by_source_path.get(raw.rel_path.as_str()) {
+            let note_path = sidecar.note_path.clone();
             let up_to_date = sidecar.source_hash == current_hash && sidecar.status != STATUS_FAILED;
             if up_to_date {
-                report.items.push(IngestItem {
-                    source_path: raw.rel_path.clone(),
-                    note_path: sidecar.note_path.clone(),
-                    source_hash: current_hash.clone(),
-                    outcome: ItemOutcome::Unchanged,
-                });
+                add(note_path, &current_hash, ItemOutcome::Unchanged, None);
                 return Ok(());
             }
-            let note = self.extract(raw, &bytes, &current_hash);
-            self.write_note(engine, &sidecar.note_path, &note.content)?;
-            report.items.push(IngestItem {
-                source_path: raw.rel_path.clone(),
-                note_path: sidecar.note_path.clone(),
-                source_hash: current_hash.clone(),
-                outcome: promote_to_reingest(note.outcome),
-            });
+            let document = self.extract(raw, &bytes, &current_hash);
+            let (outcome, new_text) = self.update(engine, &note_path, &document, seconds)?;
+            add(note_path, &current_hash, outcome, new_text);
             return Ok(());
         }
 
@@ -354,86 +392,85 @@ impl IngestWorker {
             if !raw_set.contains(sidecar.source_path.as_str())
                 && followed.insert(sidecar.note_path.clone())
             {
-                let renamed =
-                    self.rename_note(engine, sidecar, raw, &current_hash, &expected_note)?;
-                if let Some(note_path) = renamed {
-                    report.items.push(IngestItem {
-                        source_path: raw.rel_path.clone(),
-                        note_path,
-                        source_hash: current_hash.clone(),
-                        outcome: ItemOutcome::Renamed,
-                    });
-                    return Ok(());
+                match self.rename_note(engine, sidecar, raw, &current_hash, &expected_note)? {
+                    Followed::To(note_path) => {
+                        self.take_seconds_along(engine, seconds, sidecar, raw, &note_path);
+                        add(note_path, &current_hash, ItemOutcome::Renamed, None);
+                        return Ok(());
+                    }
+                    Followed::Later => {
+                        let note_path = sidecar.note_path.clone();
+                        add(note_path, &current_hash, ItemOutcome::Failed, None);
+                        return Ok(());
+                    }
+                    Followed::No => {}
                 }
             }
         }
 
         // Case 3: a genuinely new raw file.
-        let note = self.extract(raw, &bytes, &current_hash);
-        let note_path = self.create_note(engine, &expected_note, &raw.rel_path, &note.content)?;
-        report.items.push(IngestItem {
-            source_path: raw.rel_path.clone(),
-            note_path,
-            source_hash: current_hash.clone(),
-            outcome: note.outcome,
-        });
+        let document = self.extract(raw, &bytes, &current_hash);
+        let content = self.render_note(&document, None);
+        let (path, created) = self.create_note(engine, &expected_note, &raw.rel_path, &content)?;
+        let (outcome, new_text) = match created {
+            Some(_) => (document.outcome.clone(), None),
+            // Another pass made it just now, or it is in a linked folder, which the scan does not
+            // enter. It can have additions as well.
+            None => self.update(engine, path.as_str(), &document, seconds)?,
+        };
+        add(path.to_string(), &current_hash, outcome, new_text);
         Ok(())
     }
 
-    /// Extract `raw` into the content of its sidecar note, with the base outcome
-    /// (`Ingested` / `Failed` / `Unsupported`); callers map `Ingested` to
-    /// `Reingested` when updating an existing note.
-    fn extract(&self, raw: &RawFile, bytes: &[u8], current_hash: &str) -> ExtractedNote {
-        let mtime = file_mtime(&raw.abs_path);
+    /// Extract the text of `raw`, with the base outcome (`Ingested` / `Failed` /
+    /// `Unsupported`); callers map `Ingested` to `Reingested` when updating an
+    /// existing note.
+    fn extract(&self, raw: &RawFile, bytes: &[u8], current_hash: &str) -> Document {
         let filename = file_name(&raw.rel_path);
+        let document = |title: &str, source_type: &str, status, outcome| Document {
+            title: title.to_string(),
+            source_type: source_type.to_string(),
+            source_path: raw.rel_path.clone(),
+            source_hash: current_hash.to_string(),
+            source_mtime: file_mtime(&raw.abs_path).map(rfc3339),
+            ingested_at: rfc3339(self.now),
+            status,
+            count: None,
+            reason: None,
+            body: String::new(),
+            outcome,
+        };
 
-        let Some(_kind) = raw.kind else {
+        let Some(kind) = raw.kind else {
             // Unsupported extension: record once so it is not retried forever.
+            let reason = "unsupported file type";
             tracing::warn!(
                 item = %raw.rel_path,
                 stage = "detect",
-                reason = "unsupported file type",
+                reason,
                 "recording unsupported raw file"
             );
-            let content = self.render_note(
-                filename,
-                &file_extension(&raw.rel_path),
-                &raw.rel_path,
-                current_hash,
-                mtime,
-                STATUS_UNSUPPORTED,
-                None,
-                Some("unsupported file type"),
-                "",
-            );
-            return ExtractedNote {
-                content,
-                outcome: ItemOutcome::Unsupported,
+            let source_type = file_extension(&raw.rel_path);
+            return Document {
+                reason: Some(reason.to_string()),
+                ..document(
+                    filename,
+                    &source_type,
+                    STATUS_UNSUPPORTED,
+                    ItemOutcome::Unsupported,
+                )
             };
         };
 
         match parse_document(filename, bytes, &ChunkOptions::default()) {
             Ok(parsed) => {
-                let title = parsed
-                    .meta
-                    .title
-                    .clone()
-                    .unwrap_or_else(|| stem(filename).to_string());
-                let unit_field = format!("{}_count", parsed.meta.unit_label);
-                let content = self.render_note(
-                    &title,
-                    &parsed.meta.source_type,
-                    &raw.rel_path,
-                    current_hash,
-                    mtime,
-                    STATUS_INGESTED,
-                    Some((unit_field, parsed.meta.unit_count)),
-                    None,
-                    &parsed.text,
-                );
-                ExtractedNote {
-                    content,
-                    outcome: ItemOutcome::Ingested,
+                let meta = parsed.meta;
+                let title = meta.title.as_deref().unwrap_or(stem(filename));
+                let outcome = ItemOutcome::Ingested;
+                Document {
+                    count: Some((format!("{}_count", meta.unit_label), meta.unit_count)),
+                    body: parsed.text,
+                    ..document(title, &meta.source_type, STATUS_INGESTED, outcome)
                 }
             }
             Err(error) => {
@@ -445,28 +482,169 @@ impl IngestWorker {
                     status,
                     "recording failed/unsupported document"
                 );
-                let content = self.render_note(
-                    stem(filename),
-                    _kind.source_type(),
-                    &raw.rel_path,
-                    current_hash,
-                    mtime,
-                    status,
-                    None,
-                    Some(&error.to_string()),
-                    "",
-                );
-                ExtractedNote { content, outcome }
+                Document {
+                    reason: Some(error.to_string()),
+                    ..document(stem(filename), kind.source_type(), status, outcome)
+                }
             }
         }
+    }
+
+    /// Bring a note to the new state of its document, without losing what the user wrote into it.
+    /// Also returns where the new text is, if it is not in this note.
+    fn update(
+        &self,
+        engine: &NativeVaultEngine,
+        note_path: &str,
+        document: &Document,
+        seconds: &[SecondNote],
+    ) -> Result<(ItemOutcome, Option<String>), IngestError> {
+        let path = VaultPath::new(note_path);
+        let warn = |reason: &str| {
+            tracing::warn!(
+                item = %document.source_path,
+                stage = "update",
+                reason,
+                note = %path,
+                "the note stays as it is"
+            );
+        };
+        for _ in 0..MAX_TRIES {
+            let old = match engine.read(&self.vault_root, &path) {
+                Ok(old) => old,
+                Err(NotesmithError::NoteNotFound { .. }) => break,
+                Err(error) => return Err(write_error(&path, error)),
+            };
+            let before = properties_of(&old);
+            if said(&before, "source_hash") == Some(&document.source_hash)
+                && said(&before, "status") != Some(STATUS_FAILED)
+            {
+                return Ok((ItemOutcome::Unchanged, None));
+            }
+            let changed = update_note(&old, document);
+            let keeps_text = match &changed {
+                Ok(changed) => changed.keeps_text,
+                Err(_) => document.outcome == ItemOutcome::Ingested,
+            };
+            // First of all, as the note says then that this version of the document is done.
+            let second = match keeps_text {
+                true => Some(self.put_beside(engine, note_path, document, seconds)?),
+                false => None,
+            };
+            let is_written = match &changed {
+                Ok(Changed { note, .. }) => {
+                    *note == old || self.write_unchanged(engine, &path, &old, note)?
+                }
+                Err(reason) => {
+                    warn(&reason.to_string());
+                    // All that can say so is the second note.
+                    if matches!(second, Some((_, false))) {
+                        return Ok((ItemOutcome::Unchanged, None));
+                    }
+                    true
+                }
+            };
+            if is_written {
+                return Ok(match second {
+                    Some((second, _)) => (ItemOutcome::Kept, Some(second)),
+                    None => (promote_to_reingest(document.outcome.clone()), None),
+                });
+            }
+        }
+        warn("it is gone or is saved all the time; the next pass tries again");
+        Ok((ItemOutcome::Failed, None))
+    }
+
+    /// Put the new text of a document into a note beside the one at `note_path`. Returns where it is, and
+    /// whether it was not there already.
+    ///
+    /// A second note that the user has not changed gets the new text. If there is none, a further
+    /// one is made.
+    fn put_beside(
+        &self,
+        engine: &NativeVaultEngine,
+        note_path: &str,
+        document: &Document,
+        seconds: &[SecondNote],
+    ) -> Result<(String, bool), IngestError> {
+        let known = || {
+            let known = seconds.iter().filter(|s| s.from == document.source_path);
+            known.map(|second| VaultPath::new(second.note_path.as_str()))
+        };
+        if let Some(path) = known().find(|path| self.has_text_of(engine, path, document)) {
+            return Ok((path.to_string(), false));
+        }
+        for path in known() {
+            if self.update_second(engine, &path, note_path, document)? {
+                return Ok((path.to_string(), true));
+            }
+        }
+        let content = apply_save_pipeline(&self.render_note(document, Some(note_path)));
+        let stem = note_path.strip_suffix(".md").unwrap_or(note_path);
+        let wanted = VaultPath::new(format!("{stem} (new text).md"));
+        let mut path = wanted.clone();
+        for number in 1.. {
+            match create_note_at(&self.vault_root, &path, &content) {
+                Ok(_) => return Ok((path.to_string(), true)),
+                Err(NotesmithError::AlreadyExists { .. }) => {}
+                Err(error) => return Err(write_error(&path, error)),
+            }
+            // As in `create_note`: the scan did not see it.
+            if self.has_text_of(engine, &path, document) {
+                return Ok((path.to_string(), false));
+            }
+            if self.update_second(engine, &path, note_path, document)? {
+                return Ok((path.to_string(), true));
+            }
+            path = numbered(&wanted, number);
+        }
+        unreachable!("the numbers do not end")
+    }
+
+    /// Whether this is a second note with the text of this version of the document.
+    fn has_text_of(
+        &self,
+        engine: &NativeVaultEngine,
+        note: &VaultPath,
+        document: &Document,
+    ) -> bool {
+        engine.read(&self.vault_root, note).is_ok_and(|content| {
+            let properties = properties_of(&content);
+            said(&properties, "new_text_from") == Some(&document.source_path)
+                && said(&properties, "source_hash") == Some(&document.source_hash)
+        })
+    }
+
+    /// Give a second note the new text. Returns false, and changes nothing, if it is not one of
+    /// this document, or if the user has changed its text.
+    fn update_second(
+        &self,
+        engine: &NativeVaultEngine,
+        path: &VaultPath,
+        note_path: &str,
+        document: &Document,
+    ) -> Result<bool, IngestError> {
+        let Ok(old) = engine.read(&self.vault_root, path) else {
+            return Ok(false);
+        };
+        if said(&properties_of(&old), "new_text_from") != Some(&document.source_path) {
+            return Ok(false);
+        }
+        let changed = update_note(&old, document).ok();
+        let Some(Changed { note, .. }) = changed.filter(|changed| changed.has_new_text) else {
+            return Ok(false);
+        };
+        let linked = change_properties(&note, |properties| {
+            properties.set("belongs_to", link_to(note_path));
+        });
+        self.write_unchanged(engine, path, &old, &linked.unwrap_or(note))
     }
 
     /// Move a sidecar note to follow a raw-file rename, so the document is not
     /// re-extracted (ADR 0022 §3). Only what is about the raw file changes in it:
     /// the text and all other properties can be those of the user.
     ///
-    /// None if its properties cannot be changed. Then it stays as it is, and the
-    /// raw file gets a note of its own.
+    /// If its properties cannot be changed, it stays as it is.
     fn rename_note(
         &self,
         engine: &NativeVaultEngine,
@@ -474,74 +652,140 @@ impl IngestWorker {
         raw: &RawFile,
         current_hash: &str,
         new_note_path: &str,
-    ) -> Result<Option<String>, IngestError> {
+    ) -> Result<Followed, IngestError> {
         let old_path = VaultPath::new(sidecar.note_path.clone());
-        // Read again, because the user can have saved it since the scan.
-        let old = engine
-            .read(&self.vault_root, &old_path)
-            .map_err(|error| write_error(&old_path, error))?;
         let (old_name, new_name) = (file_name(&sidecar.source_path), file_name(&raw.rel_path));
-        let changed = change_properties(&old, |properties| {
-            // Another title is that of the document, or of the user.
-            match properties.get("title").and_then(|title| title.as_str()) {
-                Some(title) if title == old_name => properties.set("title", new_name),
-                Some(title) if title == stem(old_name) => {
-                    properties.set("title", stem(new_name));
+        for _ in 0..MAX_TRIES {
+            // Read again, because the user can have saved it since the scan.
+            let old = match engine.read(&self.vault_root, &old_path) {
+                Ok(old) => old,
+                // Another pass can have moved it.
+                Err(NotesmithError::NoteNotFound { .. }) => return Ok(Followed::No),
+                Err(error) => return Err(write_error(&old_path, error)),
+            };
+            let changed = change_properties(&old, |properties| {
+                // Another title is that of the document, or of the user.
+                match properties.get("title").and_then(|title| title.as_str()) {
+                    Some(title) if title == old_name => properties.set("title", new_name),
+                    Some(title) if title == stem(old_name) => {
+                        properties.set("title", stem(new_name));
+                    }
+                    _ => {}
                 }
-                _ => {}
+                properties.set("source_path", raw.rel_path.as_str());
+                properties.set("source_hash", current_hash);
+                if let Some(mtime) = file_mtime(&raw.abs_path) {
+                    properties.set("source_mtime", rfc3339(mtime));
+                }
+                properties.set("ingested_at", rfc3339(self.now));
+            });
+            let note = match changed {
+                Ok(note) => note,
+                Err(reason) => {
+                    tracing::warn!(
+                        item = %raw.rel_path,
+                        stage = "rename",
+                        reason = %reason,
+                        note = %old_path,
+                        "the note stays as it is; the renamed file gets a new one"
+                    );
+                    return Ok(Followed::No);
+                }
+            };
+            if sidecar.note_path == new_note_path {
+                if self.write_unchanged(engine, &old_path, &old, &note)? {
+                    return Ok(Followed::To(new_note_path.to_string()));
+                }
+                continue;
             }
-            properties.set("source_path", raw.rel_path.as_str());
-            properties.set("source_hash", current_hash);
-            if let Some(mtime) = file_mtime(&raw.abs_path) {
-                properties.set("source_mtime", rfc3339(mtime));
+            let (path, created) = self.create_note(engine, new_note_path, &raw.rel_path, &note)?;
+            let Some(created) = created else {
+                // There is a note about this file already, which can have additions as well. So
+                // both stay. If another pass has just made it, that pass deletes the old one.
+                return Ok(Followed::To(path.to_string()));
+            };
+            match delete_unchanged(&self.vault_root, &old_path, &blake3_of(&old)) {
+                // It was saved meanwhile, so the new note is without that.
+                Ok(false) => {
+                    let _ = delete_unchanged(&self.vault_root, &path, &created.hash);
+                }
+                Ok(true) | Err(NotesmithError::NoteNotFound { .. }) => {
+                    return Ok(Followed::To(path.to_string()));
+                }
+                Err(error) => {
+                    tracing::warn!(
+                        item = %raw.rel_path,
+                        stage = "rename",
+                        reason = %error,
+                        note = %old_path,
+                        "the old note could not be deleted"
+                    );
+                    return Ok(Followed::To(path.to_string()));
+                }
             }
-            properties.set("ingested_at", rfc3339(self.now));
-        });
-        let note = match changed {
-            Ok(note) => note,
-            Err(reason) => {
-                tracing::warn!(
-                    item = %raw.rel_path,
-                    stage = "rename",
-                    reason = %reason,
-                    note = %old_path,
-                    "the note stays as it is; the renamed file gets a new one"
-                );
-                return Ok(None);
-            }
-        };
-        if sidecar.note_path == new_note_path {
-            self.write_note(engine, new_note_path, &note)?;
-            return Ok(Some(new_note_path.to_string()));
         }
-        let note_path = self.create_note(engine, new_note_path, &raw.rel_path, &note)?;
-        let _ = engine.delete(&self.vault_root, &old_path);
-        Ok(Some(note_path))
+        Ok(Followed::Later)
+    }
+
+    /// The notes with new texts of a renamed document say where it and its note are now. They stay
+    /// where they are.
+    fn take_seconds_along(
+        &self,
+        engine: &NativeVaultEngine,
+        seconds: &[SecondNote],
+        sidecar: &Sidecar,
+        raw: &RawFile,
+        note_path: &str,
+    ) {
+        for second in seconds.iter().filter(|s| s.from == sidecar.source_path) {
+            let path = VaultPath::new(second.note_path.as_str());
+            let to_text = |error: NotesmithError| error.to_string();
+            let changed = change_note(engine, &self.vault_root, &path, to_text, |old| {
+                let changed = change_properties(old, |properties| {
+                    properties.set("belongs_to", link_to(note_path));
+                    properties.set("new_text_from", raw.rel_path.as_str());
+                });
+                let changed = changed.map_err(|reason| reason.to_string())?;
+                Ok(apply_save_pipeline(&changed))
+            });
+            let reason = match changed {
+                Ok(WriteResult::Written { .. }) => continue,
+                Ok(WriteResult::Conflict { .. }) => "it is saved all the time".to_string(),
+                Err(reason) => reason,
+            };
+            tracing::warn!(
+                item = %raw.rel_path,
+                stage = "rename",
+                reason = %reason,
+                note = %path,
+                "the note with the new text still names the old file"
+            );
+        }
     }
 
     /// Save the first note about `source_path`, and return where it is. A note that is about
-    /// something else keeps its name and its content; the new one gets a number then.
+    /// something else keeps its name and its content; the new one gets a number then. If there is a
+    /// note about `source_path` already, which the scan did not see, nothing is saved, and the
+    /// second value is None.
     fn create_note(
         &self,
         engine: &NativeVaultEngine,
         wanted: &str,
         source_path: &str,
         content: &str,
-    ) -> Result<String, IngestError> {
+    ) -> Result<(VaultPath, Option<CreatedNote>), IngestError> {
         let content = apply_save_pipeline(content);
         let wanted = VaultPath::new(wanted);
         let mut path = wanted.clone();
         for number in 1.. {
             match create_note_at(&self.vault_root, &path, &content) {
-                Ok(_) => return Ok(path.to_string()),
+                Ok(created) => return Ok((path, Some(created))),
                 Err(NotesmithError::AlreadyExists { .. }) => {}
                 Err(error) => return Err(write_error(&path, error)),
             }
-            // Ours after all: another pass made it just now, or it is in a linked folder, which
-            // the scan does not enter. Without this, every pass would add one more.
+            // Without this, every pass would add one more.
             if self.is_about(engine, &path, source_path) {
-                self.write_note(engine, path.as_str(), &content)?;
-                return Ok(path.to_string());
+                return Ok((path, None));
             }
             path = numbered(&wanted, number);
         }
@@ -550,67 +794,62 @@ impl IngestWorker {
 
     fn is_about(&self, engine: &NativeVaultEngine, note: &VaultPath, source_path: &str) -> bool {
         engine.read(&self.vault_root, note).is_ok_and(|content| {
-            parse_note(&VaultName::new(String::new()), note, &content)
-                .frontmatter
-                .is_some_and(|fields| fields.get_str("source_path") == Some(source_path))
+            let properties = properties_of(&content);
+            said(&properties, "source_path") == Some(source_path)
+                && !properties.contains_key("new_text_from")
         })
     }
 
-    fn write_note(
+    /// Save `note`, but only if the note still is `old`. Returns whether it was saved.
+    fn write_unchanged(
         &self,
         engine: &NativeVaultEngine,
-        note_path: &str,
-        content: &str,
-    ) -> Result<(), IngestError> {
-        let finalized = apply_save_pipeline(content);
-        engine
-            .write(
-                &self.vault_root,
-                &VaultPath::new(note_path.to_string()),
-                None,
-                &finalized,
-            )
-            .map_err(|error| write_error(&VaultPath::new(note_path), error))?;
-        Ok(())
+        path: &VaultPath,
+        old: &str,
+        note: &str,
+    ) -> Result<bool, IngestError> {
+        let note = apply_save_pipeline(note);
+        let written = engine.write(&self.vault_root, path, Some(&blake3_of(old)), &note);
+        match written {
+            Ok(WriteResult::Written { .. }) => Ok(true),
+            Ok(WriteResult::Conflict { .. }) | Err(NotesmithError::NoteNotFound { .. }) => {
+                Ok(false)
+            }
+            Err(error) => Err(write_error(path, error)),
+        }
     }
 
-    /// Render a full sidecar note (provenance frontmatter + extracted body).
-    #[allow(clippy::too_many_arguments)]
-    fn render_note(
-        &self,
-        title: &str,
-        source_type: &str,
-        source_path: &str,
-        source_hash: &str,
-        source_mtime: Option<DateTime<Utc>>,
-        status: &str,
-        unit: Option<(String, usize)>,
-        reason: Option<&str>,
-        body: &str,
-    ) -> String {
+    /// Render a full sidecar note (provenance frontmatter + extracted body), or
+    /// the note with the new text that belongs to the note at `beside`.
+    fn render_note(&self, document: &Document, beside: Option<&str>) -> String {
+        let text = text_of(document);
         let mut fm = serde_yaml::Mapping::new();
-        fm_put(&mut fm, "title", title.into());
-        fm_put(&mut fm, "source_type", source_type.into());
-        fm_put(&mut fm, "source_path", source_path.into());
-        fm_put(&mut fm, "source_hash", source_hash.into());
-        if let Some(mtime) = source_mtime {
-            fm_put(&mut fm, "source_mtime", rfc3339(mtime).into());
+        fm_put(&mut fm, "title", document.title.as_str().into());
+        fm_put(&mut fm, "source_type", document.source_type.as_str().into());
+        let source_path = document.source_path.as_str();
+        match beside {
+            None => fm_put(&mut fm, "source_path", source_path.into()),
+            // Not `source_path`, which says that a note is the one of a document.
+            Some(note_path) => {
+                fm_put(&mut fm, "belongs_to", link_to(note_path).into());
+                fm_put(&mut fm, "new_text_from", source_path.into());
+            }
         }
-        fm_put(&mut fm, "ingested_at", rfc3339(self.now).into());
-        fm_put(&mut fm, "status", status.into());
-        if let Some((field, count)) = unit {
-            fm_put(&mut fm, &field, (count as u64).into());
+        fm_put(&mut fm, "source_hash", document.source_hash.as_str().into());
+        if let Some(mtime) = &document.source_mtime {
+            fm_put(&mut fm, "source_mtime", mtime.as_str().into());
         }
-        if let Some(reason) = reason {
-            fm_put(&mut fm, "reason", reason.into());
+        fm_put(&mut fm, "ingested_at", document.ingested_at.as_str().into());
+        fm_put(&mut fm, "status", document.status.into());
+        if let Some((field, count)) = &document.count {
+            fm_put(&mut fm, field, (*count as u64).into());
         }
+        if let Some(reason) = &document.reason {
+            fm_put(&mut fm, "reason", reason.as_str().into());
+        }
+        fm_put(&mut fm, "text_hash", update::hash_text(&text).into());
         let yaml = serde_yaml::to_string(&serde_yaml::Value::Mapping(fm)).unwrap_or_default();
-        let heading = format!("---\n{yaml}---\n\n# {title}\n");
-        match body {
-            "" => heading,
-            _ if ends_with_line(body) => format!("{heading}\n{body}"),
-            _ => format!("{heading}\n{body}\n"),
-        }
+        format!("---\n{yaml}---\n{text}")
     }
 
     /// The sidecar note path wanted for a raw file: mirror its path under the
@@ -626,15 +865,25 @@ impl IngestWorker {
         format!("{}/{}.md", self.notes_dir, base)
     }
 
-    fn scan_sidecars(&self, engine: &NativeVaultEngine) -> Result<Vec<Sidecar>, IngestError> {
+    fn scan_sidecars(
+        &self,
+        engine: &NativeVaultEngine,
+    ) -> Result<(Vec<Sidecar>, Vec<SecondNote>), IngestError> {
         let notes = engine
             .scan(&self.vault_root)
             .map_err(|error| IngestError::Scan(error.to_string()))?;
-        let mut sidecars = Vec::new();
+        let (mut sidecars, mut seconds) = (Vec::new(), Vec::new());
         for note in notes {
             let Some(frontmatter) = &note.frontmatter else {
                 continue;
             };
+            if let Some(from) = frontmatter.get_str("new_text_from") {
+                seconds.push(SecondNote {
+                    note_path: note.path.to_string(),
+                    from: from.to_string(),
+                });
+                continue;
+            }
             let Some(source_path) = frontmatter.get_str("source_path") else {
                 continue;
             };
@@ -654,7 +903,8 @@ impl IngestWorker {
                 status,
             });
         }
-        Ok(sidecars)
+        seconds.sort_by(|a: &SecondNote, b| a.note_path.cmp(&b.note_path));
+        Ok((sidecars, seconds))
     }
 
     fn scan_raw_files(&self) -> Vec<RawFile> {
@@ -697,12 +947,6 @@ impl IngestWorker {
     }
 }
 
-/// The content of a sidecar note, and how the extraction went.
-struct ExtractedNote {
-    content: String,
-    outcome: ItemOutcome,
-}
-
 fn write_error(path: &VaultPath, error: NotesmithError) -> IngestError {
     IngestError::Write {
         path: path.to_string(),
@@ -732,6 +976,11 @@ fn fm_put(fm: &mut serde_yaml::Mapping, key: &str, value: serde_yaml::Value) {
     fm.insert(serde_yaml::Value::from(key), value);
 }
 
+/// The hash by which the vault knows the content of a note.
+fn blake3_of(content: &str) -> String {
+    blake3::hash(content.as_bytes()).to_hex().to_string()
+}
+
 fn hash_bytes(bytes: &[u8]) -> String {
     let mut hasher = Sha256::new();
     hasher.update(bytes);
@@ -744,6 +993,7 @@ fn ledger_status(outcome: &ItemOutcome) -> Option<&'static str> {
     match outcome {
         ItemOutcome::Ingested => Some("ingested"),
         ItemOutcome::Reingested => Some("reingest"),
+        ItemOutcome::Kept => Some("kept"),
         ItemOutcome::Renamed => Some("renamed"),
         ItemOutcome::Failed => Some("failed"),
         ItemOutcome::Unsupported => Some("unsupported"),
@@ -803,7 +1053,8 @@ mod tests {
             ("a\rb\r", ""),
             ("```\ncode   \n```", "\n"),
         ] {
-            let note = worker.render_note("T", "pdf", "raw/t", "h", None, "s", None, None, text);
+            let document = update::tests::document("T", text);
+            let note = worker.render_note(&document, None);
             let saved = apply_save_pipeline(&note);
             let (_, body) = saved.split_once("\n# T\n\n").unwrap();
             assert_eq!(body, format!("{text}{end}"));
@@ -877,6 +1128,7 @@ mod tests {
     fn ledger_status_skips_only_unchanged() {
         assert_eq!(ledger_status(&ItemOutcome::Ingested), Some("ingested"));
         assert_eq!(ledger_status(&ItemOutcome::Reingested), Some("reingest"));
+        assert_eq!(ledger_status(&ItemOutcome::Kept), Some("kept"));
         assert_eq!(ledger_status(&ItemOutcome::Renamed), Some("renamed"));
         assert_eq!(ledger_status(&ItemOutcome::Failed), Some("failed"));
         assert_eq!(

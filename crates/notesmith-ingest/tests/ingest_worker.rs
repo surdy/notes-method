@@ -675,3 +675,293 @@ fn a_note_that_cannot_follow_its_document_stays() {
     let new = fs::read_to_string(root.join("ingested/new.md")).unwrap();
     assert!(new.contains("portable content"));
 }
+
+/// Put a new version of `raw/talk.pdf` there, and run a pass.
+fn new_version(root: &Path, text: &str) -> notesmith_ingest::IngestReport {
+    write_raw(root, "raw/talk.pdf", &sample_pdf(&[text]));
+    worker(root).run().unwrap()
+}
+
+/// Change a note in `ingested` as the user does in any program.
+fn edit(root: &Path, name: &str, change: impl Fn(String) -> String) -> String {
+    let changed = change(note(root, name));
+    fs::write(root.join("ingested").join(name), &changed).unwrap();
+    changed
+}
+
+/// The lines without those that say when and from which file.
+fn own_lines(note: &str) -> Vec<&str> {
+    let names = ["source_hash:", "source_mtime:", "updated:", "text_hash:"];
+    let is_ours = |line: &&str| names.iter().any(|name| line.starts_with(name));
+    note.split('\n').filter(|line| !is_ours(line)).collect()
+}
+
+#[test]
+fn a_changed_document_leaves_the_properties_of_the_user_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    new_version(root, "version one");
+    let mine = edit(root, "talk.md", |note| {
+        note.replacen("---\n", "---\n# mine\ntags: [a,  'b']   # why\n", 1)
+            .replace("status: ingested", "status: 'reading' # now")
+    });
+
+    let report = new_version(root, "version two");
+    assert_eq!((report.reingested(), report.kept()), (1, 0));
+    let found = note(root, "talk.md");
+    assert!(found.contains("version two") && !found.contains("version one"));
+    let wanted = mine.replace("version one", "version two");
+    assert_eq!(own_lines(&found), own_lines(&wanted));
+    assert_eq!(notes(root), ["talk.md"]);
+    assert_eq!(worker(root).run().unwrap().unchanged(), 1);
+}
+
+#[test]
+fn a_text_of_the_user_stays_and_the_new_one_goes_beside_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    new_version(root, "version one");
+    let mine = edit(root, "talk.md", |note| note + "\nMy thoughts  \n\n\n");
+
+    let report = new_version(root, "version two");
+    assert_eq!((report.kept(), report.reingested()), (1, 0));
+    let item = &report.items[0];
+    assert_eq!(item.note_path, "ingested/talk.md");
+    let second = Some("ingested/talk (new text).md");
+    assert_eq!(item.new_text_path.as_deref(), second);
+    assert_eq!(own_lines(&note(root, "talk.md")), own_lines(&mine));
+    let new = note(root, "talk (new text).md");
+    assert!(new.contains("version two"));
+    assert!(new.contains("belongs_to: '[[ingested/talk]]'\n"), "{new}");
+    assert!(new.contains("new_text_from: raw/talk.pdf\n"), "{new}");
+    assert!(!new.contains("source_path"), "{new}");
+    let log = fs::read_to_string(root.join("raw/log.md")).unwrap();
+    let last = log.lines().last().unwrap();
+    assert!(
+        last.contains("| ingested/talk.md | status=kept |"),
+        "{last}"
+    );
+    assert!(last.ends_with("| new_text=ingested/talk (new text).md"));
+
+    // Nothing more comes until the document changes, also not if the second note is deleted.
+    let both = ["talk (new text).md", "talk.md"];
+    assert_eq!(worker(root).run().unwrap().unchanged(), 1);
+    assert_eq!(notes(root), both);
+    fs::remove_file(root.join("ingested/talk (new text).md")).unwrap();
+    let report = worker(root).run().unwrap();
+    assert_eq!((report.unchanged(), report.items.len()), (1, 1));
+    assert!(report.orphaned.is_empty());
+    assert_eq!(notes(root), ["talk.md"]);
+
+    // Nobody has changed the second note, so it gets the next text.
+    new_version(root, "version three");
+    assert_eq!(new_version(root, "version four").kept(), 1);
+    assert_eq!(notes(root), both);
+    let new = note(root, "talk (new text).md");
+    assert!(new.contains("version four") && !new.contains("version three"));
+
+    // After a change, it stays as well.
+    let second = edit(root, "talk (new text).md", |note| note + "mine too\n");
+    let report = new_version(root, "version five");
+    let third = "talk (new text) (1).md";
+    assert_eq!(
+        report.items[0].new_text_path,
+        Some(format!("ingested/{third}"))
+    );
+    assert_eq!(note(root, "talk (new text).md"), second);
+    assert!(note(root, third).contains("version five"));
+    assert_eq!(own_lines(&note(root, "talk.md")), own_lines(&mine));
+    assert_eq!(worker(root).run().unwrap().unchanged(), 1);
+    assert_eq!(notes(root).len(), 3);
+}
+
+#[test]
+fn a_second_note_goes_on_belonging_to_a_renamed_document() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    new_version(root, "version one");
+    edit(root, "talk.md", |note| note + "mine\n");
+    new_version(root, "version two");
+
+    fs::rename(root.join("raw/talk.pdf"), root.join("raw/new.pdf")).unwrap();
+    let report = worker(root).run().unwrap();
+    assert_eq!((report.renamed(), report.ingested()), (1, 0));
+    assert!(
+        report
+            .orphaned
+            .iter()
+            .all(|note| !note.contains("new text"))
+    );
+    assert_eq!(notes(root), ["new.md", "talk (new text).md"]);
+    let second = note(root, "talk (new text).md");
+    assert!(second.contains("new_text_from: raw/new.pdf\n"), "{second}");
+    assert!(second.contains("[[ingested/new]]"), "{second}");
+
+    write_raw(root, "raw/new.pdf", &sample_pdf(&["version three"]));
+    assert_eq!(worker(root).run().unwrap().kept(), 1);
+    assert_eq!(notes(root).len(), 2);
+    assert!(note(root, "talk (new text).md").contains("version three"));
+    assert!(note(root, "new.md").ends_with("mine\n"));
+}
+
+#[test]
+fn a_note_of_an_older_version_counts_as_changed() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    new_version(root, "version one");
+    let old = edit(root, "talk.md", |note| {
+        let lines = note.split_inclusive('\n');
+        lines.filter(|l| !l.starts_with("text_hash:")).collect()
+    });
+    assert_eq!(worker(root).run().unwrap().unchanged(), 1);
+    assert_eq!(note(root, "talk.md"), old, "nothing to do, nothing saved");
+
+    assert_eq!(new_version(root, "version two").kept(), 1);
+    assert_eq!(own_lines(&note(root, "talk.md")), own_lines(&old));
+    assert!(note(root, "talk (new text).md").contains("version two"));
+}
+
+#[test]
+fn a_note_whose_properties_cannot_be_changed_stays_as_it_is() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let mine = "---\n{source_path: raw/talk.pdf, source_hash: old}\n---\nmine";
+    write_raw(root, "ingested/talk.md", mine.as_bytes());
+    let report = new_version(root, "version two");
+    assert_eq!(report.kept(), 1);
+    assert_eq!(note(root, "talk.md"), mine);
+    assert!(note(root, "talk (new text).md").contains("version two"));
+    let report = worker(root).run().unwrap();
+    assert_eq!(report.unchanged(), 1);
+    assert_eq!(notes(root).len(), 2);
+}
+
+#[test]
+fn a_note_with_the_name_of_the_second_one_is_not_touched() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    new_version(root, "version one");
+    edit(root, "talk.md", |note| note + "mine\n");
+    write_raw(root, "ingested/talk (new text).md", b"My own note\n");
+    let report = new_version(root, "version two");
+    let second = Some("ingested/talk (new text) (1).md");
+    assert_eq!(report.items[0].new_text_path.as_deref(), second);
+    assert_eq!(note(root, "talk (new text).md"), "My own note\n");
+}
+
+/// A file that cannot be read is tried in each pass. That must not save the note each time.
+#[test]
+fn a_document_that_stays_broken_saves_its_note_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    new_version(root, "version one");
+    edit(root, "talk.md", |note| note + "mine\n");
+    write_raw(root, "raw/talk.pdf", b"%PDF broken bytes");
+    let report = worker(root).run().unwrap();
+    assert_eq!(report.failed() + report.unsupported(), 1);
+    let first = note(root, "talk.md");
+    assert!(first.ends_with("mine\n") && first.contains("version one"));
+    let later = Utc.with_ymd_and_hms(2026, 7, 16, 12, 0, 0).unwrap();
+    worker(root).with_now(later).run().unwrap();
+    assert_eq!(note(root, "talk.md"), first);
+    assert_eq!(notes(root), ["talk.md"]);
+}
+
+/// The scan does not see such notes, so each pass finds them only when it wants to create one.
+#[cfg(unix)]
+#[test]
+fn a_note_in_a_linked_folder_keeps_its_additions() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("vault");
+    fs::create_dir(dir.path().join("elsewhere")).unwrap();
+    fs::create_dir(&root).unwrap();
+    std::os::unix::fs::symlink("../elsewhere", root.join("ingested")).unwrap();
+    new_version(&root, "version one");
+    let mine = edit(&root, "talk.md", |note| note + "mine\n");
+    assert_eq!(worker(&root).run().unwrap().unchanged(), 1);
+    assert_eq!(note(&root, "talk.md"), mine);
+    for text in ["version two", "version three"] {
+        assert_eq!(new_version(&root, text).kept(), 1);
+        assert_eq!(worker(&root).run().unwrap().unchanged(), 1);
+        assert_eq!(own_lines(&note(&root, "talk.md")), own_lines(&mine));
+        assert!(note(&root, "talk (new text).md").contains(text));
+        assert_eq!(notes(&root).len(), 2);
+    }
+}
+
+#[test]
+fn passes_at_the_same_time_make_one_second_note() {
+    for _ in 0..10 {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        new_version(root, "version one");
+        let mine = edit(root, "talk.md", |note| note + "mine\n");
+        write_raw(root, "raw/talk.pdf", &sample_pdf(&["version two"]));
+        let start = std::sync::Barrier::new(4);
+        std::thread::scope(|scope| {
+            for _ in 0..4 {
+                scope.spawn(|| {
+                    start.wait();
+                    worker(root).run().unwrap();
+                });
+            }
+        });
+        assert_eq!(notes(root), ["talk (new text).md", "talk.md"]);
+        assert_eq!(own_lines(&note(root, "talk.md")), own_lines(&mine));
+    }
+}
+
+/// Somebody saves the note all the time while its document changes and gets other names.
+#[test]
+fn what_is_saved_during_a_pass_is_never_lost() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    new_version(root, "version 0");
+    let done = AtomicBool::new(false);
+    let saved = std::thread::scope(|scope| {
+        let author = scope.spawn(|| {
+            let mut saved = 0;
+            while !done.load(Ordering::Relaxed) {
+                for name in ["a", "b", "talk"] {
+                    let path = format!("ingested/{name}.md").as_str().into();
+                    let engine = notesmith_vault::NativeVaultEngine;
+                    use notesmith_core::{VaultEngine, WriteResult};
+                    let Ok(old) = engine.read(root, &path) else {
+                        continue;
+                    };
+                    let changed = format!("{old}line {saved}.\n");
+                    let hash = blake3::hash(old.as_bytes()).to_hex();
+                    if let Ok(WriteResult::Written { .. }) =
+                        engine.write(root, &path, Some(hash.as_str()), &changed)
+                    {
+                        saved += 1;
+                    }
+                }
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            saved
+        });
+        let mut raw = "talk";
+        for number in 1..60 {
+            let name = ["a", "b"][number % 2];
+            let path = |name: &str| root.join(format!("raw/{name}.pdf"));
+            if number % 3 == 0 {
+                let text = format!("version {number}");
+                fs::write(path(raw), sample_pdf(&[&text])).unwrap();
+            } else if name != raw {
+                fs::rename(path(raw), path(name)).unwrap();
+                raw = name;
+            }
+            worker(root).run().unwrap();
+        }
+        done.store(true, Ordering::Relaxed);
+        author.join().unwrap()
+    });
+    assert!(saved > 10, "{saved}");
+    let all: String = notes(root).iter().map(|name| note(root, name)).collect();
+    for number in 0..saved {
+        assert!(all.contains(&format!("\nline {number}.\n")), "{number}");
+    }
+}
