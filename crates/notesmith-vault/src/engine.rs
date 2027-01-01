@@ -2,13 +2,14 @@ use crate::{
     new_folder::create_folders,
     parse_note,
     rename::{ChangeFailed, change_and_move},
-    rename_new,
+    rename_new, same_entry,
     temp_file::{TempFile, file_system_of, lock_changes, lock_move},
 };
 use notesmith_core::{
     Note, NotesmithError, VaultEngine, VaultName, VaultPath, WriteResult, is_markdown_file_name,
     is_reserved_folder, traits::Result,
 };
+use notesmith_ofm::normal_path;
 use std::{
     collections::HashMap,
     fs,
@@ -140,30 +141,14 @@ fn move_changed_with(
     replace: bool,
     between: impl FnOnce(),
 ) -> Result<WriteResult> {
-    let from_abs = from.resolve_for_writing(root)?;
-    let to_abs = to.resolve_for_writing(root)?;
-    if from_abs.is_dir() {
-        return Err(refused(from, "it is a folder, not a note"));
-    }
     // Before a folder is created for a move that is refused.
-    if let Some(conflict) = conflict(&from_abs, from, Some(expected_hash))? {
+    if let Some(conflict) = check_move(root, from, to, expected_hash, replace)? {
         return Ok(conflict);
     }
-    refuse_read_only(&from_abs, from)?;
-    if replace {
-        refuse_read_only(&to_abs, to)?;
-    }
-    let (Some(old_folder), Some(new_folder)) = (from_abs.parent(), to_abs.parent()) else {
-        return Err(refused(from, "it names no file"));
-    };
-    // Otherwise each try would leave another copy.
-    if !may_change_folder(old_folder) {
-        return Err(folder_closed(from));
-    }
-    create_folders(new_folder).map_err(|err| write_error(err, to))?;
-    // The lock below is only for one of them.
-    if file_system_of(old_folder) != file_system_of(new_folder) {
-        return Err(refused(to, OTHER_FILE_SYSTEM));
+    let from_abs = from.resolve_for_writing(root)?;
+    let to_abs = to.resolve_for_writing(root)?;
+    if let Some(folder) = to_abs.parent() {
+        create_folders(folder).map_err(|err| write_error(err, to))?;
     }
     // All that is slow, or that a full disk stops, comes before anything changes.
     let temp = TempFile::write_like(&from_abs, &to_abs, content.as_bytes())
@@ -191,6 +176,82 @@ fn move_changed_with(
     Ok(WriteResult::Written {
         hash: blake3::hash(content.as_bytes()).to_hex().to_string(),
     })
+}
+
+/// Why [`VaultEngine::move_changed`] would refuse, as far as that can be known before: what is at `to` is not looked at without
+/// `replace`, and a full disk shows only when something is written. The result is a conflict if the note has another text.
+pub fn check_move(
+    root: &Path,
+    from: &VaultPath,
+    to: &VaultPath,
+    expected_hash: &str,
+    replace: bool,
+) -> Result<Option<WriteResult>> {
+    let from_abs = from.resolve_for_writing(root)?;
+    let to_abs = to.resolve_for_writing(root)?;
+    if from_abs.is_dir() {
+        return Err(refused(from, "it is a folder, not a note"));
+    }
+    if let Some(conflict) = conflict(&from_abs, from, Some(expected_hash))? {
+        return Ok(Some(conflict));
+    }
+    refuse_read_only(&from_abs, from)?;
+    if replace {
+        refuse_read_only(&to_abs, to)?;
+        if to_abs.is_dir() {
+            return Err(write_error(ErrorKind::IsADirectory.into(), to));
+        }
+    }
+    let (Some(old_folder), Some(new_folder)) = (from_abs.parent(), to_abs.parent()) else {
+        return Err(refused(from, "it names no file"));
+    };
+    // Otherwise each try would leave another copy.
+    if !may_change_folder(old_folder) {
+        return Err(folder_closed(from));
+    }
+    // The others are made in this one. A link that leads nowhere is there as well, and no folder.
+    let is_there = |it: &&Path| it.symlink_metadata().is_ok();
+    let there = new_folder.ancestors().find(is_there);
+    let there = there.unwrap_or(new_folder);
+    if !there.is_dir() {
+        return Err(write_error(ErrorKind::NotADirectory.into(), to));
+    }
+    if !may_change_folder(there) {
+        return Err(folder_closed(to));
+    }
+    // The lock of a move is only for one of them.
+    if file_system_of(old_folder) != file_system_of(there) {
+        return Err(refused(to, OTHER_FILE_SYSTEM));
+    }
+    Ok(None)
+}
+
+/// The same for all names of one place: links to folders are followed, and folders that are not there yet are taken as they are
+/// written. A link at the place itself is not followed.
+pub fn real_place(root: &Path, path: &VaultPath) -> Result<PathBuf> {
+    let file = path.resolve_for_writing(root)?;
+    let (Some(folder), Some(name)) = (file.parent(), file.file_name()) else {
+        return Err(refused(path, "it names no file"));
+    };
+    let there = folder.ancestors().find(|it| it.exists());
+    let there = there.unwrap_or(folder);
+    let mut place = fs::canonicalize(there).unwrap_or_else(|_| there.to_path_buf());
+    // Their parts, so without a `.` between them.
+    place.extend(folder.strip_prefix(there).into_iter().flatten());
+    place.push(name);
+    Ok(match folds_names(root) {
+        true => folded(&place),
+        false => place,
+    })
+}
+
+/// Whether `a` and `A` are the same file on the disk of this vault.
+fn folds_names(root: &Path) -> bool {
+    same_entry(&root.join(".notesmith"), &root.join(".NOTESMITH"))
+}
+
+fn folded(place: &Path) -> PathBuf {
+    normal_path(&place.to_string_lossy()).to_lowercase().into()
 }
 
 const OTHER_FILE_SYSTEM: &str =
@@ -661,6 +722,32 @@ mod tests {
             .filter_map(std::result::Result::ok)
             .find(|entry| entry.file_name().to_str() == Some(name))
             .unwrap()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn all_names_of_a_place_are_the_same_place() {
+        let root = tempfile::tempdir().unwrap();
+        fs::create_dir(root.path().join("a")).unwrap();
+        std::os::unix::fs::symlink("a", root.path().join("link")).unwrap();
+        let place = |path: &str| real_place(root.path(), &VaultPath::new(path)).unwrap();
+        for (one, other) in [
+            ("a/n.md", "a/./n.md"),
+            ("a/n.md", "./a//n.md"),
+            ("a/n.md", "link/n.md"),
+            ("a/b/c/n.md", "link/b/./c/n.md"),
+            ("new/n.md", "new/./n.md"),
+        ] {
+            assert_eq!(place(one), place(other), "{one} {other}");
+        }
+        assert_ne!(place("a/n.md"), place("n.md"));
+        assert_ne!(place("new/a/n.md"), place("new/b/n.md"));
+        // On a disk where the case of letters does not matter.
+        assert_ne!(place("a/n.md"), place("a/N.md"));
+        assert_eq!(
+            folded(Path::new("a/u\u{308}.md")),
+            folded(Path::new("A/\u{dc}.md"))
+        );
     }
 
     #[cfg(unix)]

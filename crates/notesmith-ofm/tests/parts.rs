@@ -1,7 +1,7 @@
 //! The page of a note in parts. `notesmith-ofm-browser` puts them together, as the app does.
 
 use notesmith_ofm::html::{
-    Asked, At, LONGEST_HEADING, MOST_HEADINGS, MOST_PARTS, Options, Page, Part, write, write_parts,
+    Asked, At, LONGEST_HEADING, MOST_HEADINGS, MOST_PARTS, Options, Page, Part, write_parts,
     write_parts_at, write_parts_for,
 };
 use notesmith_ofm::{Files, Refusal, Resolver, parse};
@@ -30,10 +30,6 @@ impl Vault {
 
     fn page(&self, source: &str) -> Vec<Part> {
         self.page_with(source, Options::default()).unwrap().parts
-    }
-
-    fn text(&self, source: &str, options: Options) -> String {
-        write(&parse(source).unwrap(), "a.md", &options, self).unwrap()
     }
 }
 
@@ -295,8 +291,9 @@ fn a_page_without_embedded_notes_is_the_same() {
         "|a|\n|-|\n|\u{5d0}|",
     ] {
         let page = vault.page(source);
-        let html = vault.text(source, Options::default());
-        assert_eq!(page, [part("a.md", String::new(), &html)], "{source:?}");
+        assert_eq!(page.len(), 1, "{source:?}");
+        assert_eq!((&page[0].file[..], &page[0].frame[..]), ("a.md", ""));
+        assert!(!page[0].html.contains("data-ns-"), "{page:?}");
     }
 }
 
@@ -326,20 +323,15 @@ fn tasks_have_marks() {
         assert_eq!(marks, expected.collect::<Vec<_>>(), "{source:?}\n{first}");
         let boxes = first.matches("task-list-item-checkbox").count();
         assert_eq!(boxes, marks.len(), "{source:?}");
-        // Nothing else is different, and the page in one text has none.
+        // Nothing else has such a name.
         let without = |html: &str| -> String {
             let mut parts = html.split(" data-ns-mark=\"");
             let mut text = parts.next().unwrap().to_string();
             parts.for_each(|it| text += it.split_once('"').unwrap().1);
             text
         };
-        let text = vault.text(source, Options::default());
-        // But for that of the note, which only goes in parts.
-        let of_note = " data-ns-mark=\"00000000000000ab 3\"";
-        let text = text.replacen(of_note, "", source.matches("data-ns-mark").count());
-        assert!(!text.contains("data-ns-"), "{text}");
         if page.len() == 1 {
-            assert_eq!(without(first), text);
+            assert!(!without(first).contains("data-ns-"), "{first}");
         }
         for other in &page[1..] {
             assert!(!other.html.contains("data-ns-"), "{other:?}");
@@ -515,17 +507,6 @@ fn a_note_cannot_have_the_attributes() {
     assert!(page[0].html.contains(cleaned));
     assert_eq!(page[0].html.matches("data-ns-").count(), 1, "{page:?}");
     assert_eq!(page[1].html, format!("<p dir=\"auto\">{cleaned}</p>"));
-    // In one text nothing of the writer has such a name, and so a note can.
-    assert_eq!(
-        vault.text("<i data-ns-a=x>y</i>", Options::default()),
-        "<p dir=\"auto\"><i data-ns-a=\"x\">y</i></p>"
-    );
-    let html = vault.text("![[b]]", Options::default());
-    let kept = "<b data-ns-part=\"00000000000000ab 1\" data-ns-mark=\"00000000000000ab 1\" data-ns-at=\"1\" data-nsx=\"2\" data-ns-=\"\">a</b>";
-    assert!(
-        html.contains(&format!("<p dir=\"auto\">{kept}</p>")),
-        "{html}"
-    );
     // Nor in a name or a text of its own.
     let page = vault.page("![[b|x\" data-ns-part=\"1]] `data-ns-part=\"1\"`");
     assert!(
@@ -775,39 +756,33 @@ fn notes_in_one_another_take_little_stack() {
     assert!(most < Some(4_500), "{all:?}");
 }
 
-/// The page in one text. That is only the same as long as no note has HTML.
-fn joined(parts: &[Part], number: usize) -> String {
+/// Without the numbers of parts and tasks, and the ends of the ids of footnotes, which are others for each note.
+fn without_numbers(html: &str) -> String {
     let mut text = String::new();
-    let mut rest = parts[number].html.as_str();
-    while let Some((before, behind)) = rest.split_once(" data-ns-part=\"00000000000000ab ") {
-        let (number, behind) = behind.split_once("\">").unwrap();
-        let number: usize = number.parse().unwrap();
-        let Part { frame, html, .. } = &parts[number];
-        if frame.contains("mod-generic") || !frame.contains("markdown-preview-view") {
-            assert_eq!(html, "");
-            text += &format!("{before}>{frame}");
-            rest = behind;
-            continue;
-        }
-        let (start, end) = frame.split_once("</div></div>").unwrap();
-        assert!(start.contains("</div><div") && end.is_empty());
-        text += &format!("{before}>{start}{}</div></div>", joined(parts, number));
-        rest = behind;
+    for (at, piece) in html.split("=\"00000000000000ab ").enumerate() {
+        let rest = piece.split_once('"').map_or(piece, |(_, rest)| rest);
+        text += if at == 0 { piece } else { rest };
     }
-    text + rest
+    let is_digit = |it: char| matches!(it, '0'..='9' | 'a'..='f');
+    let mut result = String::new();
+    for (at, piece) in text.split('-').enumerate() {
+        let is_end = at > 0 && piece.len() >= 16 && piece.chars().take(16).all(is_digit);
+        result += if at > 0 { "-" } else { "" };
+        result += if is_end { &piece[16..] } else { piece };
+    }
+    result.replace(" data-ns-mark", "")
 }
 
-/// Nothing of the text is lost, and each part is in the right place.
+/// Each part is what its note is alone, and stands in its place once.
 #[test]
-fn the_parts_make_the_page() {
-    const PIECES: [&str; 26] = [
+fn a_part_is_the_page_of_its_note() {
+    const PIECES: [&str; 25] = [
         "![[d.zip]]",
         "![[e.canvas]]",
         "![[b]]",
         "![[a]]",
         "![[c]]",
         "![[b#c]]",
-        "![[#^d]]",
         "[^1]",
         "\n[^1]: ",
         "^[",
@@ -841,8 +816,17 @@ fn the_parts_make_the_page() {
     } else {
         20_000
     } {
-        let mut text = || -> String { (0..next(14)).map(|_| PIECES[next(PIECES.len())]).collect() };
-        let (of_a, of_b, of_c) = (text(), text(), text());
+        let mut text = |embeds: &[&str]| -> String {
+            let pieces = (0..next(14)).map(|_| PIECES[next(PIECES.len())]);
+            pieces
+                .filter(|it| !it.starts_with("![[") || embeds.contains(it))
+                .collect()
+        };
+        // Not in a circle, or how deep a note is would count.
+        let files = ["![[d.zip]]", "![[e.canvas]]"];
+        let of_c = text(&files);
+        let of_b = text(&[&files[..], &["![[c]]"]].concat());
+        let of_a = text(&[&files[..], &["![[c]]", "![[b]]", "![[b#c]]"]].concat());
         let vault = Vault::new(&[
             ("a.md", ""),
             ("b.md", &of_b),
@@ -850,35 +834,29 @@ fn the_parts_make_the_page() {
             ("d.zip", ""),
             ("e.canvas", ""),
         ]);
-        let whole = vault.text(&of_a, Options::default());
-        let mut page = vault.page(&of_a);
-        // The page in one text goes on.
-        if page.len() == MOST_PARTS {
-            continue;
-        }
-        count += page.len() - 1;
-        let marks = page[0].html.split(" data-ns-mark=\"");
-        page[0].html = marks
-            .enumerate()
-            .map(|(at, it)| {
-                if at == 0 {
-                    it
-                } else {
-                    it.split_once('"').unwrap().1
-                }
-            })
+        let page = vault.page(&of_a);
+        let places: Vec<usize> = page
+            .iter()
+            .flat_map(|it| it.html.split(" data-ns-part=\"00000000000000ab ").skip(1))
+            .map(|it| it.split_once('"').unwrap().0.parse().unwrap())
             .collect();
-        let joined = joined(&page, 0);
-        let at = joined
-            .bytes()
-            .zip(whole.bytes())
-            .take_while(|(a, b)| a == b);
-        let at = at.count().saturating_sub(100);
-        let (ours, theirs) = (joined.get(at..), whole.get(at..));
-        assert!(
-            joined == whole,
-            "{of_a:?} {of_b:?} {of_c:?}\n{ours:?}\n{theirs:?}"
-        );
+        let mut sorted = places.clone();
+        sorted.sort_unstable();
+        assert!(sorted.into_iter().eq(1..page.len()), "{of_a:?} {places:?}");
+        let alone = |text: &str| without_numbers(&vault.page(text)[0].html);
+        let (alone_b, alone_c) = (alone(&of_b), alone(&of_c));
+        for part in &page[1..] {
+            let expected = match &part.file[..] {
+                // Only a part of its note.
+                "b.md" if part.frame.contains("title\"></div>") => continue,
+                "b.md" => &alone_b,
+                "c.md" => &alone_c,
+                _ => "",
+            };
+            let html = without_numbers(&part.html);
+            assert_eq!(html, *expected, "{of_a:?} {of_b:?} {of_c:?}");
+            count += 1;
+        }
     }
     assert!(count > 1_000, "{count}");
 }
@@ -1078,15 +1056,13 @@ fn a_note_cannot_have_the_mark_of_a_place() {
     assert!(!page[0].html.contains("data-ns-at"));
 }
 
-/// With or without parts, in an embedded note a comment before a table is something beside it.
+/// In an embedded note a comment before a table is something beside it.
 #[test]
 fn a_table_behind_a_comment_in_an_embedded_note() {
     let table = "|a|\n|-|\n|b|";
     let vault = Vault::new(&[("b.md", &format!("<!-- c -->\n{table}"))]);
     let page = vault.page("![[b]]");
     assert!(page[1].html.contains("<td>b</td>"), "{page:?}");
-    let page = vault.text("![[b]]", Options::default());
-    assert!(page.contains("<td>b</td>"), "{page}");
 }
 
 fn asked(source: &str, asked: Asked) -> Page {
@@ -1305,7 +1281,7 @@ fn the_text_before_a_place_counts_as_it_is_shown() {
         ("a <b title='rocket'>x</b>".into(), "p", None),
         ("a <script>rocket</script>".into(), "p", None),
         ("<div>a <!-- rocket --></div>".into(), "span", None),
-        // A browser moves text that is in a table and in none of its cells.
+        // A browser moves text that is in a table and in none of its cells, and the page has it there.
         (
             "<table><tr><td>a</td><td>rocket</td></tr></table>".into(),
             "span",
@@ -1314,17 +1290,17 @@ fn the_text_before_a_place_counts_as_it_is_shown() {
         (
             "<table>x<tr><td>a</td><td>rocket</td></tr></table>".into(),
             "span",
-            None,
+            Some(2),
         ),
         (
             "<table><tr><td>a</td><td>rocket</td></tr>x</table>".into(),
             "span",
-            None,
+            Some(2),
         ),
         (
             "<table><tr><td>a</td></tr>rocket</table>".into(),
             "span",
-            None,
+            Some(0),
         ),
         (
             "<table><tr><td>rocket</td></tr><textarea>x</textarea></table>".into(),
@@ -1334,9 +1310,112 @@ fn the_text_before_a_place_counts_as_it_is_shown() {
         (
             "<table><tr><td>rocket</td></tr> < </table>".into(),
             "span",
-            None,
+            Some(3),
         ),
         ("<table>x</table><p>rocket</p>".into(), "span", Some(1)),
+        (
+            "a <table><tr><td>b</td></tr>c rocket</table>".into(),
+            "p",
+            Some(4),
+        ),
+        (
+            "<table><tr><td>a</td></tr>b &amp rocket d<tr><td>e</td></tr></table>".into(),
+            "span",
+            Some(4),
+        ),
+        (
+            "<table><tr><td>a</td></tr>b< rocket<tr><td>c</td></tr></table>".into(),
+            "span",
+            Some(3),
+        ),
+        (
+            "<table><tr><td>a</td></tr><x-y> <x-y>b</x-y> </x-y><tr><td>rocket</td></tr></table>"
+                .into(),
+            "span",
+            Some(4),
+        ),
+        (
+            // White space in an element that goes before the table goes with it, so there is no number. That goes for the element with the place too.
+            "<table>a<caption>rocket</caption><b> </b></table>".into(),
+            "span",
+            None,
+        ),
+        (
+            "<table><i>\n\nb</i> <tr><td>rocket</table>".into(),
+            "p",
+            None,
+        ),
+        (
+            "<table><caption>a rocket</caption>b</table>".into(),
+            "span",
+            Some(3),
+        ),
+        (
+            "<table>b<caption>a</caption><tr><td>c</td></tr>rocket</table>".into(),
+            "span",
+            Some(1),
+        ),
+        (
+            "<table><tr><td>a</td></tr>rocket<b>x</b></table>".into(),
+            "span",
+            Some(0),
+        ),
+        // In the cell of another table.
+        (
+            "<table><tr><td>a<table><tr><td>b</td></tr>rocket</table></td></tr></table>".into(),
+            "span",
+            Some(1),
+        ),
+        (
+            "<table><tr><td>a<table><tr><td>rocket</td></tr>b</table></td></tr></table>".into(),
+            "span",
+            Some(2),
+        ),
+        (
+            "<table>c<tr><td>a<table><tr><td>rocket</td></tr>b</table></td></tr></table>".into(),
+            "span",
+            Some(3),
+        ),
+        // The page has it where the note has it, and the browser does not, because something else is before it that moves.
+        (
+            "<table><b>a</b>rocket<tr><td>b</td></tr></table>".into(),
+            "span",
+            None,
+        ),
+        (
+            "<table><tr><td>rocket</td></tr><b>a</b> b</table>".into(),
+            "span",
+            None,
+        ),
+        (
+            "<table><tr><td>rocket</td></tr><b>a</b><tr><x-y> </x-y></tr></table>".into(),
+            "span",
+            None,
+        ),
+        (
+            "<table><b>a</b>c<tr><td>b<table>d<tr><td>rocket</td></tr></table></td></tr></table>"
+                .into(),
+            "span",
+            None,
+        ),
+        (
+            "<table><tr><td>rocket</td></tr><b></b><x-y> </x-y></table>".into(),
+            "span",
+            None,
+        ),
+        // The element of the place is in a value, so it counts from the start of the page. A cell that starts within the tag of another one, and quotation marks without an end.
+        (
+            "<table><tr><td<b>a rocket</td></tr></table>".into(),
+            "span",
+            Some(2),
+        ),
+        ("<p>a</p><p title=\"b\n\nc rocket".into(), "", Some(3)),
+        ("<p title=\"b\n\nc\">d rocket</p>".into(), "", Some(2)),
+        (
+            "<div title=\"b\n\n# c\n\nd\">e rocket</div>".into(),
+            "p",
+            Some(5),
+        ),
         (
             "ab\n\n<table><tr>\n\nb rocket\n\n</tr></table>".into(),
             "p",
@@ -1399,4 +1478,130 @@ fn a_place_right_behind_a_tag_is_marked_once() {
         let plain = asked(source, Asked::default());
         assert_eq!(html.replace(&span, ""), plain.parts[0].html);
     }
+}
+
+/// Whatever can be asked for changes nothing but the marks, also where a tag of the note goes on into what the writer has marked.
+#[test]
+fn a_page_is_the_same_with_all_that_is_asked_for() {
+    const MARKS: [&str; 4] = ["heading", "mark", "at", "part"];
+    let sources = [
+        "<td title=\"a\n\n# b\n\nc rocket\">d</td>",
+        "<div title=\"a\n\n# b\n\n- [ ] c\n\n# d\n\ne rocket",
+        "<div title=\"a\n\n# b\n\n`c` rocket",
+        "<div title='a\n\n# b\n\n- [ ] c\n\n# d' lang=x>e rocket</div>",
+        "<div title=\"a\n\n# b\" lang=x>c rocket",
+        "<div\n\n# b\n\nc>d rocket",
+        "<div title=\n\n# b\n\nc>d rocket",
+        "<div title=\"a\n\n- [ ] c\n\n# d\" lang=x>e rocket",
+        "<div title=\"a\n\n# b\n",
+        "<table><tr><td>\n\n# a\n\n</td></tr>b rocket\n\n# c\n\n- [ ] d\n\n</table>",
+        "<table><tr>\n\n# a\n\n- [ ] b rocket\n\n<td>c</td></tr></table>",
+        "<pre><code class=\"language-js\">a ![[b]] rocket\n\n# c\n\n</code></pre>",
+        "<table>a<td<b>![[b]] rocket</table>\n\n# c",
+        // The author typed what looks like a mark.
+        "<div title='a\n\n# b data-ns-heading=foo\n\nc'>rocket",
+        "<div title='a\n\n# b data-ns-mark=\"foo\" data-ns-heading=\"\n\n- [ ] c'>rocket",
+        "<textarea>a\n\n# b data-ns-heading=\"foo\"\n\n- [ ] c rocket",
+        "<select><option>a\n\n# b\n\n- [ ] c rocket",
+        "<title>a\n\n# b\n\n- [ ] c rocket</title>",
+        "<textarea>a\n\n![[b]]\n\n# b rocket",
+        "<div title='a\n\n![[b]]\n\n# b'>rocket",
+    ];
+    for source in sources {
+        let without = |html: &str| {
+            let mut left = html.replace("<span data-ns-at=\"00000000000000ab\"></span>", "");
+            for mark in MARKS {
+                let start = format!(" data-ns-{mark}=\"00000000000000ab");
+                while let Some(at) = left.find(&start) {
+                    let end = at + start.len() + left[at + start.len()..].find('"').unwrap() + 1;
+                    left.replace_range(at..end, "");
+                }
+            }
+            left
+        };
+        let plain = asked(source, Asked::default());
+        for at in source.char_indices().map(|(at, _)| at) {
+            let page = asked(
+                source,
+                Asked {
+                    at: Some(At::Byte(at)),
+                    has_headings: true,
+                },
+            );
+            let html = &page.parts[0].html;
+            assert_eq!(
+                without(html),
+                without(&plain.parts[0].html),
+                "{source:?} {at}"
+            );
+            assert!(!without(html).contains("00000000000000ab"), "{html}");
+            assert!(!html.contains('\0'), "{html}");
+        }
+    }
+}
+
+/// The value of an attribute has all that the author typed, and nothing of the marks.
+#[test]
+fn a_typed_mark_is_text() {
+    for typed in [
+        "data-ns-heading=foo",
+        "data-ns-mark=foo",
+        "data-ns-heading",
+        "data-ns-part=\"0 1\"",
+        "dir=auto",
+        "dir=\"auto\"",
+    ] {
+        let source = format!("<div title='a\n\n# b {typed}\n\nc'>d");
+        let value = format!("&quot;b {}&quot;", typed.replace('"', "&quot;"));
+        let html = asked(
+            &source,
+            Asked {
+                at: None,
+                has_headings: true,
+            },
+        )
+        .parts[0]
+            .html
+            .clone();
+        assert!(html.contains(&value), "{value}\n{html}");
+        assert!(!html.contains("00ab"), "{html}");
+    }
+}
+
+/// A `<` that is only a sign is written as an entity.
+#[test]
+fn a_sign_is_found() {
+    for (source, before) in [
+        ("<p>a < b < c</p>", Some(2)),
+        ("<table><tr><td>a</td></tr>b < c < d</table>", Some(2)),
+        ("<table><b>x</b><tr><td>a</td></tr>b < c</table>", None),
+    ] {
+        let at = source.find("< ").map(At::Byte);
+        let page = asked(
+            source,
+            Asked {
+                at,
+                has_headings: false,
+            },
+        );
+        assert_eq!(page.before, before, "{source:?}");
+        assert!(!page.parts[0].html.contains('\0'), "{source:?}");
+    }
+}
+
+/// Four times as many typed marks take four times as long, and not sixteen times.
+#[test]
+fn typed_marks_are_read_once() {
+    let time = |count: usize| {
+        let typed = "\" data-ns-heading=x".repeat(count);
+        let source = format!("<div title='a\n\n# b{typed}\n\nc'>d");
+        let run = || {
+            let started = std::time::Instant::now();
+            asked(&source, Asked::default());
+            started.elapsed()
+        };
+        (0..3).map(|_| run()).min().unwrap()
+    };
+    let is_quadratic = (0..3).all(|_| time(16_000) > time(4_000) * 9);
+    assert!(!is_quadratic);
 }

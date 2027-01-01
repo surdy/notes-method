@@ -24,8 +24,8 @@ pub struct Page {
     /// Of [`Asked::has_headings`], in the order of the note.
     pub headings: Vec<Heading>,
     /// If a [`At::Byte`] is in what the page shows: how much text the element with the place has before it, without embedded notes. In UTF-16
-    /// code units, as in browsers. If no element has the place, it counts from the start of the page. None also if a browser moves text in
-    /// the table that one of the two is in.
+    /// code units, as in browsers. If no element has the place, it counts from the start of the page. None also if a browser moves text
+    /// out of the table that one of the two is in. Text right in a table is on the page where it would move, so that is counted.
     pub before: Option<usize>,
 }
 
@@ -73,7 +73,18 @@ pub struct Part {
     /// The title and the boxes around the content, which goes into the empty `.markdown-preview-view`. All of it is of the writer.
     /// Empty for the first. A card is all here, and has no such element.
     pub frame: String,
-    /// The content, as safe as the page of [`write`](super::write) is.
+    /// The content, which can begin with an `<li>` that is in no list, as in Obsidian. **So put it into the tree of an element, by `innerHTML` or
+    /// as a fragment. As text of a longer page it goes only into an element that stops a browser from looking for an item further out: a
+    /// `section` or an `article` with nothing else in it.** In a `div`, a browser would end the item around the `div` there, and what follows
+    /// would be out of its place. The `section` can be in an item, a cell, a quote or beside paragraphs. It must not be in a `p`, a
+    /// link, a button or a `select`, which the content can end too. Then it ends nothing around it, and nothing of it is open behind it.
+    ///
+    /// **Do not write a document that has it in it as HTML and read that again.** A browser puts what is in a table but in no
+    /// cell before the table, so `<div><h1><table><h1>x` becomes a heading in a heading. No HTML gives that tree, and
+    /// read again it is another one. Use this text each time.
+    ///
+    /// The HTML of the note is there only as far as it is allowed, by the lists in `open.rs`, `clean.rs` and
+    /// `style.rs`. All of its text is escaped, and no address runs a script.
     pub html: String,
 }
 
@@ -86,11 +97,14 @@ pub struct Part {
 /// note. The same one can be there twice, for a footnote that is in both lists. Embedded notes have none.
 ///
 /// `key` is another one for each page, and in the attributes it has 16 digits, `{key:016x}`. A note can have neither attribute, whatever its HTML says, and
-/// with the key the reader can be sure of that. In a `textarea` that never ends, the key can stand in the text.
+/// with the key the reader can be sure of that. Where a value or a `textarea` of the note goes on into a tag that has one, it is left out.
 ///
-/// `path`, `options` and `resolver` are as for [`write`](super::write). All parts together, with the names of their files, may be as long as
-/// one page there, and what embedded notes may take is the same. There are at most [`MOST_PARTS`]. What does not fit is a card, which is on the page itself. Without
-/// embedded notes and tasks there is one part, and its HTML is what `write` returns.
+/// `path`, that of the note, and `resolver` are for embeds. A link does not say on the page whether its file is there.
+///
+/// Goes over the tree once. Fails if all parts together, with the names of their files, are longer than [`Options::most_html`], or if there
+/// is no memory. Notes are embedded up to five in one another. All of them together have a budget of time, of memory and of
+/// half of the page. Whatever goes beyond it or beyond [`MOST_PARTS`], or cannot be read, is a card with the name of its file, and the page
+/// is never refused for an embedded note.
 pub fn write_parts(
     note: &Document,
     path: &str,
@@ -134,7 +148,7 @@ pub fn write_parts_for(
         Wanted::Node(id) => note.span(id).start,
         Wanted::Byte { byte, .. } => byte,
     });
-    let (html, parts) = write_with(note, path, options, resolver, Some(parts))?;
+    let (html, parts) = write_with(note, path, options, resolver, parts)?;
     page_of(html, parts, at)
 }
 
@@ -157,10 +171,13 @@ fn parts_for(note: &Document, path: &str, key: u64, asked: Asked) -> Result<Part
 
 /// And what is after it.
 #[inline(never)]
-fn page_of(html: String, parts: Option<Parts>, at: Option<usize>) -> Result<Page, Refusal> {
-    let (mut parts, mut headings, before) = parts
-        .map(|it| (it.all, it.headings, it.before))
-        .unwrap_or_default();
+pub(super) fn page_of(html: String, parts: Parts, at: Option<usize>) -> Result<Page, Refusal> {
+    let Parts {
+        all: mut parts,
+        mut headings,
+        before,
+        ..
+    } = parts;
     if let Some(first) = parts.first_mut() {
         first.html = html;
     }
@@ -187,9 +204,10 @@ pub(super) enum Wanted {
     },
 }
 
-/// What is there beside the page that is written now. All embedded notes hand it on.
+/// What is there beside the page that is written now. All embedded notes hand it on, and leave an empty one until they have it back.
+#[derive(Default)]
 pub(super) struct Parts {
-    key: Number,
+    pub(super) key: u64,
     /// Where the reader wants to be, in the first part.
     pub(super) at: Option<Wanted>,
     pub(super) has_headings: bool,
@@ -215,7 +233,7 @@ pub(super) struct State {
 impl Parts {
     pub(super) fn new(path: &str, key: u64) -> Result<Self, Refusal> {
         let mut parts = Self {
-            key: Number::hexadecimal(key),
+            key,
             at: None,
             has_headings: false,
             headings: Vec::new(),
@@ -257,23 +275,12 @@ impl Parts {
         (self.waiting.len() > state.waiting).then(|| self.waiting.pop())?
     }
 
-    /// An attribute that no note can have.
-    pub(super) fn push_mark(&self, html: &mut Html, name: &str, number: usize) {
-        html.push(" data-ns-");
-        html.push(name);
-        html.push("=\"");
-        html.push(self.key.text().trim_start_matches('-'));
-        html.push(" ");
-        html.push(Number::decimal(crate::source::offset(number)).text());
-        html.push("\"");
-    }
-
     /// The attribute that says where the reader wants to be. No note can have it.
     pub(super) fn place(&self) -> Result<String, Refusal> {
         let mut mark = String::new();
         for text in [
             " data-ns-at=\"",
-            self.key.text().trim_start_matches('-'),
+            Number::hexadecimal(self.key).text().trim_start_matches('-'),
             "\"",
         ] {
             wikilink::push(&mut mark, text)?;
@@ -284,17 +291,17 @@ impl Parts {
     /// Ends the open tag on the page, puts that aside, and starts the frame of a new part. Returns its number.
     pub(super) fn start(&mut self, html: &mut Html, file: &str) -> Result<usize, Refusal> {
         let number = self.all.len();
-        self.push_mark(html, "part", number);
+        html.push_mark("part", self.key, crate::source::offset(number));
         html.push(">");
         if let Some(refusal) = html.refusal {
             return Err(refusal);
         }
-        let used = html.text.len() + file.len();
+        let used = html.length() + file.len();
         let most = html.most.checked_sub(used).ok_or(Refusal::TooMuchHtml)?;
         let memory = self.waiting.try_reserve(1);
         memory.map_err(|_| Refusal::OutOfMemory)?;
         self.add(file)?;
-        self.others += html.text.len();
+        self.others += html.length();
         let page = std::mem::replace(html, Html::new(0, most));
         self.waiting.push(page);
         Ok(number)
@@ -357,7 +364,7 @@ impl Parts {
         }
         // There is always one.
         let page = self.waiting.pop().ok_or(Refusal::OutOfMemory)?;
-        self.others -= page.text.len();
+        self.others -= page.length();
         Ok(page)
     }
 }

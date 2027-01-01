@@ -15,6 +15,14 @@ use crate::tag;
 use crate::tree::{Builder, Kind, Refusal};
 use std::ops::Range;
 
+pub(crate) fn is_first_fence(source: &str, line: &Piece) -> bool {
+    line.text(source) == "---"
+}
+
+pub(crate) fn is_last_fence(source: &str, line: &Piece) -> bool {
+    line.text(source).strip_prefix("---").is_some_and(is_blank)
+}
+
 /// Adds the frontmatter, if there is any, and returns the lines after it.
 ///
 /// From captures. Only the last fence may have spaces and tabs after it, by
@@ -26,12 +34,11 @@ pub(crate) fn frontmatter<'p>(
     tree: &mut Builder,
     steps: &mut Steps,
 ) -> &'p mut [Piece] {
-    let is_first = |line: &Piece| line.text(source) == "---";
     let is_last = |line: &Piece| {
-        let text = line.text(source);
-        steps.add(text.len());
-        text.strip_prefix("---").is_some_and(is_blank)
+        steps.add(line.text(source).len());
+        is_last_fence(source, line)
     };
+    let is_first = |first: &Piece| is_first_fence(source, first);
     let Some((first, rest)) = lines.split_first().filter(|(first, _)| is_first(first)) else {
         return lines;
     };

@@ -259,7 +259,7 @@ Nothing was changed: this command only reads.
 
 ### `vault index-changes`
 
-Notesmith finds links, tags and inline fields in the text of notes as Obsidian does (see [Links, tags and inline fields](obsidian-differences.md#links-tags-and-inline-fields)). Older versions did not. This command counts what the index of a vault lost and what is new in it with that, and why. **It only reads**: no note, no index and no setting is changed. It looks at the folder itself, without the daemon, and starts none, so `--url` has no effect.
+Notesmith finds links, tags and inline fields in the text of notes as Obsidian does, and reads the properties as it does (see [Links, tags and inline fields](obsidian-differences.md#links-tags-and-inline-fields)). Older versions did not. This command counts what the index of a vault lost and what is new in it with that, and why. **It only reads**: no note, no index and no setting is changed. It looks at the folder itself, without the daemon, and starts none, so `--url` has no effect.
 
 ```bash
 notesmith vault index-changes                  # the detected vault
@@ -288,9 +288,9 @@ To see the notes and lines, add --notes.
 Nothing was changed: this command only reads.
 ```
 
-- There is one such part each for links, embeds, Markdown links to files, links to elsewhere, tags and inline fields.
-- A tag counts once in each note, as in the index. If a note has it in another place too, it is not lost.
-- Links and tags in properties are found as before and are not in the numbers.
+- There is one such part each for links, embeds, Markdown links to files, links to elsewhere, tags and inline fields in the text, and for properties, links in them, and tags that are only there. What is in the properties has the number 1 as its line.
+- A tag counts once in each note, as in the index. If a note has it in another place too, in the text or in the properties, it is not lost. So a tag of the text can become one that is only in the properties without a change in the list.
+- If Obsidian reads no properties in a note, for example because a name is there twice, all of them are lost, and the daemon has a warning for the note.
 - "Too large" are notes that Notesmith cannot read as Obsidian does. All that they had is lost, and the index says that it is unknown.
 - "Nested too deep" are notes with a part that has [more levels](obsidian-differences.md) than Notesmith reads. The index has the rest, and says that something may be missing.
 - A note can be a symbolic link to a file outside of the folder. Such a note is counted, because the index has it too, and the output says how many there are. Folders that are links are not entered.
@@ -871,7 +871,7 @@ All create/put/append writes set `updated`, and `created` if it is missing, in n
 
 ### `copy-html`
 
-Render a vault note to portable HTML with embedded styles, strip frontmatter, and copy the result to the system clipboard.
+Make a page of a vault note for other programs, with its styles and the notes that it embeds but without its properties, and copy it to the system clipboard. [What is in it](view-modes.md#copy-as-html) is the same as with **Copy as HTML** in the app. It reads the files of the vault itself and needs no daemon.
 
 ```bash
 notesmith copy-html Customers/Acme/Acme\ Corp.md
@@ -881,7 +881,7 @@ notesmith copy-html Customers/Acme/Acme\ Corp.md
 |-----|-------------|
 | `<path>` | Vault-relative note path |
 
-The clipboard entry includes both `text/html` and a plain-text markdown fallback.
+The clipboard entry includes both `text/html` and, as plain text, the Markdown of the note without its properties.
 
 ---
 

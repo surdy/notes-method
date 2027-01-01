@@ -20,7 +20,7 @@ modules, and they do not read the text again to find syntax: what is not in the 
 
 ```rust
 pub fn parse(source: &str) -> Result<Document, Refusal>;                     // only for a lack of memory
-pub mod html     { pub fn write(note: &Document, path: &str, options: &Options, resolver: &dyn Resolver) -> Result<String, Refusal>; }
+pub mod html     { pub fn write_parts(note: &Document, path: &str, options: &Options, key: u64, resolver: &dyn Resolver) -> Result<Page, Refusal>; }
 pub mod metadata { pub fn extract(note: &Document, path: &str, resolver: &dyn Resolver) -> Result<Metadata, Refusal>; }
 pub trait Resolver { fn file(&self, note: &str, link: &str) -> Option<String>; } // with embeds, also what a note contains
 pub struct Files;    // a resolver with Obsidian's rules, from the paths of a vault
@@ -83,6 +83,8 @@ Found in the captures, by #316. `tools/ofm-compare` compares each byte with them
   its name beside that. So no list of languages is needed.
 - White space at the end of a class goes, also U+00A0, U+3000 and U+FEFF (#323): a language of only U+00A0 has the class `language-`, and `a` with one behind it is `a`.
 - **U+00A0 in code** with a language becomes a space, because Obsidian colours it. Without one it stays.
+- **An embed in code with a language**, which only HTML can have, is the text that a link in its place would show, with the size: `![[lamp.png|x|100]]` is `x|100` (#323). Obsidian colours the code before it loads the file. An
+  image with an address has no text. `![[lamp.png|lamp.png|100]]` is only `100` here, as the page does not say that the name was written twice.
 - **Colours of code** are not written. The judge does not count them (`code-highlighting`), and
   programs that make them are large. **Decided: the library has no highlighter.** Whether Notesmith
   wants colours is up to the UI, for which the class with the language is enough.
@@ -627,15 +629,21 @@ a browser does and writes a new one:
   `<b>` once more in the next block. So nothing is left to repair, with one exception: a browser puts what is in a table but in no cell
   before the table. Therefore a document that has the page in it must not be written as HTML and read again (below, `<div><h1><table><h1>x`). Also there, nothing around the page can be closed, and nothing of
   it is open behind it, also if the page is put into a longer text, with the limit in the next point. That holds whether or not `open.rs` is right about a browser. If it is wrong, a page looks different.
+- **White space beside text in a table (#323).** A browser moves text out of a table, but not white space, and decides that for all of a text up to the next tag or comment. In
+  `<table><tr><td>a</td></tr>`, line ending, `<!-- c -->b</table>` the line ending stays and `b` moves. The comment is not on our page, so there the two would be one text that moves. Therefore text that moves is written
+  where it ends up, right before the table, and white space that stays in the table. A text that is looked for (#325) is found there, and what is before it is counted as the page has it. White space in an element that is not on our page, such as `<x>`, moves with that.
+  **Known, and not as in Obsidian:** behind an element that moves out of the same table, such as a `<b>`, text is still left to the browser, because before the table it would come before that element. So white space beside
+  it can move with it, or the other way round. All text is there and in the right order.
+  An end tag without a start between the two texts, such as `</col>`, was tried and given up: that all tags have their partner is what makes a page safe inside another one.
 - **Where a page can go (#325).** It can begin with `<li>x`, as in Obsidian. So whoever puts it somewhere has a rule to keep, which the docs of
-  `html::write` have too:
+  `html::Part` have too:
   - into the tree of an element, by `innerHTML` or as a fragment: always safe
   - as text of a longer page: only right into a `section` or an `article`, which can be in an item, a cell, a quote or beside paragraphs. In a `div`, a `p` or
     an `address`, a browser goes on looking for an item to end, and what follows is out of its place.
   - never in a `p`, a link, a button or a `select`
 
-  `check_around` in the browser tests tries each page of the fuzz in these places. Today only `notesmith-parity` calls `html::write`. Embedded notes are in a `div`, and for them
-  an item without a list loses its tag. For copying as HTML the rule has to be kept when that is made.
+  `check_around` in the browser tests tries each page of the fuzz in these places. The app puts each part into the tree of an element. A copy as HTML is one text, and keeps the rule: the page is in an
+  `article`, and each embedded note in a `section`.
 - **No page comes to a bound of a browser.** The table below has them. Until 2026-12-26 the repair was left to the browser and `open.rs`
   only knew what it would do. Two times a link or a `<b>` was still open behind the page, because the two differed at a bound.
 - Ours: 400 of the note's elements can be in one another (`large-inputs/malformed-open-html` has 300), and tags beyond that go. After 10,000 that were
@@ -668,7 +676,12 @@ a browser does and writes a new one:
   What does not belong into a table is in what is around the table, as a browser moves it there.
 - **A table ends its paragraph**, as in a browser that reads the page in the standard way. In Obsidian it is in the paragraph, and so is text of the table that is outside of its cells: `a <table>b</table>` is `a b` there.
   Here `b` is behind the paragraph and before the table. To have it in the paragraph, what is written already would have to change for a text that comes later. The empty `<p>` that the end tag of the paragraph
-  leaves has no `dir`.
+  leaves has no `dir`. It has that for the first `</p>` only: a second one makes an empty paragraph in Obsidian too, with its `dir`.
+- **A value that goes on behind its block** (#323), because its second `"` is missing, ends at the next `"` that the author typed, in HTML or in text, where `&quot;` and `\"` are the same to Obsidian. Obsidian gives the directions later, so those of the writer are not there for it: they
+  neither end the value nor are they in it. Any other `"` of the writer, such as in the tag of a link or a heading, ends it in Obsidian, and the text up to there is gone. If one of these comes first, or none at all, the value has no end for us: the first `"` of the page counts,
+  whatever it is of, which is mostly the direction of the next paragraph, and all text behind it is shown. So never more text is lost than in Obsidian (`an_open_value_takes_no_more_than_in_obsidian`).
+  Who wrote a `"` goes by where it is and not by how it looks, as somebody can type ` dir="auto"`: outside of the HTML of the note, what is between a `<` and a `>` is a tag of the writer, because in its texts and values both are escaped, and the rest is typed (`OwnTags`).
+  A value never goes beyond its page: an embedded note is read alone first, and for what is before it the page ends there. With `'` it is the same, but the writer has none outside of values, so without a second one all that is behind it is gone, as in Obsidian.
 
 What the HTML standard says in 13.2.4.3 and 13.2.6 about elements that start again (`a`, `b`, `code`, `nobr` and so on, in the
 "list of active formatting elements"), and what becomes of it on a page:
@@ -756,11 +769,9 @@ More of the same day:
 - **`svg`, `math`, `template`, `noscript`, `xmp` and `plaintext` go with their content.** Why is above, under "How it is made safe".
 - **Broken HTML** in three cases is not what a browser makes of the note, by the table under "How it is made safe":
   a heading directly in a heading, a link in a link with a table between them, and more than 8 blocks in a link that is not closed.
-- **A value that goes on over a blank line** ends otherwise, `raw-html/malformed-element-attribute-with-blank-line`.
-  The `<p>` that the writer starts behind the blank line is in the value then. Obsidian's has no `dir="auto"` yet,
-  because it adds that later, and ours has, with a quote that ends the value: `<div title="a`, blank line, `b">c</div>` shows
-  `b">c`. It is one capture alone, and does no harm: `>` is escaped, and what stays is
-  an attribute.
+- **A value that goes on over a blank line** ended otherwise, `raw-html/malformed-element-attribute-with-blank-line`, as the direction of the `<p>`
+  that the writer starts behind the blank line had a quote that ended the value. Since the round of 2026-12-30 (#323) it is as in Obsidian, see
+  "A value that goes on behind its block" above.
 
 Decided on **2026-12-27**, all known from trial captures (batch 16, 467 texts that are not in the corpus):
 
@@ -858,10 +869,8 @@ By `links/embed-…`, `interactions/…/embed--…`, `commonmark/images` and tri
 - **Each embed asks for its file**, which for `Files` takes as long as its link and a little more. The page has a limit on its length, and no other one is needed: a card of 9 bytes makes 600.
 
 **As one text, a page is not what a browser reads.** An embed is in a paragraph, and a card has a `div`. Obsidian puts them together in the document itself. A browser that reads the same as text ends the
-paragraph at the first `div`. So the app takes the page in parts, see below. With `write`, whoever hands the page to a browser has to know that. If the note has HTML,
-`clean` writes what that browser would make of it, so the page has the end of the paragraph too: `<i>b</i> ![[a.zip]] c`
-has the `c` in an `<i>` of its own, behind the card, and a `<p dir="auto"></p>`. It must not do otherwise. If it took a card for one piece, it would believe
-other elements open than a browser does, and those of the note could get out of the page.
+paragraph at the first `div`. So the library gives the page only in parts, see below. Until 2026-12-31 there was `html::write` too, with all in one text. HTML of a note
+around or in an embedded one then lost elements at the border between the two, and nobody needed it any more (#327).
 
 A base (`.base`) has a card, where Obsidian has a table with a toolbar (`embed-files/other-base`). **That is decided** (2026-12-26), as a difference that stays: the table is a feature of its own. For the same reason a block of code with `base` or `query` is shown as code (2026-12-27).
 
@@ -875,23 +884,21 @@ A base (`.base`) has a card, where Obsidian has a table with a toolbar (`embed-f
 - **What is not there shows the whole note**, and so does an empty name.
 - **Five notes can be in one another.** What the fifth embeds is a card, also a picture. Nothing else ends notes that embed themselves, so a note with 10 embeds of itself would have 100,000 of them on its page, and one with 100 ten thousand million.
 
-- **HTML in one ends with it** (#322). Its content is cleaned on its own, with what a browser has open there and the folder of that note, before it goes into the page. The note around it takes it as
-  one piece that ends all that it starts, and does not read it. So neither can end or change the other. For a browser the `div` around it is no wall, though: `<li>` goes through it and ends an item around it, a second `<a>` or `<button>` ends the first, and a table in a table that has no cell there ends that. So in an embedded note
-  `<li>`, `<dd>` and `<dt>` stay only in a list. A link stays only if there is none around the embed, else it is a `<span>`. Of a note with a button in a button, or with a table there, only the text stays. What a note leaves open, such as `<!--` or `<textarea>`, ends before the content of an embed. If the `div` for it is not on the page then, neither is the content.
-  With HTML around or in it, each byte of a note takes 64 of the budget. If the page of its HTML gets too long, it has a card, like every other one that does not fit.
-- **If only the embedded note has HTML**, the note around it is not cleaned. Then a link in an embedded note still ends one that is around the embed, as it does without any HTML.
+- **HTML in one ends with it** (#322). Its content is cleaned on its own, with the folder of that note, and is a part of its own. So neither it nor the note around it can end or change the other.
+  Each byte of a content that has to be cleaned takes 64 of the budget. If its page gets too long, it has a card, like every other one that does not fit.
 
-**A page in parts** (`html::write_parts`, `html/parts.rs`, #325) has each embedded note and each card by itself, for the app, which puts them together in the document as Obsidian does (`viewer-switch.md`). `write` stays as it is.
+**A page in parts** (`html::write_parts`, `html/parts.rs`, #325) has each embedded note and each card by itself, for the app, which puts them together in the document as Obsidian does (`viewer-switch.md`). Copying as HTML starts from it too (`copy-as-html.md`).
 
 - **Each embed with a `div` in it is a part**: notes, and the cards of files, canvases, bases and notes that do not fit. A card has no content, all of it is the frame. Pictures, sounds, films, the empty element of a PDF and the text about a missing file can be in a paragraph, so they stay on the page.
 - **On the page there is only the `<span>`** of a part, empty and with `data-ns-part="{key} {number}"`. A `<span>` ends nothing around it. A part has the name of its file, its frame, which is the title and the boxes, and its content. The number is that in the list, and higher than that of the part that has the `<span>`.
-- **Each content is cleaned as if it was the only page.** So the rules for HTML in an embedded note above, such as `<li>` only in a list, are not needed: no reader sees two of them in one text. The frame has nothing of a note but the title, which is escaped.
+- **Each content is cleaned as if it was the only page.** No reader sees two of them in one text. The frame has nothing of a note but the title, which is escaped.
 - **Each part has exactly one place.** The cleaner can take a `<span>` away, as in a `<select>` or an unclosed `<textarea>`. Then the part goes too with all in it, and the numbers have no gap. What it cost stays paid.
 - **Checkboxes of the note itself** have `data-ns-mark="{key} {place}"`, the place of the character in the box in bytes. One in a footnote that is in both lists is there twice. Those of embedded notes have none, as they are in other files.
-- **A note can write neither.** From its HTML every attribute goes whose name starts with `data-ns-`, in every part (`clean::Place::Part`). In the one text of `write` they stay, as any other `data-…`: there nobody looks for them. The key is another one for each page and chosen by the caller, so an attribute without it is not of the writer.
+- **A note can write neither.** From its HTML every attribute goes whose name starts with `data-ns-`, in every part. The key is another one for each page and chosen by the caller, so an attribute without it is not of the writer.
+- **The writer's own attributes are not in the text that is cleaned** (#323). Beside the page, `Html` has a list of the places where they belong, and the cleaner writes each with the tag of the writer that it belongs to. A tag, a value or a `<textarea>` of the note that is still open there takes that tag, but no attribute and no key, and nothing has to tell a mark from a text that looks like one. So the page is the same with and without them.
 - **The limits are those of one page**, for all parts together, with frames and names. There are at most `MOST_PARTS`, 5,000 with the first, because each costs the app a call of its own cleaner. Without that there were up to 200,001 in `examples/vault.rs`. A note or a card after that has only the icon and the name in its `<span>`, without a `div`, and stays on the page.
-- **With nothing but a table**, the frame has the direction of the first letter in it, also if that is in a note within it. So the page is the same as in one text.
-- Without HTML, the parts put into their places give the text of `write`, byte by byte. `tests/parts.rs` has that for random notes.
+- **With nothing but a table**, the frame has the direction of the first letter in it, also if that is in a note within it.
+- **A part is what its note is alone**, but for the numbers and the ids of footnotes. `tests/parts.rs` has that for random notes, and `clean/parts.rs` with HTML in them.
 - **So a browser reads each part as the tree that its tags say.** That holds for all notes of the corpus of parity, and for random ones with any Markdown and HTML that is valid. A table with text beside its cells, for example, is read as another tree. `clean/parts.rs` of `notesmith-ofm-browser` tests it.
 
 **Our limits come before that**, and Obsidian has none that is known. All embedded notes of a page share them. What does not fit has a card with its name, as if it was too deep, and never half of a note. The page is as if it had not been tried. If it takes more work than there is, none is left for others, and those around it do not fit either.
@@ -955,10 +962,24 @@ The first step of #326. `syntax::references` takes from `metadata::extract` what
 - **All places in a `Note` count from the start of the file**, by the same rule for lines as tasks (a CR alone ends one). `count_from_body` moves them for the editor, which has only the text below the properties.
 - `Link::target` is the link as Obsidian has it, so decoded and without a `\` before a `|`. Of a link to a part of a note it is only the note. Of an embed it is all, and the index leaves the part out of `target_path`.
 - `Note::blocks` were all lines of the note. Nobody used them. Now they are the blocks with an id.
-- Links in properties, `tags:` and where the properties end are as before. They come with the second step, and which note a link leads to with the third.
+- Which note a link leads to comes with the third step.
 - **Refusal.** `links_unknown` of a `Note` says why nobody knows. The library can refuse the metadata alone, for links in links, and then the tasks are known. The index keeps the reason in a column, so that statistics and the panel can say it.
 - The tree of a note is read unless it has none of `[`, `#` and `^`. Without one of these there is nothing to find.
 - `index_changes` compares both ways for the user, as `task_changes` does. A link is the same one if it ends at the same place, because `[a [b](c)` began at the first bracket before. A tag counts once in a note. `tests/syntax.rs` sees to it that each difference has a reason, on all notes of the repository and on random ones, and that the numbers add up.
+
+#### Properties in the index
+
+The second step of #326, `properties.rs` in `notesmith-vault`:
+
+- **Where they end** is what `notesmith_ofm::frontmatter` says, for the index and for all that writes. It reads the lines up to the last fence and no tree, by the same two functions as the tree. So there is an answer for a note that is refused. The body stays the exact end of the file, on which searching relies.
+- **They are read alone**: the note up to its last fence is a note of its own. So the properties of a note are known even if its text is too large.
+- The values are the library's. `1.0` is `1`. Only a whole number beyond 2^53, which JavaScript rounds, stays as it is written, because the index is searched for it, such as a long id, difference 30.
+- **Tags** by `metadata::property_tags`, from a vault of 94 notes, for which the public API of Obsidian 1.16.2 was asked (`parseFrontMatterTags`, and the list of all tags of the vault). A key `tags` in any case counts and `tag` does not. There is no split at a comma or a space: `a, b` is one text and no tag. The list of all tags has only those that could be one in a text.
+- **Links** that are all of a text are those of `metadata::extract`. For others `metadata::wikilinks_in` finds each `[[link]]` in a text, difference 29. For `[[a]] [[b]]` Obsidian has one link with the name `a]] [[b`; here there are two.
+- **There is one reader.** `Properties::of_note` gives the properties, tags and links of a note, and `parse_note` has the same in the `Note`. The index, lists, filing and the memory tools ask one of them, and a list asks the index. `Frontmatter` has no `tags()` any more, which had its own rules.
+  `crates/notesmith-cli/tests/one_answer.rs` asks all of them for the same notes. Prompts, skills and templates in the folders of the app and of a vault are no notes. They have formats of their own, and stay with `serde_yaml`.
+- **What changes properties does not write them anew.** `property_edit.rs` takes the places of the properties from the library and replaces the bytes of those that change. Of a list, `list_edit.rs` keeps each item that stays. Then the note is read again, and if anything else changed with it, nothing is saved. `serde_yaml` only writes new values.
+  Renaming still changes links with a program of its own, and copies the bytes of the properties.
 
 ### Tags
 

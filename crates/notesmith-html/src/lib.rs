@@ -16,10 +16,6 @@ pub use tasks::{HtmlWithTasks, TASK_ATTRIBUTE};
 static WIKILINK_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"\[\[([^\]|]+?)(?:\|([^\]]+?))?\]\]").expect("valid wikilink regex")
 });
-static STYLED_WIKILINK_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"<a class="wikilink" data-target="([^"]+)">"#)
-        .expect("valid styled wikilink regex")
-});
 static COMMENT_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?s)(```[^\n]*\n.*?```)|(`[^`\n]+`)|%%.*?%%").expect("valid comment-aware regex")
 });
@@ -36,148 +32,6 @@ static CALLOUT_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?s)^<blockquote>\s*<p>\[!([\w-]+)\]([+-])? ?([^\n]*)(.*?)</p>(.*?)</blockquote>$")
         .expect("valid callout regex")
 });
-
-const INLINE_STYLE_SHEET: &str = r#"html {
-    background: #ffffff;
-}
-body {
-    margin: 0;
-    padding: 24px;
-    color: #1f2937;
-    background: #ffffff;
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-    font-size: 16px;
-    line-height: 1.6;
-}
-h1, h2, h3, h4, h5, h6 {
-    margin: 1.4em 0 0.6em;
-    color: #111827;
-    line-height: 1.25;
-}
-h1 { font-size: 2em; }
-h2 { font-size: 1.6em; }
-h3 { font-size: 1.35em; }
-h4 { font-size: 1.15em; }
-h5, h6 { font-size: 1em; }
-p, ul, ol, pre, table, blockquote {
-    margin: 0 0 1em;
-}
-ul, ol {
-    padding-left: 1.5em;
-}
-li {
-    margin: 0.25em 0;
-}
-a {
-    color: #2563eb;
-    text-decoration: none;
-}
-a:hover {
-    text-decoration: underline;
-}
-a[href^="http://"]:not(.wikilink)::after,
-a[href^="https://"]:not(.wikilink)::after,
-a[href^="//"]:not(.wikilink)::after,
-a[href^="mailto:"]:not(.wikilink)::after,
-a[href^="tel:"]:not(.wikilink)::after,
-a[href^="ftp://"]:not(.wikilink)::after,
-a[href^="obsidian://"]:not(.wikilink)::after,
-a[href^="notesmith://"]:not(.wikilink)::after {
-    content: "↗";
-    display: inline-block;
-    margin-left: 0.15em;
-    font-size: 0.85em;
-    vertical-align: baseline;
-    opacity: 0.7;
-}
-strong {
-    font-weight: 600;
-}
-em {
-    font-style: italic;
-}
-blockquote {
-    padding: 0.75em 1em;
-    border-left: 4px solid #cbd5e1;
-    background: #f8fafc;
-    color: #475569;
-}
-pre {
-    padding: 1em;
-    border: 1px solid #d0d7de;
-    border-radius: 8px;
-    background: #f6f8fa;
-    overflow-x: auto;
-}
-code {
-    padding: 0.15em 0.35em;
-    border-radius: 4px;
-    background: #f3f4f6;
-    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-    font-size: 0.9em;
-}
-pre code {
-    padding: 0;
-    background: transparent;
-}
-table {
-    width: 100%;
-    border-collapse: collapse;
-}
-th, td {
-    padding: 0.5em 0.75em;
-    border: 1px solid #d0d7de;
-    text-align: left;
-    vertical-align: top;
-}
-th {
-    background: #f8fafc;
-}
-input[type="checkbox"] {
-    margin-right: 0.5em;
-}
-.callout {
-    --callout-color: #448aff;
-    margin: 1em 0;
-    padding: 0.9em 1em;
-    border: 1px solid color-mix(in srgb, var(--callout-color) 42%, transparent);
-    border-left: 4px solid var(--callout-color);
-    border-radius: 8px;
-    background: color-mix(in srgb, var(--callout-color) 13%, white);
-}
-.callout-title {
-    margin-bottom: 0.35em;
-    font-weight: 600;
-    color: var(--callout-color);
-}
-.callout-title::before {
-    content: var(--callout-icon, "✎");
-    display: inline-block;
-    margin-right: 0.45em;
-}
-.callout-body > :first-child {
-    margin-top: 0;
-}
-.callout-body > :last-child {
-    margin-bottom: 0;
-}
-.callout[data-fold="closed"] .callout-body {
-    display: none;
-}
-.callout-note { --callout-color: #448aff; --callout-icon: "✎"; }
-.callout-abstract { --callout-color: #00b0ff; --callout-icon: "☷"; }
-.callout-info { --callout-color: #00b8d4; --callout-icon: "ⓘ"; }
-.callout-todo { --callout-color: #00b8d4; --callout-icon: "☑"; }
-.callout-tip { --callout-color: #00bfa5; --callout-icon: "🔥"; }
-.callout-success { --callout-color: #00c853; --callout-icon: "✓"; }
-.callout-question { --callout-color: #64dd17; --callout-icon: "?"; }
-.callout-warning { --callout-color: #ff9100; --callout-icon: "⚠"; }
-.callout-failure { --callout-color: #ff5252; --callout-icon: "✕"; }
-.callout-danger { --callout-color: #ff1744; --callout-icon: "⚡"; }
-.callout-bug { --callout-color: #f50057; --callout-icon: "◉"; }
-.callout-example { --callout-color: #7c4dff; --callout-icon: "▦"; }
-.callout-quote { --callout-color: #9e9e9e; --callout-icon: "❝"; }
-"#;
 
 /// Render markdown content to HTML.
 pub fn render_to_html(markdown: &str) -> String {
@@ -218,28 +72,6 @@ pub fn render_to_html_with_tasks(
     words.mark_boxes(html, with_words.as_deref())
 }
 
-/// Render markdown content to a complete HTML document with embedded styles.
-pub fn render_to_html_with_inline_styles(markdown: &str) -> String {
-    render_to_html_with_inline_styles_opts(markdown, true)
-}
-
-/// Render markdown content to a complete HTML document with embedded styles and configurable
-/// hardbreak handling.
-pub fn render_to_html_with_inline_styles_opts(markdown: &str, hardbreaks: bool) -> String {
-    let html = render_to_html_opts(strip_frontmatter(markdown), hardbreaks);
-    let html = convert_styled_wikilinks(&html);
-    format!(
-        r#"<!DOCTYPE html>
-<html>
-<head>
-<meta charset="utf-8">
-<style>{INLINE_STYLE_SHEET}</style>
-</head>
-<body>{html}</body>
-</html>"#
-    )
-}
-
 /// Strip leading YAML frontmatter from markdown content.
 pub fn strip_frontmatter(content: &str) -> &str {
     let mut lines = content.split_inclusive('\n');
@@ -269,12 +101,6 @@ fn convert_wikilinks(html: &str) -> String {
             let display = caps.get(2).map(|m| m.as_str()).unwrap_or(target);
             format!(r#"<a class="wikilink" data-target="{target}">{display}</a>"#)
         })
-        .to_string()
-}
-
-fn convert_styled_wikilinks(html: &str) -> String {
-    STYLED_WIKILINK_RE
-        .replace_all(html, r#"<a href="$1">"#)
         .to_string()
 }
 
@@ -524,8 +350,7 @@ fn capitalize(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        CALLOUT_RE, may_begin_callout, render_to_html, render_to_html_opts,
-        render_to_html_with_inline_styles, strip_frontmatter,
+        CALLOUT_RE, may_begin_callout, render_to_html, render_to_html_opts, strip_frontmatter,
     };
 
     #[test]
@@ -738,31 +563,9 @@ mod tests {
     }
 
     #[test]
-    fn render_to_html_with_inline_styles_wraps_document() {
-        let html = render_to_html_with_inline_styles("# Heading");
-
-        assert!(html.contains("<html"), "html was: {html}");
-        assert!(html.contains("<style>"), "html was: {html}");
-        assert!(html.contains("<body>"), "html was: {html}");
-        assert!(html.contains("<h1>Heading</h1>"), "html was: {html}");
-    }
-
-    #[test]
     fn strip_frontmatter_removes_leading_yaml_block() {
         let body = strip_frontmatter("---\nstatus: draft\nowner: me\n---\n# Heading\n");
 
         assert_eq!(body, "# Heading\n");
-    }
-
-    #[test]
-    fn render_to_html_with_inline_styles_strips_frontmatter_and_plainifies_wikilinks() {
-        let html = render_to_html_with_inline_styles("---\nstatus: draft\n---\n[[Target|Alias]]");
-
-        assert!(!html.contains("status: draft"), "html was: {html}");
-        assert!(
-            html.contains(r#"<a href="Target">Alias</a>"#),
-            "html was: {html}"
-        );
-        assert!(!html.contains("class=\"wikilink\""), "html was: {html}");
     }
 }

@@ -11,6 +11,7 @@ pub mod managed_section;
 mod new_folder;
 mod new_note;
 pub mod parser;
+mod properties;
 mod property_edit;
 mod rename;
 pub mod save_pipeline;
@@ -23,8 +24,8 @@ pub mod wikilink_rewrite;
 pub use change_file::{change_file, copy_file, replace_file};
 pub use change_note::{change_note, change_note_if};
 pub use engine::{
-    FileStamp, InFolder, NativeVaultEngine, delete_unchanged, file_paths, is_gone, note_paths,
-    note_stamps, notes_and_files, notes_in_folder, real_folder,
+    FileStamp, InFolder, NativeVaultEngine, check_move, delete_unchanged, file_paths, is_gone,
+    note_paths, note_stamps, notes_and_files, notes_in_folder, real_folder, real_place,
 };
 pub use frontmatter::extract_frontmatter;
 pub use managed_section::{
@@ -32,6 +33,7 @@ pub use managed_section::{
 };
 pub use new_note::{CreatedNote, create_note, create_note_at, numbered};
 pub use parser::{parse_note, parse_note_with};
+pub use properties::Properties;
 pub use property_edit::{
     Changes, NotChangeable, append_text, change_properties, ends_with_line, keep_negative_zeros,
     line_ending, note_with, set_properties, set_told_properties,

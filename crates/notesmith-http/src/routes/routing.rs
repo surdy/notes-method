@@ -96,18 +96,25 @@ pub async fn route_apply(
         notesmith_routing::RoutingEngine::load(&vault.root).map_err(map_routing_error)?;
 
     let paths = request.paths.unwrap_or_default();
-    let mut results = Vec::new();
-    for path in &paths {
-        let result = routing_engine
-            .apply(&vault.root, path, &vault.engine)
-            .map_err(map_routing_error)?;
+    let filed = |result: &notesmith_routing::RouteResult| {
         events::emit(
             &state.event_tx,
             &state.event_buffer,
             VaultEvent::new(&vault_name, EventType::NoteMoved, &result.to),
         );
-        results.push(result);
-    }
+    };
+    let results = match paths.as_slice() {
+        // Nobody else in the request can want its place, so it may choose another one if somebody takes it meanwhile.
+        [path] => {
+            let result = routing_engine.apply(&vault.root, path, &vault.engine);
+            let result = result.map_err(map_routing_error)?;
+            filed(&result);
+            vec![result]
+        }
+        paths => routing_engine
+            .apply_all(&vault.root, paths, &vault.engine, filed)
+            .map_err(map_routing_error)?,
+    };
 
     Ok(Json(json!({ "routed": results.len(), "results": results })))
 }

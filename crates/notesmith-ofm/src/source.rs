@@ -301,8 +301,7 @@ pub(crate) fn pieces(
     most: usize,
     steps: &mut Steps,
 ) -> Result<Vec<Piece>, Refusal> {
-    let after = |start: usize| piece(source.as_bytes(), start);
-    let lines = || std::iter::successors(after(from), |line| after(line.end as usize));
+    let lines = || pieces_from(source, from);
     // Counted first, so that the vector is as large as it has to be.
     steps.add(2 * source.len());
     let count = lines().take(most.saturating_add(1)).count();
@@ -317,11 +316,15 @@ pub(crate) fn pieces(
     Ok(pieces)
 }
 
+/// The same one by one, for a text within the budget.
+pub(crate) fn pieces_from(source: &str, from: usize) -> impl Iterator<Item = Piece> {
+    let after = |start: usize| piece(source.as_bytes(), start);
+    std::iter::successors(after(from), move |line| after(line.end as usize))
+}
+
 /// Each line of a text, and whether it has an ending.
 pub(crate) fn lines(text: &str) -> impl Iterator<Item = (&str, bool)> {
-    let after = |start: usize| piece(text.as_bytes(), start);
-    std::iter::successors(after(0), move |line| after(line.end as usize))
-        .map(|line| (line.text(text), line.is_ended()))
+    pieces_from(text, 0).map(|line| (line.text(text), line.is_ended()))
 }
 
 fn piece(source: &[u8], start: usize) -> Option<Piece> {

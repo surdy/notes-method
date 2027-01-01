@@ -1,7 +1,9 @@
 //! A page in parts: each is as safe as a page of its own, and they go together as the app does it, in the tree.
 
 use super::{Notes, PIECES, check_safe, random};
-use notesmith_ofm::html::{Options, Page, Part, write, write_parts};
+use notesmith_ofm::html::{
+    Asked, At, Options, Page, Part, write_copy, write_parts, write_parts_for,
+};
 use notesmith_ofm::{Files, Resolver, parse};
 use notesmith_ofm_browser::{Node, tree};
 use std::borrow::Cow;
@@ -9,7 +11,7 @@ use std::path::{Path, PathBuf};
 
 const KEY: &str = "00000000000000ab";
 
-fn parts(source: &str, path: &str, notes: &[String]) -> Page {
+pub fn parts(source: &str, path: &str, notes: &[String]) -> Page {
     let note = parse(source).unwrap();
     write_parts(&note, path, &Options::default(), 0xAB, &Notes(notes)).unwrap()
 }
@@ -113,7 +115,7 @@ fn check_card(part: &Part) {
     );
 }
 
-fn check_parts(page: &Page) {
+pub fn check_parts(page: &Page) {
     for (number, part) in page.parts.iter().enumerate() {
         check_safe(&part.html);
         let marks = tree(&part.html);
@@ -139,7 +141,7 @@ fn check_parts(page: &Page) {
 }
 
 /// Without what is another one for each page: the ends of the ids of footnotes, and the numbers of parts and tasks.
-fn same(part: &Part) -> String {
+pub fn same(part: &Part) -> String {
     let mut text = String::new();
     for (at, piece) in part.html.split(" data-ns-").enumerate() {
         // In a `textarea` that does not end, the tag is text.
@@ -161,6 +163,50 @@ fn same(part: &Part) -> String {
         result += if is_end { &piece[16..] } else { piece };
     }
     result
+}
+
+/// The copy for other programs, in one text. What is in it, and that nothing gets out of its element: not a note out of the page, and no embedded
+/// note out of its `section`.
+fn check_copy(source: &str, path: &str, resolver: &dyn Resolver) -> String {
+    const ELEMENTS: &str = " a abbr acronym address article aside b bdi bdo big blockquote br caption center cite code col colgroup dd del dfn dir \
+        div dl dt em figcaption figure font footer h1 h2 h3 h4 h5 h6 header hgroup hr i img ins kbd li main mark menu nav ol p pre q rp rt ruby \
+        s samp section small span strike strong sub sup table tbody td tfoot th thead time tr tt u ul var wbr ";
+    const ATTRIBUTES: &str = " align alt bgcolor border cellpadding cellspacing color colspan dir face height href id lang reversed rowspan \
+        scope size span src start style title valign value width ";
+    let note = parse(source).unwrap();
+    let copy = write_copy(&note, path, &Options::default(), resolver, &|_, _| {
+        Some(b"GIF89a".to_vec())
+    })
+    .unwrap();
+    let (_, body) = copy.split_once("<body>").unwrap();
+    let body = body.strip_suffix("</body>\n</html>").unwrap();
+    let mut outermost = 0;
+    for node in tree(body) {
+        let Node::Element(depth, name, attributes) = &node else {
+            assert!(!matches!(node, Node::Text(0, _)), "{copy}");
+            continue;
+        };
+        outermost += usize::from(*depth == 0);
+        assert!(ELEMENTS.contains(&format!(" {name} ")), "{node:?}\n{copy}");
+        for (attribute, value) in attributes {
+            let is_known = ATTRIBUTES.contains(&format!(" {attribute} "));
+            assert!(is_known, "{node:?}\n{copy}");
+            let address = match attribute.as_str() {
+                "href" => ["http://", "https://", "mailto:", "tel:", "sms:", "#fn"].as_slice(),
+                "src" => ["http://", "https://", "data:image/"].as_slice(),
+                "id" => ["fn-", "fnref-"].as_slice(),
+                _ => continue,
+            };
+            let value = value.to_ascii_lowercase();
+            let is_allowed = address.iter().any(|it| value.starts_with(it));
+            assert!(
+                is_allowed && !value.contains("//vault/"),
+                "{node:?}\n{copy}"
+            );
+        }
+    }
+    assert_eq!(outermost, 1, "{copy}");
+    body.to_string()
 }
 
 /// What was the reason for parts: the `div`s of an embedded note are in the paragraph, as in Obsidian.
@@ -256,6 +302,7 @@ fn parts_do_not_change_one_another() {
         count += page.parts.len() - 1;
         let checked = std::panic::catch_unwind(|| {
             check_parts(&page);
+            check_copy(&source, "a.md", &Notes(&notes));
             let others = ["<b>y".into(), String::new(), "</div>".into()];
             assert_eq!(
                 same(&page.parts[0]),
@@ -265,20 +312,6 @@ fn parts_do_not_change_one_another() {
                 let number: usize = part.file[1..2].parse().unwrap();
                 let alone = parts(&notes[number], &part.file, &notes);
                 assert_eq!(same(part), same(&alone.parts[0]));
-            }
-            // In one text, the name of a note stays in a `select`.
-            if !source.contains("![[") {
-                let html = write(
-                    &parse(&source).unwrap(),
-                    "a.md",
-                    &Options::default(),
-                    &Notes(&notes),
-                );
-                let html = Part {
-                    html: html.unwrap(),
-                    ..Part::default()
-                };
-                assert_eq!(same(&page.parts[0]), same(&html));
             }
         });
         assert!(checked.is_ok(), "{source:?} {notes:?}");
@@ -355,7 +388,7 @@ fn is_as_meant(html: &str) -> bool {
 
 /// With HTML that is valid where it is, and any Markdown.
 #[test]
-fn random_parts_are_the_trees_that_were_meant() {
+fn random_parts_and_copies_are_the_trees_that_were_meant() {
     const VALID: [&str; 28] = [
         " ![[n0]] ",
         "![[n1]]",
@@ -402,6 +435,8 @@ fn random_parts_are_the_trees_that_were_meant() {
                 assert!(is_as_meant(html), "{source:?} {notes:?}\n{html}");
             }
         }
+        let copy = check_copy(&source, "a.md", &Notes(&notes));
+        assert!(is_as_meant(&copy), "{source:?} {notes:?}\n{copy}");
     }
     assert!(count > 1_000, "{count}");
 }
@@ -435,7 +470,7 @@ fn walk(folder: &Path, found: &mut Vec<PathBuf>) {
 }
 
 #[test]
-fn each_part_is_the_tree_that_was_meant() {
+fn each_part_and_copy_is_the_tree_that_was_meant() {
     let corpus =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test-fixtures/obsidian-parity/corpus");
     let mut count = 0;
@@ -462,6 +497,8 @@ fn each_part_is_the_tree_that_was_meant() {
             let Ok(page) = write_parts(&note, path, &Options::default(), 0xAB, &vault) else {
                 continue;
             };
+            let copy = check_copy(&source, path, &vault);
+            assert!(is_as_meant(&copy), "{path}: {copy}");
             for (number, part) in page.parts.iter().enumerate() {
                 for html in [&part.html, &part.frame] {
                     count += 1;
@@ -471,4 +508,145 @@ fn each_part_is_the_tree_that_was_meant() {
         }
     }
     assert!(count > 4_000, "{count}");
+}
+
+/// How much text a browser has from the element with the place to the first `rocket`.
+fn before_the_hit(html: &str) -> Option<usize> {
+    let mut nodes = tree(html).into_iter();
+    let is_place =
+        |node: &Node| matches!(node, Node::Element(_, _, it) if it.contains_key("data-ns-at"));
+    // Without it, from the start of the page.
+    if html.contains("data-ns-at") {
+        nodes.find(is_place)?;
+    }
+    let texts = nodes.filter_map(|it| match it {
+        Node::Text(_, text) => Some(text),
+        Node::Element(..) => None,
+    });
+    let text: String = texts.collect();
+    let at = text.find("rocket")?;
+    Some(text[..at].encode_utf16().count())
+}
+
+fn page_with_hit(source: &str, notes: &[String]) -> Page {
+    let note = parse(source).unwrap();
+    let asked = Asked {
+        at: source.find("rocket").map(At::Byte),
+        has_headings: true,
+    };
+    write_parts_for(
+        &note,
+        "a.md",
+        &Options::default(),
+        0xAB,
+        &Notes(notes),
+        asked,
+    )
+    .unwrap()
+}
+
+/// In a table a browser moves text, and white space that is in an element with it. Where that is not known, there is no number.
+#[test]
+fn a_hit_in_a_table_is_where_a_browser_has_it() {
+    const PIECES: [&str; 26] = [
+        "<table>",
+        "</table>",
+        "<tr>",
+        "<td>",
+        "</td>",
+        "</tr>",
+        "<tbody>",
+        "<caption>",
+        "</caption>",
+        "<b>",
+        "</b>",
+        "<i>",
+        "</i>",
+        "<p>",
+        "<div>",
+        "</div>",
+        "<x>",
+        "</x>",
+        "<br>",
+        " ",
+        "\n",
+        "a",
+        "b ",
+        " < ",
+        "&amp;",
+        "<b> </b>",
+    ];
+    let mut next = random(0x2545_F491_4F6C_DD1D);
+    let mut counts = [0, 0];
+    for _ in 0..if cfg!(debug_assertions) {
+        20_000
+    } else {
+        1_000_000
+    } {
+        let mut text = |count| -> String {
+            (0..next(count))
+                .map(|_| PIECES[next(PIECES.len())])
+                .collect()
+        };
+        let source = format!("<div>{}<table>{}rocket{}", text(4), text(12), text(10));
+        let page = page_with_hit(&source, &[]);
+        counts[usize::from(page.before.is_some())] += 1;
+        if page.before.is_some() {
+            let html = &page.parts[0].html;
+            assert_eq!(page.before, before_the_hit(html), "{source:?}\n{html}");
+        }
+    }
+    assert!(counts[1] > counts[0] / 4, "{counts:?}");
+}
+
+/// Nothing on the page says that somebody asked for a place, but the marks, and nothing shows them.
+#[test]
+fn marks_are_nowhere_but_in_their_attributes() {
+    const MORE: [&str; 13] = [
+        "\n\n# a\n\n",
+        "\n\n- [ ] b\n\n",
+        "\n\n![[n0]]\n\n",
+        "<textarea>",
+        "</textarea>",
+        "<div title='",
+        "<div title=\"",
+        "<div title=",
+        "\n\n# <div title=\n\n",
+        " data-ns-heading=c",
+        " data-ns-mark=\"d\"",
+        "<pre><code class=language-js>",
+        "rocket",
+    ];
+    let mut next = random(0x9E37_79B9_7F4A_7C15);
+    for _ in 0..if cfg!(debug_assertions) {
+        20_000
+    } else {
+        1_000_000
+    } {
+        let mut text = || -> String {
+            (0..next(12))
+                .map(|_| {
+                    if next(2) == 0 {
+                        MORE[next(MORE.len())]
+                    } else {
+                        PIECES[next(PIECES.len())]
+                    }
+                })
+                .collect()
+        };
+        let (source, notes) = (text(), [text(), text(), text()]);
+        for part in page_with_hit(&source, &notes).parts {
+            for html in [part.html, part.frame] {
+                for node in tree(&html) {
+                    let is_bad = match &node {
+                        Node::Text(_, text) => text.contains(KEY),
+                        Node::Element(_, _, all) => all.iter().any(|(name, value)| {
+                            !name.starts_with("data-ns-") && value.contains(KEY)
+                        }),
+                    };
+                    assert!(!is_bad, "{source:?} {notes:?}\n{html}");
+                }
+            }
+        }
+    }
 }

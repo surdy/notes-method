@@ -41,6 +41,19 @@ export function registerOpenEditor(editor: OpenEditor): () => void {
 }
 
 /**
+ * Saves the note if it is in the editor. Whether its file has all of it then.
+ */
+export async function isSavedNow(path: string, hasUnsaved: () => Promise<boolean>): Promise<boolean> {
+	const editor = current?.path() === path ? current : null;
+	try {
+		if (editor && !(await endsWithin(editor.save(), SAVED_WITHIN_MS))) return false;
+		return !(await hasUnsaved());
+	} catch {
+		return false;
+	}
+}
+
+/**
  * Runs `rename` once no text is left that would be saved to an old path, and then `open`, which
  * shows the open note under its new path. Nobody can type in it until then.
  */

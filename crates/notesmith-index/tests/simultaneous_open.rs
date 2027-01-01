@@ -112,6 +112,9 @@ fn note(index: i64) -> Note {
         text_tags: Vec::new(),
         tasks_unknown: None,
         links_unknown: None,
+        properties_unknown: None,
+        property_links: Vec::new(),
+        property_tags: Vec::new(),
     }
 }
 

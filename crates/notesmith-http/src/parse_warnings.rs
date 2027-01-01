@@ -132,26 +132,15 @@ const LINKS: &str = "links";
 
 /// Detect whether a parsed note degraded, returning a [`NoteWarning`] if so.
 ///
-/// The [`Note`] carries both the raw frontmatter block (`raw_frontmatter`,
-/// `Some` when a `---` block was present) and the parsed frontmatter
-/// (`frontmatter`, `None` when `serde_yaml` rejected it). When a raw block
-/// exists but parsing produced nothing, the frontmatter was malformed and was
-/// silently dropped by the parser — exactly the ADR 0009 degradation we want to
-/// surface. Re-parsing the raw block yields a precise reason.
+/// A note whose properties cannot be read as such is indexed without them, and says why in `properties_unknown`.
 ///
 /// A note that has no tree has no tasks in lists and counts, which is said here too. A note has one
 /// warning, so with both the reason names both.
 pub fn note_parse_warning(note: &Note, now: DateTime<Utc>) -> Option<NoteWarning> {
-    let of_frontmatter = note
-        .raw_frontmatter
-        .as_deref()
-        .filter(|_| note.frontmatter.is_none())
-        .map(|raw| {
-            // A raw `---` block existed but did not parse. Recover the reason.
-            serde_yaml::from_str::<notesmith_core::Frontmatter>(raw)
-                .err()
-                .map_or("malformed frontmatter".to_string(), |e| e.to_string())
-        });
+    let of_frontmatter = note.properties_unknown.as_deref().map(|reason| {
+        let what = "the note counts as one without properties";
+        format!("{what}, because {reason}")
+    });
     let of_tasks = note.tasks_unknown.as_deref().map(|reason| {
         let what = "its tasks, links, tags and inline fields are in no list";
         (TASKS, format!("{what}, because {reason}"))

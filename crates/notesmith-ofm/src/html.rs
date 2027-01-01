@@ -8,7 +8,7 @@ use crate::address::{file_in_vault, in_vault, meaning, part, shows, trim};
 use crate::bare::{self, missing_scheme};
 use crate::callout;
 use crate::chars::is_white_space;
-use crate::clean::{Place, Reader, clean, leaves_nothing};
+use crate::clean::{Mark, Reader, clean, leaves_nothing};
 use crate::entity::{self, Rules};
 use crate::footnote::{self, Footnotes, Number, lower_case};
 use crate::maths;
@@ -22,9 +22,18 @@ use std::fmt::Write;
 
 use crate::{Alignment, Colour, Document, Fold, Kind, NodeId, Refusal, Resolver};
 
+mod colour;
+mod copy;
+mod css;
 mod embed;
+mod host;
+mod look;
+mod own;
 mod parts;
+mod picture;
+mod room;
 
+pub use copy::{MOST_PICTURE, MOST_PICTURES, write_copy};
 pub use embed::media_type;
 
 use embed::Embeds;
@@ -75,37 +84,7 @@ pub(crate) const COPY_BUTTON: &str = concat!(
     r#"<path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"></path></svg></button>"#,
 );
 
-/// The page of a note, which can begin with an `<li>` that is in no list, as in Obsidian. **So put it into the tree of an element, by `innerHTML` or
-/// as a fragment. As text of a longer page it goes only into an element that stops a browser from looking for an item further out: a
-/// `section` or an `article` with nothing else in it.** In a `div`, a browser would end the item around the `div` there, and what follows
-/// would be out of its place. The `section` can be in an item, a cell, a quote or beside paragraphs. It must not be in a `p`, a
-/// link, a button or a `select`, which a page can end too. Then the page ends nothing around it, and nothing of it is open behind it.
-///
-/// **Do not write a document that has the page in it as HTML and read that again.** A browser puts what is in a table but in no
-/// cell before the table, so `<div><h1><table><h1>x` becomes a heading in a heading. No HTML gives that tree, and
-/// read again it is another one. Use the page that this returns each time.
-///
-/// Goes over the tree once. Fails if the page is longer than [`Options::most_html`], or if there
-/// is no memory.
-///
-/// The HTML of the note is on the page only as far as it is allowed, by the lists in `open.rs`, `clean.rs` and
-/// `style.rs`. All of its text is escaped, and no address runs a script.
-/// `path`, that of the note, and `resolver` are for embeds. A link does not say on the page whether its file is
-/// there.
-///
-/// Embedded notes are on the page too, up to five in one another. All of them together have a budget of time, of memory and of
-/// half of the page. Whatever goes beyond it, or cannot be read, is a card with the name of its file, and the page
-/// is never refused for an embedded note.
-pub fn write(
-    note: &Document,
-    path: &str,
-    options: &Options,
-    resolver: &dyn Resolver,
-) -> Result<String, Refusal> {
-    write_with(note, path, options, resolver, None).map(|(html, _)| html)
-}
-
-/// With `parts`, embedded notes go there and not on the page.
+/// The page of a note, and what `parts` has gathered beside it.
 ///
 /// Little of this may be on the stack while the page is written, as for `Writer::write_note`. So what is before and after that is in functions of
 /// their own, which must not be a part of this one.
@@ -114,19 +93,14 @@ fn write_with(
     path: &str,
     options: &Options,
     resolver: &dyn Resolver,
-    parts: Option<Parts>,
-) -> Result<(String, Option<Parts>), Refusal> {
+    parts: Parts,
+) -> Result<(String, Parts), Refusal> {
     let footnotes = Footnotes::of(note)?;
-    let place = if parts.is_some() {
-        Place::Part
-    } else {
-        Place::Page
-    };
     let mut writer = first_writer(note, path, options, resolver, parts, &footnotes)?;
     for writer in &mut writer {
         writer.write_all();
     }
-    finished(writer, place)
+    finished(writer)
 }
 
 /// The one writer for the note that the page is of. It is not on the stack.
@@ -136,24 +110,24 @@ fn first_writer<'a>(
     path: &'a str,
     options: &Options,
     resolver: &'a dyn Resolver,
-    parts: Option<Parts>,
+    parts: Parts,
     footnotes: &'a Footnotes,
 ) -> Result<Vec<Writer<'a>>, Refusal> {
     let text = note.source(note.root());
-    let others = parts.as_ref().map_or(0, |it| it.others);
     let whole = options.most_html.min(MOST_HTML);
-    let most = whole.checked_sub(others).ok_or(Refusal::TooMuchHtml)?;
+    let most = whole
+        .checked_sub(parts.others)
+        .ok_or(Refusal::TooMuchHtml)?;
     let context = Context {
         path,
         resolver,
         strict: options.strict_line_breaks,
         ending: options.footnotes,
         embeds: Embeds::new(path, text, options.footnotes, whole),
-        is_in_html: false,
         parts,
     };
     let mut writer = Writer::new(note, footnotes, context, Html::new(text.len(), most));
-    if let Some(parts::Wanted::Byte { byte, .. }) = writer.parts.as_ref().and_then(|it| it.at) {
+    if let Some(parts::Wanted::Byte { byte, .. }) = writer.parts.at {
         writer.html.hit = text.get(byte..).map(|rest| rest.as_ptr() as usize);
     }
     let mut all = Vec::new();
@@ -165,15 +139,23 @@ fn first_writer<'a>(
 
 /// The page that this one writer has written.
 #[inline(never)]
-fn finished(mut writer: Vec<Writer>, place: Place) -> Result<(String, Option<Parts>), Refusal> {
+fn finished(mut writer: Vec<Writer>) -> Result<(String, Parts), Refusal> {
     // There is always one.
     let mut writer = writer.pop().ok_or(Refusal::OutOfMemory)?;
-    let at = writer.html.place();
-    let mark = match writer.parts.as_ref().filter(|_| at.is_some()) {
-        Some(parts) => parts.place()?,
+    let is_clean = writer.html.notes.is_empty() && !writer.html.has_marks;
+    let at = writer.html.place().map(|at| {
+        // The page that is to be cleaned does not have them yet.
+        at + if is_clean {
+            writer.html.length_of_marks(writer.html.place)
+        } else {
+            0
+        }
+    });
+    let mark = match at {
+        Some(_) => writer.parts.place()?,
         None => String::new(),
     };
-    let (html, before) = if writer.html.notes.is_empty() && !writer.html.has_marks {
+    let (html, before) = if is_clean {
         let html = &writer.html;
         let found = html.found.map(|it| it as usize);
         let start = html.place.map_or(0, |it| it as usize);
@@ -184,14 +166,11 @@ fn finished(mut writer: Vec<Writer>, place: Place) -> Result<(String, Option<Par
         let reader = Reader {
             place: at.map(|at| (at, mark.as_str())),
             hit,
+            marks: &[],
         };
-        writer
-            .html
-            .cleaned(writer.path, writer.resolver, place, reader)?
+        writer.html.cleaned(writer.path, writer.resolver, reader)?
     };
-    if let Some(parts) = &mut writer.parts {
-        parts.before = before;
-    }
+    writer.parts.before = before;
     Ok((html, writer.parts))
 }
 
@@ -203,10 +182,8 @@ struct Context<'a> {
     /// Of the ids of footnotes.
     ending: u64,
     embeds: Embeds<'a>,
-    /// One of the notes that this one is in has HTML.
-    is_in_html: bool,
-    /// Embedded notes are to go there.
-    parts: Option<Parts>,
+    /// Embedded notes go there.
+    parts: Parts,
 }
 
 /// None if the vault has no such file, by `link-markdown/by-reference-embedded`. For one that it has, the address
@@ -284,8 +261,7 @@ struct Writer<'a> {
     strict: bool,
     html: Html,
     embeds: Embeds<'a>,
-    is_in_html: bool,
-    parts: Option<Parts>,
+    parts: Parts,
     /// Where this note starts on the page.
     begin: usize,
     code: Code,
@@ -388,7 +364,6 @@ impl<'a> Writer<'a> {
             strict: context.strict,
             html,
             embeds: context.embeds,
-            is_in_html: context.is_in_html,
             parts: context.parts,
             begin,
             code: Code::No,
@@ -1023,12 +998,12 @@ impl Writer<'_> {
                 self.open(id, digit(level));
                 let content = self.note.content(id);
                 self.html.push_attribute("data-heading", content);
-                let is_listed = !self.embeds.is_embedded();
-                if let Some(parts) = self.parts.as_ref().filter(|_| is_listed) {
-                    if parts.has_headings && parts.headings.len() < parts::MOST_HEADINGS {
-                        parts.push_mark(&mut self.html, "heading", self.note.span(id).start);
-                        self.html.said = Some(String::new());
-                    }
+                let parts = &self.parts;
+                let has_room = parts.headings.len() < parts::MOST_HEADINGS;
+                if parts.has_headings && has_room && !self.embeds.is_embedded() {
+                    let at = offset(self.note.span(id).start);
+                    self.html.push_mark("heading", parts.key, at);
+                    self.html.said = Some(String::new());
                 }
                 self.html.push(r#" dir="auto">"#);
             }
@@ -1112,8 +1087,8 @@ impl Writer<'_> {
 
     fn is_place(&mut self, id: NodeId) -> bool {
         // Embedded notes have nodes with the same number.
-        let parts = self.parts.as_mut().filter(|_| !self.embeds.is_embedded());
-        match parts.and_then(|it| it.at.as_mut()) {
+        let at = self.parts.at.as_mut();
+        match at.filter(|_| !self.embeds.is_embedded()) {
             // An item of a footnote can come twice.
             Some(parts::Wanted::Node(at)) => *at == id && self.html.place.is_none(),
             Some(parts::Wanted::Byte { byte, last }) => {
@@ -1131,9 +1106,10 @@ impl Writer<'_> {
     }
 
     fn end_heading(&mut self, id: NodeId, level: u8) {
-        let (Some(said), Some(parts)) = (self.html.said.take(), &mut self.parts) else {
+        let Some(said) = self.html.said.take() else {
             return;
         };
+        let parts = &mut self.parts;
         if parts.headings.try_reserve(1).is_err() {
             self.html.refusal = Some(Refusal::OutOfMemory);
             return;
@@ -1254,8 +1230,9 @@ impl Writer<'_> {
             self.html.push(r#" checked="""#);
         }
         // Tasks of embedded notes are in other files.
-        if let Some(parts) = self.parts.as_ref().filter(|_| !self.embeds.is_embedded()) {
-            parts.push_mark(&mut self.html, "mark", self.note.span(mark).start);
+        if !self.embeds.is_embedded() {
+            let at = offset(self.note.span(mark).start);
+            self.html.push_mark("mark", self.parts.key, at);
         }
         self.html.push(">");
     }
@@ -2255,13 +2232,14 @@ pub(crate) struct Html {
     pub(crate) refusal: Option<Refusal>,
     /// Where it has HTML of the note as it stands. Until [`clean`] has read it, it is not safe.
     notes: Vec<(u32, u32)>,
-    /// Where it has the content of embedded notes that [`clean`] has read.
-    embedded: Vec<(u32, u32)>,
     /// Where it has to say that the reader wants to be there: in a tag behind the name, or before HTML of the note. That is not in `text`, so
     /// that all else is the same with it and without it.
     place: Option<u32>,
     /// It has what only [`clean`] takes off, see [`mark_of_embed`](crate::clean::mark_of_embed).
     has_marks: bool,
+    /// What the app finds things by, in order. That is not in `text` either until all is written.
+    marks: Vec<Mark>,
+    length_of_marks: usize,
     /// The text of the heading that is written now, if somebody wants to have it.
     said: Option<String>,
     /// Where a text of the note is that somebody looks for: its address in memory, by which it is known in whatever slice it comes.
@@ -2279,9 +2257,10 @@ impl Html {
             most,
             refusal: None,
             notes: Vec::new(),
-            embedded: Vec::new(),
             place: None,
             has_marks: false,
+            marks: Vec::new(),
+            length_of_marks: 0,
             said: None,
             hit: None,
             found: None,
@@ -2302,7 +2281,7 @@ impl Html {
             return;
         }
         let length = self.text.len() + html.len();
-        if length > self.most {
+        if length + self.length_of_marks > self.most {
             self.refusal = Some(Refusal::TooMuchHtml);
             return;
         }
@@ -2314,6 +2293,45 @@ impl Html {
         if self.refusal.is_none() {
             self.text.push_str(html);
         }
+    }
+
+    /// How long it is with its marks.
+    fn length(&self) -> usize {
+        self.text.len() + self.length_of_marks
+    }
+
+    /// Of those before this place.
+    fn length_of_marks(&self, place: Option<u32>) -> usize {
+        let is_before = |it: &&Mark| Some(it.at) < place;
+        self.marks.iter().take_while(is_before).map(Mark::len).sum()
+    }
+
+    /// An attribute that no note can have, for the tag that is open.
+    fn push_mark(&mut self, name: &'static str, key: u64, number: u32) {
+        let mark = Mark {
+            at: offset(self.text.len()),
+            name,
+            key,
+            number,
+        };
+        if self.length() + mark.len() > self.most {
+            self.refusal = self.refusal.or(Some(Refusal::TooMuchHtml));
+        }
+        if self.refusal.is_some() {
+            return;
+        }
+        if self.marks.try_reserve(1).is_err() {
+            self.refusal = Some(Refusal::OutOfMemory);
+            return;
+        }
+        self.length_of_marks += mark.len();
+        self.marks.push(mark);
+    }
+
+    /// Goes back to a page that was this long, with so many marks of this length.
+    fn truncate_marks(&mut self, count: usize, length: usize) {
+        self.marks.truncate(count);
+        self.length_of_marks = length;
     }
 
     /// HTML of the note.
@@ -2562,80 +2580,54 @@ impl Html {
         mut self,
         path: &str,
         resolver: &dyn Resolver,
-        place: Place,
         reader: Reader,
     ) -> Result<(String, Option<usize>), Refusal> {
-        let (mut notes, mut embedded) = (
-            std::mem::take(&mut self.notes),
-            std::mem::take(&mut self.embedded),
-        );
+        let mut notes = std::mem::take(&mut self.notes);
         // Each direction makes the page a letter shorter.
         self.directions.sort_unstable();
-        for (start, end) in notes.iter_mut().chain(&mut embedded) {
+        for (start, end) in &mut notes {
             for place in [start, end] {
                 *place -= offset(self.directions.partition_point(|it| *it / 2 < *place));
             }
         }
+        let mut marks = std::mem::take(&mut self.marks);
+        for mark in &mut marks {
+            mark.at -= offset(self.directions.partition_point(|it| *it / 2 < mark.at));
+        }
+        let reader = Reader {
+            marks: &marks,
+            ..reader
+        };
         let most = self.most;
         let page = self.finish()?;
         let file = |address: &str| file_by_address(path, resolver, address);
-        clean(&page, &notes, &embedded, most, place, reader, &file)
-    }
-
-    /// Takes all from this place on into one of its own.
-    fn split_off(
-        &mut self,
-        start: usize,
-        directions: usize,
-        notes: usize,
-        embedded: usize,
-    ) -> Self {
-        let from = offset(start);
-        let mut html = Self {
-            most: self.most.saturating_sub(start),
-            ..Self::default()
-        };
-        let rest = self.text.get(start..).unwrap_or_default();
-        if html.text.try_reserve_exact(rest.len()).is_err() {
-            html.refusal = Some(Refusal::OutOfMemory);
-            return html;
-        }
-        html.text.push_str(rest);
-        self.text.truncate(start);
-        let places = |all: &mut Vec<(u32, u32)>, count: usize| {
-            let mut own = Vec::new();
-            own.try_reserve_exact(all.len().saturating_sub(count))
-                .ok()?;
-            own.extend(
-                all.drain(count..)
-                    .map(|(start, end)| (start - from, end - from)),
-            );
-            Some(own)
-        };
-        let own = (
-            places(&mut self.notes, notes),
-            places(&mut self.embedded, embedded),
-        );
-        let count = self.directions.len().saturating_sub(directions);
-        match own {
-            (Some(notes), Some(embedded)) if html.directions.try_reserve_exact(count).is_ok() => {
-                (html.notes, html.embedded) = (notes, embedded);
-                let all = self.directions.drain(directions..);
-                html.directions.extend(all.map(|it| it - 2 * from));
-            }
-            _ => html.refusal = Some(Refusal::OutOfMemory),
-        }
-        html
+        clean(&page, &notes, most, reader, &file)
     }
 
     pub(crate) fn finish(mut self) -> Result<String, Refusal> {
-        match self.refusal {
-            Some(refusal) => Err(refusal),
-            None => Ok(cut_to_size(with_directions(
-                self.text,
-                &mut self.directions,
-            ))),
+        if let Some(refusal) = self.refusal {
+            return Err(refusal);
         }
+        self.directions.sort_unstable();
+        for mark in &mut self.marks {
+            mark.at -= offset(self.directions.partition_point(|it| *it / 2 < mark.at));
+        }
+        let page = with_directions(self.text, &mut self.directions);
+        if self.marks.is_empty() {
+            return Ok(cut_to_size(page));
+        }
+        let mut all = String::new();
+        let memory = all.try_reserve_exact(page.len() + self.length_of_marks);
+        memory.map_err(|_| Refusal::OutOfMemory)?;
+        let mut from = 0;
+        for mark in &self.marks {
+            let at = mark.at as usize;
+            all.push_str(page.get(from..at).unwrap_or_default());
+            mark.each_piece(&mut |piece| all.push_str(piece));
+            from = at;
+        }
+        all.push_str(page.get(from..).unwrap_or_default());
+        Ok(all)
     }
 }
 

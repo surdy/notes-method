@@ -38,14 +38,15 @@ export function buildRailMetadata(
 	frontmatter: Record<string, unknown> | null | undefined
 ): RailMetadata | null {
 	const metadata: RailMetadata = {};
-	const tags = readTags(frontmatter?.tags ?? note?.tags);
+	// Which of its properties are tags is what the daemon says, and only without that what stands there.
+	const tags = readTags(note?.tags ?? frontmatter?.tags);
 
 	if (tags.length > 0) {
 		metadata.tags = tags;
 	}
 	if (frontmatter) {
 		for (const [key, value] of Object.entries(frontmatter)) {
-			if (key.startsWith('_') || key === 'tags') {
+			if (key.startsWith('_') || key.toLowerCase() === 'tags') {
 				continue;
 			}
 

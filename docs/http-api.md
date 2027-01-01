@@ -132,7 +132,7 @@ Rich daemon status for resilient clients and diagnostics.
 **Notes:**
 - `api_schema` is the daemon compatibility contract version.
 - `vaults[*].state` is `"ready"` or `"rebuilding"`.
-- `vaults[*].parse_warning_count` is the number of notes in the vault that parsed in a degraded way (e.g. valid `---` frontmatter delimiters wrapping invalid YAML, which is silently dropped during indexing).
+- `vaults[*].parse_warning_count` is the number of notes in the vault that parsed in a degraded way (e.g. valid `---` frontmatter delimiters around YAML that Obsidian cannot read either, such as one with a name twice; the note is then indexed without properties).
 - `vaults[*].parse_warnings` lists up to 100 of those notes. Each entry has `path` (vault-relative), `stage` (`"frontmatter"`; `"tasks"` for a note that is too large to be parsed, so its tasks, links, tags and inline fields are in no list; or `"links"` if only its links, tags and inline fields are not, or some of them, because a part of it is nested too deep), `reason` (the parser error), and `occurred_at`.
 - `vaults[*].parse_warnings_truncated` is `true` when more than 100 notes have warnings and the list was capped.
 - `watchers[*].state` is `"healthy"`, `"degraded"`, or `"polling"`.
@@ -390,20 +390,16 @@ List all notes in a vault from the SQLite cache.
   {
     "path": "Customers/Acme Corp/Acme Corp.md",
     "title": "Acme Corp",
-    "type": "customer",
-    "customer": "Acme Corp",
-    "stream": null,
-    "state": "Active",
-    "status": null,
-    "date": null,
+    "tags": ["customer"],
     "created_at": "2026-01-15",
     "updated_at": "2026-04-01",
-    "archived": false,
     "mtime_unix": 0,
-    "frontmatter": { "..." }
+    "frontmatter": { "type": "customer", "tags": ["customer"], "...": "..." }
   }
 ]
 ```
+
+`tags` are all tags of the note, as in the `tags` table: those in its properties, also if they are called `Tags`, and those in its text. `frontmatter.tags` has the same, and is empty if nothing that the note has there is a tag. It is not there if the note has neither.
 
 ### `GET /api/v/{vault}/notes/{path...}`
 
@@ -414,9 +410,9 @@ Fetch a single note with full metadata (body, links, tags, tasks, inline fields,
 curl http://127.0.0.1:27183/api/v/work/notes/Customers/Acme%20Corp/Acme%20Corp.md
 ```
 
-**Response:** `200 OK` — full `Note` object including `frontmatter`, `body`, `tasks`, `links`, `text_tags`, `inline_fields`, `blocks`, and `hash`. All positions in it count from the start of `body`. Lists and SQL give lines from the start of the file.
+**Response:** `200 OK` — full `Note` object including `frontmatter`, `body`, `tasks`, `links`, `text_tags`, `property_tags`, `inline_fields`, `blocks`, and `hash`. All positions in it count from the start of `body`. Lists and SQL give lines from the start of the file.
 
-- `links`, `text_tags` and `blocks` are [what Obsidian finds](obsidian-differences.md#links-tags-and-inline-fields) in the text. Tags of the properties are only in `frontmatter`.
+- `links`, `text_tags` and `blocks` are [what Obsidian finds](obsidian-differences.md#links-tags-and-inline-fields) in the text. Those in the properties are in `property_tags` and `property_links`, which are there only if there are any; a link has `target`, `display_text` and `is_markdown`.
 - `before_body` is the file up to the start of `body`: the properties with their fences, comments and line endings, or nothing. `before_body` followed by `body` is the whole file, byte for byte. Use both to edit a note as a text; `raw_frontmatter` is without the blank lines at its end.
 - `blocks` has the blocks with an id, `^id`, which a link can lead to.
 - `links_unknown` is there only for a note that is too large to be parsed, or has a part that is nested too deep, and says which. In the first case `links`, `text_tags`, `inline_fields` and `blocks` are empty, although the note may have some. In the second they have what was found, and there may be more.
@@ -432,7 +428,7 @@ Render a single note body to HTML using the daemon's markdown renderer. YAML fro
 
 | Parameter | Description | Default |
 |-----------|-------------|---------|
-| `inline_styles` | When `true`, returns a complete HTML document with embedded CSS and plain `href` links for portable clipboard/email pasting. | `false` |
+| `inline_styles` | When `true`, returns the note as a complete HTML document for other programs, with embedded notes and with its styles in each element. [What is in it](view-modes.md#copy-as-html), and why. | `false` |
 
 **Example:**
 ```bash
@@ -444,10 +440,29 @@ curl "http://127.0.0.1:27183/api/v/work/html/Customers/Acme%20Corp/Acme%20Corp.m
 
 **Response:** `200 OK` — HTML markup as `text/html`
 
-HTML in the note is passed through as it is, script included. A client that puts the answer into a page of its own must filter it first, as the app does.
+Without `inline_styles`, which is for the previous reading view, HTML in the note is passed through as it is, script included. A client that puts the answer into a page of its own must filter it first, as the app does.
 
 **Errors:**
 - `404` — vault or note not found
+- `422` — with `inline_styles`: the note is too large for a copy (`note_not_copied`)
+
+### `GET /api/v/{vault}/copy/{path...}`
+
+Get a note for other programs, as **Copy as HTML** of the app puts it on the clipboard. [What is in it](view-modes.md#copy-as-html), and why. Both texts are from one reading of the file.
+
+**Response:** `200 OK`
+```json
+{ "html": "<!DOCTYPE html>…", "markdown": "# Plan\n…" }
+```
+
+`html` is the same as that of `html/{path...}?inline_styles=true`, and `markdown` the note without its properties.
+
+As for the [page](#get-apivvaultpagepath), the note that is asked for can be a symbolic link that somebody put into the vault, also to one elsewhere. What it embeds has to lie in the vault.
+
+**Errors:**
+- `404` — vault or note not found
+- `422` — the note is too large for a copy (`note_not_copied`)
+- `503` — too many notes are being read, or this one takes too long; try again later
 
 ### `GET /api/v/{vault}/page/{path...}`
 
@@ -479,7 +494,7 @@ Get a note as HTML in parts, as Obsidian would show it: the note itself, and eac
 - `hash` is the blake3 hash of the whole file.
 - `tasks` has all tasks of the note itself, also those in quotes and numbered lists. `mark` is the place of the character in the box, in bytes from the start of the file, and the checkbox has `data-ns-mark="{key} {mark}"`. `hash` is that of the line, and `alike` says how many tasks have such a line. `group` goes by [`[task_statuses]`](vault-configuration.md). To change a task, send its place to [`tasks/toggle`](#post-apivvaulttaskstoggle). The list is empty for a note that cannot be changed in that way: one that is a symbolic link, or lies in a folder that is a link out of the vault.
 - With `at`, the element that starts at that heading, block or list item has `data-ns-at="{key}"`. The rules are those for embeds such as `![[Note#Costs]]`. If the note has no such place, no element has it, and the answer is otherwise the same. Before a block that the note has as HTML there is an empty `<span>` with it. `lines_below` says how many lines the file has below the one where the place starts, for an editor; it is there only if the place is.
-- With `hit_rest` and `hit_text`, the element with `data-ns-at` is that of the last block that starts at that text or before it. If the file has changed since the search, the same text that is the nearest counts; if there are several then, `column` and `before` are `null`, as it can be another one. The answer has `lines_below`, and `"hit": { "column": 4, "before": 12 }`: how much its line has before the text, and how much text of the page is between the start of that element and the text, without embedded notes. Both are in UTF-16 code units, and `before` counts the text as a browser shows it: `&#65;` is one, and so is a line ending. If no element has the place, `before` counts from the start of the page. It is `null` if the page does not show the text, and in a table in HTML that has text outside of its cells, because a browser puts that before the table. Without that text in the file there is no `hit`.
+- With `hit_rest` and `hit_text`, the element with `data-ns-at` is that of the last block that starts at that text or before it. If the file has changed since the search, the same text that is the nearest counts; if there are several then, `column` and `before` are `null`, as it can be another one. The answer has `lines_below`, and `"hit": { "column": 4, "before": 12 }`: how much its line has before the text, and how much text of the page is between the start of that element and the text, without embedded notes. Both are in UTF-16 code units, and `before` counts the text as a browser shows it: `&#65;` is one, and so is a line ending. If no element has the place, `before` counts from the start of the page. It is `null` if the page does not show the text, and in a table in HTML that has an element with text outside of its cells, because a browser puts that before the table. Text alone is there on the page already. Without that text in the file there is no `hit`.
 - `headings` has those of the note itself in their order, wherever they are, but not those that are HTML. `mark` is where the heading starts, in bytes from the start of the file, and its element has `data-ns-heading="{key} {mark}"`. `text` is what the page shows of it, up to 1,000 bytes. After 10,000 headings the list ends.
 - Pictures, sounds and films have an address of the [file route](#get-apivvaultfilepathkproof), without a host and with its proof. It is good until the daemon ends, so a page from before a restart has to be asked for again.
 - HTML of the note is on the page only as far as it cannot run a script or change the page around it. A client should not rely on that alone if it does not know the daemon.
@@ -592,7 +607,7 @@ Replace a note's content. It is saved as it was sent, apart from the [dates](#sa
 
 ### `PATCH /api/v/{vault}/notes/{path...}`
 
-Set properties of a note, and its [dates](#save-pipeline). Only the lines of properties that get another value change. New ones go to the end of the properties, and a note without properties gets some.
+Set properties of a note, and its [dates](#save-pipeline). `tags`, in any case of its letters, is the property that has the tags of the note: if that is written `Tags`, it is changed and keeps its name. Only a request with both `tags` and `Tags` means each of them. Only the lines of properties that get another value change. New ones go to the end of the properties, and a note without properties gets some.
 
 **Request body:**
 ```json
@@ -1644,7 +1659,7 @@ Preview where a note would be routed based on `.notesmith/routing.yaml` rules.
 
 ### `POST /api/v/{vault}/route/apply`
 
-Apply routing rules to move notes to their destinations. Routing applies configured field/tag mutations, stamps `archived: true` and `archived-at`, then moves the note.
+Apply routing rules to move notes to their destinations. Routing applies the field and tag changes of the rule, then moves the note. `move_to` sees the note with these changes.
 
 **Request body (specific notes):**
 ```json
@@ -1687,7 +1702,15 @@ Apply routing rules to move notes to their destinations. Routing applies configu
 A text that somebody saves at the same moment is never replaced by an older one: it is read again, and filed by the rule that matches it. With `on_exists: overwrite`, the note at the destination is replaced in one step, and stays if the move fails. The note is saved with its changes at the destination before the old one is removed, so requests that fail leave it unchanged at its old place. If the old one cannot be removed, or another program saved it again in the meantime, the answer is `500` with `"error": "old_note_left"`, and both are there.
 
 **Errors:** as for `route/preview`, and
-- `409` — there is a file at the destination already, or the note was saved again each time it was to be filed; it stays as it is. Notes of the request that were filed before it stay filed
+- `409` — there is a file at the destination already, or the note was saved again each time it was to be filed; it stays as it is
+
+The daemon gives all notes of the request their places before it moves the first. **If one cannot be filed, none is**: if it cannot be read, has no rule, may not be changed or moved, for example because it or a folder is read-only, or if its place is taken.
+
+- **Two notes of a request never get the same place**, whatever `on_exists` says, also if the rules write it in two ways, such as `Out/n.md` and `Out/./n.md`, or by a folder that is a link. With `rename` the second one gets a number, and otherwise the answer is `409`. `overwrite` only replaces notes that are not in the request.
+- All are checked against the vault as it is before the first move. A note can go where one before it in the request was, but not into a folder that can only be made after another note has left its name. Send two requests for that.
+- A note that is named twice is filed once.
+
+**It can still stop half way** for reasons that show only when a note is moved: a full disk, a name that is too long for the file system, or another program that changes a note or a folder meanwhile. Then the notes before that one stay filed, and the answer has only the error.
 
 ---
 

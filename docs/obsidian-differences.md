@@ -2,7 +2,7 @@
 
 Notesmith has a new parser, `notesmith-ofm`, which is to show and index notes as Obsidian 1.16.2 does ([epic #309](https://github.com/surdy/notes-method/issues/309)). It is compared with the real Obsidian on thousands of notes. This page lists where the two differ **on purpose**. Any other difference is a mistake to be fixed.
 
-The reading view, [tasks](#tasks), and the [links, tags and inline fields](#links-tags-and-inline-fields) that the index has from the text of notes go by it. Not yet the properties, which note a link leads to, renaming, and the editor ([#326](https://github.com/surdy/notes-method/issues/326)), and **Copy as HTML** ([#327](https://github.com/surdy/notes-method/issues/327)): for those this describes what is to come. None of it changes a note on disk.
+The reading view, **Copy as HTML** (which Obsidian does not have, see [what is in it](view-modes.md#copy-as-html)), [tasks](#tasks), and the [links, tags, inline fields and properties](#links-tags-and-inline-fields) that the index has go by it. Not yet which note a link leads to, renaming, and the editor ([#326](https://github.com/surdy/notes-method/issues/326)): for those this describes what is to come. None of it changes a note on disk.
 
 The maintainer decided all of these from 2026-12-26 to 2026-12-30. A new one needs such a decision too. The numbers stay as they are, so new ones are at the end of a table.
 
@@ -22,7 +22,6 @@ The maintainer decided all of these from 2026-12-26 to 2026-12-30. A new one nee
 | 8 | an `id` or a `name` that starts with `__`, `notesmithCaptures` or `requestIdleCallback`, which are names that the app itself looks for, and `name` on an image | stay | go |
 | 9 | `<svg>`, `<math>`, `<template>`, `<noscript>`, `<xmp>`, `<plaintext>` | some are shown | go, with all that is in them |
 | 10 | broken HTML, wherever it would otherwise affect something outside of its place; [the cases](#broken-html) | as a browser repairs it | tidied up in another way, so it can look different |
-| 11 | a value in quotes that goes on over a blank line, `<div title="a`, blank line, `b">c</div>` | shows `c` | shows `b">c` |
 | 15 | anything but choices in a dropdown, `<select>`, such as bold text or an image | nearly all of it stays | only `<option>`, `<optgroup>` and `<hr>` stay; of the rest only the text |
 | 21 | a comment, `<!-- … -->`, and a `<` right before a letter, a digit, `_`, `/` or `!` that starts no tag, in the same paragraph, heading, item, cell or any other HTML element, with no other element there, such as `I <3 this <!-- c -->` | hides all of it, the text too | shows the text |
 | 22 | an `id` or a `name` that browsers also use for something of their own, such as `title`, `name`, `links`, `images` or `part` | goes | stays, so a link to that place works |
@@ -47,8 +46,7 @@ These are the cases of 10 that are known:
 - a table in HTML that starts inside a paragraph, such as `a <table>…</table>`: Notesmith ends the paragraph before the table, as any browser does with a standard page, and Obsidian has the table inside it. Text that is in the table but outside of its cells is in the same line as `a` in Obsidian, and in a line of its own in Notesmith, between `a` and the table. The order is the same.
 - an unknown tag, or an `<object>`, that ends while formatting inside it is still open, such as `<x><b>a</x>b`: what looks the same can be in one element here and in two there.
 - a comment, a `<style>` or a `<title>` that starts in the title of a callout that can be folded, and is not closed: the callout has nothing below its title in both, but here it still counts as folded.
-- a value in quotes that is never closed, in a block of HTML, such as `<div title="a`, a blank line and more text: Obsidian shows nothing of what is behind it, Notesmith shows it.
-- an embedded note that has HTML, or that is within HTML of the note around it, such as a `<b>` that is never closed: some tags at the border between the two go or change, such as those of list items without a list. The reading view does not have this, as embedded notes are parts of their own there. It is to stay only for copying as HTML.
+- a value in double quotes without its second `"`, such as `<div title="a`, a blank line and more text: Obsidian shows nothing of the text up to the next `"` of its page, which can be one of its own, such as that of a link or a heading, or of all of it. Notesmith shows that text, unless the next `"` is one that is typed in the note: up to there it is a part of the value, as in Obsidian.
 
 ### Other notes
 
@@ -62,6 +60,8 @@ These are the cases of 10 that are known:
 | 18 | half of a character in the properties, written as a code, such as `"\ud83d"`, which is the first half of an emoji | keeps the half, which cannot be shown | has the sign `�` in its place |
 | 19 | a task that is not done but has something in its box, such as `- [/]` or `- [?]` | its box has a tick | its box has a dash; done and cancelled ones, `- [x]` and `- [-]`, have the tick |
 | 20 | a Markdown image whose address holds the file itself, `data:`, but does not say that it is an image, such as `![](data:text/html,a)` | keeps the address | no image, only its text; those with `data:image/` stay |
+| 29 | a link inside a longer text of a property, such as `about: see [[A]] and [[B]]` | text; only a property, or an item in one, that is a link as a whole counts | counts as a link, in the index and in lists of links |
+| 30 | a whole number in the properties with more than about 16 digits, beyond 2^53, such as `id: 1234567890123456789` | rounded, to `1234567890123456800` | stays exactly as it is written |
 
 ### Tasks
 
@@ -87,6 +87,15 @@ What is a link or a tag in the text of a note is **as in Obsidian**: in the inde
 - **Another number:** `line_number` of a link counts from the start of the file, as with tasks. Before, the properties did not count.
 
 **A note that is too large to be parsed is not one without links.** The index says that they are unknown: `links_unknown` in [`v_notes`](sql-views.md#v_notes), `unknown` in the [statistics](mcp.md#vault_stats), where it is no orphan, a line in the panel beside a note, and a warning of the daemon. **The same goes for a note with a part that is nested too deep** (number 13 above): the index has what was found, and says that there may be more.
+
+**Properties** are read as Obsidian reads them, too. So there are:
+
+- **New:** the properties of a note with a byte order mark at its start, or with spaces behind the last `---`. A tag in `tags: one`, or under `Tags`, in any case of its letters. A Markdown link to a file, such as `up: "[a](b.md)"`.
+- **Gone:** all properties of a note in which Obsidian cannot read them, for example because a name is there twice. The daemon names the note in its warnings. In `tags`, what is no tag for Obsidian: a text with a space or a comma, or of digits only, such as `project x` or `"2024"`. The text itself stays in the property.
+- **Not the same:** `1.0` is the number `1`, and `010` is `10`, as in Obsidian. Whoever needs the zeros writes quotation marks, `"010"`.
+- **As before:** a link inside a longer text counts (number 29 above), and so do all digits of a large whole number (30). `tag` is not `tags`.
+
+Properties count even if the text of the note is too large to be parsed.
 
 Inline fields, `[key:: value]`, are Notesmith's own and stay. A field no longer counts if its bracket is that of something else, such as the link `[[a:: b]]`, `[a:: b](c)`, or `\[a:: b]`, or if it is in a formula.
 
@@ -169,7 +178,7 @@ Notes come from many places: shared vaults, clipped web pages, agents. Notesmith
 8. **`__` and `name`.** Browsers make such names variables of the page. The app and the libraries in it look for some of them: for `__TAURI__` to know where it runs, for `notesmithCaptures` to take texts from links, and for `requestIdleCallback` to colour the text in the editor. A note that has such a name could break that.
 9. **`svg`, `math` and the like.** Browsers read the content of these elements by other rules, and most known ways around filters for HTML use that. What is lost are drawings pasted into a note as code; there are three other ways to have a drawing or a formula.
 10. **Broken HTML.** Notesmith writes the HTML of a note anew, so that a browser has nothing left to repair. Otherwise a note could change what is behind it on the page, for example turn the app's own text into a link. Some cases cannot be written that way and still look the same. The rule is for broken HTML only: what is valid, and notes without HTML, look as in Obsidian unless this page says otherwise.
-11. **A value over a blank line.** It does no harm, is very rare and nearly always a typing mistake. It would take a special rule for this one text.
+11. **A value over a blank line** was a difference until 2026-12-30. It is as in Obsidian now, and the number stays free.
 12. **Bases.** The table is a feature of its own with filters, formulas and views, not a matter of reading Markdown. A card says that something is there and what it is.
 13. **Depth.** The limit keeps a small hostile note from using up memory and time. Browsers also stop nesting elements at 512, so a page of so many quotes or callouts comes apart in Obsidian too. No normal note comes near it.
 14. **Wrong positions.** Notesmith will use positions to update links when a note is renamed. With wrong ones it could change the wrong text. In these places the mistake is Obsidian's, and copying it would put notes at risk. So this is the rule for all of them, also for those that are found later: where Obsidian records a wrong position, Notesmith records the right one.
@@ -188,6 +197,10 @@ Notes come from many places: shared vaults, clipped web pages, agents. Notesmith
 26. **Directions that do not exist.** No browser does anything with such a value, so nothing changes for the reader, and an attribute without an effect is not kept elsewhere either, see 23.
 27. **Columns inside of columns.** With each level the browser has to try the layout of all that is inside several times over, so the time multiplies: twelve levels freeze the window for 40 seconds. Further in only the columns go. This is done by the app and not by the library, so the page of the library still has them all.
 28. **Comments and backslashes in styles.** With them a note could try to hide a style that has to go, such as one that loads something. Nobody sees them on the page, and a browser reads the same without them. So the page says plainly what counts, and the note itself keeps them.
+
+29. **Links in the text of a property.** Notesmith has always counted them, and people and agents write sentences into properties, such as a summary that names two notes. Without this, such a note would vanish from the backlinks of the others. When the note is renamed, a link that is not known would lead nowhere from then on. Obsidian reads the same file as ever; only its own list of links is shorter.
+
+30. **Large whole numbers.** A rounded number is a wrong one. Numbers that long are mostly IDs, for which somebody searches, and which lead to nothing or to something else if a digit changes. The note itself is not changed either way, neither here nor in Obsidian.
 
 **Tasks** follow Obsidian because the page and the lists of tasks must agree. Before, a box could be visible that the lists did not know, and a hidden line could count as a task. With one rule for both, each box that can be clicked is a task, and each task can be seen. Whoever uses a vault in both apps finds the same tasks.
 

@@ -1,6 +1,10 @@
 //! Files of the vault in a page. Names in comments are cases of `links` in the parity corpus.
 
-use notesmith_ofm::html::{Options, encoded, media_type, write};
+#[path = "common/joined.rs"]
+mod joined;
+
+use joined::write;
+use notesmith_ofm::html::{Options, encoded, media_type};
 use notesmith_ofm::metadata::extract;
 use notesmith_ofm::{Files, NoFiles, Refusal, Resolver, parse};
 use std::cell::RefCell;
@@ -613,4 +617,45 @@ fn what_a_page_loads_has_a_type() {
     for file in ["", "png", ".png", "a/.png", "b.png/c", "b.png ", "b.png."] {
         assert_eq!(media_type(file), None, "{file:?}");
     }
+}
+
+/// Obsidian colours the code before it loads what is embedded, so there is only the text that a link would have. By captures that are not
+/// in the corpus yet.
+#[test]
+fn embeds_in_code_with_a_language_are_text() {
+    let code = |inside: &str| format!("<code class=\"language-js is-loaded\">{inside}</code>");
+    for (embed, text) in [
+        ("a ![[Keel]] b", "a Keel b"),
+        // A card.
+        ("a ![[Trunk]] ![[prices.csv]] b", "a Trunk prices.csv b"),
+        ("![[Keel]]", "Keel"),
+        ("![[Keel|x &amp; y]]", "x &amp;amp; y"),
+        ("![[Keel#b#c]]", "Keel &gt; b &gt; c"),
+        ("![[missing]] ![[buoy.png]]", "missing buoy.png"),
+        ("![[buoy.png|100]]", "100"),
+        ("![[buoy.png|100x50]]", "100x50"),
+        ("![[buoy.png|x|100]]", "x|100"),
+        (
+            "![[bell.mp3]] ![[missing.pdf#page=2]]",
+            "bell.mp3 missing.pdf &gt; page=2",
+        ),
+        ("<b>![[Keel]]</b> c", "Keel c"),
+        // One with an address is a picture, which has none.
+        ("a ![b](shared/buoy.png)", "a "),
+    ] {
+        let source = format!("<code class=\"language-js\">{embed}</code>");
+        assert_eq!(page(&source), code(text), "{embed}");
+    }
+    // Without any text all stays.
+    let picture = page("<code class=\"language-js\">![b](shared/buoy.png)</code>");
+    assert!(picture.contains("<img"), "{picture}");
+    // Each code has its own.
+    let two = "<code class=\"language-js\">a ![[Keel]] z</code> b <code class=\"language-js\">![[Keel|c]] d</code>";
+    let expected = format!("{} b {}", code("a Keel z"), code("c d"));
+    assert_eq!(page(two), expected);
+    // In code that starts again.
+    let found = page("<pre><code class=\"language-js\">a</pre>\n\n![[Keel]]");
+    assert!(found.ends_with(&code("\nKeel")), "{found}");
+    // Without a language nothing is coloured.
+    assert!(page("<code>![[buoy.png]]</code>").contains("<img"));
 }

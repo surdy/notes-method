@@ -4,6 +4,7 @@ pub mod cache;
 pub mod field_registry;
 pub mod indexer;
 mod memory;
+pub mod note_properties;
 mod open_lock;
 pub mod schema;
 pub mod search;
