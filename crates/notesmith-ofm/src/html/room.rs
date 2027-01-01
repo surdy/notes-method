@@ -6,8 +6,12 @@
 //!
 //! - a size of its own that is nearly nothing, or a bound for it,
 //! - for a width that is a part of what is around it, a block that has no width at all.
+//!
+//! Some elements cut off what does not fit, and then also text is not there to be seen, see [`padding`].
 
-use super::css::{Letters, Resets, Said, decide, declared, is_word, length, number, only_token};
+use super::css::{
+    Letters, Resets, Said, decide, declared, is_word, length, number, only_token, tokens,
+};
 use super::look::SMALLEST;
 
 /// What a declaration says of a width or a height. In the order of how much there can be to see.
@@ -35,8 +39,6 @@ pub(super) enum Kind {
     Block,
     /// Such as a cell. How wide it is depends on more.
     Other,
-    /// The same, but nothing can be seen beside it.
-    Cutting,
     Picture,
     /// It has no box.
     Content,
@@ -48,6 +50,10 @@ pub(super) struct Frame {
     pub(super) kind: Kind,
     pub(super) width: Size,
     pub(super) height: Size,
+    /// Whether nothing can be seen beside it.
+    pub(super) is_cutting: bool,
+    /// On both sides. What does not fit can still be seen over it.
+    pub(super) padding: Size,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -106,8 +112,14 @@ impl Room {
         self.is_empty
     }
 
-    /// Of an element in this one. `letters` are at least as large as they can be.
-    pub(super) fn inside(&self, frame: &Frame, style: &str, letters: Letters) -> Self {
+    /// Of an element in this one. `letters` are at least as large as they can be, and `smallest` at most.
+    pub(super) fn inside(
+        &self,
+        frame: &Frame,
+        style: &str,
+        letters: Letters,
+        smallest: Letters,
+    ) -> Self {
         // No picture of the page is wider than what it is in.
         let most = match frame.kind {
             Kind::Picture => Size::Part,
@@ -128,13 +140,14 @@ impl Room {
                 let has_none = is_as_around || of_block(widths.size) || of_block(widths.most);
                 has_none && of_block(widths.least)
             }
-            Kind::Other | Kind::Cutting => false,
+            Kind::Other => false,
         };
-        // Beside a text there can be a padding, over which it can still be seen.
-        let is_shut = frame.kind == Kind::Cutting && !style.contains("padding");
+        let is_narrow = is_nothing(&widths) || frame.kind == Kind::Block && is_empty;
+        let is_shut =
+            frame.is_cutting && is_narrow && padding(style, frame.padding, smallest) != Size::Some;
         Self {
             is_empty,
-            is_shut: self.is_shut || is_shut && is_nothing(&widths),
+            is_shut: self.is_shut || is_shut,
             is_nothing: frame.kind == Kind::Picture
                 && (is_nothing(&widths) || is_nothing(&heights)),
             widths,
@@ -180,16 +193,77 @@ fn sizes(
     }
 }
 
+/// The smaller one of the two sides, as nobody knows here which way the text goes.
+///
+/// It is about text, so unlike for the sizes, **what is not sure counts as the smaller one here**.
+fn padding(style: &str, page: Size, letters: Letters) -> Size {
+    const LEFT: [&str; 4] = [
+        "padding",
+        "padding-inline",
+        "padding-left",
+        "padding-inline-start",
+    ];
+    const RIGHT: [&str; 4] = [
+        "padding",
+        "padding-inline",
+        "padding-right",
+        "padding-inline-end",
+    ];
+    let resets = Resets {
+        inherit: Size::Nothing,
+        initial: Size::Nothing,
+        unset: Size::Nothing,
+        revert: Size::Nothing,
+        revert_layer: page,
+    };
+    // How much a part of something is, is not known here.
+    let of_token = |token| match number(token)? {
+        (_, "%") => Some(Size::Nothing),
+        _ => length(token, letters).map(of_pixels),
+    };
+    // With these, the start could be either of the two.
+    let has_sides = style.contains("padding-left") || style.contains("padding-right");
+    let of_side = |names, is_left: bool| {
+        let said = declared(style, names).map(|(name, value)| {
+            resets.find(value).or_else(|| {
+                let all: Option<Vec<_>> = tokens(value).map(of_token).collect();
+                let size = match (name, all?.as_slice()) {
+                    (_, [one]) => *one,
+                    ("padding-inline", [left, right]) | ("padding", [_, right, _, left]) => {
+                        if is_left {
+                            *left
+                        } else {
+                            *right
+                        }
+                    }
+                    ("padding", [_, both] | [_, both, _]) => *both,
+                    _ => return None,
+                };
+                let is_by_text = matches!(name, "padding-inline-start" | "padding-inline-end");
+                Some((size, !(is_by_text && has_sides)))
+            })
+        });
+        decide(said, page, Ord::min)
+    };
+    of_side(&LEFT, true).min(of_side(&RIGHT, false))
+}
+
+/// Nothing if a browser does not take it, as for `0deg`.
 fn size_of(value: &str, letters: Letters) -> Said<Size> {
     let token = only_token(value)?;
     let (number, unit) = number(token)?;
+    let is_part = unit == "%";
+    let pixels = if is_part {
+        number
+    } else {
+        length(token, letters)?
+    };
     let size = match unit {
-        "" if number != 0.0 => return None,
         _ if number == 0.0 => Size::Nothing,
         "%" => Size::Part,
         // How wide these are depends on the font.
         "ex" | "ch" | "lh" => Size::Some,
-        _ => length(token, letters).map_or(Size::Some, of_pixels),
+        _ => of_pixels(pixels),
     };
     Some((size, true))
 }

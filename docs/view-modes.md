@@ -158,6 +158,7 @@ The previous reading view has other rules:
 | Properties, comments, progress bars, and what is hidden, also by styles that make it too pale or too small to read | left out |
 | Text of which a style may take the colour or the size, because browsers disagree on it | left out in doubt |
 | Pictures, sound and video that surely have no size by the styles of the note: with a width or height under 3 pixels, or in a box with a width of 0 | left out |
+| Text in a field, a block of code or a moving line (`<marquee>`) that has no width by the styles of the note, and no space around its text | left out, as these cut off what does not fit |
 | Pictures that have no room for another reason, such as in a narrow column of a table or beside a wide margin | stay. The copy does not work out how the page is laid out |
 | What only blends in with what is behind it, such as white text on white, and what a picture itself shows in a place that nobody can see | stays: check a note from somebody else before you pass it on |
 

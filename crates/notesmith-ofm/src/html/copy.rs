@@ -66,6 +66,11 @@ const BOX: Around = Around {
     inside: "",
     end: "</div>",
 };
+/// A browser makes it as wide as what is in it, whatever the note says.
+const BOX_OF_FIELDS: Around = Around {
+    style: "min-width:min-content",
+    ..BOX
+};
 const TITLE_OF_NOTE: Around = Around {
     name: "div",
     style: "font-weight:600",
@@ -496,7 +501,8 @@ impl<'p> Copy<'p> {
                 self.push_open(tag, "", true)
             }
             // All of it is there, as nobody can open it.
-            "details" | "fieldset" => self.wrap(tag, &BOX),
+            "details" => self.wrap(tag, &BOX),
+            "fieldset" => self.wrap(tag, &BOX_OF_FIELDS),
             "summary" | "legend" => self.wrap(tag, &TITLE_OF_NOTE),
             // Text of one would run into that of the next.
             "option" => self.push_text_of(tag, " "),

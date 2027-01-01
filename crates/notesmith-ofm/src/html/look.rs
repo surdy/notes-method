@@ -167,7 +167,7 @@ impl Look {
             behind: 0.0,
             letters,
             largest,
-            room: self.room.inside(&own.frame, &style, for_room),
+            room: self.room.inside(&own.frame, &style, for_room, letters),
             is_in_highlight: self.is_in_highlight || own.is_highlight,
         };
         look.behind = self.behind_in(own, &style, colour);

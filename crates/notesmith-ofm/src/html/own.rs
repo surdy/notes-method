@@ -125,7 +125,6 @@ fn frame(tag: &Tag) -> Frame {
     let kind = match tag.name {
         "slot" => Kind::Content,
         "img" | "video" | "audio" => Kind::Picture,
-        "marquee" | "select" | "textarea" => Kind::Cutting,
         // What is in these is beside one another.
         _ if has_class(&["callout-title", "file-embed-title", "embed-title"]) => Kind::Other,
         _ if tag.is_embedded_note() || has_class(&["math-block"]) => Kind::Block,
@@ -139,10 +138,16 @@ fn frame(tag: &Tag) -> Frame {
         | "var" => Kind::Inline,
         _ => Kind::Other,
     };
+    let is_source = tag.name == "pre" || has_class(&["math-block"]);
+    let is_cutting = is_source
+        || matches!(tag.name, "marquee" | "select" | "textarea")
+        || has_class(&["table-scroll"]);
     Frame {
         kind,
         width,
         height,
+        is_cutting,
+        padding: if is_source { Size::Some } else { Size::Nothing },
     }
 }
 

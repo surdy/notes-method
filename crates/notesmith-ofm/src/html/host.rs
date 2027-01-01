@@ -22,10 +22,12 @@ pub(super) enum Reach {
 
 /// Names that every network has for itself end like this. In order.
 const NEAR: [&str; 6] = ["home", "home.arpa", "internal", "intranet", "lan", "local"];
-/// The computer itself can have such names too. Some programs for containers give it the last two.
-const ITSELF: [&str; 5] = [
+/// The computer itself can have such names too. Many systems give it those with a number, and some programs for containers the last two.
+const ITSELF: [&str; 7] = [
     "arpa",
     "localdomain",
+    "localdomain4",
+    "localdomain6",
     "localhost",
     "docker.internal",
     "containers.internal",
@@ -229,6 +231,9 @@ mod tests {
             "localhost\u{3002}",
             "localhost.localdomain",
             "localhost4",
+            "localhost4.localdomain4",
+            "LOCALHOST6.localdomain6.:80",
+            "localdomain4",
             "a.localdomain",
             "ip6-localhost",
             "ip6-loopback:80",

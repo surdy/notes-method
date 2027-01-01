@@ -585,6 +585,9 @@ fn what_nobody_can_see_is_left_out() {
         "font-size:0pt!important; font-size:20px",
         "font:0 serif",
         "font: italic 700 1px/1.5 serif",
+        "font-size:0;font-size:5deg",
+        "color:transparent;background:linear-gradient(red 0foo, blue) text",
+        "color:transparent;text-shadow:0 0 0deg red",
         "color:transparent",
         "color: Transparent",
         "color:#0000",
@@ -841,6 +844,7 @@ fn pictures_that_surely_have_no_size_are_left_out() {
         ("", "width:0"),
         ("", "width:0%"),
         ("", "width:0ch"),
+        ("", "width:0;width:0deg"),
         ("", "width:2px"),
         ("", "width:.1em"),
         ("", "height:1pt"),
@@ -893,6 +897,17 @@ fn pictures_that_surely_have_no_size_are_left_out() {
         ("width:min-content", ""),
         ("", "width:20px;padding:10px"),
         ("", "width:.1ch"),
+        // No sizes, so a browser takes none of these.
+        ("", "width:0deg"),
+        ("", "width:0s"),
+        ("", "width:0x"),
+        ("", "width:0px0"),
+        ("", "width:-5px"),
+        ("", "height:0deg"),
+        ("", "max-width:0deg"),
+        ("", "max-height:0fr"),
+        ("width:0deg", ""),
+        ("max-width:0foo", "width:100%"),
     ] {
         let source = picture(around, style);
         let copy = copy(&source);
@@ -997,6 +1012,18 @@ fn text_that_is_cut_off_is_left_out() {
     for (source, is_seen) in [
         ("<div style='width:0'>TEXT</div>", true),
         ("<pre style='width:0'>TEXT</pre>", true),
+        ("<pre style='width:0;padding:0'>TEXT</pre>", false),
+        ("<pre style='width:0;padding:0 foo'>TEXT</pre>", true),
+        ("<pre style='padding:0'>TEXT</pre>", true),
+        (
+            "<div style='width:0'><pre style='padding:0'>TEXT</pre></div>",
+            false,
+        ),
+        (
+            "<div class='table-scroll' style='width:0'>TEXT</div>",
+            false,
+        ),
+        ("<div class='math-block' style='width:0'>TEXT</div>", true),
         ("<marquee style='width:0'>TEXT</marquee>", false),
         ("<marquee width=0>TEXT</marquee>", false),
         (
@@ -1015,10 +1042,58 @@ fn text_that_is_cut_off_is_left_out() {
             true,
         ),
         ("<button style='width:0'>TEXT</button>", true),
+        (
+            "<select style='width:0;padding:0'><option>TEXT</select>",
+            false,
+        ),
     ] {
         let copy = copy(source);
         assert_eq!(copy.contains("TEXT"), is_seen, "{source}: {copy}");
     }
+    for (padding, is_seen) in [
+        ("padding:5px", true),
+        ("padding:0 5px", true),
+        ("padding:0 5px 0 1em", true),
+        ("padding-inline:5px", true),
+        ("padding-inline-start:5px;padding-inline-end:5px", true),
+        ("padding-left:1rem;padding-right:1rem", true),
+        ("padding:5px;padding:5", true),
+        ("padding:5px;padding:0deg", true),
+        ("padding:5px!important;padding:0", true),
+        ("padding:0", false),
+        ("padding:5px 0", false),
+        ("padding:0 5px 0 0", false),
+        ("padding:5px;padding-left:0", false),
+        ("padding:1px", false),
+        ("padding:5", false),
+        ("padding:5deg", false),
+        ("padding:5px 5px 5px 5px 5px", false),
+        ("padding-top:5px", false),
+        ("padding-left:5px", false),
+        ("padding:5px;padding:initial", false),
+        ("padding:5px;padding:inherit", false),
+        // It goes by what is around it, which is not known here.
+        ("padding:5%", false),
+        (
+            "padding-left:0;padding-right:5px;padding-inline-start:5px",
+            false,
+        ),
+    ] {
+        let source = format!("<textarea style='width:0;{padding}'>TEXT</textarea>");
+        let copy = copy(&source);
+        assert_eq!(copy.contains("TEXT"), is_seen, "{source}: {copy}");
+    }
+}
+
+/// A browser gives these at least as much room as what is in them needs.
+#[test]
+fn a_box_of_fields_is_as_wide_as_what_is_in_it() {
+    let copy =
+        copy("<fieldset style='width:0'>SEEN <img src=https://a.example/PICTURE></fieldset>");
+    assert!(
+        copy.contains("<div style=\"min-width:min-content;width:0\">SEEN <img"),
+        "{copy}"
+    );
 }
 
 /// The reading view shows it by a style that the copy does not have for that element, or that it has otherwise.
@@ -1107,6 +1182,9 @@ fn what_somebody_can_see_stays() {
         "font:0",
         "font:nonsense 0 serif",
         "font:12px/1.5 serif",
+        "font-size:0deg",
+        "font-size:0s",
+        "font-size:0x",
         "font:0 serif;font:menu",
         "color:red",
         "color:#fff",
