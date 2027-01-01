@@ -26,7 +26,7 @@ const PAGE = {
 	tasks: [task(6), task(20, 'done')]
 };
 
-type Answers = { html?: string; notes?: () => object[] | Promise<object[]>; copy?: object; body?: (path: string) => string; page?: (route: Route, count: number) => Promise<void>; toggle?: (route: Route) => Promise<void> };
+type Answers = { html?: string; notes?: () => object[] | number | Promise<object[] | number>; copy?: object; body?: (path: string) => string; page?: (route: Route, count: number) => Promise<void>; toggle?: (route: Route) => Promise<void> };
 
 /** The app with an answer for each question, as the daemon gives it (`plans/viewer-switch.md`). */
 async function open(page: Page, { notePage = 1, isNew = true, isShown = true, ...answers }: Answers & { notePage?: number; isNew?: boolean; isShown?: boolean } = {}) {
@@ -59,7 +59,10 @@ async function open(page: Page, { notePage = 1, isNew = true, isShown = true, ..
 			return route.fulfill({ json });
 		}
 		if (path.endsWith('/sidebar-config')) return route.fulfill({ json: { views: [] } });
-		if (path.endsWith('/notes') && answers.notes) return route.fulfill({ json: await answers.notes() });
+		if (path.endsWith('/notes') && answers.notes) {
+			const notes = await answers.notes();
+			return route.fulfill(typeof notes === 'number' ? { status: notes, json: { error: 'made up' } } : { json: notes });
+		}
 		const notes = ['Note', 'Other', 'Third'].map((title) => ({ path: `${title}.md`, title, tags: [] }));
 		return route.fulfill({ json: path.endsWith('/notes') ? notes : [] });
 	});
@@ -726,6 +729,50 @@ test.describe('a page with a picture is loaded again when the picture goes', () 
 				expect(loadsOf(asked)).toBe(loads + 1);
 			});
 		}
+	}
+
+	/** What the daemon answers after the picture is gone, one event after the other, and how often the page is asked for in all. */
+	const [before, after] = [list('chart.png', picture), list('chart.png')];
+	type Step = { notes: object[] | number; hasPage: boolean; late?: 'list' | 'page'; loads: number; isGone: boolean };
+	const answered: [string, Step[]][] = [
+		['the list fails', [{ notes: 503, hasPage: true, loads: 1, isGone: true }, { notes: after, hasPage: true, loads: 2, isGone: true }, { notes: [...after], hasPage: true, loads: 2, isGone: true }]],
+		['the page fails', [{ notes: after, hasPage: false, loads: 1, isGone: false }, { notes: [...after], hasPage: true, loads: 2, isGone: true }, { notes: [...after], hasPage: true, loads: 2, isGone: true }]],
+		['both fail', [{ notes: 503, hasPage: false, loads: 1, isGone: false }, { notes: after, hasPage: true, loads: 2, isGone: true }]],
+		['both fail, and the list is as before', [{ notes: 503, hasPage: false, loads: 1, isGone: false }, { notes: before, hasPage: true, loads: 2, isGone: true }]],
+		['the list is late', [{ notes: after, hasPage: true, late: 'list', loads: 1, isGone: true }]],
+		['the page is late', [{ notes: after, hasPage: true, late: 'page', loads: 1, isGone: true }, { notes: [...after], hasPage: true, loads: 1, isGone: true }]]
+	];
+	for (const [name, steps] of answered) {
+		test(name, async ({ page }) => {
+			let step: Step | null = null;
+			const wait = (isIt: boolean) => new Promise((done) => setTimeout(done, isIt ? 1000 : 0));
+			const asked = await openWithEvents(page, {
+				async notes() {
+					const now = step;
+					await wait(now?.late === 'list');
+					return now?.notes ?? before;
+				},
+				async page(route) {
+					const now = step;
+					await wait(now?.late === 'page');
+					if (now && !now.hasPage) return route.fulfill({ status: 503, json: { error: 'made up' } });
+					const text = now ? '<p>no picture <span class="internal-embed file-embed mod-empty" src="in/chart.png">gone</span></p>' : html;
+					return route.fulfill({ json: { ...PAGE, parts: [{ file: 'Note.md', frame: '', html: text }], tasks: [] } });
+				}
+			});
+			const image = page.locator('.note-html img');
+			await expect(image).toHaveCount(1);
+			const loads = loadsOf(asked);
+			for (const now of steps) {
+				step = now;
+				await tell(page, 'note.updated', 'Like.md', { hash: 'x' });
+				await expect.poll(() => loadsOf(asked)).toBe(loads + now.loads);
+				await expect(image).toHaveCount(now.isGone ? 0 : 1);
+				// Nobody asks again and again.
+				await page.waitForTimeout(now.late ? 2500 : 1500);
+				expect(loadsOf(asked)).toBe(loads + now.loads);
+			}
+		});
 	}
 });
 

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { isAffected, Reloads, type VaultChange } from './note-reload';
+import { isAffected, NamesOnPage, Reloads, type VaultChange } from './note-reload';
 
 describe('isAffected', () => {
 	const page = { path: 'a.md', hash: 'one', files: new Set(['a.md', 'in/b.md']), isMissingSome: false };
@@ -22,6 +22,77 @@ describe('isAffected', () => {
 		const missing = { ...page, isMissingSome: true };
 		expect(isAffected(missing, change('c.md', { hasNewNames: true }))).toBe(true);
 		expect(isAffected(missing, change('c.md'))).toBe(false);
+	});
+});
+
+describe('NamesOnPage', () => {
+	/** A list is the names in it. */
+	type List = string[];
+	const areSame = (links: string[], before: List, after: List) => links.every((it) => before.includes(it) === after.includes(it));
+	const links = ['a.png'];
+	const [old, gone, same] = [['a.png', 'n'], ['n'], ['a.png']];
+
+	/** A page with `a.png` that was asked for with `old`. */
+	function shown() {
+		const names = new NamesOnPage<List>(areSame);
+		names.end(names.ask(old), true);
+		return names;
+	}
+
+	it('sees a list with other names, also again and again until a page arrives', () => {
+		const names = shown();
+		expect(names.hasOther(links, old)).toBe(false);
+		expect(names.hasOther(links, same)).toBe(false);
+		expect(names.hasOther(links, gone)).toBe(true);
+		names.end(names.ask(gone), false);
+		expect(names.hasOther(links, gone)).toBe(true);
+		expect(names.hasOther(links, [...gone])).toBe(true);
+		names.end(names.ask(gone), true);
+		expect(names.hasOther(links, [...gone])).toBe(false);
+		expect(names.hasOther(links, same)).toBe(true);
+	});
+
+	it('takes a list that could not be had for one with other names', () => {
+		const names = shown();
+		names.miss();
+		expect(names.hasOther(links, old)).toBe(true);
+		names.end(names.ask(old), false);
+		expect(names.hasOther(links, old)).toBe(true);
+		names.end(names.ask(old), true);
+		expect(names.hasOther(links, old)).toBe(false);
+	});
+
+	it('asks for no page that is on its way, but for what came after that', () => {
+		const names = shown();
+		let asked = names.ask(gone);
+		expect(names.hasOther(links, [...gone])).toBe(false);
+		expect(names.hasOther(links, same)).toBe(true);
+		names.end(asked, true);
+		expect(names.hasOther(links, same)).toBe(true);
+
+		asked = names.ask(same);
+		names.miss();
+		expect(names.hasOther(links, same)).toBe(true);
+		names.end(asked, true);
+		expect(names.hasOther(links, same)).toBe(true);
+	});
+
+	it('does not count a page in whose place another one was asked for', () => {
+		const names = shown();
+		const first = names.ask(gone);
+		const second = names.ask(same);
+		names.end(first, true);
+		expect(names.hasOther(links, same)).toBe(false);
+		names.end(second, false);
+		expect(names.hasOther(links, gone)).toBe(true);
+	});
+
+	it('has nothing to say of a page without embeds or that is not there yet', () => {
+		const names = shown();
+		names.miss();
+		expect(names.hasOther([], gone)).toBe(false);
+		names.forget();
+		expect(names.hasOther(links, gone)).toBe(false);
 	});
 });
 

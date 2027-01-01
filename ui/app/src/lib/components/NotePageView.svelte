@@ -16,7 +16,7 @@
 	import { haveSameNames } from '$lib/editor/wikilink-resolver';
 	import { focusIn, keepReader, type Click, type Kept } from '$lib/note-keep';
 	import { readPage, samePage, showPage, type PageAnswer, type PageTask, type ShownPage } from '$lib/note-page';
-	import { isAffected, Reloads, type VaultChange } from '$lib/note-reload';
+	import { isAffected, NamesOnPage, Reloads, type VaultChange } from '$lib/note-reload';
 	import { noteTexts } from '$lib/note-text';
 	import { NOTE_CLASS } from '$lib/safe-html';
 	import { settingsStore } from '$lib/settings.svelte';
@@ -56,8 +56,7 @@
 	/** A click on a task that is on its way. */
 	let toggling: Promise<void> = Promise.resolve();
 	let changes: VaultChange[] = [];
-	/** The notes that there were when the page was asked for. */
-	let listed: typeof vaultStore.notes | null = null;
+	const names = new NamesOnPage<typeof vaultStore.notes>(haveSameNames);
 	const isInFullscreen = () => !!document.fullscreenElement && !!noteElement?.contains(document.fullscreenElement);
 	const reloads = new Reloads(reload, () => !document.hidden && !isInFullscreen());
 
@@ -66,6 +65,7 @@
 		if (!element || !notePath) return;
 		stage = 'loading';
 		page = null;
+		names.forget();
 		wanted = null;
 		started = null;
 		headingStore.clear();
@@ -113,15 +113,9 @@
 		return isAffected({ path: path!, hash: page?.hash ?? '', files, isMissingSome }, change);
 	}
 
-	/**
-	 * Whether a file with the name of an embedded one has come or gone. The daemon tells of a picture only by a note that is called like it, and
-	 * that one can be gone as well, or have another title. So this looks at the lists of before and after, whatever comes first.
-	 */
 	function hasOtherNames(): boolean {
-		const { notes } = vaultStore;
-		if (!noteElement || !listed || listed === notes) return false;
-		const embeds = Array.from(noteElement.querySelectorAll('.internal-embed'), (it) => it.getAttribute('src') ?? '');
-		return embeds.length > 0 && !haveSameNames(embeds, listed, notes);
+		const embeds = Array.from(noteElement?.querySelectorAll('.internal-embed') ?? [], (it) => it.getAttribute('src') ?? '');
+		return names.hasOther(embeds, vaultStore.notes);
 	}
 
 	function followNames() {
@@ -130,6 +124,12 @@
 
 	$effect(() => {
 		void vaultStore.notes;
+		untrack(followNames);
+	});
+
+	$effect(() => {
+		if (!vaultStore.error) return;
+		names.miss();
 		untrack(followNames);
 	});
 
@@ -149,6 +149,7 @@
 		const { signal } = loading;
 		const vault = vaultStore.currentVault;
 		let kept: Kept | null = null;
+		let asked: ReturnType<typeof names.ask> | null = null;
 		const at = (wanted = tabStore.takePlace(notePath) ?? wanted);
 		try {
 			await noteTexts.settled(vault, (candidate) => candidate === notePath);
@@ -158,14 +159,17 @@
 			}
 			// The new page has them.
 			changes = [];
-			listed = vaultStore.notes;
+			asked = names.ask(vaultStore.notes);
 			const [answer, note] = await Promise.all([
 				getNotePage(vault, notePath, signal, at).then((response) => readPage(response)),
 				getNote(vault, notePath)
 			]);
 			signal.throwIfAborted();
 			const isSame = at === null && page && !page.isUsed && samePage(page.answer, answer) && ('hash' in answer || page.hash === note.hash);
-			if (isSame && stage === 'shown') return followNames();
+			if (isSame && stage === 'shown') {
+				names.end(asked, true);
+				return followNames();
+			}
 			frontmatter = note.frontmatter ?? {};
 			stage = 'shown';
 			const groups = new Map('tasks' in answer ? answer.tasks.map((task) => [task.status_char, task.group]) : []);
@@ -199,6 +203,7 @@
 			});
 			page = { ...shown, path: notePath, hash: 'hash' in answer ? answer.hash : note.hash, answer, isUsed: false };
 			kept?.end();
+			names.end(asked, true);
 			// The list can have changed before its embeds were there.
 			followNames();
 			if (!kept) await applySyntaxHighlighting(element, { signal, most: MOST_CODE });
@@ -230,6 +235,8 @@
 			headingStore.clear();
 			stage = 'failed';
 			error = cause instanceof Error ? cause.message : 'Failed to load note';
+		} finally {
+			if (asked) names.end(asked, false);
 		}
 	}
 
