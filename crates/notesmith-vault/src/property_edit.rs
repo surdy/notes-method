@@ -12,7 +12,7 @@ use serde_yaml::{Mapping, Number, Value as Yaml};
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
-use crate::comment_check::{Comment, Going, comments, has_all};
+use crate::comment_check::{Comment, Going, comments, has_all, to_line_end};
 use crate::frontmatter::extract_frontmatter;
 use crate::list_edit::{Item, Key, Matching, Single, own_comments, same_items, skip, with_items};
 use crate::save_pipeline::parse_frontmatter_mapping;
@@ -485,12 +485,8 @@ fn check(
     let after = after.map_err(|_| error.clone())?;
     let note = before.note;
     let comments_before = before.known.comments(note, &before.yaml);
-    let has_comments = has_all(
-        note,
-        &comments_before,
-        before.going,
-        &after.comments(changed, &yaml),
-    );
+    let both = comments_before.zip(after.comments(changed, &yaml));
+    let has_comments = both.is_some_and(|(old, new)| has_all(note, &old, before.going, &new));
     if !has_comments || note[note.len() - body..] != changed[changed.len() - body..] {
         return Err(error);
     }
@@ -514,10 +510,11 @@ fn check(
             return Err(NotChangeable::NoPlace(key.to_string()));
         }
     }
-    // Up to the last sign of the value. Empty lines below belong to nobody.
+    // Whole lines. Empty lines below belong to nobody.
     let written = |note: &str, name: &Range<usize>, value: Value| {
-        let written = note.get(name.start..value.span().end.max(name.end));
-        written.map(|it| it.trim_end_matches([' ', '\t', '\n', '\r']).to_string())
+        let all = line_start(note, name.start)..value.span().end.max(name.end);
+        note.get(to_line_end(note, all, note.len()))
+            .map(str::to_string)
     };
     let stays = |(key, (old_name, old)): (&&str, &(Range<usize>, Value))| {
         after.get(key).is_some_and(|(name, new)| {
@@ -591,13 +588,9 @@ impl<'n> Known<'n> {
     }
 
     /// `note` is the one that was read, and `yaml` the place of its properties.
-    fn comments<'t>(&'t self, note: &'t str, yaml: &Range<usize>) -> Vec<Comment<'t>> {
+    fn comments<'t>(&'t self, note: &'t str, yaml: &Range<usize>) -> Option<Vec<Comment<'t>>> {
         let all = self.properties.iter().flat_map(|all| all.iter());
-        comments(
-            note,
-            yaml.clone(),
-            all.flat_map(|(key, value)| [key, value]),
-        )
+        comments(note, yaml.clone(), all)
     }
 
     fn places<'t>(
@@ -1445,7 +1438,7 @@ mod tests {
         let places = known.places(&note, &yaml).unwrap();
         let mut going = places.comments_that_go(&note, &[("k", &wanted)]);
         going.sort();
-        let all = known.comments(&note, &yaml);
+        let all = known.comments(&note, &yaml).unwrap();
         let all = all.iter().filter(|it| going.has(&note, it));
         all.map(|it| it.text.to_string()).collect()
     }
@@ -1529,6 +1522,9 @@ mod tests {
             ("old", "new", true),
             ("old # K", "new # K", true),
             ("old", "other", false),
+            ("# A\nk: old", "# A \nk: new", false),
+            ("# A\nk: old", "#  A\nk: new", false),
+            ("old # K\nc: [1,  2]", "new # K\nc: [1,  2] ", false),
             ("old # K", "new", false),
             ("old # K", "new # K.", false),
             ("old # K", "new # K\n# K", false),
