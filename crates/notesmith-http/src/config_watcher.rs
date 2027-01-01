@@ -1692,6 +1692,25 @@ mod tests {
             Self(settings)
         }
 
+        /// If the vault is live, its watcher reads the settings as well, a moment after they are
+        /// there, and would hold up the one thread of the test for ever. So they are gone after a
+        /// while, unless the answer was asked before: whether the test was faster than that.
+        fn let_go_unless_in_time(&self) -> impl FnOnce() -> bool + use<> {
+            let settings = Self(self.0.clone());
+            let (send, asked) = std::sync::mpsc::channel();
+            let waiting = std::thread::spawn(move || {
+                let is_late = asked.recv_timeout(Duration::from_secs(2)).is_err();
+                if !is_late {
+                    std::mem::forget(settings);
+                }
+                !is_late
+            });
+            move || {
+                let _ = send.send(());
+                waiting.join().unwrap()
+            }
+        }
+
         /// Waits until the load is there. It goes on when the file is dropped.
         async fn reached(self) -> fs::File {
             use std::os::unix::fs::OpenOptionsExt;
@@ -1960,47 +1979,56 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn a_name_that_was_renamed_or_deleted_serves_nothing_from_the_answer_on() {
+        for change in ["renamed", "deleted"] {
+            until_in_time(async || serve_nothing_from_the_answer_on(change).await).await;
+        }
+    }
+
+    #[cfg(unix)]
+    async fn serve_nothing_from_the_answer_on(change: &str) -> Option<()> {
         use crate::{access::FromThisComputer, routes::vaults};
 
-        for change in ["renamed", "deleted"] {
-            let temp_dir = tempfile::tempdir().unwrap();
-            let (config, state, _) = unserved_vault(temp_dir.path());
-            let watchers = state.read().await.vault_watchers.clone();
-            reconcile_vaults(&state, &watchers).await;
-            let _watcher = follow_for_real(&state).await;
-            assert_eq!(notes_status(&state, "work").await, 200);
-            // The request is not to wait for the configuration. The watcher of the old name would
-            // get to the settings first, and hold up all of this one thread.
-            tokio::time::sleep(CONFIG_DEBOUNCE_WINDOW * 2).await;
-            let held = HeldLoad::of(&config.vaults["work"].path);
-            let mut events = state.read().await.event_tx.subscribe();
-            let name = UrlPath("work".to_string());
-            if change == "renamed" {
-                let body = serde_json::json!({ "name": "new" });
-                let body = axum::Json(serde_json::from_value(body).unwrap());
-                let renamed = vaults::update_vault(State(state.clone()), name, body).await;
-                assert_eq!(renamed.unwrap().0["status"], "updated");
-            } else {
-                let query = axum::extract::Query(serde_json::from_str("{}").unwrap());
-                let local = Ok(FromThisComputer::assumed());
-                let deleted = vaults::remove_vault(local, State(state.clone()), name, query);
-                assert_eq!(deleted.await.unwrap(), 204);
-            }
-            assert_eq!(notes_status(&state, "work").await, 404, "{change}");
-            assert!(!watchers.lock().await.contains_key("work"), "{change}");
-            assert_eq!(events.try_recv().unwrap().vault, "work", "{change}");
-            if change == "renamed" {
-                let end = held.reached().await;
-                assert_eq!(notes_status(&state, "new").await, 503);
-                assert_eq!(all_changed_vaults(&state, &mut events, 1).await, [""; 0]);
-                drop(end);
-                assert_eq!(all_changed_vaults(&state, &mut events, 0).await, ["new"]);
-                assert_eq!(notes_status(&state, "new").await, 200);
-            } else {
-                assert_eq!(all_changed_vaults(&state, &mut events, 0).await, [""; 0]);
-            }
-            assert_eq!(notes_status(&state, "work").await, 404, "{change}");
+        let temp_dir = tempfile::tempdir().unwrap();
+        let (config, state, _) = unserved_vault(temp_dir.path());
+        let watchers = state.read().await.vault_watchers.clone();
+        reconcile_vaults(&state, &watchers).await;
+        let _watcher = follow_for_real(&state).await;
+        assert_eq!(notes_status(&state, "work").await, 200);
+        // The request is not to wait for the configuration.
+        tokio::time::sleep(CONFIG_DEBOUNCE_WINDOW * 2).await;
+        let held = HeldLoad::of(&config.vaults["work"].path);
+        let in_time = held.let_go_unless_in_time();
+        let mut events = state.read().await.event_tx.subscribe();
+        let name = UrlPath("work".to_string());
+        if change == "renamed" {
+            let body = serde_json::json!({ "name": "new" });
+            let body = axum::Json(serde_json::from_value(body).unwrap());
+            let renamed = vaults::update_vault(State(state.clone()), name, body).await;
+            assert_eq!(renamed.unwrap().0["status"], "updated");
+        } else {
+            let query = axum::extract::Query(serde_json::from_str("{}").unwrap());
+            let local = Ok(FromThisComputer::assumed());
+            let deleted = vaults::remove_vault(local, State(state.clone()), name, query);
+            assert_eq!(deleted.await.unwrap(), 204);
         }
+        if !in_time() {
+            return None;
+        }
+        assert_eq!(notes_status(&state, "work").await, 404, "{change}");
+        assert!(!watchers.lock().await.contains_key("work"), "{change}");
+        assert_eq!(events.try_recv().unwrap().vault, "work", "{change}");
+        if change == "renamed" {
+            let end = held.reached().await;
+            assert_eq!(notes_status(&state, "new").await, 503);
+            assert_eq!(all_changed_vaults(&state, &mut events, 1).await, [""; 0]);
+            drop(end);
+            assert_eq!(all_changed_vaults(&state, &mut events, 0).await, ["new"]);
+            assert_eq!(notes_status(&state, "new").await, 200);
+        } else {
+            assert_eq!(all_changed_vaults(&state, &mut events, 0).await, [""; 0]);
+        }
+        assert_eq!(notes_status(&state, "work").await, 404, "{change}");
+        Some(())
     }
 
     /// A daemon that serves these vaults and follows its configuration, with a folder `other` that
