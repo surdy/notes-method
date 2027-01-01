@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
+	isSavedNow,
 	NotSavedError,
 	registerOpenEditor,
 	renameWhenSaved,
@@ -93,5 +94,43 @@ describe('renameWhenSaved', () => {
 		});
 		await expect(run()).rejects.toThrow('no');
 		expect(steps).toEqual(['lock', 'save', 'rename', 'unlock']);
+	});
+});
+
+describe('isSavedNow', () => {
+	let unregister = () => {};
+	afterEach(() => {
+		unregister();
+		vi.useRealTimers();
+	});
+
+	function edit(save: () => Promise<void>) {
+		const saved = vi.fn(save);
+		unregister = registerOpenEditor({ path: () => 'a.md', save: saved, moving: () => () => {} });
+		return saved;
+	}
+
+	it('saves the note first, and no other one', async () => {
+		const steps: string[] = [];
+		const save = edit(async () => void steps.push('save'));
+		const hasUnsaved = async () => !steps.push('look');
+		await expect(isSavedNow('a.md', hasUnsaved)).resolves.toBe(true);
+		expect(steps).toEqual(['save', 'look']);
+		await expect(isSavedNow('b.md', hasUnsaved)).resolves.toBe(true);
+		expect(save).toHaveBeenCalledTimes(1);
+	});
+
+	it('says when the note could not be saved', async () => {
+		await expect(isSavedNow('a.md', async () => true)).resolves.toBe(false);
+		edit(async () => {
+			throw new Error('conflict');
+		});
+		await expect(isSavedNow('a.md', async () => false)).resolves.toBe(false);
+		unregister();
+		vi.useFakeTimers();
+		edit(() => new Promise(() => {}));
+		const saved = isSavedNow('a.md', async () => false);
+		await vi.advanceTimersByTimeAsync(SAVED_WITHIN_MS);
+		await expect(saved).resolves.toBe(false);
 	});
 });

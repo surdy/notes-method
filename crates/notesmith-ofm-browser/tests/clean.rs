@@ -6,13 +6,19 @@ mod common;
 #[path = "clean/parts.rs"]
 mod parts;
 
-use notesmith_ofm::html::{Options, write};
-use notesmith_ofm::{NoFiles, Resolver, parse};
+use notesmith_ofm::html::{Options, Page, Part, write_parts};
+use notesmith_ofm::{Document, NoFiles, Resolver, parse};
 use notesmith_ofm_browser::{Node, tree};
 
 fn page(source: &str) -> String {
+    first_part(source, &NoFiles)
+}
+
+/// The note itself, without what is embedded. The marks of its tasks are there too.
+fn first_part(source: &str, resolver: &dyn Resolver) -> String {
     let note = parse(source).unwrap();
-    write(&note, "a.md", &Options::default(), &NoFiles).unwrap()
+    let mut page = write_parts(&note, "a.md", &Options::default(), 0xAB, resolver).unwrap();
+    page.parts.swap_remove(0).html
 }
 
 const BUTTON: &str = "<button class=\"copy-code-button\"><svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" class=\"svg-icon lucide-copy\"><rect x=\"8\" y=\"8\" width=\"14\" height=\"14\" rx=\"2\" ry=\"2\"></rect><path d=\"M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2\"></path></svg></button>";
@@ -276,7 +282,7 @@ fn check_around(page: &str) {
     check_in_places(page, page.len(), 2);
 }
 
-/// Some of the places where the docs of `html::write` say that a page can go, from this one on.
+/// Some of the places where the docs of `Part::html` say that a page can go, from this one on.
 fn check_in_places(page: &str, first: usize, count: usize) {
     // In an item, a cell and beside a paragraph, and there within an element that stops the search
     // for an item.
@@ -319,7 +325,7 @@ fn check_in_places(page: &str, first: usize, count: usize) {
     }
 }
 
-/// What the docs of `html::write` warn of. As in Obsidian, a page can have an item without a list. In a `div`, that ends an item around
+/// What the docs of `Part::html` warn of. As in Obsidian, a page can have an item without a list. In a `div`, that ends an item around
 /// it, and in a `section` or as a fragment it does not.
 #[test]
 fn a_page_does_not_go_into_a_div_of_an_item() {
@@ -791,7 +797,7 @@ impl Resolver for Found {
 }
 
 fn page_with_files(source: &str) -> String {
-    write(&parse(source).unwrap(), "a.md", &Options::default(), &Found).unwrap()
+    first_part(source, &Found)
 }
 
 /// By `link-html/tag-picture`, and for sounds and videos as a guess.
@@ -823,13 +829,12 @@ fn files_of_the_vault() {
     );
 }
 
-/// A card has a `div`, and that ends the paragraph for a browser. So the page says it too, and what the note leaves
-/// open ends all the same.
+/// A card has a `div`, which would end the paragraph for a browser. So it is a part, and what the note leaves open goes on behind it.
 #[test]
 fn embeds_beside_html() {
     let page = page_with_files("<i>a ![[x.zip]] b");
     assert!(
-        page.contains("</div><i> b<p dir=\"auto\"></p></i>"),
+        page.starts_with("<p dir=\"auto\"><i>a <span ") && page.ends_with("></span> b</i></p>"),
         "{page}"
     );
     let mut next = random(0x9E37_79B9_7F4A_7C15);
@@ -851,7 +856,9 @@ fn embeds_beside_html() {
             source += PIECES[next(PIECES.len())];
             source += embeds.get(next(12)).copied().unwrap_or_default();
         }
-        check_safe(&page_with_files(&source));
+        let note = parse(&source).unwrap();
+        let page = write_parts(&note, "a.md", &Options::default(), 0xAB, &Found).unwrap();
+        parts::check_parts(&page);
     }
 }
 
@@ -1121,43 +1128,8 @@ impl Resolver for Notes<'_> {
     }
 }
 
-fn page_with_notes(source: &str, notes: &[String]) -> String {
-    write(
-        &parse(source).unwrap(),
-        "a.md",
-        &Options::default(),
-        &Notes(notes),
-    )
-    .unwrap()
-}
-
-/// The page without the content of the embedded notes.
-fn around_notes(page: &str) -> Vec<Node> {
-    let mut inside = None;
-    let mut around = tree(page);
-    around.retain_mut(|node| {
-        let (Node::Element(depth, ..) | Node::Text(depth, _)) = node;
-        let depth = *depth;
-        inside = inside.filter(|it| *it < depth);
-        if inside.is_some() {
-            return false;
-        }
-        // The `div` as text, in a `textarea`. One with a table says so.
-        if let Node::Text(_, text) = node {
-            let end = text.find("<div class=\"markdown-preview-view");
-            text.truncate(end.unwrap_or(text.len()));
-        }
-        if let Node::Element(_, _, attributes) = node {
-            let class = attributes.get("class").map_or("", |it| it.as_str());
-            if class.starts_with("markdown-preview-view") {
-                // One with frontmatter or a table says so.
-                attributes.clear();
-                inside = Some(depth);
-            }
-        }
-        true
-    });
-    around
+fn page_with_notes(source: &str, notes: &[String]) -> Page {
+    parts::parts(source, "a.md", notes)
 }
 
 /// What is embedded ends nothing around it, starts nothing that goes on, and what is around it does not end in it.
@@ -1262,12 +1234,13 @@ fn embedded_notes_are_closed() {
     for outer in outer {
         for after in after {
             let source = format!("{outer} ![[n0]] {after}");
-            let around = around_notes(&page_with_notes(&source, &["x".into(), String::new()]));
+            let around = page_with_notes(&source, &["x".into(), String::new()]);
+            let around = parts::same(&around.parts[0]);
             for inner in inner {
                 let notes = [format!("<i></i>{inner}"), String::new()];
                 let page = page_with_notes(&source, &notes);
-                check_safe(&page);
-                assert_eq!(around_notes(&page), around, "{source:?} {inner:?}\n{page}");
+                parts::check_parts(&page);
+                assert_eq!(parts::same(&page.parts[0]), around, "{source:?} {inner:?}");
             }
         }
     }
@@ -1294,9 +1267,9 @@ fn embedded_notes_are_closed() {
         let source = format!("<i></i>{source}");
         let found = page_with_notes(&source, &[one.clone(), two.clone()]);
         let checked = std::panic::catch_unwind(|| {
-            check_safe(&found);
+            parts::check_parts(&found);
             let same = page_with_notes(&source, &["x".into(), String::new()]);
-            assert_eq!(around_notes(&found), around_notes(&same), "{found}\n{same}");
+            assert_eq!(parts::same(&found.parts[0]), parts::same(&same.parts[0]));
         });
         assert!(checked.is_ok(), "{source:?} {one:?} {two:?}");
     }
@@ -1305,21 +1278,18 @@ fn embedded_notes_are_closed() {
 /// Also if the note around it has no HTML, but for a link, which has to end where another one starts.
 #[test]
 fn embedded_html_is_clean() {
-    let page = |text: &str| page_with_notes("a ![[n0]] b", &[text.to_string()]);
     let content = |text: &str| {
-        let page = page(text);
-        let (_, content) = page.split_once("show-indentation-guide\">").unwrap();
-        content
-            .strip_suffix("</div></div></span> b</p>")
-            .expect(&page)
-            .to_string()
+        let mut page = page_with_notes("a ![[n0]] b", &[text.to_string()]);
+        assert_eq!(page.parts.len(), 2);
+        page.parts.swap_remove(1).html
     };
     assert_eq!(
         content("<b onclick=a>c</div>"),
         "<p dir=\"auto\"><b>c</b></p>"
     );
     assert_eq!(content("a <script>b</script>c"), "<p dir=\"auto\">a c</p>");
-    assert_eq!(content("<li>a"), "a");
+    // As on a page of its own.
+    assert_eq!(content("<li>a"), "<li dir=\"auto\">a</li>");
     assert_eq!(content("<ul><li>a"), "<ul><li dir=\"auto\">a</li></ul>");
     // From the folder of the note that has it.
     assert_eq!(
@@ -1385,7 +1355,7 @@ fn in_a_select_there_are_only_choices_and_text() {
         "a <select>![[n0]] ![[a.zip]] ![[b.png]] ![[c.mp3]] ![[d]]",
         "<div><select>\n\n| a | b |\n|---|---|\n| c | d |\n\n```rust\nlet a;\n```\n\n> [!note] e\n> f\n\n- [ ] g",
     ] {
-        check_safe(&page_with_notes(source, &["*x*".into()]));
+        parts::check_parts(&page_with_notes(source, &["*x*".into()]));
     }
 }
 
@@ -1398,15 +1368,25 @@ fn embedded_html_that_is_too_much_is_a_card() {
     };
     let notes = ["<a>".repeat(1_500), "<b>x</b>".to_string()];
     let source = parse("<i>a</i> ![[n1]] ![[n0]] b").unwrap();
-    let page = write(&source, "a.md", &options, &Notes(&notes)).unwrap();
-    check_safe(&page);
+    let write = |source: &Document, notes: &[String]| {
+        let page = write_parts(source, "a.md", &options, 0xAB, &Notes(notes)).unwrap();
+        parts::check_parts(&page);
+        let parts = page.parts.iter().map(parts::same);
+        let all: Vec<_> = parts
+            .zip(&page.parts)
+            .map(|(html, it)| html + &it.frame)
+            .collect();
+        all.join("\n")
+    };
+    let page = write(&source, &notes);
     assert!(page.contains("<b>x</b>") && page.contains("n0.md") && page.contains(" b"));
     assert!(!page.contains("<a"), "{page}");
 
     // Its HTML takes from the budget of work.
     let notes = ["<b>x</b> ".repeat(20_000)];
     let page = page_with_notes(&"![[n0]]\n\n".repeat(300), &notes);
-    assert!(page.matches("markdown-embed-content").count() < 100);
+    let is_note = |it: &&Part| it.frame.contains("markdown-embed-content");
+    assert!(page.parts.iter().filter(is_note).count() < 100);
 
     // Nothing is left of what was written before it was too long, also not where the HTML was. The note itself is
     // not too long. The links behind it would lose their class if they were in such a place.
@@ -1417,9 +1397,7 @@ fn embedded_html_that_is_too_much_is_a_card() {
             format!("{start}{}", rest.repeat(40_000 / rest.len())),
             "<b>x</b>".to_string(),
         ];
-        let page = write(&source, "a.md", &options, &Notes(&notes)).unwrap();
-        check_safe(&page);
-        page
+        write(&source, &notes)
     };
     let expected = page("", "*a* ");
     assert!(expected.contains("n0.md") && expected.contains("<b>x</b>"));
@@ -1554,7 +1532,8 @@ fn tables() {
     // Also in an embedded note, and behind it.
     let source = "a | ![[n0]] | <s onclick=a()>e</s>\n-|-|-\n1 | ![[n1]] | <s onclick=a()>f</s>\n";
     let found = page_with_notes(source, &[cells.to_string(), "<b>x</b>".to_string()]);
-    check_safe(&found);
+    parts::check_parts(&found);
+    let found: String = found.parts.iter().map(|it| it.html.as_str()).collect();
     for part in [
         "<b>b</b>", "<i>c</i>", "<u>d</u>", "<b>x</b>", "<s>e</s>", "<s>f</s>",
     ] {
@@ -1782,8 +1761,10 @@ fn a_page_is_not_longer_than_the_most() {
             most_html,
             ..Options::default()
         };
-        write(&note, "a.md", &options, &NoFiles)
+        write_parts(&note, "a.md", &options, 0xAB, &NoFiles)
     };
+    // The path of the note counts too.
+    let length = length + "a.md".len();
     assert!(write(length).is_ok());
     assert!(write(length - 1).is_err());
 }

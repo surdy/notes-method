@@ -1,7 +1,11 @@
 //! Callouts: which quotes are some, on the page and in the metadata. Names in comments are cases of the parity corpus. What
 //! has none was captured too, but is not in the corpus yet, unless it says that it is a guess.
 
-use notesmith_ofm::html::{Options, write};
+#[path = "common/joined.rs"]
+mod joined;
+
+use joined::write;
+use notesmith_ofm::html::Options;
 use notesmith_ofm::metadata::{Metadata, extract};
 use notesmith_ofm::{DEEPEST_BLOCK, Fold, Kind, NoFiles, parse};
 

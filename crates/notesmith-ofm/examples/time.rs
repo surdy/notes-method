@@ -6,7 +6,7 @@ mod common;
 #[path = "../tests/common/yaml.rs"]
 mod yaml;
 
-use notesmith_ofm::html::{Options, write};
+use notesmith_ofm::html::{Options, write_parts};
 use notesmith_ofm::metadata::extract;
 use notesmith_ofm::{NoFiles, Resolver, parse_counting};
 use std::time::Instant;
@@ -53,7 +53,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 continue;
             };
             // A page can be refused for its length, which also takes time.
-            let page = write(&note, "a.md", &Options::default(), &AllFiles);
+            let page = write_parts(&note, "a.md", &Options::default(), 1, &AllFiles);
             let write = lap();
             // So can its metadata, for links in links.
             let metadata = extract(&note, "a.md", &NoFiles);

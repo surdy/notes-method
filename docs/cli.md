@@ -869,7 +869,7 @@ All create/put/append writes run through the save pipeline, which trims trailing
 
 ### `copy-html`
 
-Render a vault note to portable HTML with embedded styles, strip frontmatter, and copy the result to the system clipboard.
+Make a page of a vault note for other programs, with its styles and the notes that it embeds but without its properties, and copy it to the system clipboard. [What is in it](view-modes.md#copy-as-html) is the same as with **Copy as HTML** in the app. It reads the files of the vault itself and needs no daemon.
 
 ```bash
 notesmith copy-html Customers/Acme/Acme\ Corp.md
@@ -879,7 +879,7 @@ notesmith copy-html Customers/Acme/Acme\ Corp.md
 |-----|-------------|
 | `<path>` | Vault-relative note path |
 
-The clipboard entry includes both `text/html` and a plain-text markdown fallback.
+The clipboard entry includes both `text/html` and, as plain text, the Markdown of the note without its properties.
 
 ---
 

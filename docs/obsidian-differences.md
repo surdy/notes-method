@@ -2,7 +2,7 @@
 
 Notesmith has a new parser, `notesmith-ofm`, which is to show and index notes as Obsidian 1.16.2 does ([epic #309](https://github.com/surdy/notes-method/issues/309)). It is compared with the real Obsidian on thousands of notes. This page lists where the two differ **on purpose**. Any other difference is a mistake to be fixed.
 
-The reading view, [tasks](#tasks), and the [links, tags and inline fields](#links-tags-and-inline-fields) that the index has from the text of notes go by it. Not yet the properties, which note a link leads to, renaming, and the editor ([#326](https://github.com/surdy/notes-method/issues/326)), and **Copy as HTML** ([#327](https://github.com/surdy/notes-method/issues/327)): for those this describes what is to come. None of it changes a note on disk.
+The reading view, **Copy as HTML** (which Obsidian does not have, see [what is in it](view-modes.md#copy-as-html)), [tasks](#tasks), and the [links, tags and inline fields](#links-tags-and-inline-fields) that the index has from the text of notes go by it. Not yet the properties, which note a link leads to, renaming, and the editor ([#326](https://github.com/surdy/notes-method/issues/326)): for those this describes what is to come. None of it changes a note on disk.
 
 The maintainer decided all of these from 2026-12-26 to 2026-12-30. A new one needs such a decision too. The numbers stay as they are, so new ones are at the end of a table.
 
@@ -47,7 +47,6 @@ These are the cases of 10 that are known:
 - an unknown tag, or an `<object>`, that ends while formatting inside it is still open, such as `<x><b>a</x>b`: what looks the same can be in one element here and in two there.
 - a comment, a `<style>` or a `<title>` that starts in the title of a callout that can be folded, and is not closed: the callout has nothing below its title in both, but here it still counts as folded.
 - a value in double quotes without its second `"`, such as `<div title="a`, a blank line and more text: Obsidian shows nothing of the text up to the next `"` of its page, which can be one of its own, such as that of a link or a heading, or of all of it. Notesmith shows that text, unless the next `"` is one that is typed in the note: up to there it is a part of the value, as in Obsidian.
-- an embedded note that has HTML, or that is within HTML of the note around it, such as a `<b>` that is never closed: some tags at the border between the two go or change, such as those of list items without a list. The reading view does not have this, as embedded notes are parts of their own there. It is to stay only for copying as HTML.
 
 ### Other notes
 

@@ -17,7 +17,7 @@ export {
 	ensureDaily,
 	getNote,
 	getNoteHtml,
-	getNoteHtmlInline,
+	getNoteCopy,
 	getLinesBelow,
 	getNotePage,
 	listNotes,

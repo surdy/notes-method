@@ -251,7 +251,7 @@ pub enum Refusal {
     TooManyMarkers,
     /// More than the budget of time, which takes many lines in blocks inside of others.
     TooMuchWork,
-    /// The page would be longer than [`crate::html::write`] makes one.
+    /// The page would be longer than [`crate::html::write_parts`] makes one.
     TooMuchHtml,
     /// Links in links in links, each of which has all of its text in [`crate::metadata::Metadata::links`].
     TooMuchMetadata,

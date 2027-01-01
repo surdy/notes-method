@@ -345,7 +345,7 @@ fn is_value(name: &str, value: &str) -> bool {
 }
 
 /// Of the number at the start, as a browser reads it, such as `1`, `.5`, `+1.5` and `1e3`. None has a `-`, but the power can.
-fn length_of_number(text: &str) -> usize {
+pub(crate) fn length_of_number(text: &str) -> usize {
     let bytes = text.as_bytes();
     let digits = |from: usize| {
         let rest = bytes.get(from..).unwrap_or_default();

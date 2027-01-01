@@ -1,7 +1,11 @@
 //! Notes, sections and blocks within a page. Names in comments are cases of `links` in the parity corpus. "Trial captures" are
 //! outputs of Obsidian for texts that the corpus does not have.
 
-use notesmith_ofm::html::{Options, write, write_parts};
+#[path = "common/joined.rs"]
+mod joined;
+
+use joined::write;
+use notesmith_ofm::html::{Options, write_parts};
 use notesmith_ofm::{Files, Refusal, Resolver, parse};
 use std::borrow::Cow;
 use std::cell::RefCell;
@@ -778,12 +782,11 @@ fn what_an_embedded_note_leaves_open_stays_in_it() {
         );
         assert_eq!(page, expected, "{text:?}");
     }
-    // A comment of the note around it can end in it.
+    // A comment of the note around it does not end in it: it takes the embed with it, as it does with text.
     let text = "a --> <b title=\"-->\">b\n\n<div>\n- c";
     let vault = Vault::new(&[("a.md", ""), ("b.md", text)]);
     let page = short(&vault.page("<div>\n<!-- x\n\n![[b]]\n</div>\n\nx2"));
-    assert!(page.contains("x2"), "{page}");
-    assert!(!page.contains("<!--"), "{page}");
+    assert_eq!(page, nothing);
 }
 
 /// By captures that are not in the corpus yet.
