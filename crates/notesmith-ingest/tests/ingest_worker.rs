@@ -847,6 +847,14 @@ fn a_note_with_the_name_of_the_second_one_is_not_touched() {
     let second = Some("ingested/talk (new text) (1).md");
     assert_eq!(report.items[0].new_text_path.as_deref(), second);
     assert_eq!(note(root, "talk (new text).md"), "My own note\n");
+
+    // Nor is one with the text of another document, also if nobody has changed it.
+    let other = note(root, "talk (new text) (1).md").replace("raw/talk.pdf", "raw/other.pdf");
+    fs::remove_file(root.join("ingested/talk (new text) (1).md")).unwrap();
+    edit(root, "talk (new text).md", |_| other.clone());
+    let report = new_version(root, "version three");
+    assert_eq!(report.items[0].new_text_path.as_deref(), second);
+    assert_eq!(note(root, "talk (new text).md"), other);
 }
 
 /// A file that cannot be read is tried in each pass. That must not save the note each time.
@@ -887,6 +895,14 @@ fn a_note_in_a_linked_folder_keeps_its_additions() {
         assert!(note(&root, "talk (new text).md").contains(text));
         assert_eq!(notes(&root).len(), 2);
     }
+
+    // If the note cannot say that this version is done, the second one does.
+    let fixed = "---\n{source_path: raw/talk.pdf, source_hash: old}\n---\nmine";
+    edit(&root, "talk.md", |_| fixed.to_string());
+    for _ in 0..2 {
+        assert_eq!(worker(&root).run().unwrap().unchanged(), 1);
+    }
+    assert_eq!(notes(&root).len(), 2);
 }
 
 #[test]
