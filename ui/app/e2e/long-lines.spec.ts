@@ -16,7 +16,7 @@ async function open(page: Page) {
 /** The lines of a note as it is written, and as it is shown, at the same place. */
 const linesOf = (page: Page, html: string): Promise<Lines> =>
 	page.evaluate(async (html) => {
-		const { partLongLines } = await import(/* @vite-ignore */ '/app/src/lib/long-lines.ts' as string);
+		const { appendParted, partLongLines } = await import(/* @vite-ignore */ '/app/src/lib/long-lines.ts' as string);
 		const note = document.querySelector('.note-html')!;
 		const lines = () => {
 			const found: LineAt[] = [];
@@ -43,7 +43,7 @@ const linesOf = (page: Page, html: string): Promise<Lines> =>
 		const nodes = document.createRange().createContextualFragment(html);
 		nodes.normalize();
 		await partLongLines(nodes, async () => {});
-		note.append(nodes);
+		appendParted(note, nodes);
 		const { found: parted, starts: seams } = lines();
 		return { whole, parted, seams, parts: note.querySelectorAll('.line-rest').length };
 	}, html);
@@ -166,6 +166,7 @@ const CODE: Record<string, string> = {
 	'an English start': `<pre dir="auto"><code>An English heading.\n${LINE.repeat(1500)}</code></pre>`,
 	'a Hebrew start': `<pre dir="auto"><code>${LINE}${`An English line.\n${LINE}`.repeat(1400)}</code></pre>`,
 	'elements in it': `<pre dir="auto"><code><span>An English heading.\n</span>${`<span>${LINE.repeat(40)}</span>`.repeat(40)}</code></pre>`,
+	'an element around all of it': `<pre dir="auto"><code><b><i>An English heading.\n${LINE.repeat(1500)}</i></b></code></pre>`,
 	'no such element': `<pre dir="auto">An English heading.\n${LINE.repeat(1500)}</pre>`,
 	'one direction': `<pre dir="ltr"><code>An English heading.\n${LINE.repeat(1500)}</code></pre>`
 };
@@ -184,9 +185,17 @@ for (const [name, html] of Object.entries(CODE)) {
 }
 
 /** All that says something about directions, on a `pre` and on one around it. */
-const AROUND = { 'nothing': '', 'auto': 'dir="auto"', 'rtl': 'dir="rtl"', 'ltr': 'dir="ltr"', 'a style': 'dir="auto" style="unicode-bidi: bidi-override; direction: rtl"' };
+const AROUND: Record<string, [string, string] | null> = {
+	'nothing': null,
+	'auto': ['<pre dir="auto">Title\n', `${LINE}</pre>`],
+	'rtl': ['<pre dir="rtl">Title\n', `${LINE}</pre>`],
+	'ltr': ['<pre dir="ltr">Title\n', `${LINE}</pre>`],
+	'a style': ['<pre dir="auto" style="unicode-bidi: bidi-override; direction: rtl">Title\n', `${LINE}</pre>`],
+	'a block': ['<pre dir="auto">Title\n<div>', `</div>${LINE}</pre>`],
+	'a block that inherits it': ['<pre dir="auto">Title\n<div style="unicode-bidi: inherit">', `</div>${LINE}</pre>`]
+};
 const DIRS = ['', 'dir="auto"', 'dir="ltr"', 'dir="rtl"'];
-const ORDERS = ['', 'normal', 'normal !important', 'embed', 'isolate', 'bidi-override', 'isolate-override', 'plaintext', 'inherit', 'initial', 'unset'];
+const ORDERS = ['', 'normal', 'normal !important', 'embed', 'isolate', 'bidi-override', 'isolate-override', 'plaintext', 'inherit', 'initial', 'unset', 'revert', 'revert-layer'];
 
 for (const [name, around] of Object.entries(AROUND)) {
 	test(`each line of code has the direction that browsers give it, with this around it: ${name}`, async ({ page }) => {
@@ -195,11 +204,11 @@ for (const [name, around] of Object.entries(AROUND)) {
 		const code = `An English heading.\n${LINE.repeat(3)}12 (34)\n${`Some English.\n${LINE.repeat(5)}`.repeat(300)}`;
 		const wrong: string[] = [];
 		for (const dir of DIRS) {
-			for (const order of around ? ORDERS.filter((it) => /^(?:|normal|bidi-override|plaintext|inherit)$/.test(it)) : ORDERS) {
+			for (const order of around ? ORDERS.filter((it) => /^(?:|normal|bidi-override|plaintext|inherit|revert-layer)$/.test(it)) : ORDERS) {
 				for (const direction of ['', 'rtl']) {
 					const style = `${order && `unicode-bidi: ${order};`}${direction && `direction: ${direction}`}`;
 					const pre = `<pre ${dir}${style && ` style="${style}"`}><code>${code}</code></pre>`;
-					const { whole, parted, parts } = await linesOf(page, around ? `<pre ${around}>Title\n${pre}${LINE}</pre>` : pre);
+					const { whole, parted, parts } = await linesOf(page, around ? around.join(pre) : pre);
 					const isAway = (it: LineAt, at: number) => Math.abs(it.left - whole[at]?.left) > 1.5 || Math.abs(it.right - whole[at]?.right) > 1.5;
 					const at = parted.findIndex(isAway);
 					if (parts === 0 || parted.length !== whole.length || at >= 0) wrong.push(`${dir} ${style}: ${parts} parts, ${parted.length}/${whole.length} lines, ${at}`);
@@ -209,6 +218,40 @@ for (const [name, around] of Object.entries(AROUND)) {
 		expect(wrong).toEqual([]);
 	});
 }
+
+/** They say something about directions themselves, but in which one a line of code goes is up to the `pre`. */
+const WITHIN = ['code style="unicode-bidi: isolate"', 'code style="unicode-bidi: plaintext"', 'code style="unicode-bidi: normal"', 'code style="unicode-bidi: embed; direction: rtl"', 'code style="unicode-bidi: bidi-override; direction: rtl"', 'bdi', 'bdo dir="rtl"', 'b dir="rtl"', 'b dir="ltr"'];
+
+test('elements in code do not change the direction of its lines', async ({ page }) => {
+	await open(page);
+	const code = `An English heading.\n${LINE.repeat(3)}12 (34)\n${`Some English.\n${LINE.repeat(5)}`.repeat(300)}`;
+	const wrong: string[] = [];
+	for (const within of WITHIN) {
+		const { whole, parted, parts } = await linesOf(page, `<pre dir="auto">Title\n<${within}>${code}</${within.split(' ')[0]}></pre>`);
+		const isAway = (it: LineAt, at: number) => Math.abs(it.left - whole[at]?.left) > 1.5 || Math.abs(it.right - whole[at]?.right) > 1.5;
+		const at = parted.findIndex(isAway);
+		if (parts === 0 || parted.length !== whole.length || at >= 0) wrong.push(`${within}: ${parts} parts, ${parted.length}/${whole.length} lines, ${at}`);
+	}
+	expect(wrong).toEqual([]);
+});
+
+test('a page gives its code the order that the browser has for the `pre`', async ({ page }) => {
+	await open(page);
+	const code = `<code>An English heading.\n${LINE.repeat(1500)}</code>`;
+	const html = `<pre dir="auto">${code}</pre><pre dir="ltr">${code}</pre><pre dir="auto" style="unicode-bidi: revert-layer">${code}</pre>`;
+	const orders = await page.evaluate(async (html) => {
+		const { showPage } = await import(/* @vite-ignore */ '/app/src/lib/note-page.ts' as string);
+		const element = document.querySelector('.note-html')!;
+		await showPage(element, { parts: [{ file: 'a.md', frame: '', html }], key: 'key', hash: 'h', tasks: [] }, { vault: 'v', source: 'the source' });
+		return [...element.querySelectorAll('pre')].map((pre) => {
+			const blocks = [...pre.querySelectorAll('.line-code')];
+			return { isParted: blocks.length > 1, pre: getComputedStyle(pre).unicodeBidi, blocks: [...new Set(blocks.map((it) => getComputedStyle(it).unicodeBidi))] };
+		});
+	}, html);
+	expect(orders.map(({ isParted }) => isParted)).toEqual([true, true, true]);
+	expect(orders[0].pre).toBe('plaintext');
+	for (const { pre, blocks } of orders) expect(blocks).toEqual([pre]);
+});
 
 test('each line before a break is the last one of its text, also in the parts', async ({ page }) => {
 	await open(page);

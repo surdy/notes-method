@@ -19,7 +19,7 @@
 import createDOMPurify, { type Config, type DOMPurify } from 'dompurify';
 import { API_BASE } from './api/core';
 import { BLOCKS, directionOfText, hasColumns, HEAVY, LayoutCost, LETTERS, WHOLE } from './layout-cost';
-import { partLongLines, stretches, type Line } from './long-lines';
+import { appendParted, partLongLines, stretches, type Line } from './long-lines';
 import { pauses } from './pauses';
 import { localLink } from './safe-html';
 
@@ -594,7 +594,7 @@ class PageBuilder {
 				if (!this.isShown) this.element.replaceChildren();
 				this.element.toggleAttribute('data-slow-letters', this.cost.hasSlowLetters);
 				this.isShown = true;
-				rest.into.append(rest.nodes);
+				appendParted(rest.into, rest.nodes);
 			};
 			if (this.again) this.again.swap(change);
 			else {
