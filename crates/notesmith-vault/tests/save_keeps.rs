@@ -888,6 +888,69 @@ fn minus_zeros_are_told_where_they_are() {
     }
 }
 
+/// How many of the empty lines above the closing fence belong to a text is a question of the reader. Whatever it tells, it has to be so
+/// after a change too.
+#[test]
+fn a_text_at_the_end_of_the_properties_is_told_the_same_after_each_change() {
+    let told = |note: &str| {
+        let found = Properties::of_note(note);
+        assert_eq!(found.unknown, None, "{note:?}");
+        found.frontmatter.unwrap().fields
+    };
+    let (mut refused, mut all) = (0, 0);
+    for mark in ["|", "|-", "|+", ">", ">-", ">+", "|+2", "|+ # c"] {
+        for (start, text) in [("k:", "k"), ("k:\n- a\n-", "l"), ("k:\n  m:", "m")] {
+            for empty in 0..4 {
+                for end in ["\n", "\r\n"] {
+                    let indent = if text == "m" { "    " } else { "  " };
+                    let lines = "\n".repeat(empty);
+                    let note = format!("---\nz: 1\n{start} {mark}\n{indent}t\n{lines}---\nb")
+                        .replace('\n', end);
+                    let before = told(&note);
+                    let k = before["k"].clone();
+                    let as_told: Mapping = before
+                        .iter()
+                        .map(|(key, value)| (key.as_str().into(), value.clone()))
+                        .collect();
+                    assert_eq!(set_properties(&note, &as_told).as_ref(), Ok(&note));
+
+                    let mut check = |changed: Result<String, NotChangeable>, wanted: &Value| {
+                        all += 1;
+                        let Ok(changed) = changed else {
+                            refused += 1;
+                            return;
+                        };
+                        assert_eq!(
+                            told(&changed).get("k"),
+                            Some(wanted),
+                            "{note:?} to {changed:?}"
+                        );
+                        assert!(changed.ends_with(&format!("---{end}b")), "{changed:?}");
+                    };
+                    check(set_properties(&note, &yaml("new: 2")), &k);
+                    check(set_properties(&note, &yaml("z: [2]")), &k);
+                    check(change_properties(&note, |all| all.remove("z")), &k);
+                    check(Ok(save(&note)), &k);
+                    if let Value::Sequence(items) = &k {
+                        let other: Vec<_> = items.iter().rev().cloned().collect();
+                        let more: Vec<_> = items.iter().cloned().chain(["c".into()]).collect();
+                        for new in [other, more.clone()] {
+                            let new = Value::from(new);
+                            let asked = Mapping::from_iter([("k".into(), new.clone())]);
+                            check(set_properties(&note, &asked), &new);
+                        }
+                        let added = change_properties(&note, |all| {
+                            all.change_items("k", |_| false, vec!["c".into()])
+                        });
+                        check(added, &more.into());
+                    }
+                }
+            }
+        }
+    }
+    assert!(refused * 4 < all, "{refused} of {all} refused");
+}
+
 /// Whoever calls it may have the entries in another order than the note.
 #[test]
 fn minus_zeros_go_by_the_name_and_not_by_the_place() {
