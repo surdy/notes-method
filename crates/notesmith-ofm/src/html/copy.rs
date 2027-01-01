@@ -790,10 +790,11 @@ impl<'p> Copy<'p> {
         found
     }
 
-    /// If these are a picture, with its type. Then there is room for it from now on.
+    /// If these are a picture, with its type and without what nobody sees in it. Then there is room for it from now on.
     fn counted(&mut self, bytes: Vec<u8>) -> Option<(&'static str, Vec<u8>)> {
-        let kind = picture::kind(&bytes)?;
+        // What is left out counts too, as somebody has to read it.
         self.bytes_left = self.bytes_left.checked_sub(bytes.len())?;
+        let (kind, bytes) = picture::for_others(&bytes)?;
         self.html.most = self.html.most.saturating_add(picture::length(bytes.len()));
         Some((kind, bytes))
     }

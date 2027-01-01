@@ -147,8 +147,8 @@ The previous reading view has other rules:
 |-------------|-------------|
 | Links to notes and to headings | only their text |
 | Links to other sites, and `mailto:`, `tel:` and `sms:` | stay, also those into a private network, such as `http://192.168.1.5`, `http://nas` and `http://nas.local`. Those with any other scheme are only text, and so are those that lead to the computer of the reader itself, or could: `http://localhost` and `http://127.0.0.1` in any spelling |
-| Pictures of the vault, and those that the note itself has in a `data:` address | are in the copy, up to 5 MB each and 20 MB together. They are the files as they are, so a photo can still say where it was taken |
-| Larger pictures, those from outside of the vault, files that are no picture inside, and SVG with more than plain shapes, colours and text (such as scripts, animations, pictures in it, or parts that are used again) | their name, or the text that the note has for them |
+| Pictures of the vault, and those that the note itself has in a `data:` address | are in the copy, up to 5 MB each and 20 MB together. They look the same, but have only what is needed for that: not where and when a photo was taken, the camera, names, comments, or smaller pictures inside. The file in the vault stays as it is |
+| Larger pictures, those from outside of the vault, files that are no picture inside or cannot be read for sure (such as broken ones, AVIF that moves, and BMP with a colour profile), and SVG with more than plain shapes, colours and text (such as scripts, animations, pictures in it, or parts that are used again) | their name, or the text that the note has for them |
 | Sound, PDF and other files of the vault | the same |
 | Pictures from the web | stay, and load from there when the copy is shown. As nobody has to click for that, those from a private network are left out too, and only their text is there |
 | Tasks | ☐, or ☑ for every other status |

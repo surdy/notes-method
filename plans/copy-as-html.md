@@ -76,6 +76,9 @@ All on **2026-12-31**, as recommended:
 - **A. Pictures of the vault are in the copy**, as `data:`, up to 5 MB each and 20 MB in all; larger ones by name. What is a picture goes by the bytes of the file and not by its name. An
   SVG only if it is made of plain shapes and text, with nothing that runs, moves, leads or loads from outside of it, or can repeat a part so often that a program hangs; else its name (`html/picture.rs`). The same one twice counts twice. Those that a note has in a `data:` address itself go by the same rules. Files
   outside of the vault, hidden ones and those in reserved folders stay out, also over a link. How long a file is comes before reading it.
+  **Without hidden details** (decided on 2026-12-31): others get only what a picture needs to look the same, so no place, time, camera, names, comments or smaller pictures inside. `html/details.rs` takes over the blocks that are known,
+  byte by byte, and nothing is encoded anew; so a block that nobody knows of yet is gone too. Which side is up is in a new block that has nothing else. A picture that cannot be read for sure is only its name. What stays: the
+  colour profile, as the colours need it. It can have the name of a screen, and one that somebody has measured can have the name that they gave it. What is gone although some would see it: on a screen for HDR, the extra brightness that some phones keep in a second picture behind a JPEG.
 - **B. Pictures from the web** stay and load from there, as in Obsidian and as before.
 - **C. Links to notes** are only their text: others do not have the vault, and an `obsidian://` link would tell its name.
 - **D. The plain text beside the HTML** is the Markdown of the note without its properties, in the app and the CLI. The app had the HTML there. Both come from one reading of the file, and the app saves the note first.
