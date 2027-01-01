@@ -18,12 +18,18 @@ const FRONTMATTER = /^---\n(?:([\s\S]*?)\n)?---(?:\n|$)/;
 /** With the lines as the editor has them. */
 export const linesAsHere = (file: string) => file.replace(/^\uFEFF+/, '').replace(/\r\n?/g, '\n');
 
+/**
+ * Without the spaces and tabs at the end. In YAML only these two are space. `trimEnd` and `\s` also take a no-break space and the like,
+ * which are letters like all others there, so that `updated` with one behind it is another name.
+ */
+const withoutSpaces = (text: string) => text.replace(/(?<![ \t])[ \t]+$/, '');
+
 /** A text without what an older daemon adds to it: two dates and the end of the last line. */
 function asWritten(text: string, isCreatedAdded: boolean): string {
 	const [frontmatter, lines = ''] = FRONTMATTER.exec(text) ?? [''];
 	const added = isCreatedAdded ? /^(created|updated):/ : /^updated:/;
 	const own = lines.split('\n').filter((line) => line !== '' && !added.test(line));
-	return [...own, '---', text.slice(frontmatter.length).trimEnd()].join('\n');
+	return [...own, '---', text.slice(frontmatter.length).replace(/(?<![ \t\r\n])[ \t\r\n]+$/, '')].join('\n');
 }
 
 const IN_FILE = /^\uFEFF*---\r*\n(?:[^]*?\n)??---\r*(?:\n|$)/;
@@ -31,22 +37,24 @@ const TIME = /^\d{4}-\d\d-\d\d \d\d:\d\d$/;
 
 const QUOTED = /"(?:[^"\\]|\\.)*"|'(?:[^']|'')*'/.source;
 /** A name and its colon. One in quotes with a `\` in it can be another name than it looks like. */
-const NAME = /^(?:(?:"([^"\\]*)"|'([^']*)')[ \t]*|([^\s\-?:,[\]{}#&*!|>'"%@`](?:[^:#]|:(?=\S)|(?<=\S)#)*)):(?=[ \t]|$)/;
+const NAME = /^(?:(?:"([^"\\]*)"|'([^']*)')[ \t]*|([^ \t\-?:,[\]{}#&*!|>'"%@`](?:[^:#]|:(?=[^ \t])|(?<=[^ \t])#)*)):(?=[ \t]|$)/;
 /** A comment with the spaces before it. It is only looked for where these start, so that many of them take no time. */
 const COMMENT_BEHIND = /(?<![ \t])[ \t]+#.*$/;
+/** Signs that end a line for some programs and not for others, and a byte order mark that some skip at the start of a line. */
+const NOT_SURE = /[\r\u0085\u2028\u2029]|^ *\uFEFF/;
 /** All texts in quotes. What is not closed goes up to the end. */
 const ALL_QUOTED = /"(?:[^"\\]|\\.)*("?)|'(?:[^']|'')*('?)/g;
 const COMMENT = /^(?:[ \t]+#.*|[ \t]*)$/;
 
 /** Whether a value, or a part of one, ends on its line for sure. What starts with a quote or a bracket can go on, also at the start of a line. */
 function endsHere(value: string): boolean {
-	const own = value.replace(/^(?:[!&]\S*(?:[ \t]+|$))*/, '');
+	const own = value.replace(/^(?:[!&][^ \t]*(?:[ \t]+|$))*/, '');
 	const quoted = new RegExp(`^(?:${QUOTED})`).exec(own);
 	if (quoted) return COMMENT.test(own.slice(quoted[0].length));
 	if (/^["']/.test(own)) return false;
 	if (!/^[[{]/.test(own)) return true;
 	const unquoted = own.replace(ALL_QUOTED, (_, double, single) => (double || single ? '' : '"'));
-	const bare = unquoted.replace(COMMENT_BEHIND, '').trimEnd();
+	const bare = withoutSpaces(unquoted.replace(COMMENT_BEHIND, ''));
 	if (!/^[[{].*[\]}]$/.test(bare) || /["'#]/.test(bare)) return false;
 	return bare.split(/[[{]/).length === bare.split(/[\]}]/).length;
 }
@@ -69,7 +77,7 @@ function namesOf(lines: string[]): { names: Map<string, number>; indent: string 
 		let column = spaces.length;
 		if (spaces === indent && !/^-(?:[ \t]|$)/.test(rest)) {
 			const name = NAME.exec(rest);
-			const text = name?.[1] ?? name?.[2] ?? name?.[3]?.trimEnd();
+			const text = name?.[1] ?? name?.[2] ?? (name?.[3] && withoutSpaces(name[3]));
 			if (text === undefined || text === '<<' || names.has(text)) return null;
 			names.set(text, number);
 		} else if (names.size === 0) {
@@ -80,10 +88,10 @@ function namesOf(lines: string[]): { names: Map<string, number>; indent: string 
 			const after = rest.slice(part[0].length);
 			if (!isName && after === '') break;
 			column = line.length - rest.length;
-			rest = isName ? after.trimStart() : after;
+			rest = isName ? after.replace(/^[ \t]+/, '') : after;
 		}
 		if (/^\?(?:[ \t]|$)/.test(rest)) return null;
-		const header = /^(?:[!&]\S*[ \t]+)*[|>]([^#]*)(?:[ \t]#.*)?$/.exec(rest);
+		const header = /^(?:[!&][^ \t]*[ \t]+)*[|>]([^#]*)(?:[ \t]#.*)?$/.exec(rest);
 		if (header) {
 			// With a `+`, what is added below becomes a part of the text.
 			if (header[1].includes('+')) return null;
@@ -102,7 +110,7 @@ function aroundTime(line: string): [string, string] | null {
 	const quoted = new RegExp(`^(?:${QUOTED})`).exec(value)?.[0];
 	if (quoted) return [name + space + quoted[0], quoted[0] + value.slice(quoted.length)];
 	if (/^[*|>&![{"'%@`]/.test(value)) return null;
-	const plain = value.replace(COMMENT_BEHIND, '').replace(/(?<![ \t])[ \t]+$/, '');
+	const plain = withoutSpaces(value.replace(COMMENT_BEHIND, ''));
 	return [name + space, value.slice(plain.length)];
 }
 
@@ -115,7 +123,7 @@ function aroundDates(text: string): string[] | null {
 	if (above === undefined) return null;
 	const lines = above.match(/[^\n]*\n|[^\n]+$/g)!;
 	const split = lines.slice(1, -1).map((line) => /^([^]*?)(\r?\n)$/.exec(line)!.slice(1));
-	if (split.some(([line]) => line.includes('\r'))) return null;
+	if (split.some(([line]) => NOT_SURE.test(line))) return null;
 	const found = namesOf(split.map(([line]) => line));
 	if (!found) return null;
 	const { names, indent } = found;
@@ -159,7 +167,7 @@ function isDated(text: string, file: string): boolean {
 export function isSavedAs(text: string, note: Source): boolean {
 	if (note.before_body !== undefined) return isDated(text, noteSource(note));
 	const own = linesAsHere(text);
-	const isCreatedAdded = !/^created:/m.test(FRONTMATTER.exec(own)?.[1] ?? '');
+	const isCreatedAdded = !(FRONTMATTER.exec(own)?.[1] ?? '').split('\n').some((line) => line.startsWith('created:'));
 	return asWritten(own, isCreatedAdded) === asWritten(linesAsHere(noteSource(note)), isCreatedAdded);
 }
 

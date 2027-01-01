@@ -226,6 +226,66 @@ describe('lineBefore', () => {
 	});
 });
 
+describe('signs that look like spaces or line endings', () => {
+	const [OLD, NEW] = ['2025-01-01 10:00', '2026-01-01 10:00'];
+	const as = (file: string) => {
+		const above = /^---\n(?:[^]*?\n)??---\n/.exec(file)![0];
+		return { before_body: above, body: file.slice(above.length) };
+	};
+	const note = (properties: string) => `---\n${properties}\n---\nhere`;
+	const spaces = ['\u00A0', '\uFEFF', '\u2003', '\u3000'];
+	const breaks = ['\u0085', '\u2028', '\u2029'];
+
+	it.each([...spaces, ...breaks])('make another name of it: %j', (sign) => {
+		for (const name of [`updated${sign}`, `${sign}updated`, `up${sign}dated`, `updated ${sign}`, `updated${sign} `]) {
+			// Others have changed a property that is not the one of the daemon.
+			for (const other of ['', '\nupdated: x', '\ncreated: x\nupdated: x']) {
+				const text = note(`created: x\n${name}: ${OLD}`.replace(/^created: x\n/, other.includes('created') ? '' : '$&') + other);
+				expect(isSavedAs(text, as(text.replace(OLD, NEW)))).toBe(false);
+				const dated = text.replace('updated: x', `updated: ${NEW}`);
+				expect(isSavedAs(text, as(dated.replace(OLD, NEW)))).toBe(false);
+			}
+		}
+	});
+
+	it.each(spaces)('do not hide what the daemon adds: %j', (sign) => {
+		for (const own of [`updated${sign}: ${OLD}`, `up${sign}dated: ${OLD}`, `a: ${sign}b${sign}`, `a: b${sign}# c`, `a${sign}# b: c`, `a:${sign}b: c`]) {
+			const text = note(own);
+			const file = note(`${own}\ncreated: ${NEW}\nupdated: ${NEW}`);
+			expect(isSavedAs(text, as(file)), JSON.stringify(own)).toBe(true);
+		}
+		for (const [value, saved] of [
+			[`${sign}x`, NEW],
+			[`x${sign}`, NEW],
+			[`x${sign}# c`, NEW],
+			[`x # ${sign}c${sign}`, `${NEW} # ${sign}c${sign}`],
+			[`"${sign}x${sign}"`, `"${NEW}"`]
+		]) {
+			const [text, file] = [value, saved].map((it) => note(`created: ${sign}\nupdated: ${it}`));
+			expect(isSavedAs(text, as(file)), JSON.stringify(value)).toBe(true);
+			expect(isSavedAs(text, as(`${file}${sign}`))).toBe(false);
+			expect(isSavedAs(text, as(file.replace(`created: ${sign}`, 'created: ')))).toBe(false);
+		}
+	});
+
+	it.each([...spaces, ...breaks])('do not hide that a text goes on: %j', (sign) => {
+		for (const start of [`- ${sign}k: "`, `- &a${sign}b "`, `- [a]${sign}`, `- !t${sign} [b,`, `- k${sign}: "`, `- "a"${sign}"`]) {
+			const of = (time: string) => note(`a:\n  ${start}\nupdated: ${time}\n  "\ncreated: x`);
+			expect(isSavedAs(of(OLD), as(of(NEW))), JSON.stringify(start)).toBe(false);
+		}
+	});
+
+	it.each([...spaces, ...breaks])('count for an older daemon as well: %j', (sign) => {
+		const body = (text: string) => ({ body: text, raw_frontmatter: undefined });
+		expect(isSavedAs(`a${sign}`, body('a\n'))).toBe(false);
+		expect(isSavedAs('a', body(`a${sign}\n`))).toBe(false);
+		expect(isSavedAs(`a${sign}`, body(`a${sign}\n`))).toBe(true);
+		const text = note(`a: b${sign}created: x`);
+		const dates = `created: ${NEW}\nupdated: ${NEW}`;
+		expect(isSavedAs(text, { body: 'here\n', raw_frontmatter: `a: b${sign}created: x\n${dates}` })).toBe(true);
+	});
+});
+
 describe('a long text', () => {
 	const NOW = '2026-01-01 10:00';
 	const two = (number: number) => String(number).padStart(2, '0');
