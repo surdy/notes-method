@@ -3,7 +3,7 @@
 //! Before, a link counted for each note with its title, its path or the end of its path. A link to its own note led nowhere. All of
 //! this can go when nobody comes from a version of before any more.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use notesmith_core::Note;
 
@@ -69,10 +69,13 @@ pub fn link_changes(
     let mut select = conn.prepare("SELECT path, title FROM notes")?;
     let rows = select.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
     let before = Before::of(rows.collect::<rusqlite::Result<Vec<_>>>()?);
+    // All at once: for one link, SQLite would look at all of them.
+    let mut select = conn.prepare("SELECT source_path, raw_target FROM v_dangling_links")?;
+    let rows = select.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+    let dangling = rows.collect::<rusqlite::Result<HashSet<(String, String)>>>()?;
     let mut select = conn.prepare(
-        "SELECT l.source_path, l.line_number, l.target_path, l.is_markdown, l.resolved_path, l.is_to_other,
-                EXISTS (SELECT 1 FROM v_dangling_links d WHERE d.source_path = l.source_path AND d.raw_target = l.raw_target)
-         FROM links l WHERE l.target_path IS NOT NULL ORDER BY l.source_path, l.line_number",
+        "SELECT source_path, line_number, target_path, is_markdown, resolved_path, is_to_other, raw_target
+         FROM links WHERE target_path IS NOT NULL ORDER BY source_path, line_number",
     )?;
     let mut rows = select.query([])?;
     // Many links say the same, and a name can be that of thousands of notes.
@@ -87,7 +90,9 @@ pub fn link_changes(
         let how = if row.get(3)? {
             match now {
                 Some(_) => Some(LeadsElsewhere::Markdown),
-                None if row.get(6)? => Some(LeadsElsewhere::NoNoteInMarkdown),
+                None if dangling.contains(&(path.clone(), row.get(6)?)) => {
+                    Some(LeadsElsewhere::NoNoteInMarkdown)
+                }
                 None => None,
             }
         } else {
