@@ -135,7 +135,10 @@ export class KeptTexts {
 	 */
 	private storeInPlaceOf(id: string | undefined, next: KeptText): boolean {
 		const raw = id ? this.read(ENTRY + id) : null;
-		if (raw === null || parseText(raw)?.page !== this.page) return false;
+		const last = parseText(raw);
+		if (raw === null || last?.page !== this.page) return false;
+		// Nothing would hide those any more.
+		this.removeFrom(last.from);
 		this.erase(ENTRY + id);
 		if (this.store(next)) return true;
 		this.write(ENTRY + id, raw);

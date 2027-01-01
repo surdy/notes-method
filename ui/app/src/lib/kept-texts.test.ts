@@ -108,6 +108,19 @@ describe('the kept texts', () => {
 		expect(other.outliveThisPage()).toBe(true);
 	});
 
+	it('bring nothing back when one takes the place of another that did not remove the one before', () => {
+		const { page, state, entries } = setup();
+		const kept = page();
+		const one = kept.put({ ...TEXT, text: 'one' });
+		state.changesLeft = 1;
+		const two = kept.put({ ...TEXT, text: 'two' }, one);
+		state.changesLeft = Infinity;
+		expect(entries.size).toBe(2);
+		state.room = 1;
+		kept.put({ ...TEXT, text: 'three' }, two);
+		expect(textsOf(page())).toEqual(['three']);
+	});
+
 	it('stay here if the storage takes none of them any more', () => {
 		const { page, state } = setup(1);
 		const kept = page();
