@@ -175,7 +175,8 @@ describe('long lines', () => {
 			expect(blocks.length, html.slice(0, 30)).toBeGreaterThan(3);
 			// All of the text is in them, so that it has the same direction everywhere.
 			expect(blocks.map((it) => it.textContent).join('') === element.textContent).toBe(true);
-			expect([blocks[0].className, blocks[1].className]).toEqual(['', 'line-rest']);
+			const isCode = html.startsWith('<pre>');
+			expect([blocks[0].className, blocks[1].className]).toEqual(isCode ? ['line-code', 'line-code line-rest'] : ['', 'line-rest']);
 		}
 	});
 

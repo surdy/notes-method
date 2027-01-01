@@ -124,6 +124,8 @@ export function lookOf(element: Element): Look {
 export const parts = new WeakSet<Node>();
 
 const TURNING = 'bdi, bdo, [dir], [style*="direction" i], [style*="unicode-bidi" i]';
+const ORDER = /(?:^|;)\s*unicode-bidi\s*:(?!\s*normal)/i;
+const DIRECTION = /(?:^|;)\s*direction\s*:/i;
 
 /**
  * Where something says in which order letters are, other than one direction for a whole block. Each part of such a paragraph could
@@ -136,7 +138,8 @@ export class Turned {
 		for (const element of root.querySelectorAll(TURNING)) {
 			const style = element.getAttribute('style') ?? '';
 			const isBlock = BLOCKS.has(element.localName) || LINES.has(element.localName);
-			if (isBlock && !/unicode-bidi\s*:(?!\s*normal)/i.test(style)) continue;
+			const isOther = !isBlock && (element.matches('bdi, bdo, [dir]') || DIRECTION.test(style));
+			if (!isOther && !ORDER.test(style)) continue;
 			this.all.add(element);
 			let around: Node = element;
 			while (around !== root && !isLineBox(around)) around = around.parentNode!;

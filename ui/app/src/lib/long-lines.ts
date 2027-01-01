@@ -33,6 +33,8 @@ type Parting = {
 	keeps: boolean;
 	/** Something says in which order its letters are. Then it is only parted for what it would be with other letters. */
 	isTurned: boolean;
+	/** In a `pre`. */
+	isCode: boolean;
 	/** How much work and how many nodes still can stay there. */
 	left: number;
 	room: number;
@@ -112,10 +114,11 @@ function partingOf(parent: Node, line: Line | null, works: Map<Node, number>, pa
 	const isInside = /inside/.test(styleAt(parent, 'list-style-position') || styleAt(parent, 'list-style'));
 	const needsBlock = nameOf(parent) === 'li' && parseFloat(indent.size) > 0 && !isInside && ![...parent.childNodes].some(endsLine);
 	// What is in no block cannot have a last line that is unlike that of the paragraph.
-	// Each line of code has its own direction, and the blocks have one.
-	const keeps = !line && !hasLastLine && !needsBlock && !isTurned && nameOf(parent) !== 'pre';
+	// Each line of code can have its own direction, and what is in no block has one.
+	const isCode = nameOf(parent) === 'pre';
+	const keeps = !line && !hasLastLine && !needsBlock && !isTurned && !isCode;
 	const state = { left: keeps ? most : 0, room: MOST_NODES, isFirst: !line };
-	return { works, pause, most, line: line ?? { isOpen: false, last: null }, keeps, isTurned, ...state, indent, hasLastLine, cost: new LineCost(), rooms: new Map() };
+	return { works, pause, most, line: line ?? { isOpen: false, last: null }, keeps, isTurned, isCode, ...state, indent, hasLastLine, cost: new LineCost(), rooms: new Map() };
 }
 
 /** The line ends with an element that is a block itself. */
@@ -127,6 +130,7 @@ function endLine(it: Parting) {
 /** A block goes on with the line before it, unless that ends with a break. */
 function goOn(it: Parting, block: Element) {
 	const { line, indent } = it;
+	if (it.isCode) block.classList.add('line-code');
 	if (!it.isFirst) asRest(block, indent, line.isOpen);
 	it.isFirst = false;
 	if (!line.isOpen) return;

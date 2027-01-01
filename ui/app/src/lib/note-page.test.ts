@@ -725,8 +725,11 @@ describe('limits', () => {
 		expect(parted.querySelectorAll('p div').length).toBe(blocks);
 		// Others on the page are parted.
 		const others = ['unicode-bidi: normal', 'direction: rtl'].map((style) => `<p style="font-variant: small-caps; ${style}">${text.repeat(2)}</p>`);
-		const { element } = await shown(answer(cases[2](text) + others.join('')));
-		expect([...element.querySelectorAll('p')].map((it) => it.querySelector('div') !== null)).toEqual([false, true, true]);
+		const inLine = ['unicode-bidi: normal', 'unicode-bidi:normal;direction:rtl', 'direction: rtl'].map(
+			(style) => `<p style="font-variant: small-caps"><i style="${style}">${text.repeat(2)}</i></p>`
+		);
+		const { element } = await shown(answer(cases[2](text) + others.join('') + inLine.join('')));
+		expect([...element.querySelectorAll('p')].map((it) => it.querySelector('div') !== null)).toEqual([false, true, true, true, false, false]);
 	}, 60_000);
 
 	it('take letters of a style that is not known to be harmless for slow ones', async () => {
