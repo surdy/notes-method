@@ -182,13 +182,10 @@ fn a_list_that_a_rule_empties_leaves_the_comments_on_their_own_lines() {
 #[test]
 fn what_would_lose_a_comment_or_a_value_is_refused() {
     let refused = Err(NotChangeable::NoPlace("k".to_string()));
-    for old in [
-        // Below `|` the comment would be a line of the text.
-        "\n- a\n  # own\n- |\n  t",
-    ] {
-        let new = list(vec!["t\n".into(), "a".into()]);
-        assert_eq!(set_properties(&note(old), &new), refused, "{old:?}");
-    }
+    // Below `|` the comment would be a line of the text.
+    let old = "\n- a\n  # own\n- |\n  t";
+    let new = list(vec!["t\n".into(), "a".into()]);
+    assert_eq!(set_properties(&note(old), &new), refused);
     // An alias cannot be before its anchor, and to write `null` for what was told as null would lose the value.
     let old = note(" [&i .inf, *i, a]");
     let told = list(vec![Value::Null, Value::Null, "a".into()]);
@@ -440,9 +437,9 @@ fn any_list_keeps_what_stays_and_all_comments_on_lines_of_their_own() {
                 }
             }
             1 => {
-                for at in 0..count {
+                for (at, wanted) in wanted.iter_mut().enumerate() {
                     if dice.roll(2) == 0 {
-                        wanted[at] = Err(new(at));
+                        *wanted = Err(new(at));
                     }
                 }
             }
@@ -585,9 +582,7 @@ fn long_lists_in_another_order_take_no_longer_for_each_item() {
             numbers(&|at| (u64::MAX - at as u64).to_string()),
         ),
     ] {
-        let told = |texts: &[String]| -> Vec<Value> {
-            serde_json::from_str(&format!("[{}]", texts.join(","))).unwrap()
-        }(&told);
+        let told: Vec<Value> = serde_json::from_str(&format!("[{}]", told.join(","))).unwrap();
         let mut new = told.clone();
         new.reverse();
         new.pop();
@@ -811,6 +806,131 @@ fn a_comment_between_an_anchor_and_a_single_value_is_not_lost() {
                 refused,
                 "{old:?}"
             );
+        }
+    }
+}
+
+/// Whatever is asked for, and however it is written: the answer is no, or all comments are there that have to be.
+#[test]
+fn no_change_loses_a_comment() {
+    let whole = |new: &str| yaml(&format!("k: {new}")).as_mapping().unwrap().clone();
+    let mut wrong = Vec::new();
+    // The comments with `!` have to stay.
+    for (old, new) in [
+        (
+            "\n- &i # anchor!\n  |+\n  t\n\n- a # A!",
+            "[a, \"t\\n\\n\"]",
+        ),
+        (
+            "\n- &i\n  # own!\n  |+\n  t\n\n- a # A!",
+            "[a, \"t\\n\\n\"]",
+        ),
+        ("\n- |+ # sign!\n  t\n\n- a # A!", "[a, \"t\\n\\n\"]"),
+        ("\n- a # A!\n- |+\n  t\n\n", "[\"t\\n\", a]"),
+        (" # c!\r a", "x"),
+        (" # c!\r a", "[a]"),
+        (" # c!\r\n  a # A!", "x"),
+        ("\n  # c!\r  a\n", "x"),
+        (" a # A!\r b", "x"),
+        (" &l\n  # own!\n  a", "[a, b]"),
+        (" [ # K!\n  a ]", "x"),
+        (" [ # K!\n  a ] # L!", "x"),
+        ("\n- a\n# own!\n- b", "[b]"),
+        (" &l # K!\n  # own!\n  - a", "[]"),
+        (" &l # K!\n  # own!\n  - a", "x"),
+        (" | # sign!\n  t", "x"),
+        (" | # sign\n  t", "[x, y]"),
+        (" [a, # A\rb!\n b, d]", "[b, d]"),
+        (" [a, # A!\n b]", "[b, a]"),
+        (" {a: 1, # A!\n b: 2}", "{a: 1, b: 3}"),
+        ("\n  a: 1 # A!\n  # own!\n  b: 2", "{a: 1, b: 3}"),
+        ("\n  a: 1 # A\n  # own!\n  b: 2", "x"),
+        ("\n- - a # A!\n  # own!\n  - b\n- c", "[[a, b], d]"),
+        ("\n- - a # A!\n  # own!\n  - b\n- c", "[c, [a, b]]"),
+        ("\n-\n  # own!\n  a\n- b", "[b, a]"),
+        ("\n- !t # tag\n  a\n- b", "[a, b]"),
+        ("\n? a # A!\n: b", "x"),
+    ] {
+        for shift in ["", "  "] {
+            for tail in ["\nz: 1 # last!", ""] {
+                let before = format!(
+                    "---\na: \"# no\" # one!{}{tail}\n---\nb",
+                    format_args!("\nk:{old}")
+                );
+                let before = shifted(&before, shift);
+                let Ok(after) = set_properties(&before, &whole(new)) else {
+                    continue;
+                };
+                for comment in before.split('#').skip(1).filter(|it| it.contains('!')) {
+                    let comment = format!("#{}", comment.split('\n').next().unwrap().trim_end());
+                    if !after.contains(&comment) {
+                        wrong.push(format!("{before:?} to {new}: {after:?}"));
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{} wrong:\n{}",
+        wrong.len(),
+        wrong.join("\n")
+    );
+}
+
+/// What people have in their notes can be changed.
+#[test]
+fn ordinary_properties_can_be_changed() {
+    let before = "---\n# About\ntitle: 'A: b # c' # T\naliases:\n  - One # 1\n  # more\n  - Two\ntags: [a, \"b\"] # [x]\n\
+                  rating: 4.50 # of 5\nurl: https://x.y/#z\nempty: # nothing\nabstract: |\n  # Not a comment\n  t\n\
+                  author: { name: N, mail: 'a#b' } # who\nlong: one\n  two # 2\nsaid: \"one # \\\n  two # three\" # 3\n# End\n---\n# b";
+    for end in ["\n", "\r\n"] {
+        let before = before.replace('\n', end);
+        let comments = [
+            "# About",
+            "# T",
+            "# more",
+            "# of 5",
+            "# nothing",
+            "# who",
+            "# 2",
+            "# 3",
+            "# End",
+        ];
+        for name in [
+            "title", "aliases", "tags", "rating", "url", "empty", "abstract", "author", "long",
+            "said", "new",
+        ] {
+            for new in [
+                "x",
+                "2",
+                "null",
+                "[x, Two]",
+                "[]",
+                "{q: 1}",
+                "\"l\\nm\"",
+                "'# x'",
+            ] {
+                let one = Mapping::from_iter([(name.into(), yaml(new))]);
+                let after = set_properties(&before, &one)
+                    .unwrap_or_else(|error| panic!("{name} to {new}: {error}"));
+                for comment in comments {
+                    // That behind a single value goes with it if a list takes its place.
+                    let is_lost = new.starts_with('[')
+                        && before.lines().any(|line| {
+                            line.ends_with(comment)
+                                && (line.starts_with(name)
+                                    || name == "long" && comment == "# 2"
+                                    || name == "said" && comment == "# 3")
+                        });
+                    assert!(
+                        is_lost || after.contains(comment),
+                        "{name} to {new}: {after}"
+                    );
+                }
+            }
+            let after = change_properties(&before, |changes| changes.remove(name)).unwrap();
+            assert!(after.contains("# About") && after.contains("# End"));
         }
     }
 }

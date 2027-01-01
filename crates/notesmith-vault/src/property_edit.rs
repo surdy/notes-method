@@ -9,9 +9,10 @@ use notesmith_ofm::NoFiles;
 use notesmith_ofm::metadata;
 use notesmith_ofm::properties::{Data, List, Properties, Value};
 use serde_yaml::{Mapping, Number, Value as Yaml};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
+use crate::comment_check::{Comment, Going, comments, has_all};
 use crate::frontmatter::extract_frontmatter;
 use crate::list_edit::{Item, Key, Matching, Single, own_comments, same_items, skip, with_items};
 use crate::save_pipeline::parse_frontmatter_mapping;
@@ -298,13 +299,13 @@ fn apply(
 
 fn apply_with(
     note: &str,
-    changes: &[(String, Wanted)],
+    all: &[(String, Wanted)],
     told: &Mapping,
     lists: Lists,
     style: Style,
 ) -> Result<String, NotChangeable> {
     let Some(yaml) = yaml_of(note) else {
-        return add_all(note, changes, style);
+        return add_all(note, all, style);
     };
     let body = note.len() - body_of(note).len();
     let before = Known::read(&note[..body], &yaml)?;
@@ -313,23 +314,24 @@ fn apply_with(
     let mut splices: Vec<(Range<usize>, String)> = Vec::new();
     let mut added = String::new();
     let end = line_ending(&note[..yaml.end]).unwrap_or("\n");
-    let new_items: Vec<_> = changes
+    let new_items: Vec<_> = all
         .iter()
         .map(
             |(key, wanted)| match (places.of.get(key.as_str()), wanted) {
                 (Some(place), Wanted::Is(Yaml::Sequence(new))) => {
-                    place.items(note, key, new, told.get(key.as_str()), lists)
+                    place.items(note, new, told.get(key.as_str()))
                 }
-                _ => Ok(None),
+                _ => None,
             },
         )
-        .collect::<Result<_, _>>()?;
-    let changes: Vec<_> = changes
+        .collect();
+    let changes: Vec<_> = all
         .iter()
         .zip(&new_items)
         .map(|((key, wanted), items)| (key.as_str(), items.as_ref().unwrap_or(wanted)))
         .collect();
-    for &(key, wanted) in &changes {
+    let going = places.comments_that_go(note, &changes);
+    for (&(key, wanted), (_, asked)) in changes.iter().zip(all) {
         let place = places.of.get(key);
         match (place, wanted) {
             (None, Wanted::Gone | Wanted::Emptied) | (Some(_), Wanted::AtLeast(_)) => {}
@@ -350,10 +352,14 @@ fn apply_with(
             }
             (None, Wanted::Items { .. }) => return Err(NotChangeable::NoPlace(key.to_string())),
             (Some(place), Wanted::Items { items, was_list }) => {
+                let asked = match asked {
+                    Wanted::Is(Yaml::Sequence(asked)) => Some(&asked[..]),
+                    _ => None,
+                };
                 let whole = match lists {
                     Lists::InPlace => None,
                     Lists::NewEnd => Some(place.new_ends(note, key, items, *was_list)?),
-                    Lists::Whole => Some(place.whole_list(note, key, items, *was_list)?),
+                    Lists::Whole => Some(place.whole_list(note, key, items, *was_list, asked)?),
                 };
                 let items = whole.as_deref().unwrap_or(items);
                 let how = (lists, style);
@@ -383,7 +389,13 @@ fn apply_with(
         at = range.end;
     }
     changed.push_str(&note[at..]);
-    check(&before, &changed, note.len() - body, &changes)?;
+    let old = Before {
+        note,
+        yaml,
+        known: before,
+        going,
+    };
+    check(old, &changed, note.len() - body, &changes)?;
     Ok(changed)
 }
 
@@ -413,15 +425,31 @@ fn add_all(
     }
     let marks = &note[..note.len() - text.len()];
     let changed = format!("{marks}---{end}{lines}---{end}{text}");
-    let nothing = Known { properties: None };
+    let start = marks.len();
+    let old = Before {
+        note,
+        yaml: start..start,
+        known: Known { properties: None },
+        going: Going::default(),
+    };
     let changes: Vec<_> = changes.iter().map(|(key, it)| (key.as_str(), it)).collect();
-    check(&nothing, &changed, text.len(), &changes)?;
+    check(old, &changed, text.len(), &changes)?;
     Ok(changed)
 }
 
-/// Reads the result again: the text is the same, and of the properties only the changed ones are different.
+/// The note before a change.
+struct Before<'n> {
+    note: &'n str,
+    yaml: Range<usize>,
+    known: Known<'n>,
+    /// The comments that are meant to go.
+    going: Going,
+}
+
+/// Reads the result again: the text is the same, of the properties only the changed ones are different, and no comment got lost, or has come
+/// to say more or less. Every change comes through here before anything is written. So what the code above does wrong is refused.
 fn check(
-    before: &Known,
+    before: Before,
     changed: &str,
     body: usize,
     changes: &[(&str, &Wanted)],
@@ -433,7 +461,18 @@ fn check(
     };
     let after = Known::read(&changed[..changed.len() - body], &yaml);
     let after = after.map_err(|_| error.clone())?;
-    let (mut before, mut after) = (before.values(), after.values());
+    let note = before.note;
+    let comments_before = before.known.comments(note, &before.yaml);
+    let has_comments = has_all(
+        note,
+        &comments_before,
+        before.going,
+        &after.comments(changed, &yaml),
+    );
+    if !has_comments || note[note.len() - body..] != changed[changed.len() - body..] {
+        return Err(error);
+    }
+    let (mut before, mut after) = (before.known.values(), after.values());
     for &(key, wanted) in changes {
         let (old, new) = (before.remove(key), after.remove(key));
         let is_right = match (wanted, old, new) {
@@ -445,17 +484,23 @@ fn check(
             (
                 Wanted::Is(value) | Wanted::AtLeast(value) | Wanted::OnItsLine(value),
                 _,
-                Some((start, new)),
-            ) => is(start, new, value, changed),
+                Some((name, new)),
+            ) => is(name.end, new, value, changed),
             _ => false,
         };
         if !is_right {
             return Err(NotChangeable::NoPlace(key.to_string()));
         }
     }
-    let stays = |(key, (_, old)): (&&str, &(usize, Value))| {
-        let new = after.get(key);
-        new.is_some_and(|(_, new)| is_same(*old, *new))
+    // Up to the last sign of the value. Empty lines below belong to nobody.
+    let written = |note: &str, name: &Range<usize>, value: Value| {
+        let written = note.get(name.start..value.span().end.max(name.end));
+        written.map(|it| it.trim_end_matches([' ', '\t', '\n', '\r']).to_string())
+    };
+    let stays = |(key, (old_name, old)): (&&str, &(Range<usize>, Value))| {
+        after.get(key).is_some_and(|(name, new)| {
+            is_same(*old, *new) && written(note, old_name, *old) == written(changed, name, *new)
+        })
     };
     match before.len() == after.len() && before.iter().all(stays) {
         true => Ok(()),
@@ -513,14 +558,24 @@ impl<'n> Known<'n> {
         }
     }
 
-    /// By name, each with the place where its name ends.
-    fn values(&self) -> HashMap<&str, (usize, Value<'_>)> {
+    /// By name, each with the place of its name.
+    fn values(&self) -> HashMap<&str, (Range<usize>, Value<'_>)> {
         let all = self.properties.iter().flat_map(|all| all.iter());
         all.map(|(key, value)| {
             let name = key.text().unwrap_or_default();
-            (name, (key.span().end, value))
+            (name, (key.span(), value))
         })
         .collect()
+    }
+
+    /// `note` is the one that was read, and `yaml` the place of its properties.
+    fn comments<'t>(&'t self, note: &'t str, yaml: &Range<usize>) -> Vec<Comment<'t>> {
+        let all = self.properties.iter().flat_map(|all| all.iter());
+        comments(
+            note,
+            yaml.clone(),
+            all.flat_map(|(key, value)| [key, value]),
+        )
     }
 
     fn places<'t>(
@@ -563,6 +618,54 @@ struct Places<'p, 't> {
     indent: &'t str,
 }
 
+impl Places<'_, '_> {
+    /// Which comments go with these changes. That only depends on what is asked for: a comment on the line of an item, or behind a single
+    /// value, goes with it, and one on a line of its own stays if it is not in a value that goes.
+    fn comments_that_go(&self, note: &str, changes: &[(&str, &Wanted)]) -> Going {
+        let mut going = Going::default();
+        for (key, wanted) in changes {
+            let Some(place) = self.of.get(key) else {
+                continue;
+            };
+            let value = place.value.span();
+            let all = place.key.start..value.end.max(place.key.end);
+            let items = place.places_of_items(note);
+            let mut without = |stays: &dyn Fn(usize) -> bool| {
+                if let Some(items) = &items {
+                    going.with_items(note, &value, items, stays);
+                }
+            };
+            match (wanted, place.value.data()) {
+                (Wanted::AtLeast(_) | Wanted::OnItsLine(_), _) => {}
+                (Wanted::Gone, _) => going.with_lines(note, all),
+                (Wanted::Emptied, _) => {
+                    without(&|_| false);
+                    going.behind(note, all);
+                }
+                (Wanted::Is(new), _) if place.is(new, note) => {}
+                (Wanted::Is(_), Data::List(_)) => without(&|_| false),
+                // Of entries, nobody knows here which of them stay.
+                (Wanted::Is(Yaml::Mapping(_) | Yaml::Tagged(_)), _) => {}
+                (Wanted::Is(_), Data::Mapping(_)) => going.within(value),
+                (Wanted::Is(_), _) => {}
+                (Wanted::Items { items, was_list }, data) => {
+                    let stay = items.iter().filter_map(|item| match item {
+                        Item::Old(at) => Some(*at),
+                        Item::New(_) => None,
+                    });
+                    let stay: HashSet<_> = stay.collect();
+                    if *was_list {
+                        without(&|at| stay.contains(&at));
+                    } else if stay.is_empty() && !matches!(data, Data::Null) {
+                        going.behind(note, value);
+                    }
+                }
+            }
+        }
+        going
+    }
+}
+
 struct Place<'p> {
     key: Range<usize>,
     value: Value<'p>,
@@ -574,16 +677,9 @@ impl Place<'_> {
     }
 
     /// The items of a new list, with those of the old one that are the same. None if the value is this list already.
-    fn items(
-        &self,
-        note: &str,
-        key: &str,
-        new: &[Yaml],
-        told: Option<&Yaml>,
-        lists: Lists,
-    ) -> Result<Option<Wanted>, NotChangeable> {
+    fn items(&self, note: &str, new: &[Yaml], told: Option<&Yaml>) -> Option<Wanted> {
         if self.is(&new.to_vec().into(), note) {
-            return Ok(None);
+            return None;
         }
         let was_list = matches!(self.value.data(), Data::List(_));
         let old = match self.value.data() {
@@ -600,7 +696,7 @@ impl Place<'_> {
             is(start, value, new, note)
         };
         let keys = old.iter();
-        let mut items = same_items(
+        let items = same_items(
             new,
             Matching {
                 told,
@@ -611,16 +707,7 @@ impl Place<'_> {
                 is: is_old,
             },
         );
-        if lists == Lists::Whole {
-            for (item, new) in items.iter_mut().zip(new) {
-                // Somebody was told less than it says, so nobody asked for the value to be lost.
-                if matches!(item, Item::Old(at) if !is_old(*at, new)) {
-                    return Err(NotChangeable::NoPlace(key.to_string()));
-                }
-                *item = Item::New(new.clone());
-            }
-        }
-        Ok(Some(Wanted::Items { items, was_list }))
+        Some(Wanted::Items { items, was_list })
     }
 
     /// The items, each with the place where the one before it ends.
@@ -762,31 +849,36 @@ impl Place<'_> {
         for to in 0..items.len() {
             if is_end((to, &items[to])) {
                 items[to] = self
-                    .whole_list(note, key, &items[to..=to], was_list)?
+                    .whole_list(note, key, &items[to..=to], was_list, None)?
                     .remove(0);
             }
         }
         Ok(items)
     }
 
-    /// The items as values. Only plain texts are sure to be the same then.
+    /// The items as values, which are `asked` for if that is known. If not, only plain texts are sure to be the same then.
     fn whole_list(
         &self,
         note: &str,
         key: &str,
         items: &[Item],
         was_list: bool,
+        asked: Option<&[Yaml]>,
     ) -> Result<Vec<Item>, NotChangeable> {
         let old = self.old_items(note, was_list);
-        let value = |item: &Item| match item {
+        let value = |(to, item): (usize, &Item)| match item {
             Item::New(value) => Some(Item::New(value.clone())),
             Item::Old(at) => {
                 let (start, value) = *old.get(*at)?;
-                let text = Yaml::from(value.text()?);
-                is(start, value, &text, note).then_some(Item::New(text))
+                let new = match asked {
+                    Some(asked) => asked.get(to)?.clone(),
+                    None => value.text()?.into(),
+                };
+                // Somebody can have been told less than it says. Then nobody asked for the value to be lost.
+                is(start, value, &new, note).then_some(Item::New(new))
             }
         };
-        let values: Option<Vec<_>> = items.iter().map(value).collect();
+        let values: Option<Vec<_>> = items.iter().enumerate().map(value).collect();
         values.ok_or_else(|| NotChangeable::NoPlace(key.to_string()))
     }
 
@@ -831,6 +923,9 @@ impl Place<'_> {
         let error = || NotChangeable::NoPlace(key.to_string());
         let start = self.after_colon(note, key, indent)?;
         if let Some((range, before)) = self.on_one_line(note, start, only_on_its_line) {
+            if has_comment(&note[start..range.start]) {
+                self.has_clear_comments(note, start)?;
+            }
             if !matches!(new, Yaml::Sequence(_) | Yaml::Mapping(_) | Yaml::Tagged(_)) {
                 let old = &note[range.clone()];
                 let value = short(new, old, style).ok_or_else(error)?;
@@ -1313,5 +1408,128 @@ fn name_of(key: &Yaml) -> Option<String> {
         Yaml::Number(number) => Some(number.to_string()),
         Yaml::Bool(value) => Some(value.to_string()),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The comments that may go with this change of `k`.
+    fn going(old: &str, wanted: Wanted) -> Vec<String> {
+        let note = format!("---\na: 1 # a\nk:{old}\n# end\n---\n");
+        let yaml = yaml_of(&note).unwrap();
+        let known = Known::read(&note, &yaml).unwrap();
+        let places = known.places(&note, &yaml).unwrap();
+        let mut going = places.comments_that_go(&note, &[("k", &wanted)]);
+        going.sort();
+        let all = known.comments(&note, &yaml);
+        let all = all.iter().filter(|it| going.has(&note, it));
+        all.map(|it| it.text.to_string()).collect()
+    }
+
+    #[test]
+    fn only_comments_of_what_goes_may_go() {
+        let text = |text: &str| serde_yaml::from_str::<Yaml>(text).unwrap();
+        let is = |it: &str| Wanted::Is(text(it));
+        let with = |was_list, old: &[usize]| Wanted::Items {
+            items: old
+                .iter()
+                .map(|at| Item::Old(*at))
+                .chain([Item::New("n".into())])
+                .collect(),
+            was_list,
+        };
+        let block = " # K\n  # 1\n  - a # A\n  # 2\n  - # B\n    b: c # C\n    # in\n    d: e # E\n  # 3\n  - f # F";
+        let flow = " [ # K\n  a, # A\n  # 1\n  b, {c: d, # D\n  # in\n  e: f} # F\n ] # L";
+        let values = "\n  # 1\n  a: b # A\n  # 2\n  c: d # C";
+        for (old, wanted, goes) in [
+            (block, with(true, &[0, 1, 2]), &[][..]),
+            (block, with(true, &[2, 0]), &["# B", "# C", "# in", "# E"]),
+            (block, with(true, &[1]), &["# A", "# F"]),
+            (block, is("x"), &["# A", "# B", "# C", "# in", "# E", "# F"]),
+            (
+                block,
+                is("{x: 1}"),
+                &["# A", "# B", "# C", "# in", "# E", "# F"],
+            ),
+            (
+                block,
+                Wanted::Emptied,
+                &["# K", "# A", "# B", "# C", "# in", "# E", "# F"],
+            ),
+            (
+                block,
+                Wanted::Gone,
+                &[
+                    "# K", "# 1", "# A", "# 2", "# B", "# C", "# in", "# E", "# 3", "# F",
+                ],
+            ),
+            (flow, with(true, &[1, 2]), &["# A"]),
+            (flow, with(true, &[0, 2]), &[]),
+            (flow, with(true, &[0, 1]), &["# D", "# in", "# F"]),
+            (flow, is("x"), &["# A", "# D", "# in", "# F"]),
+            (
+                flow,
+                Wanted::Emptied,
+                &["# K", "# A", "# D", "# in", "# F", "# L"],
+            ),
+            (" [a, b] # L", with(true, &[]), &[]),
+            (values, is("x"), &["# A"]),
+            (values, is("{a: b}"), &[]),
+            (values, with(false, &[]), &["# A", "# C"]),
+            (values, with(false, &[0]), &[]),
+            (" {a: b} # L", is("x"), &[]),
+            (" # K\n  # 1\n  a # A", is("x"), &[]),
+            (" # K\n  # 1\n  a # A", is("a"), &[]),
+            (" # K\n  # 1\n  a # A", with(false, &[]), &["# A"]),
+            (" # K\n  # 1\n  a # A", with(false, &[0]), &[]),
+            (" # K\n  # 1\n  a # A", Wanted::Emptied, &["# K", "# A"]),
+            (" # K\n  # 1\n  a # A", Wanted::AtLeast("x".into()), &[]),
+            (" # K\n  # 1\n  a # A", Wanted::OnItsLine("x".into()), &[]),
+            (" ~ # A", with(false, &[]), &[]),
+            ("\n- a\r# own\n- b", with(true, &[1]), &[]),
+            (" # K", with(false, &[]), &[]),
+            (" | # K\n  # t", is("x"), &[]),
+            (" a # A", Wanted::Gone, &["# A"]),
+            (" [a # A\n  ]", is("[a]"), &[]),
+            (" # K", Wanted::Gone, &["# K"]),
+        ] {
+            assert_eq!(going(old, wanted), goes, "{old:?}");
+        }
+    }
+
+    /// Here the change is made by hand, so that it can be wrong.
+    #[test]
+    fn a_change_that_did_more_is_not_right() {
+        let note = "---\na: 'b' # A\nk: old # K\nc: [1,  2]\n---\ntext\n";
+        for (old, new, is_right) in [
+            ("old", "new", true),
+            ("old # K", "new # K", true),
+            ("old", "other", false),
+            ("old # K", "new", false),
+            ("old # K", "new # K.", false),
+            ("old # K", "new # K\n# K", false),
+            ("'b' # A\nk: old", "b # A\nk: new", false),
+            ("old # K\nc: [1,  2]", "new # K\nc: [1, 2]", false),
+            ("old # K\nc: [1,  2]", "new # K", false),
+            (
+                "old # K\nc: [1,  2]\n---\ntext",
+                "new # K\nc: [1,  2]\n---\nTEXT",
+                false,
+            ),
+        ] {
+            let yaml = yaml_of(note).unwrap();
+            let before = Before {
+                note,
+                known: Known::read(&note[..note.len() - 5], &yaml).unwrap(),
+                yaml,
+                going: Going::default(),
+            };
+            let changed = note.replace(old, new);
+            let wanted = Wanted::Is("new".into());
+            let checked = check(before, &changed, 5, &[("k", &wanted)]);
+            assert_eq!(checked.is_ok(), is_right, "{changed}");
+        }
     }
 }

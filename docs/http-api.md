@@ -838,7 +838,7 @@ A value that is there already stays as it is written, for example `1.0` if 1 is 
 
 In a list, the same goes for each item: one that is there already, or that comes back as `GET` told it, stays as it is written, also at another place, and only the others are written. A list stays in brackets or on lines, as it was. A routing rule changes only the tags that it names. If it adds one to a single value, such as `tags: one`, that becomes a list.
 
-A comment on the line of an item, or behind a single value, belongs to that item: it moves with it, and goes away only with it. A comment on a line of its own always stays, at its place among the lines, also if all items go. Where a comment would have no place, or would become a part of a text, nothing is saved, and the answer says so.
+A comment on the line of an item, or behind a single value, belongs to that item: it moves with it, and goes away only with it. A comment on a line of its own always stays, at its place among the lines, also if all items go. Where a comment would have no place, or would become a part of a text, nothing is saved, and the answer says so. The same is true if single entries change in a value like `{a: 1}` that has comments in it. After each change, the daemon looks for all comments of the note again, and saves nothing if one that should have stayed is missing or says something else.
 
 The memory tools write only the properties that a request names. All others of the fact stay as they are, and none is added.
 
