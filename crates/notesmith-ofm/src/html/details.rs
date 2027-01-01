@@ -11,6 +11,7 @@
 
 use miniz_oxide::deflate::compress_to_vec_zlib;
 use miniz_oxide::inflate::decompress_to_vec_zlib_with_limit;
+use std::collections::HashSet;
 use std::ops::Range;
 
 /// `kind` is that of [`picture`](super::picture). None if it cannot be read for sure. The result can be longer by some bytes.
@@ -381,9 +382,8 @@ const MOST_PROFILE: usize = 16 * 1024 * 1024;
 
 /// The profile without what is behind its end, packed anew, so that nothing is behind that either.
 fn packed_profile(packed: &[u8]) -> Option<Vec<u8>> {
-    // What is there is enough for a browser, also if the end is broken.
-    let all =
-        decompress_to_vec_zlib_with_limit(packed, MOST_PROFILE).unwrap_or_else(|it| it.output);
+    // With its checksum, or a browser would not take it.
+    let all = decompress_to_vec_zlib_with_limit(packed, MOST_PROFILE).ok()?;
     profile(&all).map(|it| compress_to_vec_zlib(it, 6))
 }
 
@@ -780,7 +780,7 @@ fn avif(bytes: &[u8]) -> Option<Vec<u8>> {
     }
     let meta = meta?;
     let (mut first, mut kinds, mut items, mut links) = (None, Vec::new(), Vec::new(), Vec::new());
-    let (mut inside, mut groups) = (None, Vec::new());
+    let (mut inside, mut groups, mut seen) = (None, Vec::new(), HashSet::new());
     for it in boxes(bytes, meta.body + 4..meta.end)? {
         let mut body = it.body(bytes)?;
         match &it.kind {
@@ -802,14 +802,14 @@ fn avif(bytes: &[u8]) -> Option<Vec<u8>> {
                 it.end_at(&body, &mut bare)?;
             }
             b"iref" => links = links_of(bytes, &it, &mut bare)?,
-            b"iprp" => clean_properties(bytes, &it, &mut bare)?,
+            b"iprp" => seen.extend(clean_properties(bytes, &it, &mut bare)?),
             b"idat" if inside.is_none() => inside = Some(it.body..it.end),
             b"grpl" => groups.extend(boxes(bytes, it.body..it.end)?),
             b"idat" => return None,
             _ => it.blank(&mut bare)?,
         }
     }
-    let shown = shown(first?, &kinds, &links)?;
+    let shown = shown(first?, &kinds, &links, &seen)?;
     for it in groups {
         clean_group(bytes, &it, &shown, &mut bare)?;
     }
@@ -981,6 +981,7 @@ fn shown(
     first: usize,
     kinds: &[(usize, [u8; 4])],
     links: &[([u8; 4], usize, usize)],
+    seen: &HashSet<usize>,
 ) -> Option<Vec<usize>> {
     let mut shown = vec![first];
     let mut at = 0;
@@ -992,7 +993,7 @@ fn shown(
         for (kind, from, to) in links {
             let other = match kind {
                 b"dimg" if *from == id => to,
-                b"auxl" if *to == id => from,
+                b"auxl" if *to == id && seen.contains(from) => from,
                 // The same once more, for screens that are brighter, or with finer colours. Browsers that know how take it instead.
                 b"dimg" if *to == id => from,
                 _ => continue,
@@ -1020,33 +1021,45 @@ fn clean_group(bytes: &[u8], group: &Part, shown: &[usize], bare: &mut [u8]) -> 
     }
 }
 
-/// Which of the properties each item has.
-fn read_places(body: &mut Bytes) -> Option<()> {
+/// How many properties all items may have together.
+const MOST_PLACES: usize = 100_000;
+
+/// The items, each with the number of a property that it has.
+fn places_of(body: &mut Bytes) -> Option<Vec<(usize, usize)>> {
     let head = body.four()?;
     let of_id = if head >> 24 == 0 { 2 } else { 4 };
     let of_place = if head & 1 == 0 { 1 } else { 2 };
+    let mut places = Vec::new();
     for _ in 0..body.four()? {
-        body.take(of_id)?;
-        let count = usize::from(body.byte()?);
-        body.take(count * of_place)?;
+        let id = body.number(of_id)?;
+        for _ in 0..body.byte()? {
+            // The first bit says whether a program has to know it.
+            let place = body.number(of_place)? & if of_place == 1 { 0x7f } else { 0x7fff };
+            places.push((id, place));
+        }
+        if places.len() > MOST_PLACES {
+            return None;
+        }
     }
-    Some(())
+    Some(places)
 }
 
-/// What the file says of the items: how large they are, their colours and the like.
-fn clean_properties(bytes: &[u8], list: &Part, bare: &mut [u8]) -> Option<()> {
+/// What the file says of the items: how large they are, their colours and the like. Gives those that say of another what is transparent in it, or how
+/// bright it is.
+fn clean_properties(bytes: &[u8], list: &Part, bare: &mut [u8]) -> Option<HashSet<usize>> {
+    let (mut places, mut seen) = (Vec::new(), HashSet::new());
     for it in boxes(bytes, list.body..list.end)? {
         match &it.kind {
             b"ipma" => {
                 let mut body = it.body(bytes)?;
-                read_places(&mut body)?;
+                places.extend(places_of(&mut body)?);
                 it.end_at(&body, bare)?;
                 continue;
             }
             b"ipco" => {}
             _ => return None,
         }
-        for it in boxes(bytes, it.body..it.end)? {
+        for (number, it) in (1..).zip(boxes(bytes, it.body..it.end)?) {
             let body = it.body(bytes)?.0;
             let first = usize::from(body.first().copied().unwrap_or_default());
             // How much of it says something.
@@ -1071,7 +1084,7 @@ fn clean_properties(bytes: &[u8], list: &Part, bare: &mut [u8]) -> Option<()> {
                     (b"prof" | b"rICC", inside) => 4 + profile(inside)?.len(),
                     _ => return None,
                 },
-                // What is transparent, and how bright it is. Not how far away things are, or whatever else can be there.
+                // Not how far away things are, or whatever else can be there. An item with that is not shown.
                 b"auxC" => {
                     let kind = body.get(4..)?.split(|it| *it == 0).next()?;
                     let known: [&[u8]; 4] = [
@@ -1081,8 +1094,10 @@ fn clean_properties(bytes: &[u8], list: &Part, bare: &mut [u8]) -> Option<()> {
                         b"urn:com:apple:photo:2020:aux:hdrgainmap",
                     ];
                     if !known.contains(&kind) {
-                        return None;
+                        it.blank(bare)?;
+                        continue;
                     }
+                    seen.insert(number);
                     5 + kind.len()
                 }
                 // The others go by their numbers, so it has to be there.
@@ -1094,7 +1109,8 @@ fn clean_properties(bytes: &[u8], list: &Part, bare: &mut [u8]) -> Option<()> {
             it.end_at(&Bytes(body.get(length..).unwrap_or_default()), bare)?;
         }
     }
-    Some(())
+    let places = places.into_iter().filter(|it| seen.contains(&it.1));
+    Some(places.map(|it| it.0).collect())
 }
 
 #[cfg(test)]
@@ -1414,15 +1430,20 @@ mod tests {
             bare(3, &[transparent, palette]) == Some(png(3, &[left[1].clone(), left[0].clone()]))
         );
         assert!(bare(3, &[chunk(b"PLTE", b"abcd")]).is_none());
-        // A profile that is whole counts also if what follows is broken, and a broken one does not.
+        // A broken profile does not count, also if only its checksum is missing or wrong.
         let packed = compress_to_vec_zlib(&icc(), 6);
         let of = |packed: &[u8]| chunk(b"iCCP", &[b"a\0\0", packed].concat());
         let whole = chunk(b"iCCP", &[b"ICC profile\0\0", &packed[..]].concat());
-        let without_sum = &packed[..packed.len() - 4];
-        assert!(
-            bare(3, &[left[0].clone(), of(without_sum)]) == Some(png(3, &[left[0].clone(), whole]))
-        );
-        for broken in [&packed[..10], b"SECRET", b""] {
+        let mut wrong = packed.clone();
+        wrong[packed.len() - 1] ^= 1;
+        assert!(bare(2, &[of(&packed)]) == Some(png(2, &[whole])));
+        for broken in [
+            &packed[..10],
+            &packed[..packed.len() - 4],
+            &wrong,
+            b"SECRET",
+            b"",
+        ] {
             assert!(bare(2, &[of(broken)]) == Some(png(2, &[])));
         }
     }
@@ -1705,7 +1726,7 @@ mod tests {
                                     &part(b"auxC", &[&[0; 4], auxiliary, &[0], HIDDEN]),
                                 ],
                             ),
-                            &part(b"ipma", &[&[0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 2, 1, 2], HIDDEN]),
+                            &part(b"ipma", &[PLACES, HIDDEN]),
                         ],
                     ),
                     &part(
@@ -1735,6 +1756,9 @@ mod tests {
         make(start)
     }
 
+    /// The first item has the first two properties, and the second one the last, which says what it is.
+    const PLACES: &[u8] = b"\0\0\0\0\0\0\0\x02\0\x01\x02\x01\x02\0\x02\x01\x86";
+
     const ALPHA: &[u8] = b"urn:mpeg:mpegB:cicp:systems:auxiliary:alpha";
 
     #[test]
@@ -1748,7 +1772,7 @@ mod tests {
             b"PICTUREALPHA\0\0\0\0MM\0*",
             &icc()[..],
             b"ispe",
-            b"ipma\0\0\0\0\0\0\0\x01\0\x01\x02\x01\x02",
+            PLACES,
             b"pixi\0\0\0\0\x03\x08\x08\x08",
             b"nclx\x01\x01\x01\x01\x01\x01\x01",
             b"altr\0\0\0\0\0\0\0\x09\0\0\0\x02\0\0\0\x02\0\0\0\x01",
@@ -1771,9 +1795,14 @@ mod tests {
             assert!(place(&picture, gone).is_some() && place(&bare_one, gone).is_none());
         }
         check_broken(&picture, "image/avif");
-        // How far away things are, and several pictures one after the other.
+        // How far away things are is gone, and the photo stays.
         let depth = b"urn:mpeg:mpegB:cicp:systems:auxiliary:depth";
-        assert!(without_details("image/avif", &photo(depth, b"")).is_none());
+        for other in [&depth[..], b"SECRET"] {
+            let bare = without_details("image/avif", &photo(other, b"")).unwrap();
+            assert!(place(&bare, b"PICTURE").is_some() && !has_hidden(&bare));
+            assert!(place(&bare, b"ALPHA").is_none() && place(&bare, other).is_none());
+        }
+        // Several pictures one after the other.
         assert!(without_details("image/avif", &photo(ALPHA, &part(b"moov", &[]))).is_none());
         assert!(without_details("image/avif", &photo(ALPHA, b"SECRET")).is_none());
     }
@@ -1855,6 +1884,36 @@ mod tests {
             clean_properties(&list, &boxes(&list, 0..list.len()).unwrap()[0], &mut bare).unwrap();
             assert!(bare == part(b"iprp", &[&part(b"ipma", &[places, &[0; 6]])]));
         }
+    }
+
+    #[test]
+    fn items_that_say_something_of_another() {
+        let ipco = part(
+            b"ipco",
+            &[
+                &part(b"irot", &[&[0]]),
+                &part(b"auxC", &[&[0; 4], ALPHA, &[0]]),
+            ],
+        );
+        for places in [
+            &b"\0\0\0\0\0\0\0\x02\0\x06\x01\x01\0\x07\x02\x01\x82"[..],
+            b"\x01\0\0\x01\0\0\0\x01\0\0\0\x07\x01\x80\x02",
+        ] {
+            let list = part(b"iprp", &[&ipco, &part(b"ipma", &[places])]);
+            let all = boxes(&list, 0..list.len()).unwrap();
+            let seen = clean_properties(&list, &all[0], &mut list.clone()).unwrap();
+            assert_eq!(seen, HashSet::from([7]));
+        }
+        let count = |items: u32| {
+            let mut list = [[0; 4], items.to_be_bytes()].concat();
+            for _ in 0..items {
+                list.extend([0, 1, 250]);
+                list.extend([1; 250]);
+            }
+            places_of(&mut Bytes(&list)).map(|it| it.len())
+        };
+        assert_eq!(count(400), Some(100_000));
+        assert_eq!(count(401), None);
     }
 
     #[test]

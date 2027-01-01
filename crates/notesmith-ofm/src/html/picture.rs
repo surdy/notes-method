@@ -296,7 +296,8 @@ fn drawing_with(text: &str, names: Option<&Names>) -> Option<String> {
         if is_first && !before.trim().is_empty() {
             return None;
         }
-        is_looked_for |= is_style && (before.contains('[') || before.contains(":empty"));
+        is_looked_for |=
+            is_style && (before.contains(":empty") || looked_for(before).any(|it| !is_name(it)));
         if matches!(around, "style" | "text" | "tspan") || before.trim_matches(is_space).is_empty()
         {
             drawing.push_str(before);
@@ -360,10 +361,12 @@ fn drawing_with(text: &str, names: Option<&Names>) -> Option<String> {
         drawing.push_str(name);
         for (name, value, quote) in attributes {
             let needed = names.map_or(Cow::Borrowed(value), |it| it.needed(name, value));
-            is_other |= needed != value;
-            let is_known =
-                ATTRIBUTES.binary_search(&name).is_ok() || matches!(name, "id" | "class");
-            if !is_seen || !is_known || (needed.is_empty() && !value.is_empty()) {
+            if is_name(name) {
+                // Also of what nobody sees, as a style can go by it for what comes next.
+                if needed.is_empty() && !value.is_empty() {
+                    continue;
+                }
+            } else if !is_seen || ATTRIBUTES.binary_search(&name).is_err() {
                 is_other = true;
                 continue;
             }
@@ -391,6 +394,19 @@ fn drawing_with(text: &str, names: Option<&Names>) -> Option<String> {
 struct Names<'t> {
     ids: HashSet<Cow<'t, str>>,
     classes: HashSet<&'t str>,
+    /// Whether a style looks for these as for any other attribute, so that each one can count.
+    has_all: [bool; 2],
+}
+
+/// Whether an attribute is one of those of which only what is needed stays.
+fn is_name(attribute: &str) -> bool {
+    matches!(attribute, "id" | "class")
+}
+
+/// The attributes that a style looks for with `[…]`.
+fn looked_for(style: &str) -> impl Iterator<Item = &str> {
+    let all = style.split('[').skip(1);
+    all.map(|it| start_of_name(it.trim_start_matches(|it| is_space(it) || matches!(it, '*' | '|'))))
 }
 
 impl<'t> Names<'t> {
@@ -410,18 +426,22 @@ impl<'t> Names<'t> {
         }
         let styles = text.split("<style").skip(1);
         let styles = styles.filter_map(|it| it.split("</style").next());
+        let has_all = ["id", "class"]
+            .map(|name| styles.clone().any(|it| looked_for(it).any(|it| it == name)));
         let classes = styles.flat_map(|it| it.split('.').skip(1).map(start_of_name));
         Self {
             ids,
             classes: classes.collect(),
+            has_all,
         }
     }
 
     /// What has to stay of the value of an attribute.
     fn needed<'v>(&self, name: &str, value: &'v str) -> Cow<'v, str> {
+        let [all_ids, all_classes] = self.has_all;
         match name {
-            "id" if !self.ids.contains(start_of_name(value)) => Cow::Borrowed(""),
-            "class" => {
+            "id" if !all_ids && !self.ids.contains(start_of_name(value)) => Cow::Borrowed(""),
+            "class" if !all_classes => {
                 let all = value.split(is_space);
                 let used =
                     all.filter(|it| !it.is_empty() && self.classes.contains(start_of_name(it)));
@@ -748,12 +768,27 @@ mod tests {
             };
             assert_eq!(plain_drawing(&drawing), Some(expected));
         }
+        // Each name stays if a style looks for it in this way.
+        for same in [
+            "><style>[class~=\"red\"]{fill:red}</style><g class=\"red b\"/>",
+            "><style>g[ id='red'], [*|id]{fill:red}</style><g id=\"red\"/><title id=\"b\"></title>",
+            "><style>[*|class]{fill:red}</style><g class=\"red\"/>",
+            "><style>#red + g, .a + g{fill:red}</style><title id=\"red\"></title><g/><desc class=\"a\"></desc><g/><metadata id=\"red\"/><g/>",
+        ] {
+            assert_eq!(plain_drawing(&svg(same)), Some(svg(same)), "{same}");
+        }
+        let used = "><style>[fill=red]{fill:blue}</style><title id=\"a\" class=\"a\"></title><g id=\"a\"/>";
+        let left = "><style>[fill=red]{fill:blue}</style><title></title><g/>";
+        assert_eq!(plain_drawing(&svg(used)), Some(svg(left)));
+        let more = "><style>[id=red]{fill:red}</style><g id=\"red\" data-a=\"SECRET\"/>";
+        let left = "><style>[id=red]{fill:red}</style><g id=\"red\"/>";
+        assert_eq!(plain_drawing(&svg(more)), Some(svg(left)));
         // A style that looks for what would be gone.
         assert!(plain_drawing(&svg("><style>[id]{fill:red}</style>")).is_some());
         for bad in [
-            "><style>[id]{fill:red}</style><g id=\"a\"/>",
+            "><style>[data-a]{fill:red}</style><g data-a=\"a\"/>",
+            "><style>[id], [lang]{fill:red}</style><title lang=\"a\"/>",
             "><style>g:empty{fill:red}</style><g>a</g>",
-            "><style>.a[class~=b]{fill:red}</style><g class=\"a b\"/>",
             "><title><style>g{fill:red}</style></title>",
         ] {
             assert_eq!(plain_drawing(&svg(bad)), None, "{bad}");
