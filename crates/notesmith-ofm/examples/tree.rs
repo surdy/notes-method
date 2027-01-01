@@ -10,7 +10,7 @@
 //!   number `{"$number": text}`. `null` if there are none, and then the note is only the YAML
 //! - `sections`: `kind` and `line column offset` for the start and the end, separated by commas
 
-use notesmith_ofm::html::{Options, write};
+use notesmith_ofm::html::{Options, write_parts};
 use notesmith_ofm::properties::{Data, Value};
 use notesmith_ofm::{Document, NoFiles, NodeId, metadata, parse};
 use std::io::{Read, Write, stdin, stdout};
@@ -44,7 +44,13 @@ fn answer(note: &Document, what: &str) -> Result<String, Box<dyn std::error::Err
                 strict_line_breaks,
                 ..Options::default()
             };
-            return Ok(write(note, "a.md", &options, &NoFiles)?);
+            let page = write_parts(note, "a.md", &options, 1, &NoFiles)?;
+            let html = page.parts.first().map_or("", |it| &it.html);
+            // Obsidian has no marks for the tasks.
+            let mut pieces = html.split(" data-ns-mark=\"0000000000000001 ");
+            let first = pieces.next().unwrap_or_default().to_string();
+            let rest = pieces.filter_map(|it| Some(it.split_once('"')?.1));
+            return Ok(first + &rest.collect::<String>());
         }
         "sections" => {
             let sections = metadata::extract(note, "a.md", &NoFiles)?.sections;

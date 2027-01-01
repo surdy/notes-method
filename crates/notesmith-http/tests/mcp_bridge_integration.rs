@@ -383,7 +383,7 @@ async fn a_note_is_replaced_only_by_who_has_read_it_also_after_a_reconnect() {
 
     let (is_fine, last) = update("theirs and mine", &read().await["hash"]).await;
     assert!(is_fine, "{last}");
-    assert_eq!(std::fs::read_to_string(&note).unwrap(), "theirs and mine\n");
+    assert_eq!(std::fs::read_to_string(&note).unwrap(), "theirs and mine");
     fixture.server.abort();
 }
 

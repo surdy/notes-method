@@ -213,8 +213,8 @@ fn each_request_fails() {
         println!("each request of {name}");
         let of_note = try_each(|| parse(text).map(|note| note.walk().count()));
         let note = parse(text).unwrap();
-        let of_page = try_each(|| html::write(&note, "a.md", &Options::default(), &NoFiles));
-        try_each(|| html::write(&note, "a.md", &Options::default(), &AllFiles));
+        let of_page =
+            try_each(|| html::write_parts(&note, "a.md", &Options::default(), 1, &NoFiles));
         try_each(|| html::write_parts(&note, "a.md", &Options::default(), 1, &AllFiles));
         // Only two of the notes have it.
         if text.contains("^k") {
@@ -355,7 +355,7 @@ fn without_memory() {
         try_all(name, || parse(text));
         let note = parse(text).unwrap();
         try_all(name, || {
-            html::write(&note, "a.md", &Options::default(), &NoFiles)
+            html::write_parts(&note, "a.md", &Options::default(), 1, &NoFiles)
         });
         let metadata = || metadata::extract(&note, "a.md", &NoFiles);
         if metadata().map(drop) != Err(Refusal::TooMuchMetadata) {
@@ -460,14 +460,9 @@ fn embedded_notes() {
                 let note = parse("![[b]]\n![[b#x]]\n![[b#^b]]").unwrap();
                 let before = USED.get();
                 PEAK_USED.set(before);
-                let page = html::write(&note, "a.md", &Options::default(), &vault).unwrap();
-                let peak = PEAK_USED.get() - before;
-                assert!(page.contains("</span></p>"));
-                drop(page);
-                PEAK_USED.set(before);
                 let page = html::write_parts(&note, "a.md", &Options::default(), 1, &vault);
                 assert!(page.is_ok_and(|page| page.parts.len() > 1));
-                let peak = peak.max(PEAK_USED.get() - before);
+                let peak = PEAK_USED.get() - before;
                 if peak > most {
                     println!("{many:?} with {name:?}: {} MiB", peak >> 20);
                     most = peak;
@@ -509,8 +504,9 @@ fn drafts() {
         let note = parse(text).unwrap();
         let before = USED.get();
         PEAK_USED.set(before);
-        let page = html::write(&note, "a.md", &Options::default(), &NoFiles).unwrap();
-        (page.len(), PEAK_USED.get() - before)
+        let page = html::write_parts(&note, "a.md", &Options::default(), 1, &NoFiles).unwrap();
+        let length: usize = page.parts.iter().map(|it| it.html.len()).sum();
+        (length, PEAK_USED.get() - before)
     };
     for (name, texts, most) in patterns {
         let mut last = None;
@@ -544,7 +540,8 @@ fn pages() {
         let note = parse(text).unwrap();
         let before = USED.get();
         PEAK_USED.set(before);
-        let page = html::write(&note, "a.md", &Options::default(), &NoFiles).map(|page| page.len());
+        let page = html::write_parts(&note, "a.md", &Options::default(), 1, &NoFiles);
+        let page = page.map(|page| page.parts[0].html.len());
         let peak = PEAK_USED.get() - before;
         PEAK_USED.set(before);
         let is_refused = metadata::extract(&note, "a.md", &NoFiles).map(drop);

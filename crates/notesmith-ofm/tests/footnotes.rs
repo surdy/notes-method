@@ -1,7 +1,11 @@
 //! Footnotes: which there are, on the page and in the metadata. Names in comments are cases of the parity corpus. The others
 //! are there under another name, in `handwritten/footnotes`, unless it says that they are a guess.
 
-use notesmith_ofm::html::{Options, write};
+#[path = "common/joined.rs"]
+mod joined;
+
+use joined::write;
+use notesmith_ofm::html::Options;
 use notesmith_ofm::metadata::{Metadata, Named, Position, extract};
 use notesmith_ofm::{DEEPEST_BLOCK, DEEPEST_INLINE, Kind, NoFiles, parse};
 

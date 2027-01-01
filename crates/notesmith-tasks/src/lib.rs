@@ -2,8 +2,8 @@
 
 use notesmith_core::{Task, TaskStatusMap};
 use notesmith_ofm::parse;
-use notesmith_vault::replace_mark;
 use notesmith_vault::syntax::{extract, is_mark};
+use notesmith_vault::{ends_with_line, line_ending, replace_mark};
 use std::collections::{HashMap, HashSet};
 
 #[derive(Debug, Clone, thiserror::Error, PartialEq, Eq)]
@@ -90,7 +90,7 @@ pub fn task_content_hash(raw_line: &str) -> String {
     blake3::hash(stripped.as_bytes()).to_hex().to_string()
 }
 
-/// The text with a new task at its end.
+/// The text with a new task at its end, whose line ends like the last one of the text.
 ///
 /// A list cannot start right below some things, such as a block of HTML. Then a blank line comes before it. If it is no
 /// task even so, as in code that does not end, it is there as text.
@@ -105,13 +105,10 @@ pub fn add_task(content: &str, description: &str, opts: &AddTaskOptions) -> Stri
     for key in keys {
         append_inline_field(&mut task, key, opts.fields.get(key).map(String::as_str));
     }
-    task.push('\n');
+    let end = line_ending(content).unwrap_or("\n");
+    task.push_str(end);
 
-    let separator = if content.ends_with('\n') || content.is_empty() {
-        ""
-    } else {
-        "\n"
-    };
+    let separator = if ends_with_line(content) { "" } else { end };
     let is_task = |text: &str| {
         let box_at = text.len() - task.len() + "- [".len();
         parse(text).is_ok_and(|tree| is_mark(&tree, box_at))
@@ -120,7 +117,7 @@ pub fn add_task(content: &str, description: &str, opts: &AddTaskOptions) -> Stri
     if is_task(&below) {
         return below;
     }
-    let apart = format!("{content}{separator}\n{task}");
+    let apart = format!("{content}{separator}{end}{task}");
     if is_task(&apart) { apart } else { below }
 }
 

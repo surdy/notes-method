@@ -20,6 +20,7 @@ fn map_routing_error(error: notesmith_routing::RoutingError) -> (StatusCode, Jso
             Json(json!({ "error": error.to_string() })),
         ),
         notesmith_routing::RoutingError::NoFrontmatter { .. }
+        | notesmith_routing::RoutingError::PropertiesNotChangeable { .. }
         | notesmith_routing::RoutingError::InvalidFrontmatter { .. } => (
             StatusCode::UNPROCESSABLE_ENTITY,
             Json(json!({ "error": error.to_string() })),

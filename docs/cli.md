@@ -861,7 +861,9 @@ notesmith note move General/Follow\ Up.md Customers/Acme/Follow\ Up.md
 
 Fails if there is something at the new path already; both notes stay as they are.
 
-All create/put/append writes run through the save pipeline, which trims trailing whitespace, normalizes the trailing newline, and auto-maintains `created`/`updated` frontmatter fields when frontmatter is present.
+All create/put/append writes set `updated`, and `created` if it is missing, in notes that have properties. **No other byte changes**: comments, the order of properties, quotes, spaces, blank lines and line endings stay as you wrote them. See [Save pipeline](http-api.md#save-pipeline) for the details.
+
+`note append` puts the text on a line of its own at the end, with the line endings of the note, LF or CR LF.
 
 ---
 
@@ -869,7 +871,7 @@ All create/put/append writes run through the save pipeline, which trims trailing
 
 ### `copy-html`
 
-Render a vault note to portable HTML with embedded styles, strip frontmatter, and copy the result to the system clipboard.
+Make a page of a vault note for other programs, with its styles and the notes that it embeds but without its properties, and copy it to the system clipboard. [What is in it](view-modes.md#copy-as-html) is the same as with **Copy as HTML** in the app. It reads the files of the vault itself and needs no daemon.
 
 ```bash
 notesmith copy-html Customers/Acme/Acme\ Corp.md
@@ -879,7 +881,7 @@ notesmith copy-html Customers/Acme/Acme\ Corp.md
 |-----|-------------|
 | `<path>` | Vault-relative note path |
 
-The clipboard entry includes both `text/html` and a plain-text markdown fallback.
+The clipboard entry includes both `text/html` and, as plain text, the Markdown of the note without its properties.
 
 ---
 
