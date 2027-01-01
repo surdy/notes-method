@@ -1,10 +1,39 @@
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
+import { forceParsing } from '@codemirror/language';
 import { EditorState } from '@codemirror/state';
+import { type DecorationSet, EditorView } from '@codemirror/view';
 import { describe, expect, it } from 'vitest';
 
-import { buildLivePreviewDecorationsForState } from './live-preview.ts';
+import { buildLivePreviewDecorationsForState, createLivePreviewExtension } from './live-preview.ts';
 
 describe('live preview decorations', () => {
+	it('show a table also if it is parsed only after the note was opened', () => {
+		const text = 'text\n\n'.repeat(5000);
+		let state = EditorState.create({
+			doc: `${text}| a |\n| - |\n| b |`,
+			extensions: [markdown({ base: markdownLanguage }), createLivePreviewExtension()]
+		});
+		const hasTable = () => {
+			let found = false;
+			for (const decorations of state.facet(EditorView.decorations)) {
+				(decorations as DecorationSet).between(text.length, state.doc.length, (_from, _to, { spec }) => {
+					found ||= spec.block === true;
+				});
+			}
+			return found;
+		};
+		expect(hasTable()).toBe(false);
+		const view = {
+			get state() {
+				return state;
+			},
+			viewport: { from: 0, to: 100 },
+			dispatch: () => (state = state.update({}).state)
+		};
+		forceParsing(view as unknown as EditorView, state.doc.length, 5000);
+		expect(hasTable()).toBe(true);
+	});
+
 	it('produces a block replacement decoration for markdown tables', () => {
 		const state = EditorState.create({
 			doc: `# Account
