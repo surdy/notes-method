@@ -166,7 +166,9 @@ export class KeptTexts {
 			this.onlyHere.delete(id);
 			this.removeFrom(here.from);
 		}
-		if (this.write(MARK + id, JSON.stringify({ failed, at: Date.now() }))) this.marksHere.delete(id);
+		// Without its text, a mark in the storage says nothing to anyone, and would stay there.
+		const isStored = !this.onlyHere.has(id) && this.write(MARK + id, JSON.stringify({ failed, at: Date.now() }));
+		if (isStored) this.marksHere.delete(id);
 		else this.marksHere.set(id, failed);
 		this.refresh();
 	}

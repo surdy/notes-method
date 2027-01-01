@@ -182,6 +182,25 @@ describe('the kept texts', () => {
 		vi.useRealTimers();
 	});
 
+	it('leave no marks behind when the storage does not take them', () => {
+		const { page, state, entries } = setup(0);
+		const kept = page();
+		let id: string | undefined;
+		for (const text of ['one', 'two', 'three']) {
+			id = kept.put({ ...TEXT, text }, id);
+			kept.fail(id, FAILED);
+			expect(textsOf(kept)).toEqual([`${text}: other`]);
+		}
+		expect([...entries.keys()]).toEqual([]);
+		// Once there is room, both are stored, and both go again.
+		state.room = 1;
+		kept.fail(id!, FAILED);
+		expect(textsOf(page())).toEqual(['three: other']);
+		expect(entries.size).toBe(2);
+		kept.remove(id!);
+		expect([...entries.keys()]).toEqual([]);
+	});
+
 	it('change nothing on the screen when another window writes', () => {
 		const { page } = setup();
 		const [kept, other] = [page(), page()];
