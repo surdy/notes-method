@@ -53,8 +53,8 @@ export class KeptTexts {
 	private readonly failures = writable<KeptText[]>([]);
 	/** The texts that wait for the user, the oldest first. */
 	readonly failed: Readable<KeptText[]> = this.failures;
-	/** Texts that the storage did not take. They go with the page. */
-	private readonly onlyHere = new Map<string, KeptText>();
+	/** Texts that the storage did not take, and the one that it still had then. They go with the page. */
+	private readonly onlyHere = new Map<string, { kept: KeptText; stored: string | null }>();
 	private readonly storage: TextStorage | null;
 
 	constructor(storage: TextStorage | null) {
@@ -63,17 +63,52 @@ export class KeptTexts {
 
 	newId = newId;
 
-	put(kept: Omit<KeptText, 'page' | 'at'>) {
-		this.write({ ...kept, page: this.page, at: Date.now() });
+	/**
+	 * Writes a text down in the place of `known`, the one that the caller wrote or read there. Nothing is written if there is another
+	 * one: see `change`. If nothing is there, the text is new, or was taken for saved too early.
+	 */
+	put(kept: Omit<KeptText, 'page' | 'at'>, known: string | null = null): boolean {
+		const next = { ...kept, page: this.page, at: Date.now() };
+		if (this.get(kept.id) === null) {
+			this.write(next);
+			return true;
+		}
+		if (this.hasNewerStored(kept.id)) {
+			this.onlyHere.delete(kept.id);
+			return false;
+		}
+		return this.change(kept.id, [known, kept.text], () => next);
+	}
+
+	/**
+	 * All that changes a text which is there comes through here. Another window can go on with the same one, so what the caller has read
+	 * can be old after any wait. `known` is that. If there is another text now, it is a newer one and stays, and the result is false.
+	 */
+	private change(id: string, known: (string | null)[], change: (now: KeptText) => KeptText | null): boolean {
+		const now = this.get(id);
+		if (now === null || !known.includes(now.text)) return false;
+		const next = change(now);
+		if (next) this.write(next);
+		else this.delete(id);
+		return true;
+	}
+
+	/** Another window wrote to the storage after it had not taken the text of this page. */
+	private hasNewerStored(id: string): boolean {
+		const own = this.onlyHere.get(id);
+		const stored = own ? this.read(PREFIX + id) : null;
+		return own !== undefined && stored !== null && stored.text !== own.stored;
 	}
 
 	private write(kept: KeptText) {
 		try {
-			if (!this.storage) throw new Error('No storage');
+			if (!this.storage || this.hasNewerStored(kept.id)) throw new Error('Not for the storage');
 			this.storage.setItem(PREFIX + kept.id, JSON.stringify(kept));
 			this.onlyHere.delete(kept.id);
 		} catch {
-			this.onlyHere.set(kept.id, kept);
+			const before = this.onlyHere.get(kept.id);
+			const stored = before ? before.stored : (this.read(PREFIX + kept.id)?.text ?? null);
+			this.onlyHere.set(kept.id, { kept, stored });
 		}
 		if (kept.failed || this.isShown(kept.id)) this.refresh();
 	}
@@ -83,7 +118,7 @@ export class KeptTexts {
 	}
 
 	get(id: string): KeptText | null {
-		return this.onlyHere.get(id) ?? this.read(PREFIX + id);
+		return this.onlyHere.get(id)?.kept ?? this.read(PREFIX + id);
 	}
 
 	private read(key: string): KeptText | null {
@@ -94,15 +129,21 @@ export class KeptTexts {
 		}
 	}
 
-	fail(id: string, failed: KeptFailure) {
-		const kept = this.get(id);
-		if (kept) this.write({ ...kept, failed });
+	/** Lets this text wait for the user. */
+	fail(id: string, text: string | null, failed: KeptFailure): boolean {
+		return this.change(id, [text], (now) => ({ ...now, failed }));
 	}
 
-	remove(id: string) {
+	/** Takes this text away. */
+	remove(id: string, text: string | null): boolean {
+		return this.change(id, [text], () => null);
+	}
+
+	private delete(id: string) {
+		const isOfOther = this.hasNewerStored(id);
 		this.onlyHere.delete(id);
 		try {
-			this.storage?.removeItem(PREFIX + id);
+			if (!isOfOther) this.storage?.removeItem(PREFIX + id);
 		} catch {
 			// Then there was nothing to remove either.
 		}
@@ -121,7 +162,7 @@ export class KeptTexts {
 		} catch {
 			// What this page has is still there.
 		}
-		for (const kept of this.onlyHere.values()) found.set(kept.id, kept);
+		for (const { kept } of this.onlyHere.values()) found.set(kept.id, kept);
 		return [...found.values()].sort((left, right) => left.at - right.at);
 	}
 

@@ -273,7 +273,7 @@ describe('what the queue sends', () => {
 
 	it('keeps a refused save of an earlier version as one that may replace nothing', async () => {
 		for (const { id } of await offlineQueue.getAll()) await offlineQueue.dequeue(id);
-		for (const { id } of keptTexts.all()) keptTexts.remove(id);
+		for (const { id, text } of keptTexts.all()) keptTexts.remove(id, text);
 		const queue = new SaveQueue({
 			autoInit: false,
 			getNote: async () => ({ hash: 'v0', body: 'old' }) as NoteDetail
@@ -282,7 +282,7 @@ describe('what the queue sends', () => {
 		await offlineQueue.enqueue(old);
 		await queue.flushOnReconnect();
 		expect(keptTexts.all()).toMatchObject([{ text: 'mine', hash: '', failed: { kind: 'changed' } }]);
-		for (const { id } of keptTexts.all()) keptTexts.remove(id);
+		for (const { id, text } of keptTexts.all()) keptTexts.remove(id, text);
 	});
 
 	it('gives the text of a page that is gone to the user, once', async () => {

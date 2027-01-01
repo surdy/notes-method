@@ -72,7 +72,7 @@ function setup() {
 		holds.push(new Promise((resolve) => (release = resolve)));
 		return () => release();
 	};
-	return { server, state, sent, forgotten, page, failed, hold, ...page() };
+	return { server, state, entries, sent, forgotten, page, failed, hold, ...page() };
 }
 
 const isA = (path: string) => path === 'a.md';
@@ -99,10 +99,10 @@ describe('the text of a note', () => {
 		text.changed('new');
 		await text.leave();
 		expect(kept.all()).toMatchObject([{ text: 'new', isExact: true }]);
-		kept.remove(text.id);
+		kept.remove(text.id, 'new');
 		// An older app did not say it, and a new try to save the text does not make it exact.
 		kept.put({ id: 'older', vault: 'v', path: 'a.md', text: 'mine', hash: 'v0' });
-		await texts.saveKept('older');
+		await texts.saveKept({ id: 'older', text: 'mine' });
 		expect(kept.all()).toMatchObject([{ id: 'older', isExact: false }]);
 		expect(sent.map(({ options }) => options.isExact)).toEqual([true, false]);
 	});
@@ -118,46 +118,6 @@ describe('the text of a note', () => {
 		expect(kept.all()).toMatchObject([{ text: 'new' }]);
 		await vi.advanceTimersByTimeAsync(200);
 		expect(kept.all()).toMatchObject([{ text: 'new' }]);
-	});
-
-	it('does not take the place of a newer one of another window when its save has to wait', async () => {
-		const { texts, kept, state, page, hold } = setup();
-		state.refuse = 403;
-		const first = texts.openNote('v', 'a.md', 'v0');
-		first.changed('older');
-		await first.leave();
-		expect(kept.all()).toMatchObject([{ text: 'older', failed: { kind: 'other' } }]);
-
-		// The other window shows it too, and tries again, while this one goes on with it.
-		state.refuse = null;
-		state.queue = true;
-		const other = page();
-		const release = hold();
-		const again = other.texts.saveKept(first.id);
-		await vi.advanceTimersByTimeAsync(0);
-		const next = texts.openNote('v', 'a.md', 'v0', {}, first.id);
-		next.changed('newer');
-		next.keep();
-		release();
-		await again;
-		expect(kept.all()).toMatchObject([{ id: first.id, text: 'newer' }]);
-	});
-
-	it.each([
-		['saved', undefined],
-		['refused', new ApiError('refused', 403)]
-	])('does not take away a newer one of another window when it is %s later', async (_, error) => {
-		const { texts, kept, sent, state, page } = setup();
-		state.queue = true;
-		const first = texts.openNote('v', 'a.md', 'v0');
-		first.changed('older');
-		await first.leave();
-		const { later } = sent[0].options;
-		page().kept.put({ id: first.id, vault: 'v', path: 'a.md', text: 'newer', hash: 'v0' });
-		if (error) later?.onGivenUp?.(error);
-		else later?.onSent('v1');
-		expect(kept.all()).toMatchObject([{ id: first.id, text: 'newer' }]);
-		expect(kept.all()[0].failed).toBeUndefined();
 	});
 
 	it('is not sent again when nothing changed', async () => {
@@ -198,7 +158,7 @@ describe('the text of a note', () => {
 		expect(await texts.hasUnsaved('v', isA)).toBe(true);
 
 		state.refuse = null;
-		expect(await texts.saveKept(kept.all()[0].id)).toBe(true);
+		expect(await texts.saveKept(kept.all()[0])).toBe(true);
 		expect(kept.all()).toEqual([]);
 	});
 
@@ -210,11 +170,11 @@ describe('the text of a note', () => {
 		server.version = 7;
 		await text.leave();
 		const { id } = kept.all()[0];
-		expect(await texts.saveKept(id)).toBe(false);
+		expect(await texts.saveKept(kept.get(id)!)).toBe(false);
 		await texts.saveFailed();
 		expect(server.body).toBe('theirs');
 		expect(failed(kept)).toEqual(['mine: changed']);
-		expect(await texts.saveKept(id, true)).toBe(true);
+		expect(await texts.saveKept(kept.get(id)!, true)).toBe(true);
 		expect(server.body).toBe('mine');
 	});
 
@@ -377,9 +337,10 @@ describe('the text of a note', () => {
 		await text.leave();
 		state.refuse = null;
 		sent.length = 0;
-		const { id } = kept.all()[0];
-		const saved = texts.saveKept(id);
-		texts.openNote('v', 'a.md', 'v0', {}, id);
+		const [back] = kept.all();
+		const { id } = back;
+		const saved = texts.saveKept(back);
+		texts.openNote('v', 'a.md', 'v0', {}, back);
 		expect(await saved).toBe(false);
 		expect(sent).toEqual([]);
 		expect(kept.get(id)?.text).toBe('new');
@@ -429,7 +390,7 @@ describe('the text of a note', () => {
 			const now = { path: 'a.md', body: 'old', frontmatter: null, hash: 'v0' };
 			const back = await answer.texts.takeBack('v', 'a.md', now);
 			expect(back?.text).toBe('one');
-			const again = answer.texts.openNote('v', 'a.md', 'v0', {}, back?.id);
+			const again = answer.texts.openNote('v', 'a.md', 'v0', {}, back ?? undefined);
 			again.changed('one two');
 			again.keep();
 			return { ...answer, release, again };
@@ -631,15 +592,218 @@ describe('the text of a note', () => {
 		// What the queue has can also be the text of another window.
 		kept.put({ id: 'other', vault: 'v', path: 'a.md', text: 'other', hash: 'v0' });
 		await queue.save('v', 'a.md', 'other', { expectedHash: 'v0' });
-		await texts.discardKept(text.id);
+		await texts.discardKept({ id: text.id, text: 'mine' });
 		expect(kept.all().map(({ id }) => id)).toEqual(['other']);
 		expect(await queue.hasQueued('v', isA)).toBe(true);
 		expect(get(queue.saveState)).toBe('failed-retrying');
 
-		await texts.discardKept('other');
+		await texts.discardKept({ id: 'other', text: 'other' });
 		expect(await queue.hasQueued('v', isA)).toBe(false);
 		// Nothing is left that a click on "retry" could send.
 		expect(get(queue.saveState)).toBe('idle');
+	});
+
+	/** Another window goes on with the same kept text, at each moment at which this one waits. */
+	describe('of which another window has a newer one', () => {
+		const ID = 'shared';
+		function shared(failed = true) {
+			const all = setup();
+			const { kept } = all;
+			kept.put({ id: ID, vault: 'v', path: 'a.md', text: 'older', hash: 'v0' });
+			if (failed) kept.fail(ID, 'older', { kind: 'other', message: '' });
+			const other = all.page();
+			/** What the other window does when its user types. */
+			const typeThere = (text = 'newer') => {
+				const now = other.kept.get(ID);
+				expect(other.kept.put({ id: ID, vault: 'v', path: 'a.md', text, hash: 'v0' }, now!.text)).toBe(true);
+			};
+			const expectNewer = (...others: string[]) => {
+				const texts = kept.all().map(({ id, text, failed }) => [id === ID, text, failed]);
+				expect(texts).toEqual([[true, 'newer', undefined], ...others.map((text) => [false, text, undefined])]);
+			};
+			return { ...all, other, typeThere, expectNewer, shown: kept.get(ID)! };
+		}
+
+		it.each(['not saved', 'saved already', 'changed by others', 'gone'])(
+			'keeps that while it looks at the note, which is %s',
+			async (how) => {
+				const { texts, server, sent, typeThere, expectNewer, shown } = shared();
+				if (how === 'saved already') server.body = 'older';
+				if (how === 'changed by others') Object.assign(server, { body: 'theirs', version: 1 });
+				if (how === 'gone') server.isGone = true;
+				const saved = texts.saveKept(shown);
+				typeThere();
+				expect(await saved).toBe(false);
+				expect(sent).toEqual([]);
+				expectNewer();
+			}
+		);
+
+		it.each(['older', 'theirs'])('keeps that while the queue forgets it, and the note has %j', async (body) => {
+			const { server, kept, typeThere, expectNewer, shown } = shared();
+			Object.assign(server, { body, version: 1 });
+			const note = { path: 'a.md', body, frontmatter: null, hash: 'v1' };
+			const queue = { hasQueued: async () => false, forget: async () => typeThere(), save: async () => expect.unreachable() };
+			const texts = new NoteTexts({ kept, queue, getNote: async () => note });
+			expect(await texts.saveKept(shown)).toBe(false);
+			expectNewer();
+		});
+
+		it.each([
+			['saved already', 'older', 'v1'],
+			['the one that it was made from', 'old', 'v0'],
+			['changed by others', 'theirs', 'v1']
+		])('does not open the note with it, which is %s', async (_, body, hash) => {
+			const { kept, typeThere, expectNewer } = shared(false);
+			const queue = { hasQueued: async () => false, forget: async () => typeThere(), save: async () => expect.unreachable() };
+			const texts = new NoteTexts({ kept, queue, getNote: async () => expect.unreachable() });
+			expect(await texts.takeBack('v', 'a.md', { path: 'a.md', body, frontmatter: null, hash })).toBeNull();
+			expectNewer();
+		});
+
+		it.each(['saved', 'refused', 'queued'])('keeps that when an answer comes, and it is %s', async (how) => {
+			const { texts, state, hold, typeThere, expectNewer, shown } = shared();
+			if (how === 'refused') state.refuse = 403;
+			state.queue = how === 'queued';
+			const release = hold();
+			const saved = texts.saveKept(shown);
+			await vi.advanceTimersByTimeAsync(0);
+			typeThere();
+			release();
+			expect(await saved).toBe(false);
+			expectNewer();
+		});
+
+		it.each(['saved', 'refused'])('keeps that when the queue is through, and it is %s', async (how) => {
+			const { texts, state, sent, typeThere, expectNewer, shown } = shared();
+			state.queue = true;
+			await texts.saveKept(shown);
+			typeThere();
+			const { later } = sent[0].options;
+			if (how === 'saved') later?.onSent('v1');
+			else later?.onGivenUp?.(new ApiError('refused', 403));
+			expectNewer();
+		});
+
+		it('keeps both when the user types here as well', async () => {
+			const { texts, kept, typeThere, expectNewer, shown } = shared();
+			const text = texts.openNote('v', 'a.md', 'v0', {}, shown);
+			text.changed('mine');
+			typeThere();
+			await vi.advanceTimersByTimeAsync(200);
+			expectNewer('mine');
+			text.changed('mine too');
+			text.keep();
+			expectNewer('mine too');
+			expect(kept.get(text.id)?.text).toBe('mine too');
+			expect(texts.opened(text.id)).toBe(text);
+		});
+
+		it('goes on from its own save when the answer comes after that', async () => {
+			const { texts, server, hold, typeThere, expectNewer, shown } = shared();
+			const text = texts.openNote('v', 'a.md', 'v0', {}, shown);
+			const release = hold();
+			text.changed('mine');
+			const saved = text.flush();
+			await vi.advanceTimersByTimeAsync(0);
+			typeThere();
+			text.changed('mine too');
+			text.keep();
+			release();
+			await saved;
+			await text.flush();
+			expect(server.body).toBe('mine too');
+			expectNewer();
+		});
+
+		it.each(['goes on', 'is saved', 'is discarded', 'is refused'])(
+			'keeps that when the storage did not take the one here, which %s',
+			async (how) => {
+				const { texts, state, entries, typeThere, shown } = shared();
+				const text = texts.openNote('v', 'a.md', 'v0', {}, shown);
+				state.isFull = true;
+				text.changed('mine');
+				text.keep();
+				state.isFull = false;
+				typeThere();
+				if (how === 'goes on') text.changed('mine too');
+				if (how === 'goes on') text.keep();
+				if (how === 'is saved') await text.flush();
+				if (how === 'is discarded') text.discard();
+				if (how === 'is refused') state.refuse = 403;
+				if (how === 'is refused') await text.leave();
+				const stored = [...entries.values()].map((entry) => JSON.parse(entry).text);
+				const own = { 'goes on': ['mine too'], 'is refused': ['mine'] }[how] ?? [];
+				expect(stored).toEqual(['newer', ...own]);
+				expect(texts.deps.kept.outliveThisPage()).toBe(true);
+			}
+		);
+
+		it.each(['saved', 'discarded'])('keeps that when the one here is %s', async (how) => {
+			const { texts, typeThere, expectNewer, shown } = shared();
+			const text = texts.openNote('v', 'a.md', 'v0', {}, shown);
+			text.changed('mine');
+			text.keep();
+			typeThere();
+			if (how === 'saved') await text.flush();
+			else text.discard();
+			expectNewer();
+		});
+
+		it('keeps that while the user is asked about the one that is shown', async () => {
+			const { texts, sent, typeThere, expectNewer, shown } = shared();
+			typeThere();
+			expect(await texts.discardKept(shown)).toBe(false);
+			expect(await texts.saveKept(shown, true)).toBe(false);
+			expect(sent).toEqual([]);
+			expectNewer();
+		});
+
+		it('does not bring one back that was discarded there', async () => {
+			const { texts, other, state, hold, kept, shown } = shared();
+			state.queue = true;
+			const release = hold();
+			const saved = texts.saveKept(shown);
+			await vi.advanceTimersByTimeAsync(0);
+			await other.texts.discardKept(shown);
+			release();
+			await saved;
+			expect(kept.all()).toEqual([]);
+		});
+	});
+
+	it('still waits for the user when an older text arrives after it was refused', async () => {
+		const { texts, kept, state, sent, failed } = setup();
+		state.queue = true;
+		const text = texts.openNote('v', 'a.md', 'v0');
+		text.changed('one');
+		await text.flush();
+		state.queue = false;
+		state.refuse = 403;
+		text.changed('one two');
+		await text.leave();
+		expect(failed(kept)).toEqual(['one two: other']);
+		sent[0].options.later?.onSent('v1');
+		expect(failed(kept)).toEqual(['one two: other']);
+		expect(kept.all()[0].hash).toBe('v1');
+	});
+
+	it('is shown when it was given up, and fails again after the note was left', async () => {
+		const { texts, kept, state, sent, failed, hold } = setup();
+		state.queue = true;
+		const text = texts.openNote('v', 'a.md', 'v0');
+		text.changed('new');
+		await text.flush();
+		sent[0].options.later?.onGivenUp?.(new ApiError('refused', 403));
+		state.queue = false;
+		state.refuse = 403;
+		const release = hold();
+		const again = expect(text.flush()).rejects.toThrow('refused');
+		await vi.advanceTimersByTimeAsync(0);
+		void text.leave();
+		release();
+		await again;
+		expect(failed(kept)).toEqual(['new: other']);
 	});
 
 	it('tells when it would go with the page', async () => {

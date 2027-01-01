@@ -35,7 +35,7 @@
 		}
 		saving = kept.id;
 		try {
-			if (!(await noteTexts.saveKept(kept.id, replace))) return;
+			if (!(await noteTexts.saveKept(kept, replace))) return;
 			toastStore.add(`Saved ${nameOf(kept)}.`);
 			markGone(kept);
 			openEditor()?.changedElsewhere?.(kept.vault, kept.path);
@@ -53,10 +53,9 @@
 		}
 	}
 
-	function discard(kept: KeptText) {
+	async function discard(kept: KeptText) {
 		if (!window.confirm(`Discard your unsaved changes to ${nameOf(kept)}?`)) return;
-		void noteTexts.discardKept(kept.id);
-		markGone(kept);
+		if (await noteTexts.discardKept(kept)) markGone(kept);
 	}
 </script>
 
@@ -72,7 +71,7 @@
 						Save again
 					</button>
 					<button type="button" onclick={() => void copy(kept)}>Copy</button>
-					<button type="button" disabled={saving !== null} onclick={() => discard(kept)}>
+					<button type="button" disabled={saving !== null} onclick={() => void discard(kept)}>
 						Discard
 					</button>
 				</div>

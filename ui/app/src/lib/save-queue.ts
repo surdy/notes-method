@@ -133,7 +133,7 @@ function keepRefused({ vault, path, content, isExact, expectedHash }: QueuedSave
 	// Without a version nobody knows what it would replace.
 	const hash = expectedHash ?? '';
 	if (!same) keptTexts.put({ id, vault, path, text: content, isExact, hash });
-	keptTexts.fail(id, failureOf(error));
+	keptTexts.fail(id, content, failureOf(error));
 }
 
 /** Whether the same save can succeed later. All others would only hold up those behind them. */

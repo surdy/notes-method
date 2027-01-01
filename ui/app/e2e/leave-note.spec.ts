@@ -593,6 +593,53 @@ test('two windows send what waits once, and both go on', async ({ page, context 
 	}
 });
 
+for (const isSavedAlready of [false, true]) {
+	test(`a window that looks at the note leaves the newer text of the other one alone${isSavedAlready ? ', also if the older is saved' : ''}`, async ({ page, context }) => {
+		const daemon = await open(page);
+		daemon.answer = () => 422;
+		await type(page, ' older');
+		await page.getByRole('tab', { name: 'Second' }).click();
+		await expect(notice(page)).toContainText('First.md');
+		const second = await context.newPage();
+		await second.goto('/app/?vault=made-up');
+		const again = notice(second).getByRole('button', { name: 'Save again' });
+		await expect(again).toBeVisible();
+		await expect(editor(second)).toHaveText('second');
+
+		const [asked, held] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+		await second.route(/\/notes\/First\.md/, async (route) => {
+			if (route.request().method() === 'PUT') return route.fallback();
+			asked.resolve();
+			await held.promise;
+			const note = isSavedAlready ? { body: 'first older', hash: 'later' } : daemon.notes['made-up/First.md'];
+			await route.fulfill({ json: { path: 'First.md', frontmatter: null, tasks: [], ...note } });
+		});
+		await again.click();
+		await asked.promise;
+		// Meanwhile the first window opens the note and goes on, and its save gets no answer.
+		daemon.answer = () => new Promise(() => {});
+		await page.getByRole('tab', { name: 'First' }).click();
+		await expect(editor(page)).toHaveText('first older');
+		await type(page, ' newer');
+		const kept = () =>
+			second.evaluate(() => {
+				const keys = Object.keys(localStorage).filter((key) => key.startsWith('notesmith:kept-text:'));
+				return keys.map((key) => JSON.parse(localStorage.getItem(key)!).text);
+			});
+		await expect.poll(kept).toEqual(['first older newer']);
+
+		const sent = daemon.texts.length;
+		const answer = second.waitForResponse(/\/notes\/First\.md/);
+		held.resolve();
+		await (await answer).finished();
+		// The look has to be over, whatever came of it: the button can be used again, or is gone.
+		await expect(second.locator('button:disabled', { hasText: 'Save again' })).toHaveCount(0);
+		await second.evaluate(() => new Promise((resolve) => setTimeout(resolve)));
+		expect(await kept()).toEqual(['first older newer']);
+		expect(daemon.texts.slice(sent)).not.toContain('first older');
+	});
+}
+
 test('a text for a note that is gone says so', async ({ page }) => {
 	const daemon = await open(page);
 	daemon.answer = () => 503;

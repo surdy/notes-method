@@ -55,6 +55,7 @@ import WorkspaceStart from '$lib/components/WorkspaceStart.svelte';
 import { headingStore } from '$lib/heading-store.svelte';
 import { shouldLoadSelectedNote } from '$lib/note-loading';
 import { lineBefore, linesAsHere, noteSource } from '$lib/note-source';
+import type { KeptText } from '$lib/kept-texts';
 import { noteTexts, type NoteText } from '$lib/note-text';
 import { isDashboardNote } from '$lib/right-rail';
 import { saveQueue } from '$lib/save-queue';
@@ -188,7 +189,7 @@ function handleSaveErrorAction() {
 // and its failure belong to a note that is closed.
 let openNote: NoteText | null = null;
 
-function openNoteText(vault: string, path: string, hash: string, id?: string): NoteText {
+function openNoteText(vault: string, path: string, hash: string, from?: KeptText): NoteText {
 	const ifOpen = (tell: () => void) => {
 		if (note === openNote) tell();
 	};
@@ -230,7 +231,7 @@ function openNoteText(vault: string, path: string, hash: string, id?: string): N
 				});
 			}
 		},
-		id
+		from
 	);
 	return note;
 }
@@ -489,7 +490,7 @@ const kept = await noteTexts.takeBack(vault, path, note);
 if (activeLoadToken !== token || tabStore.selectedPath !== path || vaultStore.currentVault !== vault) {
 return;
 }
-openNote = openNoteText(vault, path, note.hash, kept?.id);
+openNote = openNoteText(vault, path, note.hash, kept ?? undefined);
 setDashboardMode(isDashboardNote(note.frontmatter));
 createEditor(note);
 if (configChanges !== configBefore) void refreshTaskGroups();

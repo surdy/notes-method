@@ -64,16 +64,16 @@ export class NoteTexts {
 		};
 	}
 
-	/** `id` and `isExact` are those of a kept text which this one goes on with. */
+	/** `from` is the kept text which this one goes on with, and `isExact` that of it. */
 	openNote(
 		vault: string,
 		path: string,
 		hash: string,
 		events: NoteTextEvents = {},
-		id?: string,
+		from?: Pick<KeptText, 'id' | 'text'>,
 		isExact = true
 	): NoteText {
-		const text = new NoteText(this, vault, path, hash, events, id, isExact);
+		const text = new NoteText(this, vault, path, hash, events, from, isExact);
 		this.open.add(text);
 		return text;
 	}
@@ -123,13 +123,16 @@ export class NoteTexts {
 		if (found.length === 0) return null;
 		await queue.forget(vault, path);
 		let back: KeptText | null = null;
-		for (const candidate of found.reverse()) {
+		for (const { id } of found.reverse()) {
+			// Read again, as another window can have changed it or gone on with it meanwhile.
+			const candidate = kept.get(id);
+			if (!candidate || !this.isOurs(candidate.page)) continue;
 			if (isSavedAs(candidate.text, note)) {
-				kept.remove(candidate.id);
+				kept.remove(id, candidate.text);
 			} else if (!back && isMadeFrom(candidate, note)) {
 				back = candidate;
 			} else if (!candidate.failed) {
-				kept.fail(candidate.id, CHANGED);
+				kept.fail(id, candidate.text, CHANGED);
 			}
 		}
 		return back;
@@ -144,12 +147,11 @@ export class NoteTexts {
 		return [...this.open].find((text) => text.id === id);
 	}
 
-	/** Leaves a kept text without saving it, now and later. */
-	async discardKept(id: string): Promise<void> {
+	/** Leaves a kept text without saving it, now and later. Only the one that the user has seen: a newer one stays. */
+	async discardKept({ id, text: shown }: Pick<KeptText, 'id' | 'text'>): Promise<boolean> {
 		const { kept, queue } = this.deps;
 		const text = kept.get(id);
-		if (!text) return;
-		kept.remove(id);
+		if (!text || !kept.remove(id, shown)) return false;
 		// The queue has one text of a note, which can be that of another window.
 		const others = kept.of(text.vault, (path) => path === text.path);
 		await queue.forget(
@@ -157,41 +159,45 @@ export class NoteTexts {
 			text.path,
 			others.map(({ text }) => text)
 		);
+		return true;
 	}
 
-	/** Saves a kept text. `replace` does it also if the note has another text by now. */
-	async saveKept(id: string, replace = false): Promise<boolean> {
+	/**
+	 * Saves this kept text. `replace` does it also if the note has another text by now. If another window goes on with the text before it
+	 * is sent, that one saves it.
+	 */
+	async saveKept({ id, text: shown }: Pick<KeptText, 'id' | 'text'>, replace = false): Promise<boolean> {
 		const { kept, queue } = this.deps;
 		const text = kept.get(id);
 		if (!text) return true;
 		const { vault, path } = text;
+		const isStill = () => kept.get(id)?.text === shown;
 		try {
 			const note = await this.deps.getNote(vault, path);
 			// Opened meanwhile: then the editor goes on with it.
-			if (this.opened(id)) return false;
-			if (isSavedAs(text.text, note)) {
+			if (this.opened(id) || !isStill()) return false;
+			if (isSavedAs(shown, note)) {
 				await queue.forget(vault, path);
-				kept.remove(id);
-				return true;
+				return kept.remove(id, shown);
 			}
 			if (!replace && !isMadeFrom(text, note)) {
 				await queue.forget(vault, path);
-				kept.fail(id, CHANGED);
+				kept.fail(id, shown, CHANGED);
 				return false;
 			}
-			const again = this.openNote(vault, path, note.hash, {}, id, text.isExact ?? false);
-			again.changed(text.text);
+			const again = this.openNote(vault, path, note.hash, {}, text, text.isExact ?? false);
+			again.changed(shown);
 			await again.leave();
 		} catch (error) {
-			kept.fail(id, failureOf(error));
+			kept.fail(id, shown, failureOf(error));
 		}
 		return kept.get(id) === null;
 	}
 
 	/** Tries again what failed for a reason that may be over. */
 	async saveFailed(): Promise<void> {
-		for (const { id, page, failed } of this.deps.kept.all()) {
-			if (failed && failed.kind !== 'changed' && this.isOurs(page)) await this.saveKept(id);
+		for (const text of this.deps.kept.all()) {
+			if (text.failed && text.failed.kind !== 'changed' && this.isOurs(text.page)) await this.saveKept(text);
 		}
 	}
 
@@ -204,7 +210,7 @@ export class NoteTexts {
 			this.gonePages.add(page);
 			// Read again: that page may have saved it before it went.
 			const left = kept.all().filter((text) => text.page === page);
-			for (const { id, failed } of left) if (!failed) await this.saveKept(id);
+			for (const text of left) if (!text.failed) await this.saveKept(text);
 		});
 		if (saves.length === 0) return;
 		this.leftBehind = Promise.race([
@@ -238,7 +244,8 @@ function isMadeFrom(kept: KeptText, note: NoteDetail): boolean {
 
 /** The text of a note that was opened, from its first change until it is saved. */
 export class NoteText {
-	readonly id: string;
+	/** That of the kept text. It gets another one if another window goes on with that. */
+	id: string;
 	readonly vault: string;
 	readonly path: string;
 	/** The version that the text was made from. Only that one is replaced. */
@@ -248,6 +255,8 @@ export class NoteText {
 	private readonly texts: NoteTexts;
 	private readonly events: NoteTextEvents;
 	private text: string | null = null;
+	/** What is written down as far as we know. If there is another text, it is that of another window. */
+	private written: string | null;
 	private keepTimer: ReturnType<typeof setTimeout> | null = null;
 	private isLeft = false;
 	/** Why the queue does not send it any more. */
@@ -260,8 +269,8 @@ export class NoteText {
 		path: string,
 		hash: string,
 		events: NoteTextEvents,
-		id = texts.deps.kept.newId(),
-		isExact = true
+		from: Pick<KeptText, 'id' | 'text'> | undefined,
+		isExact: boolean
 	) {
 		this.isExact = isExact;
 		this.texts = texts;
@@ -269,7 +278,8 @@ export class NoteText {
 		this.path = path;
 		this.hash = hash;
 		this.events = events;
-		this.id = id;
+		this.id = from?.id ?? texts.deps.kept.newId();
+		this.written = from?.text ?? null;
 		this.autoSave = createAutoSave({
 			save: (content) => this.send(content),
 			onSaving: () => events.onSaving?.(),
@@ -315,15 +325,29 @@ export class NoteText {
 		if (this.text === null || !this.isUnsaved()) return;
 		// The next page has to know it again if it arrived.
 		const older = this.texts.sent.get(this.id)?.findLast((text) => text !== this.text);
-		this.texts.deps.kept.put({
-			id: this.id,
+		const text = {
 			vault: this.vault,
 			path: this.path,
 			text: this.text,
 			isExact: this.isExact,
 			hash: this.hash,
 			...(older === undefined ? {} : { sending: older })
-		});
+		};
+		const { kept } = this.texts.deps;
+		if (!kept.put({ ...text, id: this.id }, this.written)) {
+			// Another window goes on with the same text. Both are somebody's, so both are kept.
+			this.takeNewId();
+			kept.put({ ...text, id: this.id });
+		}
+		this.written = this.text;
+	}
+
+	private takeNewId() {
+		const { sent, deps } = this.texts;
+		const own = sent.get(this.id);
+		sent.delete(this.id);
+		this.id = deps.kept.newId();
+		if (own) sent.set(this.id, own);
 	}
 
 	private stopKeepTimer() {
@@ -349,7 +373,7 @@ export class NoteText {
 			if (this.autoSave.isUnsaved()) await this.flush();
 			else if (this.givenUp) throw this.givenUp.error;
 		} catch (error) {
-			if (this.isWanted()) this.texts.deps.kept.fail(this.id, failureOf(error));
+			if (this.isWanted()) this.texts.deps.kept.fail(this.id, this.text, failureOf(error));
 		}
 	}
 
@@ -360,7 +384,7 @@ export class NoteText {
 		this.autoSave.cancel();
 		this.givenUp = null;
 		const { kept, queue } = this.texts.deps;
-		kept.remove(this.id);
+		kept.remove(this.id, this.written);
 		this.texts.sent.delete(this.id);
 		const end = this.flush().then(() => queue.forget(this.vault, this.path));
 		this.texts.left(this, end.catch(() => {}));
@@ -404,7 +428,7 @@ export class NoteText {
 
 	private gaveUp(error: unknown) {
 		this.givenUp = { error };
-		if (this.isLeft && this.isWanted()) this.texts.deps.kept.fail(this.id, failureOf(error));
+		if (this.isLeft && this.isWanted()) this.texts.deps.kept.fail(this.id, this.text, failureOf(error));
 		this.events.onGivenUp?.(error);
 	}
 
@@ -423,12 +447,26 @@ export class NoteText {
 	}
 
 	private async send(content: string): Promise<{ hash: string }> {
+		const before = this.givenUp;
 		try {
 			return await this.sendOnce(content);
 		} catch (error) {
-			if (!isConflict(error) || (await this.isChangedByOthers())) throw error;
-			return await this.sendOnce(content);
+			if (!isConflict(error) || (await this.isChangedByOthers())) throw this.stillGivenUp(before, error);
+			try {
+				return await this.sendOnce(content);
+			} catch (error) {
+				throw this.stillGivenUp(before, error);
+			}
 		}
+	}
+
+	/** What the queue gave up does not count as a change any more, so nobody else marks it if it fails again after the note was left. */
+	private stillGivenUp(before: { error: unknown } | null, error: unknown): unknown {
+		if (before && this.isWanted()) {
+			this.givenUp = { error };
+			if (this.isLeft) this.texts.deps.kept.fail(this.id, this.text, failureOf(error));
+		}
+		return error;
 	}
 
 	private async sendOnce(content: string): Promise<{ hash: string }> {
@@ -478,10 +516,13 @@ export class NoteText {
 		}
 		if (this.text === null || this.text === content) {
 			this.stopKeepTimer();
-			this.texts.deps.kept.remove(this.id);
+			this.texts.deps.kept.remove(this.id, this.written);
 		} else {
-			// The newer text was made from what is saved now.
+			// The newer text was made from what is saved now. If its own save failed, it still waits for the user.
+			const { kept } = this.texts.deps;
+			const failed = this.isLeft ? kept.get(this.id)?.failed : undefined;
 			this.keep();
+			if (failed) kept.fail(this.id, this.text, failed);
 		}
 	}
 }
