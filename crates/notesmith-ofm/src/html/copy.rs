@@ -341,6 +341,8 @@ struct Open<'p> {
     /// Of a callout, for its title.
     colour: Option<&'static str>,
     is_title: bool,
+    /// Whether one is directly in it, so that it is a callout of Markdown.
+    has_title: bool,
     look: Look,
     look_in_copy: Look,
 }
@@ -367,9 +369,23 @@ impl<'p> Copy<'p> {
     fn look_at(&mut self, tag: &Tag) {
         let around = self.look_around();
         self.own = own_look(tag, &around);
+        self.own.frame.is_boxed |= tag.name == "pre" && self.has_code();
         let style = tag.value("style").map(meaning).unwrap_or_default();
         self.look = around.inside(&self.own, &style);
         self.look_in_copy = self.look_around_in_copy();
+    }
+
+    /// Whether a `code` can be in the `pre` that begins here. No more than its start is read, and without an end there it can.
+    fn has_code(&self) -> bool {
+        let rest = self.texts.last().map_or("", |text| text.pieces.0);
+        for piece in Pieces(rest).take(100) {
+            match piece {
+                Piece::Tag(tag) if tag.name == "code" => return true,
+                Piece::Tag(tag) if tag.is_end && tag.name == "pre" => return false,
+                _ => {}
+            }
+        }
+        true
     }
 
     /// The style of the element in the copy: ours, and then that of the note, which counts more. `own` is what a browser has for it.
@@ -519,17 +535,16 @@ impl<'p> Copy<'p> {
                 self.html.push(">");
                 self.push_open(tag, "</div>", false)
             }
-            // It is in the frame of a part, and empty.
-            "div" if tag.has_class("markdown-preview-view") => {
+            "div" if self.is_only_for_app(tag) => {
                 self.push_text_of(tag, "")?;
-                let part = self.texts.last().map_or(0, |text| text.part);
-                match self.page.parts.get(part) {
-                    Some(note) if tag.is_in(&note.frame) => self.begin(&note.html, part),
-                    _ => Ok(()),
+                // This one is empty.
+                if tag.has_class("markdown-preview-view") {
+                    let part = self.texts.last().map_or(0, |text| text.part);
+                    if let Some(note) = self.page.parts.get(part) {
+                        return self.begin(&note.html, part);
+                    }
                 }
-            }
-            "div" if IN_BOXES.iter().any(|class| tag.has_class(class)) => {
-                self.push_text_of(tag, "")
+                Ok(())
             }
             "p" if self.with_blocks.contains(&place_of(tag.name)) => {
                 self.element(tag, "div", PARAGRAPH);
@@ -551,6 +566,19 @@ impl<'p> Copy<'p> {
         is_in_title && (tag.has_class("callout-icon") || tag.has_class("callout-fold"))
     }
 
+    /// Whether it is a box of a callout or of an embedded note that only the app needs. **A note can have elements with these classes too**, which
+    /// are like any other. So it goes by where they are: no note can have a `callout-title`, or anything in the frame of a part.
+    fn is_only_for_app(&self, tag: &Tag) -> bool {
+        let around = self.open.last();
+        let part = self
+            .texts
+            .last()
+            .and_then(|it| self.page.parts.get(it.part));
+        part.is_some_and(|part| tag.is_in(&part.frame))
+            || around.is_some_and(|it| it.is_title) && tag.has_class("callout-title-inner")
+            || around.is_some_and(|it| it.has_title) && tag.has_class("callout-content")
+    }
+
     fn push_open(
         &mut self,
         tag: &Tag<'p>,
@@ -561,13 +589,18 @@ impl<'p> Copy<'p> {
         memory.map_err(|_| Refusal::OutOfMemory)?;
         self.skipped += usize::from(is_skipped);
         self.pre += usize::from(tag.name == "pre");
+        let is_title = tag.has_class("callout-title");
+        if let Some(around) = self.open.last_mut() {
+            around.has_title |= is_title;
+        }
         self.open.push(Open {
             name: tag.name,
             end,
             is_skipped,
             is_link: false,
             colour: None,
-            is_title: tag.has_class("callout-title"),
+            is_title,
+            has_title: false,
             look: self.look,
             look_in_copy: self.look_in_copy,
         });
@@ -886,13 +919,6 @@ fn last(path: &str) -> &str {
     path.rsplit(['/', '\\']).next().unwrap_or_default()
 }
 
-/// The boxes of a callout and of an embedded note that only the app needs.
-const IN_BOXES: [&str; 3] = [
-    "callout-content",
-    "callout-title-inner",
-    "markdown-embed-content",
-];
-
 /// With all that is in it: what the page does not show, and what only the app can use.
 ///
 /// These are all of the elements in `open.rs` whose text no browser shows. That of a `meter`, a `progress` or an `rp` is for browsers that do not know them, and a
@@ -1013,9 +1039,11 @@ impl<'p> Tag<'p> {
             .find_map(|(it, value)| (it == name).then_some(value))
     }
 
+    /// Some classes are only of the writer, see `CLASSES` in `clean.rs`. **A note can have all others too**, and then they mean no more than
+    /// the styles that the page has for them.
     pub(super) fn has_class(&self, class: &str) -> bool {
         let classes = self.value("class").unwrap_or_default();
-        classes.split(' ').any(|it| it == class)
+        classes.split_ascii_whitespace().any(|it| it == class)
     }
 
     /// The number of the part that belongs here.

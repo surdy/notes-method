@@ -127,7 +127,9 @@ fn frame(tag: &Tag) -> Frame {
         "img" | "video" | "audio" => Kind::Picture,
         // What is in these is beside one another.
         _ if has_class(&["callout-title", "file-embed-title", "embed-title"]) => Kind::Other,
-        _ if tag.is_embedded_note() || has_class(&["math-block"]) => Kind::Block,
+        // By the styles of the page, also if a note has such a class.
+        _ if has_class(&["callout-icon", "callout-fold", "svg-icon"]) => Kind::Row,
+        _ if has_class(&["markdown-embed", "math-block"]) => Kind::Block,
         "address" | "article" | "aside" | "blockquote" | "center" | "dd" | "details" | "dir"
         | "div" | "dl" | "dt" | "figcaption" | "figure" | "footer" | "h1" | "h2" | "h3" | "h4"
         | "h5" | "h6" | "header" | "hgroup" | "li" | "main" | "menu" | "nav" | "ol" | "p"
@@ -139,15 +141,24 @@ fn frame(tag: &Tag) -> Frame {
         _ => Kind::Other,
     };
     let is_source = tag.name == "pre" || has_class(&["math-block"]);
-    let is_cutting = is_source
-        || matches!(tag.name, "marquee" | "select" | "textarea")
-        || has_class(&["table-scroll"]);
+    // By the styles of the page, and the same on both sides. Others only have less than that, or it is not known.
+    let padding = match tag.name {
+        _ if is_source => "1em",
+        _ if has_class(&["callout"]) => "16px",
+        "blockquote" => "1em",
+        "td" | "th" => "12px",
+        _ => "0",
+    };
     Frame {
         kind,
         width,
         height,
-        is_cutting,
-        padding: if is_source { Size::Some } else { Size::Nothing },
+        is_cutting: is_source || matches!(tag.name, "marquee" | "select" | "textarea"),
+        padding,
+        is_table: tag.name == "table",
+        // The other one is a `pre`, but that goes by what is in it.
+        is_boxed: tag.name == "table",
+        has_box_inside: tag.name == "details",
     }
 }
 

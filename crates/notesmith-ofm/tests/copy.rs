@@ -952,7 +952,7 @@ fn pictures_that_surely_have_no_size_are_left_out() {
         ),
         (
             "<div style='width:0'><table><tr><td><img src=PICTURE></table></div>",
-            true,
+            false,
         ),
         (
             "<div style='width:0'><button><img src=PICTURE></button></div>",
@@ -1019,11 +1019,17 @@ fn text_that_is_cut_off_is_left_out() {
             "<div style='width:0'><pre style='padding:0'>TEXT</pre></div>",
             false,
         ),
+        // The page has such a box, but not by what a note says.
+        ("<div class='table-scroll' style='width:0'>TEXT</div>", true),
         (
-            "<div class='table-scroll' style='width:0'>TEXT</div>",
-            false,
+            "<span class='table-scroll' style='width:0'>TEXT</span>",
+            true,
         ),
         ("<div class='math-block' style='width:0'>TEXT</div>", true),
+        (
+            "<div style='width:0;font-family:\"overflow-x\"'>TEXT</div>",
+            true,
+        ),
         ("<marquee style='width:0'>TEXT</marquee>", false),
         ("<marquee width=0>TEXT</marquee>", false),
         (
@@ -1035,6 +1041,51 @@ fn text_that_is_cut_off_is_left_out() {
         ("<div style='width:0'><textarea>TEXT</textarea></div>", true),
         (
             "<div style='width:0'><table><tr><td>TEXT</table></div>",
+            false,
+        ),
+        (
+            "<div style='width:0;padding:50px'><table><tr><td>TEXT</table></div>",
+            false,
+        ),
+        (
+            "<div style='width:1px'><table><tr><td>TEXT</table></div>",
+            false,
+        ),
+        (
+            "<div style='width:0;min-width:9px'><table><tr><td>TEXT</table></div>",
+            true,
+        ),
+        (
+            "<div style='width:1px'><pre style='padding:0'>TEXT</pre></div>",
+            false,
+        ),
+        (
+            "<div style='width:1px'><p><textarea style='width:100%'>TEXT</textarea></p></div>",
+            false,
+        ),
+        (
+            "<div style='width:1px'><div style='width:9px'><pre style='padding:0'>TEXT</pre></div></div>",
+            true,
+        ),
+        (
+            "<div style='width:1px'><div style='min-width:9px'><pre style='padding:0'>TEXT</pre></div></div>",
+            true,
+        ),
+        (
+            "<div style='width:1px'>x <table><tr><td>TEXT</table></div>",
+            false,
+        ),
+        // The box around the outer table has room, and the inner one has none. But a block scrolls if it has nothing but a table.
+        (
+            "<table><tr><td><div style='width:0'>x <table><tr><td>TEXT</table></div></table>",
+            true,
+        ),
+        (
+            "<table><tr><td><div style='width:0'><table><tr><td>TEXT</table></div></table>",
+            false,
+        ),
+        (
+            "<table><tr><td><div style='width:0;padding:9px'><table><tr><td>TEXT</table></div></table>",
             true,
         ),
         (
@@ -1082,6 +1133,201 @@ fn text_that_is_cut_off_is_left_out() {
         let source = format!("<textarea style='width:0;{padding}'>TEXT</textarea>");
         let copy = copy(&source);
         assert_eq!(copy.contains("TEXT"), is_seen, "{source}: {copy}");
+    }
+}
+
+#[test]
+fn a_padding_can_be_that_of_what_is_around() {
+    for (around, inside, is_seen) in [
+        ("<div style='padding:100px'>", "padding:inherit", true),
+        (
+            "<div style='padding:0 9px'><b style='padding:inherit'>",
+            "padding:inherit",
+            true,
+        ),
+        (
+            "<div style='padding:9px'>",
+            "padding-left:inherit;padding-right:9px",
+            true,
+        ),
+        ("<div style='padding:9px'>", "padding-inline:inherit", true),
+        ("<div style='padding:9px'>", "padding:unset", false),
+        ("<blockquote>", "padding:inherit", true),
+        ("<div class=callout>", "padding:inherit", true),
+        ("<table><tr><td>", "padding:inherit", true),
+        ("<pre>", "padding:inherit", true),
+        ("<blockquote style='padding:0'>", "padding:inherit", false),
+        (
+            "<blockquote style='font-size:1px'>",
+            "padding:inherit;font-size:20px",
+            false,
+        ),
+        ("<div>", "padding:inherit", false),
+        // That of the box inside of it.
+        ("<details style='padding:9px'>", "padding:inherit", false),
+        ("<div style='padding:9px'><b>", "padding:inherit", false),
+        ("<div style='padding:0 9px 0 0'>", "padding:inherit", false),
+        (
+            "<div style='padding:0 9px 0 0'>",
+            "padding-right:inherit;padding-left:9px",
+            true,
+        ),
+        (
+            "<div style='padding:0 9px 0 0'>",
+            "padding-left:inherit;padding-right:9px",
+            false,
+        ),
+        // The start is the right side here, also of what is around.
+        (
+            "<div dir=rtl style='padding:0 9px 0 0'>",
+            "padding:inherit;padding-inline-start:9px",
+            false,
+        ),
+        (
+            "<div dir=rtl style='padding:0 0 0 9px'>",
+            "padding-inline-start:inherit;padding-inline-end:9px",
+            false,
+        ),
+        (
+            "<div dir=rtl style='padding:0 9px 0 0'>",
+            "padding:9px;padding-inline-start:inherit",
+            false,
+        ),
+        (
+            "<div dir=rtl style='padding-inline:0 9px'>",
+            "padding-right:inherit;padding-left:9px",
+            false,
+        ),
+        (
+            "<div dir=rtl style='padding-inline:9px 0'>",
+            "padding-left:inherit;padding-right:9px",
+            false,
+        ),
+        (
+            "<div dir=rtl>",
+            "padding:0 9px 0 0;padding-inline-start:9px",
+            false,
+        ),
+        // The page has a box without a padding around a table.
+        (
+            "<div style='padding:9px'><table style='padding:inherit'><tbody style='padding:inherit'><tr style='padding:inherit'><td style='padding:inherit'>",
+            "padding:inherit",
+            false,
+        ),
+    ] {
+        for (start, end) in [("<textarea", "</textarea>"), ("<pre", "</pre>")] {
+            let source = format!("{around}{start} style='width:0;{inside}'>TEXT{end}");
+            let copy = copy(&source);
+            assert_eq!(copy.contains("TEXT"), is_seen, "{source}: {copy}");
+        }
+    }
+    // And around code.
+    for (inside, is_seen) in [
+        ("TEXT", true),
+        ("<b>TEXT</b>", true),
+        ("<code>TEXT</code>", false),
+        ("TEXT <b>x</b><code>x</code>", false),
+    ] {
+        let source = format!(
+            "<div style='padding:9px'><pre style='width:0;padding:inherit'>{inside}</pre><code>x</code></div>"
+        );
+        let copy = copy(&source);
+        assert_eq!(copy.contains("TEXT"), is_seen, "{source}: {copy}");
+    }
+}
+
+/// The app knows its own elements by these. In a note they mean no more than the styles that the page has for them.
+#[test]
+fn a_note_can_have_the_classes_of_the_app() {
+    let classes = [
+        "audio-embed",
+        "callout-body",
+        "callout-content",
+        "callout-title",
+        "callout-title-inner",
+        "canvas-embed",
+        "code-box",
+        "copy-code-button",
+        "embed-name",
+        "embed-title",
+        "external-link",
+        "file-embed",
+        "file-embed-title",
+        "footnote-backref",
+        "footnote-link",
+        "footnotes",
+        "frontmatter",
+        "image-embed",
+        "internal-embed",
+        "internal-embed image-embed",
+        "internal-embed markdown-embed-content",
+        "internal-link",
+        "is-collapsed",
+        "markdown-embed-content",
+        "markdown-preview-view",
+        "math",
+        "math math-block",
+        "math-inline",
+        "media-embed",
+        "mermaid",
+        "pdf-embed",
+        "table-scroll",
+        "tag",
+        "task-list-item",
+    ];
+    let inside = "TEXT <img src=https://a.example/p.png>";
+    for (name, style) in [
+        ("div", "width:0"),
+        ("div", "width:0;padding:0;white-space:nowrap"),
+        ("div", "color:red"),
+        ("span", "width:0"),
+        ("p", "width:0;font-size:20px"),
+        ("section", "color:red"),
+        ("li", "color:red"),
+        ("a", "color:red"),
+        ("pre", "width:0"),
+    ] {
+        let source = |class: &str| {
+            let one = format!("<{name} class='{class}' style='{style}'>{inside}</{name}>");
+            // Also in a callout and in its title.
+            format!("<div>{one}{one}</div>\n\n> [!note] {one}\n> {one}")
+        };
+        let plain = copy(&source("other"));
+        for class in classes {
+            assert_eq!(copy(&source(class)), plain, "{class}, {name}, {style}");
+        }
+    }
+    // In one that looks like a callout.
+    let source = |class: &str| {
+        format!(
+            "<div class='callout'><div class='{class}'>a</div><div class='{class}'>b</div></div>"
+        )
+    };
+    for class in ["callout-title", "callout-title-inner", "callout-content"] {
+        assert_eq!(copy(&source(class)), copy(&source("other")), "{class}");
+    }
+    // The page has a style for these.
+    for (class, is_seen) in [
+        ("callout", true),
+        ("x\u{c}callout", true),
+        ("mod-empty", true),
+        ("other", false),
+    ] {
+        let copy = copy(&format!(
+            "<div style='color:transparent'><div class='{class}'>TEXT</div></div>"
+        ));
+        assert_eq!(copy.contains("TEXT"), is_seen, "{class}: {copy}");
+    }
+    // What is in a row can be wider than that.
+    let wide = copy(
+        "<div class='callout-fold' style='width:0'><p><img src=https://a.example/SEEN></p></div>",
+    );
+    assert!(wide.contains("SEEN"), "{wide}");
+    for class in ["markdown-embed", "callout-icon", "callout-fold"] {
+        let copy = copy(&format!(
+            "<span class='{class}' style='width:0'><textarea style='width:100%'>HIDDEN</textarea><b>SEEN</b></span>"
+        ));
+        assert!(copy.contains("SEEN") && !copy.contains("HIDDEN"), "{copy}");
     }
 }
 
@@ -1142,7 +1388,7 @@ fn what_is_shown_has_a_colour_and_a_size_in_the_copy() {
     check(&format!("<marquee {seen}>SEEN</marquee>"), of_ours);
     check(
         &format!("<div class='callout-content' {seen}>SEEN</div>"),
-        of_ours,
+        of_note,
     );
     check(&format!("<a {seen} href='app:x'>SEEN</a>"), of_ours);
     check(&format!("<select {seen}><option>SEEN</select>"), "SEEN");
