@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import type * as NotePage from '../src/lib/note-page';
 import { Busy, LONGEST_GAP, type Load } from './busy';
@@ -36,6 +38,18 @@ const HOSTILE_IN_PARTS = [
 	`<label for="outside">label</label><button popovertarget="outside">popover</button>`,
 	`<div style="position: fixed; inset: 0; z-index: 9999; background: red" class="sidebar fixed">cover</div>`,
 	`<p style="margin: -500px; width: 9999px">over</p>`,
+	...[
+		'background: u\\72l(https://other.example/a)',
+		"background: \\75\\72\\6c('https://other.example/b')",
+		'background: url(/**/https://other.example/c)',
+		"list-style: \\55RL('https://other.example/d') inside; display: list-item",
+		'p\\6fsition: fixed; inse\\74: 0',
+		'position/**/: fixed; /**/inset: 0; z-index/**/: 9',
+		"font-family: '\\27; position: fixed; inset: 0; a: '",
+		'color: red/*; */; position: fixed',
+		'm\\61rgin: -500px; margin-left: \\2d 500px; transform/**/: scale(9)',
+		'width: 9999\\70x; columns: 99 1px; columns: 4 9999px'
+	].map((style) => `<p style="${style}">escaped</p>`),
 	`<math><mi href="https://other.example/math">x</mi></math>`,
 	`<input type="checkbox" class="box" data-ns-mark="key 1"><input type="checkbox" class="box" data-ns-mark="other 1">`,
 	ask(1),
@@ -155,6 +169,33 @@ test('the rules hold without the look at the text before', async ({ page }) => {
 			note.append(section);
 		}
 	}, [...HOSTILE, ...HOSTILE_IN_PARTS]);
+	await expectHarmless(page, outside);
+});
+
+test('a style that the library wrote without comments and escapes is what the browser read', async ({ page }) => {
+	const outside = await open(page);
+	const list = readFileSync(join(process.cwd(), '../../crates/notesmith-ofm/src/styles.txt'), 'utf8');
+	const lines = list.split('\n').filter((it) => it.startsWith('~ '));
+	const pairs = lines.map((it) => it.slice(2).split(' => '));
+	const { others, count } = await page.evaluate((pairs) => {
+		let count = 0;
+		const others = pairs.filter(([style, written]) => {
+			const [before, after] = [style, written].map((it) => {
+				const element = document.createElement('p');
+				element.setAttribute('style', it);
+				return element.style;
+			});
+			count += after.length;
+			return [...after].some((name) => after.getPropertyValue(name) !== before.getPropertyValue(name));
+		});
+		return { others, count };
+	}, pairs);
+	expect(others).toEqual([]);
+	expect(count).toBeGreaterThan(50);
+	const signs: Record<string, string> = { '&': '&amp;', '"': '&quot;', '<': '&lt;', '>': '&gt;' };
+	const escaped = (it: string) => it.replace(/[&"<>]/g, (sign) => signs[sign]);
+	await show(page, [pairs.flat().map((it) => `<p style="${escaped(it)}">a</p>`).join('')]);
+	await expect(page.locator('.note-html p')).toHaveCount(2 * pairs.length);
 	await expectHarmless(page, outside);
 });
 
@@ -319,6 +360,9 @@ test('a page never blocks the window for long, whether it is shown or refused', 
 		'very long text': ['x'.repeat(16 * 1024 * 1024 - 1000)],
 		'a word over elements': [`<p style="word-break: break-word">${`<span>${'x'.repeat(90_000)}</span>`.repeat(5)}</p>`],
 		'a word over many elements': [`<table><tbody><tr><td>${'<u>x</u>'.repeat(9000)}</td></tr></tbody></table>`],
+		'many in columns': [`<div style="columns: 4"><div style="columns: 4">${`<p>${long.repeat(3)}</p>`.repeat(5000)}</div></div>`],
+		'long text in columns': [`<p style="columns: 4 1px">${long.repeat(3000)}</p>`],
+		'columns in columns': ['<div style="columns: 4">x'.repeat(300) + '</div>'.repeat(300)],
 		'many marks': [`<p>a${'\u0301'.repeat(99_999)}</p>`],
 		'letters as codes': [`<p>${'&#1587; '.repeat(190_000)}</p>`],
 		'letters that are all looked at': [`<div style="text-transform: capitalize">${`<p>${'some words '.repeat(1000)}</p>`.repeat(800)}</div>`],
@@ -362,6 +406,69 @@ test('a page never blocks the window for long, whether it is shown or refused', 
 		const longest = name === 'very large table' ? 10_000 : LONGEST_GAP;
 		expectShort(await busy.end(name), name, whole.has(name) ? 250_000 : PARTED, longest);
 		expect(await page.evaluate(isComplete, { texts, isRefused }), name).toEqual({ isSame: true, others: [] });
+	}
+});
+
+test('columns never block the window for long, also when it gets another width', async ({ page }) => {
+	await open(page);
+	const busy = new Busy(page);
+	test.setTimeout(300_000);
+	// The letters are kept apart by a rule of the page.
+	await page.evaluate(async () => {
+		await import(/* @vite-ignore */ '/app/src/lib/note.css' as string);
+		document.querySelector('.note-html')!.classList.add('note-page');
+	});
+	const inColumns = (inner: string) => `<div style="columns: 4"><div style="columns: 4">${inner}</div></div>`;
+	const inTables = (count: number, inner: string) => '<table><tbody><tr><td>'.repeat(count) + inner + '</td></tr></tbody></table>'.repeat(count);
+	const long = 'Some words of a text that goes on. ';
+	/** The text, and how many levels of columns are left. */
+	const cases: Record<string, [string, number]> = {
+		'an article': [inColumns(`<h2>A title</h2><p>${long.repeat(15)}</p>`.repeat(180)), 2],
+		'letters that are moved nearer': [inColumns(`<p>${'W '.repeat(3000)}</p>`), 2],
+		'such letters, and a style that insists': [inColumns(`<p style="font: 16px serif !important">${'W '.repeat(3000)}</p>`), 2],
+		'letters that a style makes such ones': [inColumns(`<p style="text-transform: uppercase">${'a '.repeat(3000)}</p>`), 2],
+		'small capitals': [inColumns(`<p style="font-variant: small-caps">${'a '.repeat(10_000)}</p>`), 2],
+		'a long word with hyphens': [inColumns(`<p style="hyphens: auto">${'a'.repeat(20_000)}</p>`), 2],
+		'a direction for each letter': [inColumns(`<p style="direction: rtl; unicode-bidi: bidi-override">${'a '.repeat(10_000)}</p>`), 0],
+		'a direction for fewer letters': [inColumns(`<p style="font-variant: small-caps"><bdo dir="rtl">${'a '.repeat(3000)}</bdo></p>`), 2],
+		'a style that is as it would be without it': [inColumns(`<p style="font-variant: small-caps"><i style="unicode-bidi: normal">${'a '.repeat(10_000)}</i></p>`), 2],
+		'the same with a direction': [inColumns(`<p style="font-variant: small-caps"><i style="unicode-bidi:normal;direction:rtl">${'a '.repeat(10_000)}</i></p>`), 0],
+		'many such letters': [inColumns(`<p>${'T '.repeat(47_000)}</p>`), 2],
+		'such letters in narrow lines': [`<p style="max-width: 65px">${'W '.repeat(47_000)}</p>`, 0],
+		'large letters': [inColumns(`<p style="font-size: 1000px">${'W '.repeat(4000)}</p>`), 2],
+		'larger letters': [inColumns(`<div style="font-size: 1000px"><p style="font-size: 50em">${'x '.repeat(3000)}</p></div>`), 0],
+		'higher than browsers can count': [inColumns(`<p style="font-size: 1000px">${'x '.repeat(30_000)}</p>`), 0],
+		'a paragraph in Arabic': [inColumns(`<p>${'\u0628\u0639\u0636 \u0648 '.repeat(5000)}</p>`), 2],
+		'letters in lines of their own': [inColumns(`<p style="word-break: break-all; max-width: 1px">${'x'.repeat(94_000)}</p>`), 2],
+		'a table': [inColumns(`<table><tbody>${'<tr><td>one</td><td>two</td><td>three</td></tr>'.repeat(2100)}</tbody></table>`), 0],
+		'tables in one another': [inColumns(inTables(16, 'a').repeat(10)), 1],
+		'tables between the columns': [
+			inTables(1, `<div style="columns: 4">${inTables(4, `<div style="columns: 4">${inTables(4, `<p>${long}</p>`.repeat(2000))}</div>`)}</div>`),
+			1
+		]
+	};
+	for (const [name, [html, levels]] of Object.entries(cases)) {
+		await page.evaluate(() => document.querySelector('.note-html')!.replaceChildren());
+		await busy.start();
+		const left = await page.evaluate(async (html) => {
+			const { showPage } = (window as unknown as Shown).notePage;
+			const element = document.querySelector<HTMLElement>('.note-html')!;
+			const drawn = async () => {
+				await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+				await new Promise((done) => setTimeout(done, 50));
+			};
+			await showPage(element, { parts: [{ file: 'a.md', frame: '', html }], key: 'key', hash: 'h', tasks: [] }, { vault: 'v', source: '' });
+			await drawn();
+			for (const width of ['640px', '333px', '']) {
+				element.style.width = width;
+				await drawn();
+			}
+			const inColumns = [...element.querySelectorAll('[style*="columns: 4"]')];
+			return inColumns.some((it) => it.querySelector('[style*="columns: 4"]')) ? 2 : Math.min(inColumns.length, 1);
+		}, html);
+		expect(left, name).toBe(levels);
+		expect((await busy.end(name)).gap, name).toBeLessThan(LONGEST_GAP);
+		expect(await page.evaluate(isComplete, { texts: [html], isRefused: false }), name).toEqual({ isSame: true, others: [] });
 	}
 });
 

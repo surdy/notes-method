@@ -1498,6 +1498,10 @@ fn a_page_is_the_same_with_all_that_is_asked_for() {
         "<table><tr>\n\n# a\n\n- [ ] b rocket\n\n<td>c</td></tr></table>",
         "<pre><code class=\"language-js\">a ![[b]] rocket\n\n# c\n\n</code></pre>",
         "<table>a<td<b>![[b]] rocket</table>\n\n# c",
+        // A style is written anew from what is left of its value.
+        "<div style='c\\6flor: red; /*\n\n# b\n\n- [ ] c\n\n# d\n\n*/ font-size: 2\\65m' lang=x>e rocket</div>",
+        "<div style='font-family: \"a\n\n# b\n\n- [ ] c\"; color: r\\65 d'>d rocket</div>",
+        "<div style=\"color: r\\65 d; /*\n\n# b\n\n- [ ] c rocket\" lang=x>e",
         // The author typed what looks like a mark.
         "<div title='a\n\n# b data-ns-heading=foo\n\nc'>rocket",
         "<div title='a\n\n# b data-ns-mark=\"foo\" data-ns-heading=\"\n\n- [ ] c'>rocket",

@@ -1454,6 +1454,37 @@ fn styles_and_media() {
         "<b style=\"color:&#114;ed;\">a</b>",
         "<b style=\"color:red;\">a</b>",
     );
+    // Comments and escapes are read after the codes of HTML, and written away.
+    for (style, written) in [
+        (
+            "color: red /* ; position: fixed */",
+            " style=\"color: red\"",
+        ),
+        ("po/**/sition: fixed", ""),
+        ("p\\6fsition: fixed", ""),
+        ("p&#92;6fsition&#47;**/: fixed", ""),
+        ("background: u\\72l(https://example.com/a)", ""),
+        (
+            "background: u&#92;72 l(a;color:red); width: 1p&#92;78",
+            " style=\"width: 1px\"",
+        ),
+        ("font-family: 'a\\3c/b\\3e &#92;27;position:fixed", ""),
+        (
+            "font-family: 'a\\3c/b\\3e', -apple-system",
+            " style=\"font-family: 'a&lt;/b&gt;', -apple-system\"",
+        ),
+        (
+            "font-family: 'a\\22 b'",
+            " style=\"font-family: 'a&quot;b'\"",
+        ),
+        ("columns:3", " style=\"columns:3\""),
+        ("columns:5;column-width:1px", ""),
+    ] {
+        check_paragraph(
+            &format!("<b style=\"{style}\">a</b>"),
+            &format!("<b{written}>a</b>"),
+        );
+    }
     let image = |attributes: &str| format!("a<img{attributes} referrerpolicy=\"no-referrer\">");
     for kept in [
         " src=\"https://example.com/a\"",
@@ -1943,7 +1974,7 @@ fn elements_do_not_pile_up() {
     assert!(page(&long).len() < 400_000, "{}", page(&long).len());
 }
 
-const PIECES: [&str; 122] = [
+const PIECES: [&str; 125] = [
     "<",
     ">",
     "\"",
@@ -2066,6 +2097,9 @@ const PIECES: [&str; 122] = [
     "<img src=x onerror=a()>",
     "<b onclick='a()' style=\"",
     "position:fixed;",
+    "color:/*;*/red;",
+    "background:u\\72l(//a);",
+    "p\\6fsition/**/:",
 ];
 
 /// Those that the last passes look at.

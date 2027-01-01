@@ -6033,3 +6033,164 @@ fn a_second_end_of_a_paragraph_with_a_table() {
         assert_eq!(page(&source, false), expected, "{source:?}");
     }
 }
+
+/// The value of the first attribute with this name, as a browser reads it.
+fn value_in(page: &str, name: &str) -> Option<String> {
+    let mut tags = page.split('<').filter_map(|it| Some(it.split_once('>')?.0));
+    let start = format!(" {name}=\"");
+    let value = tags.find_map(|it| it.split_once(&start)?.1.split('"').next())?;
+    let value = value.replace("&lt;", "<").replace("&gt;", ">");
+    Some(value.replace("&quot;", "\"").replace("&amp;", "&"))
+}
+
+/// Where a value ends and what a style means are two questions: the style is that of the value that any other attribute would have there.
+#[test]
+fn a_style_without_its_end_is_read_as_any_value() {
+    const STYLES: [&str; 14] = [
+        "color: red; ",
+        "color: r\\65 d; ",
+        "color: red/* a */; ",
+        "color: r\\65 d; /* ",
+        "c\\6flor: red; font-family: 'a",
+        "font-family: 'a\\27 b'; ",
+        "color: red; \\",
+        "color: red; po\\73ition: fixed; ",
+        "color: red; position: fixed; /* ",
+        "color: red; width: calc(",
+        "color: red; background: u\\72l(",
+        "color: red; background: url(",
+        "/*",
+        "\\",
+    ];
+    const BEHIND: [&str; 12] = [
+        "b",
+        "b \" c",
+        "b; font-size: 2em \" c",
+        "b */; font-size: 2em; po\\73ition: fixed \" c",
+        "b */ font-size: 2\\65m; \"position: fixed",
+        "b'; font-size: 2em; \" c",
+        "b); font-size: 2em; \" c",
+        "# b */; font-size: 2em \" c",
+        "[[b]] */; font-size: 2em \" c",
+        "<i style=\"font-size: 2\\65m\">b</i>",
+        "b dir=\"auto\" */; font-size: 2em \" c",
+        "- b \\\" c",
+    ];
+    // The style, and what is behind the blank line.
+    const AROUND: [[&str; 2]; 14] = [
+        ["<div style=\"", ""],
+        ["<div>x <b style=\"", ""],
+        ["<div style='", ""],
+        ["<div title=\"a\" style=\"", ""],
+        ["> [!note] x\n> <div style=\"", ""],
+        ["<div><img height=\"1\" style=\"", ""],
+        // Twice: the first one counts.
+        ["<div style=\"width: 1\\px\" style=\"", ""],
+        [
+            "<div style=\"",
+            " <b style=\"c\\olor: blue\" style=\"position: fixed\">",
+        ],
+        // Tables, whole and broken.
+        ["<table style=\"", ""],
+        ["<table><tr><td style=\"", ""],
+        ["<table><tr><td<b>a</b></td><td style=\"", ""],
+        ["<table><tr><td>a</td><b style=\"", "</td></tr></table>"],
+        ["<table><tr></td style=\"color: blue\"><td/style=\"", ""],
+        ["<table\n<tr style=\"", ""],
+    ];
+    let mut counts = [0; 2];
+    for [before, after] in AROUND {
+        let mut count = 0;
+        for style in STYLES {
+            for behind in BEHIND {
+                let source = format!("{before}{style}\n\n{behind}{after}\n\ne");
+                let found = page(&source, false);
+                check_elements(&found);
+                // With another name, the value is there as it was read.
+                let plain = page(
+                    &source
+                        .replace("title=", "lang=")
+                        .replace("style=", "title="),
+                    false,
+                );
+                let Some(read) = value_in(&plain, "title") else {
+                    // Without a second `'` all is gone, as in Obsidian.
+                    assert_eq!(value_in(&found, "style"), None, "{source:?}: {found}");
+                    continue;
+                };
+                count += 1;
+                let signs = [
+                    ("&", "&amp;"),
+                    ("<", "&lt;"),
+                    (">", "&gt;"),
+                    ("\"", "&quot;"),
+                ];
+                let closed = signs
+                    .iter()
+                    .fold(read.clone(), |it, (from, to)| it.replace(from, to));
+                let name = if before.contains("<img") { "img" } else { "b" };
+                let expected = value_in(
+                    &page(&format!("<{name} style=\"{closed}\">"), false),
+                    "style",
+                );
+                let own = value_in(&found, "style").map(|it| it.replace("overflow-x: auto;", ""));
+                let own = own.map(|it| it.trim_end_matches("; ").to_string());
+                // The next `style` of the page, if this one has nothing left.
+                if expected.is_some() {
+                    assert_eq!(own, expected, "{source:?} {read:?}: {found}");
+                }
+                counts[usize::from(expected.is_some())] += 1;
+                for tag in found
+                    .split('<')
+                    .filter_map(|it| Some(it.split_once('>')?.0))
+                {
+                    let Some((_, value)) = tag.split_once(" style=\"") else {
+                        continue;
+                    };
+                    let value = value.split('"').next().unwrap();
+                    let is_bad = |it: &&str| value.contains(*it);
+                    let bad = ["\\", "/*", "position", "url", "calc", "<", "&lt;"];
+                    assert_eq!(
+                        bad.iter().find(|it| is_bad(it)),
+                        None,
+                        "{source:?}: {found}"
+                    );
+                }
+            }
+        }
+        assert!(count > 20, "{before:?}: {count}");
+    }
+    assert!(counts.iter().all(|it| *it > 100), "{counts:?}");
+}
+
+#[test]
+fn styles_beside_values_that_are_left_open() {
+    let end = "<p dir=\"auto\"></p>";
+    for (source, expected) in [
+        // Behind such a value, in the same tag and in the next one.
+        (
+            "<div title=\"a\n\nb\" style=\"c\\6flor: red/* */; po\\sition: fixed\">c</div>",
+            format!("<div title=\"a\n&lt;p&gt;b\" style=\"color: red\">c</div>{end}"),
+        ),
+        (
+            "<div title=\"a\n\n<b style=\"c\\6flor: red\">c</b>",
+            format!("<div title=\"a\n&lt;p&gt;&lt;b style=\">c{end}</div>"),
+        ),
+        // In one that is ended by nothing, the next style is its own.
+        (
+            "<div title=\"a\n\n[[b]]\n\n<b style=\"c\\6flor: red\">c</b>",
+            "<div title=\"a\n&lt;p dir=\"><a class=\"internal-link\" href=\"b\" data-href=\"b\" target=\"_blank\" rel=\"noopener nofollow\">b</a><p dir=\"auto\"></p>\n<p dir=\"auto\"><b style=\"color: red\">c</b></p></div>".to_string(),
+        ),
+        // The first style is the one that takes the text.
+        (
+            "<div style=\"color: r\\65 d; /*\n\nb\" style=\"color: blue\">c</div>",
+            format!("<div style=\"color: red\">c</div>{end}"),
+        ),
+        (
+            "<div style=\"color: r\\65 d\" style=\"color: blue; /*\n\nb\">c</div>",
+            format!("<div style=\"color: red\">c</div>{end}"),
+        ),
+    ] {
+        assert_eq!(page(source, false), expected, "{source:?}");
+    }
+}
