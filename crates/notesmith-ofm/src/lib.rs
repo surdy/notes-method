@@ -53,6 +53,7 @@ mod maths;
 pub mod metadata;
 mod open;
 mod part;
+mod places;
 pub mod properties;
 mod raw_html;
 mod resolver;
@@ -64,6 +65,7 @@ mod tree;
 mod wikilink;
 mod yaml;
 
+pub use places::{LinkPlace, link_places};
 pub use resolver::{Files, NoFiles, Resolver, is_seen as is_seen_file, normal as normal_path};
 pub use tree::{
     Alignment, Colour, DEEPEST_BLOCK, DEEPEST_INLINE, Document, Fold, Kind, NodeId, Refusal,

@@ -985,8 +985,7 @@ The second step of #326, `properties.rs` in `notesmith-vault`:
 - **Links** that are all of a text are those of `metadata::extract`. For others `metadata::wikilinks_in` finds each `[[link]]` in a text, difference 29. For `[[a]] [[b]]` Obsidian has one link with the name `a]] [[b`; here there are two.
 - **There is one reader.** `Properties::of_note` gives the properties, tags and links of a note, and `parse_note` has the same in the `Note`. The index, lists, filing and the memory tools ask one of them, and a list asks the index. `Frontmatter` has no `tags()` any more, which had its own rules.
   `crates/notesmith-cli/tests/one_answer.rs` asks all of them for the same notes. Prompts, skills and templates in the folders of the app and of a vault are no notes. They have formats of their own, and stay with `serde_yaml`.
-- **What changes properties does not write them anew.** `property_edit.rs` takes the places of the properties from the library and replaces the bytes of those that change. Of a list, `list_edit.rs` keeps each item that stays. Then the note is read again, and if anything else changed with it, nothing is saved. `serde_yaml` only writes new values.
-  Renaming still changes links with a program of its own, and copies the bytes of the properties.
+- **What changes properties does not write them anew.** `property_edit.rs` takes the places of the properties from the library and replaces the bytes of those that change. Of a list, `list_edit.rs` keeps each item that stays. Then the note is read again, and if anything else changed with it, nothing is saved. `serde_yaml` only writes new values. Links in properties are changed by `link_rewrite.rs`, see below.
 
 #### Where links lead, in the index
 
@@ -1002,6 +1001,20 @@ The third step of #326, `resolve.rs` in `notesmith-index`:
 - **Names that only the disk tells apart**, such as two forms of `ü`, are one name for Obsidian. Then it is the file that is written as the library does (form C, no U+00A0), or else the first by the alphabet: the same in the index, the reading view and the editor, whatever the order in which the files came.
 - `links_lead_to_the_notes_that_obsidian_says` in `notesmith-parity` compares where the links of the captures lead with `resolvedLinks`.
 - **The app** has the rules once more, in `wikilink-resolver.ts`, because the editor marks links at each key. Both read the same cases, `test-fixtures/link-resolution`.
+
+#### Links after a note or folder moved
+
+The last step of #326, `link_rewrite.rs` in `notesmith-vault`. One rule for renaming and moving, of notes and of folders: **what a link led to before is what it leads to afterwards.**
+
+- **Which links.** Two `Files`, with the names before and after, say where a link led and leads. Only one whose note has another name, or that would lead elsewhere now, is changed. So a link to another note can change too, if the renamed one now has its name. The titles do not count: a link by title still leads to its note, unless a file now has that name, as the name of a file comes first (difference 31).
+- **Which notes.** Parsing 10,000 notes takes about five seconds. So a note that did not move is only parsed if it has a part of an old or a new name, or something like `%41` that could be one. With more than 20 such parts, as in a large folder, all are parsed.
+- **Which bytes.** `link_places` of the library has the place of the name alone, without heading, text and size. So code, formulas, HTML and what is behind a `\` cannot change, because the tree has no link there. The name gets the form of the link: with or without `.md`, and in an address with `%20`.
+  The new name behind the old folder is tried first, then the whole path without `.md`, then with it. The first that leads there is taken.
+- **Properties** are not written anew (difference 32). A link in one is looked for in the bytes of the value, with the escapes of its quotation marks. If it is not there exactly as often as in the text, the note is left alone.
+- **The result is read again** before it is saved. It has to have the same links, each has to lead where it should, and all else in the properties has to be the same. Otherwise the note stays as it is and is named in the answer.
+- **Each note is written as a whole**, by a second file that takes the place of the first, and only if it still has the text that was read. If not, the new text is read, up to five times. The file is moved before any link changes. So if the program ends half way, some links have the old name, but no note is lost or half written.
+- **One rename at a time.** Each waits until the links of the one before are written. Two at once could write a link to where the other one has just taken the note away.
+- **The files are those of the index**, also those that a symbolic link puts into the vault. Such a link is never replaced by a file: the note is changed where it is, or named as not updated if that is outside of the vault.
 
 ### Tags
 

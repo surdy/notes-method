@@ -773,7 +773,9 @@ A move never replaces anything. A move onto the same path changes nothing and an
 
 Rename a note within its current folder. The `.md` extension is added automatically; users supply only the bare name. Case-only renames (e.g. `Foo.md` → `foo.md`) are supported on case-insensitive filesystems.
 
-After the rename succeeds, the daemon rewrites every `[[wikilink]]` and `![[embed]]` whose target matches the old basename across the vault. Frontmatter, fenced code blocks, and inline code spans are left untouched. The wikilink rewrite is best-effort: if it fails, the rename still succeeds, and the answer says what was not updated.
+After the rename succeeds, the daemon updates the links in all notes that led to this one: `[[…]]`, `![[…]]`, `[text](…)`, `[label]: …`, also in properties and in comments `%%…%%`. Code, formulas, HTML, `<!-- … -->` and links to other notes with the same name stay. Only the bytes of the link that name the note change, and a folder that the author wrote stays. If the new name alone would lead to another note, the link gets the whole path. If another note already has the new name, links that led to that get its path, so each link leads to the same note as before. See [what differs from Obsidian](obsidian-differences.md#links-tags-and-inline-fields).
+
+The rename itself does not wait for that: if a link cannot be updated, the note has its new name all the same, and the answer says what was not updated. Each note is written as a whole or not at all.
 
 **Request body:**
 ```json
@@ -793,9 +795,9 @@ After the rename succeeds, the daemon rewrites every `[[wikilink]]` and `![[embe
 }
 ```
 
-`notes_not_updated` lists the paths of notes that may still link to the old name, because they could not be read or written, are marked as read-only, are not UTF-8, or were saved again and again meanwhile. A folder that cannot be read is listed by its own path, with `/` at the end. Notes deleted meanwhile are not listed.
+`notes_not_updated` lists the paths of notes that may still link to the old name, because they could not be read or written, are marked as read-only, are symbolic links to a file outside of the vault, are not UTF-8, were saved again and again meanwhile, or have a link or a part that cannot be read or changed, such as one with escaped brackets in a property. A folder that cannot be read is listed by its own path, with `/` at the end. Notes deleted meanwhile are not listed.
 
-`links_error` is `null`, or says why no links were updated at all. The note has its new name nevertheless.
+`links_error` is `null`, or says why no links were updated at all, such as with a `#`, `^`, `[` or `]` in the new name, to which no link can lead. The note has its new name nevertheless.
 
 A text saved while the links are rewritten is never replaced by an older one.
 

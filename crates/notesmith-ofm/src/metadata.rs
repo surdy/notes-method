@@ -7,6 +7,7 @@
 use crate::address::{file_in_vault, in_vault, meaning, part, shown};
 use crate::chars::is_white_space;
 use crate::footnote::{self, Footnotes, lower_case};
+use crate::places::LinkPlace;
 use crate::properties::{Data, List, Mapping, Properties};
 use crate::source::{Steps, offset};
 use crate::tag;
@@ -910,6 +911,50 @@ pub fn wikilinks_in(text: &str) -> Result<Vec<LinkInText>, Refusal> {
         from = start + length;
     }
     Ok(found)
+}
+
+/// Where the text of a property says to which files its links lead: the address of one that is a Markdown link as a whole, or else all of
+/// [`wikilinks_in`]. The ranges are those of the text.
+pub fn link_places_in_property(text: &str) -> Result<Vec<LinkPlace>, Refusal> {
+    let mut places = Vec::new();
+    let mut add = |range: Range<usize>, link: &str, is_address| {
+        let file = wikilink::path(link);
+        if file.is_empty() {
+            return Ok(());
+        }
+        places.try_reserve(1).map_err(|_| Refusal::OutOfMemory)?;
+        places.push(LinkPlace {
+            range,
+            file: file.to_string(),
+            is_address,
+        });
+        Ok(())
+    };
+    let steps = &mut Steps::default();
+    if let Some((shown, address)) = markdown_link(text, steps)
+        && let Some(link) = in_vault(address)?
+    {
+        // Between `](` and the address there is only white space and `<`.
+        let from = "[".len() + shown.len() + "](".len();
+        let start = from
+            + text
+                .get(from..)
+                .and_then(|rest| rest.find(address))
+                .unwrap_or_default();
+        let length = address.find('#').unwrap_or(address.len());
+        add(start..start + length, &link, true)?;
+        return Ok(places);
+    }
+    for link in wikilinks_in(text)? {
+        let source = text.get(link.span.clone()).unwrap_or_default();
+        let target = wikilink::parts(source).target;
+        add(
+            link.span.start + target.start..link.span.start + target.end,
+            &link.link,
+            false,
+        )?;
+    }
+    Ok(places)
 }
 
 /// The text and the address, if all of it is `[text](address "title")`. The first `](` counts with which it is one.

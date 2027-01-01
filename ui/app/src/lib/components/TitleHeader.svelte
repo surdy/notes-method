@@ -7,7 +7,8 @@
 		hasFrontmatterTitle,
 		oldLinksNotice,
 		renameNoteWhenSaved,
-		validateName
+		validateName,
+		warningFor
 	} from '$lib/title-rename';
 	import { tabStore } from '$lib/tab-store.svelte';
 	import { LONG_TOAST_MS, toastStore } from '$lib/toast-store.svelte';
@@ -26,6 +27,8 @@
 	let inputEl = $state<HTMLInputElement | null>(null);
 	let error = $state<string | null>(null);
 	let saving = $state(false);
+	/** The name whose warning was shown. */
+	let warned: string | null = null;
 
 	let title = $derived(displayTitleFor({ path, frontmatter: frontmatter ?? undefined }));
 	let frontmatterTitle = $derived(hasFrontmatterTitle(frontmatter));
@@ -36,6 +39,7 @@
 		const stem = computeStem(path);
 		draft = stem ?? title;
 		error = null;
+		warned = null;
 		editing = true;
 		await tick();
 		inputEl?.focus();
@@ -48,7 +52,7 @@
 		draft = '';
 	}
 
-	async function commit() {
+	async function commit(isAsked = false) {
 		if (!editing || saving) return;
 		const trimmed = draft.trim();
 		const currentStem = computeStem(path) ?? '';
@@ -59,6 +63,12 @@
 		const validation = validateName(trimmed);
 		if (validation) {
 			error = validation;
+			return;
+		}
+		const warning = warningFor(trimmed);
+		if (warning && !(isAsked && warned === trimmed)) {
+			error = warning;
+			warned = trimmed;
 			return;
 		}
 		saving = true;
@@ -89,7 +99,7 @@
 	function onKeydown(event: KeyboardEvent) {
 		if (event.key === 'Enter') {
 			event.preventDefault();
-			void commit();
+			void commit(true);
 		} else if (event.key === 'Escape') {
 			event.preventDefault();
 			cancelEdit();

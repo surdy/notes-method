@@ -5,7 +5,8 @@ import {
 	hasFrontmatterTitle,
 	oldLinksNotice,
 	renameNoteWhenSaved,
-	validateName
+	validateName,
+	warningFor
 } from './title-rename';
 
 describe('computeStem', () => {
@@ -31,6 +32,13 @@ describe('computeStem', () => {
 
 	it('returns null when the file is just an extension', () => {
 		expect(computeStem('.md')).toBeNull();
+	});
+});
+
+describe('warningFor', () => {
+	it('says which names no link can have', () => {
+		for (const name of ['a #1', 'a^b', '[a', 'a]']) expect(warningFor(name)).toContain('No link can lead');
+		for (const name of ['a', "it's (1) & 100%", 'a | b']) expect(warningFor(name)).toBeNull();
 	});
 });
 

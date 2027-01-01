@@ -2499,6 +2499,48 @@ async fn rename_note_says_if_no_links_were_updated() {
     server.server.abort();
 }
 
+/// Whoever renames a note is promised that nothing but the links changes in others.
+#[tokio::test]
+async fn rename_note_changes_only_the_bytes_of_links() {
+    let text = |name: &str| {
+        format!(
+            "\u{feff}---\r\nz: \"[[{name}]]\" # why\r\n\r\na:   1.0\r\n---\r\n[[{name}|a]]  \r\n`[[Old]]` [b]({name}.md)\r\n\r\n\r\n"
+        )
+    };
+    let refused = "---\na: \"[[O\\u006cd]]\"\n---\n[[Old]]";
+    let server = TestServer::with_files(&[
+        ("Old.md", "# Old\n"),
+        ("A.md", &text("Old")),
+        ("B.md", refused),
+        ("New #1.md", ""),
+    ])
+    .await;
+    let rename = async |path: &str, name: &str| {
+        let url = server.url(&format!("/api/v/test-vault/notes-rename/{path}"));
+        let request = reqwest::Client::new().post(url);
+        let response = request
+            .json(&serde_json::json!({ "name": name }))
+            .send()
+            .await
+            .unwrap();
+        response.json::<serde_json::Value>().await.unwrap()
+    };
+    let body = rename("Old.md", "New").await;
+    assert_eq!(stored_note(&server, "A.md"), text("New"));
+    assert_eq!(body["references_rewritten"], 3);
+    assert_eq!(stored_note(&server, "B.md"), refused);
+    assert_eq!(body["notes_not_updated"], serde_json::json!(["B.md"]));
+
+    let body = rename("New.md", "New ^2").await;
+    assert!(server.root.join("New ^2.md").exists());
+    assert_eq!(stored_note(&server, "A.md"), text("New"));
+    assert_eq!(body["references_rewritten"], 0);
+    let error = body["links_error"].as_str().unwrap();
+    assert!(error.contains("no link can lead to"), "{error}");
+
+    server.server.abort();
+}
+
 #[tokio::test]
 async fn rename_note_renames_file_and_rewrites_wikilinks() {
     let server = TestServer::with_files(&[

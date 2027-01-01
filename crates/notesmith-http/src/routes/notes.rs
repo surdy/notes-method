@@ -2,6 +2,7 @@ use std::{
     collections::{BTreeSet, HashMap},
     fs,
     path::{Component, Path as StdPath},
+    sync::{Mutex, MutexGuard, PoisonError},
 };
 
 use axum::{
@@ -14,14 +15,14 @@ use notesmith_core::{Note, VaultEngine, VaultName, VaultPath};
 use notesmith_index::SearchResult;
 use notesmith_index::note_properties::note_properties;
 use notesmith_vault::{
-    Properties, WikilinkRewriteResult, append_text, apply_save_pipeline, keep_negative_zeros,
-    parse_note_with, rename_new, same_entry, set_told_properties, syntax::count_from_body,
+    Properties, append_text, apply_save_pipeline, keep_negative_zeros, parse_note_with, rename_new,
+    same_entry, set_told_properties, syntax::count_from_body,
 };
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
-use crate::changed_folders::{Changed, Follower};
+use crate::changed_folders::{Changed, Follower, in_place};
 use crate::events::{self, EventType, VaultEvent};
 use crate::server::SharedAppState;
 
@@ -167,12 +168,8 @@ pub struct RenameNoteRequest {
 pub struct RenameNoteResponse {
     pub from: String,
     pub to: String,
-    pub references_rewritten: usize,
-    /// Notes that may still have links to the old name, and folders that cannot be read. Those
-    /// end in `/`.
-    pub notes_not_updated: Vec<String>,
-    /// Why no links were updated at all, although the note has its new name.
-    pub links_error: Option<String>,
+    #[serde(flatten)]
+    pub links: LinksAnswer,
 }
 
 #[derive(Debug, Deserialize)]
@@ -186,6 +183,16 @@ pub struct RenameFolderResponse {
     pub to: String,
     pub folder_note_from: Option<String>,
     pub folder_note_to: Option<String>,
+}
+
+/// What became of the links to notes that have another name or place now.
+#[derive(Debug, Default, Serialize)]
+pub struct LinksAnswer {
+    pub references_rewritten: usize,
+    /// Notes that may still have links to the old place, and folders that cannot be read. Those end in `/`.
+    pub notes_not_updated: Vec<String>,
+    /// Why no links were updated at all, although the note or folder has moved.
+    pub links_error: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -855,6 +862,7 @@ pub async fn move_note(
 
     let from = VaultPath::new(note_path);
     let to = VaultPath::new(request.destination);
+    let _turn = one_at_a_time();
     vault
         .engine
         .move_path(&vault.root, &from, &to)
@@ -870,6 +878,46 @@ pub async fn move_note(
         from: from.to_string(),
         to: to.to_string(),
     }))
+}
+
+/// Renames and moves come one after the other, each with its links. Otherwise one of them would write links to where the other one
+/// has just taken the note away. Do not wait for anything else with it.
+fn one_at_a_time() -> MutexGuard<'static, ()> {
+    static TURN: Mutex<()> = Mutex::new(());
+    in_place(|| TURN.lock().unwrap_or_else(PoisonError::into_inner))
+}
+
+/// Obsidian writes links with these all the same, but none of them leads to the note.
+const NOT_IN_LINKS: [char; 4] = ['#', '^', '[', ']'];
+
+/// After notes or folders moved from the first path to the second. They stay there whatever becomes of the links.
+fn update_links(vault_root: &StdPath, moved: &[(&str, &str)]) -> LinksAnswer {
+    let error = |text: &str| LinksAnswer {
+        links_error: Some(text.to_string()),
+        ..LinksAnswer::default()
+    };
+    let is_note_without_links = |path: &str| {
+        let name = path.rsplit('/').next().unwrap_or(path);
+        path.ends_with(".md") && name.contains(NOT_IN_LINKS)
+    };
+    // If it had such a name before, no link led there, but those in the note itself have to follow.
+    let loses_links =
+        |(from, to): &(&str, &str)| is_note_without_links(to) && !is_note_without_links(from);
+    if moved.iter().any(loses_links) {
+        return error("no link can lead to a name with `#`, `^`, `[` or `]`");
+    }
+    match in_place(|| notesmith_vault::update_links(vault_root, moved)) {
+        Ok(updated) => LinksAnswer {
+            references_rewritten: updated.links,
+            notes_not_updated: updated.not_updated,
+            links_error: None,
+        },
+        Err(reason) => {
+            tracing::warn!("links were not updated after {moved:?}: {reason}");
+            // Not the reason itself, which has the path of the vault on this computer.
+            error("the vault folder could not be read")
+        }
+    }
 }
 
 pub async fn rename_note(
@@ -917,32 +965,15 @@ pub async fn rename_note(
         return Ok(Json(RenameNoteResponse {
             from,
             to,
-            references_rewritten: 0,
-            notes_not_updated: Vec::new(),
-            links_error: None,
+            links: LinksAnswer::default(),
         }));
     }
 
+    let _turn = one_at_a_time();
     rename_new(&from_abs, &to_abs)
         .map_err(|error| rename_error(error, "a note with that name already exists", &to))?;
 
-    // Rewrite wikilinks vault-wide. Best-effort: if rewrite fails we say so and
-    // continue — the rename has already succeeded and is not rolled back.
-    let mut links_error = None;
-    let old_stem = from_path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
-    let rewritten = if old_stem.is_empty() || old_stem == new_name {
-        WikilinkRewriteResult::default()
-    } else {
-        match notesmith_vault::rewrite_wikilinks(&vault.root, old_stem, &new_name) {
-            Ok(result) => result,
-            Err(error) => {
-                tracing::warn!("wikilink rewrite after rename failed for {from} -> {to}: {error}");
-                // Not the error itself, which has the path of the vault on this computer.
-                links_error = Some("the vault folder could not be read".to_string());
-                WikilinkRewriteResult::default()
-            }
-        }
-    };
+    let links = update_links(&vault.root, &[(&from, &to)]);
 
     events::emit(
         &state.event_tx,
@@ -950,13 +981,7 @@ pub async fn rename_note(
         VaultEvent::new(&vault_name, EventType::NoteMoved, &to),
     );
 
-    Ok(Json(RenameNoteResponse {
-        from,
-        to,
-        references_rewritten: rewritten.references_rewritten,
-        notes_not_updated: rewritten.not_updated,
-        links_error,
-    }))
+    Ok(Json(RenameNoteResponse { from, to, links }))
 }
 
 pub async fn rename_folder(
@@ -1020,6 +1045,7 @@ pub async fn rename_folder(
         }
     }
 
+    let _turn = one_at_a_time();
     rename_new(&from_abs, &to_abs)
         .map_err(|error| rename_error(error, "destination folder already exists", &to))?;
 
