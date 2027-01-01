@@ -157,6 +157,8 @@ pub struct MoveNoteRequest {
 pub struct MoveNoteResponse {
     pub from: String,
     pub to: String,
+    #[serde(flatten)]
+    pub links: LinksAnswer,
 }
 
 #[derive(Debug, Deserialize)]
@@ -183,6 +185,8 @@ pub struct RenameFolderResponse {
     pub to: String,
     pub folder_note_from: Option<String>,
     pub folder_note_to: Option<String>,
+    #[serde(flatten)]
+    pub links: LinksAnswer,
 }
 
 /// What became of the links to notes that have another name or place now.
@@ -868,6 +872,11 @@ pub async fn move_note(
         .move_path(&vault.root, &from, &to)
         .map_err(note_error)?;
 
+    let links = match from == to {
+        true => LinksAnswer::default(),
+        false => update_links(&vault.root, &[(from.as_str(), to.as_str())]).0,
+    };
+
     events::emit(
         &state.event_tx,
         &state.event_buffer,
@@ -877,6 +886,7 @@ pub async fn move_note(
     Ok(Json(MoveNoteResponse {
         from: from.to_string(),
         to: to.to_string(),
+        links,
     }))
 }
 
@@ -890,11 +900,15 @@ fn one_at_a_time() -> MutexGuard<'static, ()> {
 /// Obsidian writes links with these all the same, but none of them leads to the note.
 const NOT_IN_LINKS: [char; 4] = ['#', '^', '[', ']'];
 
-/// After notes or folders moved from the first path to the second. They stay there whatever becomes of the links.
-fn update_links(vault_root: &StdPath, moved: &[(&str, &str)]) -> LinksAnswer {
-    let error = |text: &str| LinksAnswer {
-        links_error: Some(text.to_string()),
-        ..LinksAnswer::default()
+/// After notes or folders moved from the first path to the second. They stay there whatever becomes of the links. Also
+/// the paths of the notes that have other links now: the watcher sees them, but only later.
+fn update_links(vault_root: &StdPath, moved: &[(&str, &str)]) -> (LinksAnswer, Vec<String>) {
+    let error = |text: &str| {
+        let answer = LinksAnswer {
+            links_error: Some(text.to_string()),
+            ..LinksAnswer::default()
+        };
+        (answer, Vec::new())
     };
     let is_note_without_links = |path: &str| {
         let name = path.rsplit('/').next().unwrap_or(path);
@@ -907,11 +921,14 @@ fn update_links(vault_root: &StdPath, moved: &[(&str, &str)]) -> LinksAnswer {
         return error("no link can lead to a name with `#`, `^`, `[` or `]`");
     }
     match in_place(|| notesmith_vault::update_links(vault_root, moved)) {
-        Ok(updated) => LinksAnswer {
-            references_rewritten: updated.links,
-            notes_not_updated: updated.not_updated,
-            links_error: None,
-        },
+        Ok(updated) => {
+            let answer = LinksAnswer {
+                references_rewritten: updated.links,
+                notes_not_updated: updated.not_updated,
+                links_error: None,
+            };
+            (answer, updated.notes)
+        }
         Err(reason) => {
             tracing::warn!("links were not updated after {moved:?}: {reason}");
             // Not the reason itself, which has the path of the vault on this computer.
@@ -973,7 +990,7 @@ pub async fn rename_note(
     rename_new(&from_abs, &to_abs)
         .map_err(|error| rename_error(error, "a note with that name already exists", &to))?;
 
-    let links = update_links(&vault.root, &[(&from, &to)]);
+    let (links, _) = update_links(&vault.root, &[(&from, &to)]);
 
     events::emit(
         &state.event_tx,
@@ -1079,10 +1096,29 @@ pub async fn rename_folder(
         folder_note_to = Some(target_folder_note_rel);
     }
 
+    // The note of the folder first, as it has another name too.
+    let mut moved = Vec::new();
+    if let (Some(from), Some(to)) = (&folder_note_from, &folder_note_to) {
+        moved.push((from.as_str(), to.as_str()));
+    }
+    moved.push((&from, &to));
+    let (links, notes) = update_links(&vault.root, &moved);
+
+    let came_from = |now: &str| {
+        moved.iter().find_map(|(from, to)| {
+            let below = now.strip_prefix(to)?;
+            (below.is_empty() || below.starts_with('/')).then(|| format!("{from}{below}"))
+        })
+    };
+
     // The watcher hears only of the folder, and later. The folder is renamed in any case.
     drop(state);
     let changed = Changed {
         folders: [from.clone(), to.clone()].into(),
+        moved: (notes.iter())
+            .filter_map(|now| Some((now.clone(), came_from(now)?)))
+            .collect(),
+        notes: notes.into_iter().collect(),
         ..Changed::default()
     };
     if let Some(Err(error)) = follower.map(|follower| follower.follow(&changed)) {
@@ -1094,6 +1130,7 @@ pub async fn rename_folder(
         to,
         folder_note_from,
         folder_note_to,
+        links,
     }))
 }
 

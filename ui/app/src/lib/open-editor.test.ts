@@ -79,11 +79,16 @@ describe('renameWhenSaved', () => {
 		expect(steps).toEqual(['lock', 'save', 'unlock']);
 	});
 
-	it('leaves an open note alone that stays where it is', async () => {
-		const save = vi.fn();
-		const { steps, run } = setup({ path: 'b/n.md', save });
-		await expect(run()).resolves.toBe('done');
-		expect(steps).toEqual(['rename', 'open done']);
+	it('saves an open note that stays where it is, as its links can change, but does not insist', async () => {
+		const failing = async () => {
+			throw new Error('conflict');
+		};
+		for (const save of [async () => {}, failing]) {
+			const { steps, run } = setup({ path: 'b/n.md', save });
+			await expect(run()).resolves.toBe('done');
+			expect(steps).toEqual(['save', 'rename', 'open done']);
+			unregister();
+		}
 	});
 
 	it('ends when the new path cannot be opened', async () => {

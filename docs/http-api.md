@@ -754,9 +754,14 @@ Move a note to another vault-relative path.
 ```json
 {
   "from": "Follow Up.md",
-  "to": "Customers/Acme/Follow Up.md"
+  "to": "Customers/Acme/Follow Up.md",
+  "references_rewritten": 2,
+  "notes_not_updated": [],
+  "links_error": null
 }
 ```
+
+Links to the note, and those in it, are updated so that each leads to the same note as before. Most stay as they are, as `[[Follow Up]]` leads there wherever the note is. The last three fields are those of [`notes-rename`](#post-apivvaultnotes-renamepath).
 
 A move never replaces anything. A move onto the same path changes nothing and answers `200`, and one that only changes the case of letters works on file systems that ignore case.
 
@@ -808,9 +813,9 @@ A text saved while the links are rewritten is never replaced by an older one.
 
 ### `POST /api/v/{vault}/folders-rename/{path...}`
 
-Rename a folder within its current parent folder. If the folder contains a same-name folder note, the daemon also renames that note to match the new folder name. Wikilinks and embeds are not rewritten: a link by name, such as `[[Kickoff]]`, still leads to its note, and one with the old folder in its path does not.
+Rename a folder within its current parent folder. If the folder contains a same-name folder note, the daemon also renames that note to match the new folder name. Links to the notes in it are updated as after [`notes-rename`](#post-apivvaultnotes-renamepath), and so are links of these notes that begin with `./` or `../`: a link that leads to its note anyway, such as `[[Kickoff]]`, stays, and one with the old folder gets the new one.
 
-When the answer comes, queries, search and links know the new paths. Semantic search follows with the next embedding pass, without computing the vectors again. Each note in the folder is announced with a `note.moved` event, or all of them with one `cache.rebuilt` event if there are more than 100. The daemon does the same for folders that are renamed, moved, deleted or added outside of Notesmith.
+When the answer comes, queries, search and links know the new paths. Semantic search follows with the next embedding pass, without computing the vectors again. Each note in the folder is announced with a `note.moved` event, and each whose links were updated, there or elsewhere, with `note.updated` (for a moved one after its `note.moved`); or all of them with one `cache.rebuilt` event if there are more than 100 events. The daemon does the same for folders that are renamed, moved, deleted or added outside of Notesmith.
 
 **Request body:**
 ```json
@@ -825,7 +830,10 @@ When the answer comes, queries, search and links know the new paths. Semantic se
   "from": "Customers/Acme",
   "to": "Customers/Globex",
   "folder_note_from": "Customers/Acme/Acme.md",
-  "folder_note_to": "Customers/Globex/Globex.md"
+  "folder_note_to": "Customers/Globex/Globex.md",
+  "references_rewritten": 4,
+  "notes_not_updated": [],
+  "links_error": null
 }
 ```
 

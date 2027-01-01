@@ -30,6 +30,7 @@ export interface WriteNoteResponse {
 
 /** What became of the links to what has another name now. */
 export interface LinksAnswer {
+	/** Older daemons do not say it for folders. */
 	references_rewritten?: number;
 	/** Notes that may still link to the old name, and folders, which end in `/`. Older daemons do not say. */
 	notes_not_updated?: string[];
@@ -37,7 +38,7 @@ export interface LinksAnswer {
 	links_error?: string | null;
 }
 
-export interface RenameFolderResponse {
+export interface RenameFolderResponse extends LinksAnswer {
 	from: string;
 	to: string;
 	folder_note_from: string | null;
