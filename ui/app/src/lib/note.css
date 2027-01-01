@@ -24,8 +24,21 @@
 }
 
 /* The parts of a very long paragraph, see `long-lines.ts`. Only its first line has the indentation, and only its last one is the last. */
-.note-page .line-rest {
-	unicode-bidi: inherit;
+.note-page .line-turned {
+	unicode-bidi: bidi-override;
+}
+
+.note-page .line-own {
+	unicode-bidi: plaintext;
+}
+
+/* The line goes on with the direction that its first letter gave it. */
+.note-page .line-ltr::before {
+	content: '\200e';
+}
+
+.note-page .line-rtl::before {
+	content: '\200f';
 }
 
 .note-page .line-rest:not(.line-indented) {

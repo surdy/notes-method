@@ -167,6 +167,31 @@ describe('long lines', () => {
 		expect(details.querySelectorAll('.line-rest')).toHaveLength(1);
 	});
 
+	it('go on in the direction that their first letter gave them', async () => {
+		const own = async (text: string) => {
+			const element = await part(`<p style="unicode-bidi: plaintext">${text}</p>`);
+			return [...element.querySelectorAll('p div')].map((it) => ({ classes: it.className, text: it.textContent! }));
+		};
+		const hebrew = '<b>\u05d0</b><i>\u05d1</i> \u05d2'.repeat(4000);
+		const [first, ...rest] = await own(`a ${hebrew}`);
+		expect(first.classes).toBe('line-own');
+		expect(rest.length).toBeGreaterThan(3);
+		for (const { classes, text } of rest) {
+			expect(classes).toBe('line-rest line-own line-ltr');
+			// A space behind the sign of the direction would be seen.
+			expect(text).toMatch(/^\S/);
+		}
+		// Where the first letter is no other one, nothing is needed.
+		for (const { classes } of (await own(`1 ${hebrew}`)).slice(1)) expect(classes).toBe('line-rest line-own');
+		const after = await own(`a ${hebrew}<br>${hebrew}`);
+		expect(after.at(-1)!.classes).toBe('line-rest line-own');
+		const turned = await part(`<p><bdo dir="rtl">${ARABIC.repeat(20_000)}</bdo></p>`);
+		expect(turned.querySelectorAll('.line-turned').length).toBeGreaterThan(3);
+		const around = await part(`<blockquote style="unicode-bidi: bidi-override"><p>${ARABIC.repeat(20_000)}</p></blockquote>`);
+		expect(around.querySelectorAll('.line-rest').length).toBeGreaterThan(3);
+		expect(around.querySelectorAll('.line-turned')).toHaveLength(0);
+	});
+
 	it('are not parted at each element where the letters are slow', async () => {
 		const count = async (text: string) => {
 			const element = await part(`<div style="columns: 4"><p style="columns: 4; font-variant: small-caps">${text}</p></div>`);

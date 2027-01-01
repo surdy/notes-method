@@ -343,6 +343,15 @@ it('knows where the reader wants to be', async () => {
 	expect(list!.childElementCount).toBe(5000);
 });
 
+it('keeps the direction of each line of code, also in parts', async () => {
+	const line = `a ${'\u05d0\u05d1\u05d2 '.repeat(30_000)}`;
+	const { element } = await shown(answer(`<pre dir="auto"><code>${line}\n${line.slice(2)}</code></pre>`));
+	const classes = [...element.querySelectorAll('pre div')].map((it) => it.className);
+	expect(classes[1]).toBe('line-rest line-own line-ltr');
+	expect(classes.at(-1)).toBe('line-rest line-own');
+	expect(element.querySelector('pre')!.dir).toBe('auto');
+}, 60_000);
+
 it('says the direction of a long text itself', async () => {
 	const long = '<p dir="auto">abc</p>'.repeat(101);
 	const page = async (start: string) => (await shown(answer(`<div dir="auto">${start}${long}</div>`))).element;

@@ -3,7 +3,7 @@
  * is, and the rest is parted into blocks, each of which is laid out for itself. All of the text stays, and only the last line
  * of each part can end earlier. The same for `details` with very much in it.
  */
-import { BLOCKS, hasColumns, IN_COLUMNS, LayoutCost, LETTERS, LineCost, LINES, lookOf, NARROW, narrowness, WHOLE, type Lines, type Look } from './layout-cost';
+import { BLOCKS, directionOfText, hasColumns, IN_COLUMNS, LayoutCost, LETTERS, LineCost, LINES, lookOf, NARROW, narrowness, WHOLE, type Lines, type Look } from './layout-cost';
 
 /** The work of each block. In columns it is less, as the browser lays them out again and again. */
 const STRETCH = 20_000;
@@ -40,6 +40,8 @@ type Parting = {
 	indent: Indent;
 	/** Whether its style says something about the last line. */
 	hasLastLine: boolean;
+	/** Each of its lines has the direction of its first letter, up to a break. */
+	hasOwnDirections: boolean;
 	/** Of the letters in the block that is open. */
 	cost: LineCost;
 	/** What is around the texts in an element. */
@@ -72,7 +74,11 @@ export async function partLongLines(root: ParentNode & Node, pause: () => Promis
 	const first = [...root.childNodes].find((node) => !isSpace(node));
 	if (first && endsLine(first)) [line.isOpen, line.last] = [false, null];
 	else if (first && line.last) parents.add(root);
-	for (const parent of parents) await partLine(parent, partingOf(parent, parent === root ? line : null, works, pause));
+	for (const parent of parents) {
+		const parting = partingOf(parent, parent === root ? line : null, works, pause);
+		await partLine(parent, parting);
+		if (parting.hasOwnDirections) tellDirections(parent);
+	}
 	if (parents.has(root)) return;
 	const last = [...root.childNodes].findLast((node) => !isSpace(node));
 	if (last) line.isOpen = !endsLine(last) && !endsWithBreak(last);
@@ -110,9 +116,10 @@ function partingOf(parent: Node, line: Line | null, works: Map<Node, number>, pa
 	const isInside = /inside/.test(styleAt(parent, 'list-style-position') || styleAt(parent, 'list-style'));
 	const needsBlock = nameOf(parent) === 'li' && parseFloat(indent.size) > 0 && !isInside && ![...parent.childNodes].some(endsLine);
 	// What is in no block cannot have a last line that is unlike that of the paragraph.
-	const keeps = !line && !hasLastLine && !needsBlock;
+	const hasOwnDirections = bidiOf(parent) === 'plaintext';
+	const keeps = !line && !hasLastLine && !needsBlock && !hasOwnDirections;
 	const state = { left: keeps ? most : 0, room: MOST_NODES, isFirst: !line };
-	return { works, pause, most, line: line ?? { isOpen: false, last: null }, keeps, ...state, indent, hasLastLine, cost: new LineCost(), rooms: new Map() };
+	return { works, pause, most, line: line ?? { isOpen: false, last: null }, keeps, ...state, indent, hasLastLine, hasOwnDirections, cost: new LineCost(), rooms: new Map() };
 }
 
 /** The line ends with an element that is a block itself. */
@@ -122,8 +129,9 @@ function endLine(it: Parting) {
 }
 
 /** A block goes on with the line before it, unless that ends with a break. */
-function goOn(it: Parting, block: Element) {
+function goOn(it: Parting, block: Element, parent: Node) {
 	const { line, indent } = it;
+	if (isTurned(parent)) block.classList.add('line-turned');
 	if (!it.isFirst) asRest(block, indent, line.isOpen);
 	it.isFirst = false;
 	if (!line.isOpen) return;
@@ -137,6 +145,95 @@ function asRest(block: HTMLElement | Element, { isHanging, isEachLine, size }: I
 	block.classList.add('line-rest');
 	if (isEachLine && !isOpen) block.classList.add('line-indented');
 	else if (isHanging) (block as HTMLElement).style.cssText = `text-indent: 0px; margin-inline-start: ${size}`;
+}
+
+/** Elements that get `dir="auto"` when they are complete. */
+export const autos = new WeakSet<Element>();
+
+/** What the element itself says about the order of its letters. */
+function bidiOf(node: Node): string {
+	const own = node instanceof HTMLElement ? node.style.getPropertyValue('unicode-bidi') : '';
+	if (own || !(node instanceof HTMLElement)) return own;
+	// So it is in browsers.
+	if (node.localName === 'pre' && (node.dir === 'auto' || autos.has(node))) return 'plaintext';
+	if (node.localName === 'bdo') return 'isolate-override';
+	return node.localName === 'bdi' || node.hasAttribute('dir') ? 'isolate' : '';
+}
+
+/** Whether each line break in the text ends a line. */
+function isAsWritten(text: Node): boolean {
+	for (let node = text.parentNode; node instanceof HTMLElement; node = node.parentNode) {
+		const own = node.style.getPropertyValue('white-space');
+		if (own && !/^(?:inherit|unset)$/.test(own)) return /pre|break-spaces/.test(own);
+		if (node.localName === 'pre') return true;
+	}
+	return false;
+}
+
+/** Whether all letters there have the direction of the element. A block in it would not go by that. */
+function isTurned(parent: Node): boolean {
+	for (let node: Node | null = parent; node; node = node.parentNode) {
+		const own = bidiOf(node);
+		if (own && !/^(?:normal|embed)$/.test(own)) return own.includes('override');
+		if (endsLine(node)) return false;
+	}
+	return false;
+}
+
+/** What gives a line its direction, or ends it. Browsers look into `<bdi>` for that, too. */
+const STRONG = /[\p{L}\p{Nl}\p{Mc}\u061c\u200e\u200f\n]/gu;
+const directionOfLetter = (letter: string) => (/[\u061c\u200f]/.test(letter) ? 'rtl' : (directionOfText(letter) ?? 'ltr'));
+
+type Direction = 'ltr' | 'rtl' | null;
+
+/**
+ * With `plaintext`, a line has the direction of its first letter, and so have those that go on with it. In a block of its own it
+ * would go by the first letter of the block, so a sign of the direction comes before that, where it is another one.
+ */
+function tellDirections(parent: Node) {
+	let line: Direction = null;
+	/** The blocks that the line is in, each with its own first letter. */
+	let parts: { block: Element; own: Direction }[] = [];
+	const end = () => {
+		for (const { block, own } of parts) {
+			if (!line || own === line) continue;
+			block.classList.add(`line-${line}`);
+			// Behind the sign, a space would be shown. Between two blocks there is none.
+			const first = document.createTreeWalker(block, NodeFilter.SHOW_TEXT).nextNode();
+			const spaces = first instanceof Text && !isAsWritten(first) ? /^[ \t\n\r\f]+/.exec(first.data)?.[0] : null;
+			if (!spaces) continue;
+			(first as Text).data = (first as Text).data.slice(spaces.length);
+			block.before(spaces);
+		}
+		[line, parts] = [null, []];
+	};
+	const read = (node: Node) => {
+		const isOurs = node instanceof Element && blocks.has(node);
+		if (node instanceof Text) {
+			const keepsBreaks = isAsWritten(node);
+			/** Nothing in the rest of the text can matter. */
+			const isKnown = () => !keepsBreaks && line && (!parts.length || parts.at(-1)!.own);
+			if (isKnown()) return;
+			for (const [letter] of node.data.matchAll(STRONG)) {
+				if (letter === '\n') {
+					if (keepsBreaks) end();
+					continue;
+				}
+				line ??= directionOfLetter(letter);
+				if (parts.length) parts.at(-1)!.own ??= directionOfLetter(letter);
+				if (isKnown()) return;
+			}
+			return;
+		}
+		if (nameOf(node) === 'br' || (!isOurs && endsLine(node))) return end();
+		if (isOurs) {
+			(node as Element).classList.add('line-own');
+			parts.push({ block: node as Element, own: null });
+		} else if (WHOLE.has(nameOf(node)) || nameOf(node) === 'button') return;
+		for (const child of [...node.childNodes]) read(child);
+	};
+	for (const child of [...parent.childNodes]) read(child);
+	end();
 }
 
 /** In an inline element, as an embedded note is. */
@@ -156,7 +253,7 @@ async function partLine(parent: Node, it: Parting) {
 		} else {
 			const isEnd = endsWithBreak(group.at(-1)!);
 			const block = wrap(group);
-			goOn(it, block);
+			goOn(it, block, parent);
 			[line.isOpen, line.last] = [!isEnd, isEnd ? null : block];
 		}
 		[group, sum, it.cost] = [[], 0, new LineCost()];
@@ -233,6 +330,7 @@ function partDetails(details: Element) {
 				const isOpen = !endsLine(part[at - 1]) && !endsWithBreak(part[at - 1]);
 				const block = wrap(start);
 				asRest(block, indent, isOpen);
+				if (isTurned(details)) block.classList.add('line-turned');
 				if (isOpen) goesOn.add(block);
 			}
 			if (all.length > 0) wrap(all);
@@ -288,7 +386,7 @@ async function partText(text: Text, it: Parting) {
 		block.textContent = data.slice(start, end);
 		blocks.add(block);
 		parts.push(block);
-		goOn(it, block);
+		goOn(it, block, text.parentNode!);
 		[line.isOpen, line.last] = [true, block];
 	}
 	it.cost = new LineCost();
@@ -365,7 +463,7 @@ export function copyWhole(event: ClipboardEvent, note: Element | undefined) {
 		} else if (before) {
 			const spaces = before.spaces + /^[ \t\n\r\f]*/.exec(written)![0];
 			const breaks = breaksAtStart(before.border, range);
-			text += (isAsWritten(before.border) ? spaces : spaces && !breaks ? ' ' : '') + breaks;
+			text += (isShownAsWritten(before.border) ? spaces : spaces && !breaks ? ' ' : '') + breaks;
 			shown = shown.replace(/^[ \t\n\r\f]+/, '');
 		}
 		if (border) {
@@ -381,7 +479,7 @@ export function copyWhole(event: ClipboardEvent, note: Element | undefined) {
 	event.preventDefault();
 }
 
-const isAsWritten = (element: Element) => /pre|break-spaces/.test(getComputedStyle(element).whiteSpace);
+const isShownAsWritten = (element: Element) => /pre|break-spaces/.test(getComputedStyle(element).whiteSpace);
 
 /** For each `<br>` that is before any text, as in `<b> <br></b>`. */
 function breaksAtStart(block: Element, range: Range): string {
