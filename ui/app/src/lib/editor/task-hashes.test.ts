@@ -33,8 +33,12 @@ describe('buildTaskHashes', () => {
 		});
 	});
 
-	it('gives none if the editor and the daemon do not see the same lines', () => {
-		expect(hashes('- [ ] a\r- [ ] b\n\n- [ ] b\n', [1, 3])).toEqual({});
+	it('gives none to a line of the daemon that is two for the editor, and leaves the others theirs', () => {
+		expect(hashes('- [ ] a\r- [ ] b\n\n- [ ] c\n', [1, 3])).toEqual({ '- [ ] c': 'hash of 3' });
+	});
+
+	it('knows the first line of a file with a byte order mark', () => {
+		expect(hashes('\uFEFF- [ ] a\r\n', [1])).toEqual({ '- [ ] a': 'hash of 1' });
 	});
 });
 

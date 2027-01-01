@@ -398,6 +398,343 @@ async fn filing_a_note_changes_only_the_lines_of_its_rule() {
 }
 
 #[tokio::test]
+async fn if_one_note_cannot_be_filed_none_is() {
+    let server = Server::start().await;
+    fs::write(
+        server.root.join(".notesmith/routing.yaml"),
+        "version: 1\nrules:\n  - id: file\n    when:\n      path: \"*.md\"\n    then:\n      move_to: \"Out/{{ filename }}\"\n      set_fields:\n        state: filed\n",
+    )
+    .unwrap();
+    let note = "---\nstate: new\n---\n";
+    server.put(note);
+    for (other, status) in [
+        ("text", StatusCode::UNPROCESSABLE_ENTITY),
+        (
+            "---\nstate: &x 1\nb: *x\n---\n",
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+        ("---\nstate: [\n---\n", StatusCode::UNPROCESSABLE_ENTITY),
+        (note, StatusCode::CONFLICT),
+    ] {
+        fs::write(server.root.join("o.md"), other).unwrap();
+        if status == StatusCode::CONFLICT {
+            fs::create_dir_all(server.root.join("Out")).unwrap();
+            fs::write(server.root.join("Out/o.md"), "mine").unwrap();
+        }
+        let body = json!({ "paths": ["n.md", "o.md"] });
+        let answer = server.send(Method::POST, "route/apply", &body).await;
+        assert_eq!(answer.0, status, "{other:?} {}", answer.1);
+        assert_eq!(server.text("n.md"), note);
+        assert_eq!(server.text("o.md"), other);
+        assert!(!server.root.join("Out/n.md").exists());
+    }
+
+    // Two for one place, and one that is named twice.
+    fs::remove_dir_all(server.root.join("Out")).unwrap();
+    fs::create_dir_all(server.root.join("In")).unwrap();
+    fs::write(server.root.join("In/n.md"), note).unwrap();
+    let body = json!({ "paths": ["n.md", "In/n.md"] });
+    let answer = server.send(Method::POST, "route/apply", &body).await;
+    assert_eq!(answer.0, StatusCode::CONFLICT, "{}", answer.1);
+    assert_eq!(server.text("n.md"), note);
+    let body = json!({ "paths": ["n.md", "o.md", "n.md"] });
+    let (status, answer) = server.send(Method::POST, "route/apply", &body).await;
+    assert!(status.is_success(), "{answer}");
+    assert_eq!(answer["routed"], 2);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn two_notes_of_a_request_never_get_the_same_place() {
+    let server = Server::start().await;
+    let rule = |mode: &str| {
+        format!(
+            "  - id: {mode}\n    on_exists: {mode}\n    when:\n      mode: {mode}\n    then:\n      move_to: \"{{{{ to }}}}\"\n"
+        )
+    };
+    let rules = ["skip", "rename", "overwrite"].map(rule).concat();
+    let rules = format!("version: 1\nrules:\n{rules}");
+    fs::write(server.root.join(".notesmith/routing.yaml"), rules).unwrap();
+    let path = |name: &str| server.root.join(name);
+    std::os::unix::fs::symlink("Out", path("link")).unwrap();
+
+    // `Out/old.md` is there. Without places the request is refused.
+    type Note<'a> = (&'a str, &'a str, &'a str);
+    let cases: &[([Note; 2], Option<[&str; 2]>)] = &[
+        (
+            [
+                ("a.md", "rename", "Out/old.md"),
+                ("b.md", "skip", "Out/old (1).md"),
+            ],
+            None,
+        ),
+        (
+            [
+                ("a.md", "rename", "Out/old.md"),
+                ("b.md", "overwrite", "Out/old (1).md"),
+            ],
+            None,
+        ),
+        (
+            [
+                ("a.md", "rename", "Out/old.md"),
+                ("b.md", "rename", "Out/old (1).md"),
+            ],
+            Some(["Out/old (1).md", "Out/old (1) (1).md"]),
+        ),
+        (
+            [
+                ("a.md", "rename", "Out/old.md"),
+                ("b.md", "rename", "link/old.md"),
+            ],
+            Some(["Out/old (1).md", "link/old (2).md"]),
+        ),
+        (
+            [("a.md", "skip", "Out/n.md"), ("b.md", "skip", "Out/./n.md")],
+            None,
+        ),
+        (
+            [("a.md", "skip", "new/n.md"), ("b.md", "skip", "new/./n.md")],
+            None,
+        ),
+        (
+            [
+                ("a.md", "skip", "Out/n.md"),
+                ("b.md", "overwrite", "link/n.md"),
+            ],
+            None,
+        ),
+        (
+            [
+                ("a.md", "overwrite", "Out/n.md"),
+                ("b.md", "overwrite", "Out/n.md"),
+            ],
+            None,
+        ),
+        (
+            [
+                ("a.md", "overwrite", "Out/old.md"),
+                ("b.md", "overwrite", "link//old.md"),
+            ],
+            None,
+        ),
+        (
+            [
+                ("a.md", "overwrite", "Out/old.md"),
+                ("b.md", "rename", "Out/old.md"),
+            ],
+            Some(["Out/old.md", "Out/old (1).md"]),
+        ),
+        // The place of one that is filed later, before, or stays.
+        (
+            [("a.md", "overwrite", "b.md"), ("b.md", "skip", "Out/n.md")],
+            None,
+        ),
+        (
+            [("a.md", "rename", "b.md"), ("b.md", "skip", "Out/n.md")],
+            Some(["b (1).md", "Out/n.md"]),
+        ),
+        (
+            [("b.md", "skip", "Out/n.md"), ("a.md", "skip", "b.md")],
+            Some(["Out/n.md", "b.md"]),
+        ),
+        (
+            [("a.md", "skip", "a.md"), ("b.md", "overwrite", "a.md")],
+            None,
+        ),
+        (
+            [("a.md", "overwrite", "b.md"), ("b.md", "skip", "b.md")],
+            None,
+        ),
+        // One in the other.
+        (
+            [
+                ("a.md", "skip", "Out/n.md"),
+                ("b.md", "rename", "Out/n.md/b.md"),
+            ],
+            None,
+        ),
+        (
+            [
+                ("a.md", "skip", "Out/n.md"),
+                ("b.md", "skip", "Out/n.md/b.md"),
+            ],
+            None,
+        ),
+        (
+            [
+                ("a.md", "skip", "Out/n.md/b.md"),
+                ("b.md", "skip", "Out/n.md"),
+            ],
+            None,
+        ),
+        (
+            [("a.md", "skip", "Out/a.md"), ("b.md", "skip", "a.md/b.md")],
+            None,
+        ),
+    ];
+    for (notes, places) in cases {
+        for folder in ["Out", "new"] {
+            let _ = fs::remove_dir_all(path(folder));
+        }
+        for name in ["a.md", "b.md", "b (1).md"] {
+            let _ = fs::remove_file(path(name));
+        }
+        fs::create_dir(path("Out")).unwrap();
+        fs::write(path("Out/old.md"), "old").unwrap();
+        let text = |(name, mode, to): &Note| format!("---\nmode: {mode}\nto: {to}\n---\n{name}");
+        for note in notes {
+            fs::write(path(note.0), text(note)).unwrap();
+        }
+        let body = json!({ "paths": notes.map(|it| it.0) });
+        let (status, answer) = server.send(Method::POST, "route/apply", &body).await;
+        let found = places.unwrap_or(notes.map(|it| it.0));
+        assert_eq!(status.is_success(), places.is_some(), "{notes:?}: {answer}");
+        assert!(!status.is_server_error(), "{notes:?}: {answer}");
+        for (note, place) in notes.iter().zip(found) {
+            assert_eq!(server.text(place), text(note), "{notes:?}");
+        }
+        if places.is_none() {
+            assert_eq!(server.text("Out/old.md"), "old", "{notes:?}");
+            assert_eq!(fs::read_dir(path("Out")).unwrap().count(), 1, "{notes:?}");
+        } else {
+            assert_eq!(answer["routed"], 2);
+            assert_eq!(answer["results"][1]["to"], found[1]);
+        }
+    }
+
+    // One note by two names.
+    fs::write(path("c.md"), "---\nmode: skip\nto: Out/c.md\n---\n").unwrap();
+    let body = json!({ "paths": ["c.md", "./c.md"] });
+    let (status, answer) = server.send(Method::POST, "route/apply", &body).await;
+    assert!(status.is_success(), "{answer}");
+    assert_eq!(answer["routed"], 1);
+}
+
+/// What the move itself would refuse.
+#[cfg(unix)]
+#[tokio::test]
+async fn if_one_note_may_not_be_changed_or_moved_none_is_filed() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    let server = Server::start().await;
+    fs::write(
+        server.root.join(".notesmith/routing.yaml"),
+        "version: 1\nrules:\n  - id: file\n    when:\n      field_exists: to\n    then:\n      move_to: \"{{ to }}/{{ filename }}\"\n",
+    )
+    .unwrap();
+    let note = |to: &str| format!("---\nto: {to}\n---\n");
+    let path = |name: &str| server.root.join(name);
+    let allow = |name: &str, mode| {
+        fs::set_permissions(path(name), fs::Permissions::from_mode(mode)).unwrap();
+    };
+    for folder in ["closed", "here"] {
+        fs::create_dir(path(folder)).unwrap();
+    }
+    let outside = TempDir::new().unwrap();
+    symlink(outside.path(), path("link")).unwrap();
+    symlink(outside.path().join("gone"), path("dead")).unwrap();
+    fs::write(path("file"), "").unwrap();
+    for (name, to) in [
+        ("read-only.md", "Out"),
+        ("closed/n.md", "Out"),
+        ("into-closed.md", "closed"),
+        ("into-new-in-closed.md", "closed/a/b"),
+        ("onto-file.md", "file"),
+        ("out.md", "link"),
+        ("onto-dead.md", "dead"),
+        ("up.md", "'..'"),
+    ] {
+        fs::write(path(name), note(to)).unwrap();
+    }
+    allow("read-only.md", 0o444);
+    allow("closed", 0o555);
+    let is_root = fs::write(path("closed/x"), "").is_ok();
+    for (name, wanted) in [
+        ("read-only.md", StatusCode::FORBIDDEN),
+        ("closed/n.md", StatusCode::FORBIDDEN),
+        ("into-closed.md", StatusCode::FORBIDDEN),
+        ("into-new-in-closed.md", StatusCode::FORBIDDEN),
+        ("onto-file.md", StatusCode::BAD_REQUEST),
+        ("up.md", StatusCode::BAD_REQUEST),
+        ("onto-dead.md", StatusCode::BAD_REQUEST),
+    ] {
+        if is_root && name.contains("closed") {
+            continue;
+        }
+        fs::write(path("first.md"), note("Out")).unwrap();
+        let body = json!({ "paths": ["first.md", name] });
+        let (status, answer) = server.send(Method::POST, "route/apply", &body).await;
+        assert_eq!(status, wanted, "{name}: {answer}");
+        assert_eq!(server.text("first.md"), note("Out"), "{name}");
+        assert!(!path("Out").exists(), "{name}");
+    }
+    allow("closed", 0o755);
+
+    // A link to a folder is how notes are kept elsewhere.
+    let body = json!({ "paths": ["first.md", "out.md"] });
+    let (status, answer) = server.send(Method::POST, "route/apply", &body).await;
+    assert!(status.is_success(), "{answer}");
+    assert_eq!(server.text("Out/first.md"), note("Out"));
+    assert!(outside.path().join("out.md").exists());
+}
+
+#[tokio::test]
+async fn who_changes_the_tags_changes_those_that_count() {
+    let server = Server::start().await;
+    let own = "Tags: [a, b]\nx: 1\ntags: [a, c]\n";
+    for (asked, wanted) in [
+        (
+            json!({ "tags": ["a", "c"] }),
+            "Tags: [a, c]\nx: 1\ntags: [a, c]\n",
+        ),
+        (json!({ "TAGS": ["d"] }), "Tags: [d]\nx: 1\ntags: [a, c]\n"),
+        (json!({ "tags": ["a", "b"] }), own),
+        (
+            json!({ "Tags": ["a", "b"], "x": 1, "tags": ["a", "c"] }),
+            own,
+        ),
+        (
+            json!({ "Tags": ["a", "b"], "tags": ["d"] }),
+            "Tags: [a, b]\nx: 1\ntags: [d]\n",
+        ),
+        // Only the tags are looked up like this.
+        (
+            json!({ "X": 2 }),
+            "Tags: [a, b]\nx: 1\ntags: [a, c]\nX: 2\n",
+        ),
+    ] {
+        server.put(&format!("---\n{own}---\n"));
+        let body = json!({ "frontmatter": asked });
+        hash_in(server.send(Method::PATCH, "notes/n.md", &body).await);
+        let found = server.text("n.md");
+        assert!(
+            found.starts_with(&format!("---\n{wanted}created: ")),
+            "{asked}: {found}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn tags_keep_the_name_that_the_note_has() {
+    let server = Server::start().await;
+    for (note, wanted) in [
+        ("Tags: [a]\nb: 1\n", "Tags: [c]\nb: 1\n"),
+        ("b: 1\ntags: a\n", "b: 1\ntags:\n- c\n"),
+        ("b: 1\n", "b: 1\ntags:\n- c\n"),
+    ] {
+        server.put(&format!("---\n{note}---\n"));
+        let body = json!({ "frontmatter": { "tags": ["c"] } });
+        hash_in(server.send(Method::PATCH, "notes/n.md", &body).await);
+        let found = server.text("n.md");
+        assert!(
+            found.starts_with(&format!("---\n{wanted}created: ")),
+            "{found}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn a_new_note_has_its_text_byte_for_byte() {
     let server = Server::start().await;
     for (at, text) in ["", "a", "a  \n\n\n", "a  \r\n\tb\t", "---\n", "a\rb", "a\r"]
@@ -498,6 +835,12 @@ async fn who_is_told_that_a_value_was_set_finds_it() {
                 assert_eq!(found, note);
             } else if is_told {
                 assert_eq!(any_value::lines(&found, "k"), format!("k:{old}"));
+            } else if old.contains("!t ") && new.contains(r#""topic""#) && new.starts_with('[') {
+                // The item comes back as it was told, without its tag, and so stays as it is written.
+                let kept = old.trim_matches([' ', '[', ']']);
+                assert!(any_value::lines(&found, "k").contains(kept), "{found}");
+                let (_, told) = server.send(Method::GET, "notes/n.md", &Value::Null).await;
+                assert_eq!(told["frontmatter"]["k"].to_string(), *new);
             } else {
                 any_value::assert_is(&found, "k", (old, said), new);
             }
@@ -600,8 +943,66 @@ async fn a_negative_zero_is_told_and_can_become_zero() {
         let body = json!({ "frontmatter": { "k": new } });
         hash_in(server.send(Method::PATCH, "notes/n.md", &body).await);
         let (_, read) = server.send(Method::GET, "notes/n.md", &Value::Null).await;
-        assert_eq!(read["frontmatter"]["k"].to_string(), new.to_string());
+        // A whole number is told as one, as it is for Obsidian.
+        let whole = |text: &str| text.replace("0.0", "0");
+        let new = new.to_string();
+        let new: Vec<_> = new.split("-0.0").map(whole).collect();
+        let new = new.join("-0.0");
+        assert_eq!(read["frontmatter"]["k"].to_string(), new);
     }
+}
+
+/// The name of an entry can stand elsewhere in the note.
+#[tokio::test]
+async fn a_negative_zero_behind_an_alias_is_told_and_can_become_zero() {
+    let server = Server::start().await;
+    let note =
+        |zero: &str| format!("---\nroot: &root 2\nk: {{*root : {zero}, z: 7}}\ncreated: x\n---\nb");
+    server.put(&note("-0"));
+    let read = async || {
+        let (_, read) = server.send(Method::GET, "notes/n.md", &Value::Null).await;
+        read["frontmatter"]["k"].to_string()
+    };
+    assert_eq!(read().await, r#"{"2":-0.0,"z":7}"#);
+
+    let told = json!({ "frontmatter": { "k": { "2": -0.0, "z": 7 } } });
+    hash_in(server.send(Method::PATCH, "notes/n.md", &told).await);
+    let wanted = note("-0").replace("---\nb", "updated: ");
+    assert!(server.text("n.md").starts_with(&wanted));
+
+    let zero = json!({ "frontmatter": { "k": { "2": 0, "z": 7 } } });
+    hash_in(server.send(Method::PATCH, "notes/n.md", &zero).await);
+    assert_eq!(read().await, r#"{"2":0,"z":7}"#);
+    let found = server.text("n.md");
+    assert!(!found.contains("-0,"), "{found}");
+    assert!(found.contains("root: &root 2\n"), "{found}");
+}
+
+/// One odd value does not hide the others, and what is told of it can come back.
+#[tokio::test]
+async fn a_value_with_a_tag_of_yaml_is_told() {
+    let server = Server::start().await;
+    let note = "---\nk: !t x\nl: [!t y, 'z']\nm: 1\ncreated: x\n---\nb";
+    server.put(note);
+    let (_, read) = server.send(Method::GET, "notes/n.md", &Value::Null).await;
+    let told = &read["frontmatter"];
+    assert_eq!(
+        (&told["m"], &told["l"][1]),
+        (&json!(1), &json!("z")),
+        "{read}"
+    );
+    let body = json!({ "frontmatter": told });
+    hash_in(server.send(Method::PATCH, "notes/n.md", &body).await);
+    let found = server.text("n.md");
+    let wanted = note.replace("---\nb", "updated: ");
+    assert!(found.starts_with(&wanted), "{found}");
+
+    let mut items = told["l"].as_array().unwrap().clone();
+    items.push("new".into());
+    let body = json!({ "frontmatter": { "l": items } });
+    hash_in(server.send(Method::PATCH, "notes/n.md", &body).await);
+    let found = server.text("n.md");
+    assert!(found.contains("\nl: [!t y, 'z', new]\n"), "{found}");
 }
 
 #[tokio::test]

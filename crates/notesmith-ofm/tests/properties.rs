@@ -9,7 +9,9 @@ mod time;
 #[path = "common/yaml.rs"]
 mod yaml;
 
-use notesmith_ofm::metadata::{Metadata, NoProperties, count_for_yaml, extract};
+use notesmith_ofm::metadata::{
+    Metadata, NoProperties, count_for_yaml, extract, property_tags, wikilinks_in,
+};
 use notesmith_ofm::properties::{Data, Mapping, Value};
 use notesmith_ofm::{Kind, NoFiles, frontmatter, parse};
 
@@ -76,6 +78,10 @@ fn values() {
         ("1e3", "1000"),
         ("0x1F", "31"),
         ("010", "10"),
+        ("0777", "777"),
+        ("08", "8"),
+        ("-010", "-10"),
+        ("010.5", "10.5"),
         (".5", "0.5"),
         ("12345678901234567890", "12345678901234567000"),
         (".inf", "inf"),
@@ -1624,4 +1630,86 @@ fn fences_alone() {
     let many = format!("---\na: b\n---\n{}", "\n".repeat((1 << 22) + 1));
     assert!(parse(&many).is_err());
     assert_eq!(frontmatter(&many).unwrap().body, 13);
+}
+
+#[test]
+fn wikilinks_in_a_text() {
+    for (text, wanted) in [
+        ("a", &[][..]),
+        ("[[b]]", &["[[b]] b"]),
+        (
+            "see [[b]] and ![[c#d|e f]]!",
+            &["[[b]] b", "[[c#d|e f]] c#d = e f"],
+        ),
+        ("[[ b |  ]]", &["[[ b |  ]] b = "]),
+        ("`[[b]]` \\[[c]]", &["[[b]] b", "[[c]] c"]),
+        ("[[[b]]]", &["[[[b]] [b"]),
+        ("[[[[b]]", &["[[[b]] [b"]),
+        ("[[b [[c]]", &["[[c]] c"]),
+        ("[[]] [[b", &[]),
+        ("[[b\nc]] [[d]]", &["[[b\nc]] b\nc", "[[d]] d"]),
+        (
+            "[b](c.md) [[\u{fc}\u{a0}b]]",
+            &["[[\u{fc}\u{a0}b]] \u{fc} b"],
+        ),
+    ] {
+        let found = wikilinks_in(text).unwrap();
+        let found = found.iter().map(|it| {
+            let alias = it.alias.as_ref().map(|it| format!(" = {it}"));
+            format!(
+                "{} {}{}",
+                &text[it.span.clone()],
+                it.link,
+                alias.unwrap_or_default()
+            )
+        });
+        assert_eq!(found.collect::<Vec<_>>(), wanted, "{text:?}");
+    }
+    // One search ends where the next one starts.
+    let started = std::time::Instant::now();
+    assert!(wikilinks_in(&"[[a ".repeat(1 << 20)).unwrap().is_empty());
+    assert!(wikilinks_in(&"[".repeat(1 << 22)).unwrap().is_empty());
+    assert!(started.elapsed().as_secs() < 20, "{:?}", started.elapsed());
+}
+
+/// By what Obsidian says of a vault of notes with one of these each.
+#[test]
+fn tags_in_properties() {
+    for (yaml, wanted) in [
+        ("tags: [one, two]", &["one", "two"][..]),
+        ("tags: one", &["one"]),
+        ("tags: one two", &[]),
+        ("tags: one, two", &[]),
+        ("tags: one,two", &[]),
+        ("tags: ['#one', two]", &["one", "two"]),
+        ("tags:\n  - one two\n  - three", &["three"]),
+        ("tag: one", &[]),
+        ("Tags: [one]", &["one"]),
+        ("TAGS: one", &["one"]),
+        ("tags: 2024", &[]),
+        ("tags: [2024, a1, '2025', true, null]", &["a1"]),
+        ("tags:", &[]),
+        ("tags: {a: b}", &[]),
+        ("tags: [[a, b], {c: d}, e/f]", &["e/f"]),
+        ("tags: ' one '", &["one"]),
+        (
+            "tags: ['', ' ', '#', '##a', 'a#b', 'a!b', 'c.d', 'e\u{a0}f']",
+            &[],
+        ),
+        (
+            "tags: ['\u{fc}ber', '\u{1f600}', 2024-01-01]",
+            &["\u{fc}ber", "\u{1f600}", "2024-01-01"],
+        ),
+        ("tags: '[[a]]'", &[]),
+        ("tags: [One, one]", &["One", "one"]),
+        ("\"tags\": one", &["one"]),
+        ("'tags ': one", &[]),
+        ("a: b", &[]),
+    ] {
+        with(yaml, |metadata| {
+            let frontmatter = metadata.frontmatter.as_ref().unwrap();
+            let properties = frontmatter.properties.as_ref().unwrap();
+            assert_eq!(property_tags(properties), wanted, "{yaml}");
+        });
+    }
 }

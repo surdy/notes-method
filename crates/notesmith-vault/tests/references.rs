@@ -198,3 +198,49 @@ fn what_is_nested_too_deep_may_be_missing() {
     let text = format!("{}a\n\nb [[c]]", "> ".repeat(400));
     assert_eq!(note(&text).links_unknown, None);
 }
+
+#[test]
+fn properties_are_those_of_obsidian() {
+    let fields = |text: &str| note(text).frontmatter.map(|it| it.fields.len());
+    // A byte order mark, spaces behind the last fence, and a CR alone.
+    for text in [
+        "\u{feff}---\na: 1\n---\nb",
+        "---\na: 1\n---  \nb",
+        "---\ra: 1\r---\rb",
+    ] {
+        let found = note(text);
+        assert_eq!((fields(text), &*found.body), (Some(1), "b"), "{text:?}");
+    }
+    let found = note("---\nTags: [a, b c]\nup: '[d](e.md)'\nx: see [[f#g|h]]\n---\n#i [[j]]\n");
+    assert_eq!(found.property_tags, ["a"]);
+    let links = found.property_links.iter();
+    let links: Vec<_> = links.map(|it| (&*it.target, it.is_markdown)).collect();
+    assert_eq!(links, [("e.md", true), ("f", false)]);
+    assert_eq!((found.text_tags.len(), found.links.len()), (1, 1));
+    // Nobody knows which of the two counts, and the note says so.
+    let twice = note("---\na: 1\na: 2\n---\n[[b]]\n");
+    assert!(twice.frontmatter.is_none() && twice.properties_unknown.is_some());
+    assert_eq!(twice.links.len(), 1);
+    assert!(note("---\n---\n").properties_unknown.is_none());
+}
+
+/// Searching counts from the end of the file, so what is below the properties has to be exactly that.
+#[test]
+fn the_text_is_the_end_of_the_file() {
+    let many = "\n".repeat((1 << 22) + 1);
+    for text in [
+        "a",
+        "---\r\na: 1\r\n---\r\n\r\nb\r\n",
+        "\u{feff}---\na: 1\n--- \t\nb\n",
+        "---\na: [\n---\nb",
+        "---\na: 1\n---",
+        "\u{feff}b",
+        &format!("---\na: '[[b]]'\n---\n{many}"),
+    ] {
+        let found = note(text);
+        assert!(text.ends_with(&found.body));
+    }
+    let large = note(&format!("---\na: '[[b]]'\n---\n[[c]]{many}"));
+    assert!(large.links_unknown.is_some() && large.links.is_empty());
+    assert_eq!(large.property_links.len(), 1);
+}

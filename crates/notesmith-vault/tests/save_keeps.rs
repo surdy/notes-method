@@ -4,10 +4,9 @@ mod any_note;
 mod any_value;
 
 use any_note::{AnyNote, Dice};
-use notesmith_core::Frontmatter;
 use notesmith_vault::{
-    Changes, NotChangeable, append_text, apply_save_pipeline_with_timestamp, change_properties,
-    keep_negative_zeros, note_with, set_properties, set_told_properties,
+    Changes, NotChangeable, Properties, append_text, apply_save_pipeline_with_timestamp,
+    change_properties, keep_negative_zeros, note_with, set_properties, set_told_properties,
 };
 use pretty_assertions::assert_eq;
 use serde_yaml::{Mapping, Value};
@@ -119,6 +118,38 @@ fn only_the_two_dates_are_written() {
     ] {
         assert_eq!(save(note), saved.replace('N', NOW), "{note:?}");
         assert_eq!(save(&save(note)), save(note), "{note:?}");
+    }
+}
+
+/// The app has the same cases in `note-source.test.ts`, as it has to know these notes again.
+#[test]
+fn signs_that_look_like_spaces_are_part_of_a_name_or_a_value() {
+    for sign in ['\u{a0}', '\u{feff}', '\u{2003}', '\u{3000}'] {
+        for own in [
+            format!("updated{sign}: x"),
+            format!("up{sign}dated: x"),
+            format!("a: {sign}b{sign}"),
+            format!("a: b{sign}# c"),
+            format!("a{sign}# b: c"),
+            format!("a:{sign}b: c"),
+        ] {
+            let note = format!("---\n{own}\n---\nhere");
+            let saved = format!("---\n{own}\ncreated: {NOW}\nupdated: {NOW}\n---\nhere");
+            assert_eq!(save(&note), saved, "{own:?}");
+        }
+        for (value, saved) in [
+            (format!("{sign}x"), NOW.to_string()),
+            (format!("x{sign}"), NOW.to_string()),
+            (format!("x{sign}# c"), NOW.to_string()),
+            (
+                format!("x # {sign}c{sign}"),
+                format!("{NOW} # {sign}c{sign}"),
+            ),
+            (format!("\"{sign}x{sign}\""), format!("\"{NOW}\"")),
+        ] {
+            let note = |value| format!("---\ncreated: {sign}\nupdated: {value}\n---\nhere");
+            assert_eq!(save(&note(&value)), note(&saved), "{value:?}");
+        }
     }
 }
 
@@ -255,8 +286,11 @@ fn what_would_change_other_properties_is_refused() {
         ("---\n{a: 1, b: 2}\n---\n", Err(Unreadable)),
         ("---\na: 1\na: 2\n---\n", Err(Unreadable)),
         ("---\n- a\n---\n", Err(Unreadable)),
-        // Properties for Obsidian, but not for us yet. A second block above them would make them text.
-        ("---\nb: 1\n--- \ntext", Err(Unreadable)),
+        // A second block above them would make them text.
+        (
+            "---\nb: 1\n--- \ntext",
+            Ok("---\nb: 1\na: 3\n--- \ntext".to_string()),
+        ),
     ] {
         assert_eq!(set(note, "a: 3"), wanted, "{note:?}");
     }
@@ -855,33 +889,200 @@ fn a_tag_is_found_wherever_it_is() {
 
 #[test]
 fn minus_zeros_are_told_where_they_are() {
+    // All names are texts, and whole numbers come first, as for Obsidian.
     for (written, told) in [
-        ("{z: 7, 2: -0}", "{z: 7, 2: 0.0N}"),
-        ("{2: -0, z: 7, 1: 0}", "{2: 0.0N, z: 7, 1: 0}"),
+        ("{z: 7, 2: -0}", "{'2': N, z: 7}"),
+        ("{2: -0, z: 7, 1: 0}", "{'1': 0, '2': N, z: 7}"),
         (
             "{z: -0, 0x10: 0, 1.0: -0, 7: 1}",
-            "{z: 0.0N, 16: 0, 1.0: 0.0N, 7: 1}",
+            "{'1': N, '7': 1, '16': 0, z: N}",
         ),
-        ("{'2': -0, 1: 0, -0: -0}", "{'2': 0.0N, 1: 0, 0: 0.0N}"),
-        ("{b: -0, true: 0, ~: -0}", "{b: 0.0N, true: 0, ~: 0.0N}"),
-        ("[{z: 7, 2: -0}, -0, 0]", "[{z: 7, 2: 0.0N}, 0.0N, 0]"),
+        ("{'2': -0, 1: 0, -0: -0}", "{'0': N, '1': 0, '2': N}"),
+        ("{b: -0, true: 0, ~: -0}", "{b: N, 'true': 0, '': N}"),
+        ("[{z: 7, 2: -0}, -0, 0]", "[{'2': N, z: 7}, N, 0]"),
         (
             "{z: {b: 1, 3: {y: 0, 1: -0}}, 2: 0}",
-            "{z: {b: 1, 3: {y: 0, 1: 0.0N}}, 2: 0}",
+            "{'2': 0, z: {'3': {'1': N, y: 0}, b: 1}}",
         ),
-        ("{z: 7, 2: &a -0, 1: *a}", "{z: 7, 2: 0.0N, 1: 0.0N}"),
+        ("{z: 7, 2: &a -0, 1: *a}", "{'1': N, '2': N, z: 7}"),
+        ("{*root : -0, z: 7}", "{'2': N, z: 7}"),
+        ("{z: {*root : -0}, *root : 0}", "{'2': 0, z: {'2': N}}"),
     ] {
-        let note = format!("---\nk: {written}\n---\n");
-        let own = format!("k: {written}");
-        let mut found: Frontmatter = serde_yaml::from_str(&own).unwrap();
+        let note = format!("---\nroot: &root 2\nk: {written}\n---\n");
+        let mut found = Properties::of_note(&note).frontmatter.unwrap();
         keep_negative_zeros(&note, &mut found);
-        let wanted = yaml(&format!("k: {}", told.replace("0.0N", "-0.0")));
+        let wanted = yaml(&format!("k: {}", told.replace('N', "-0.0")));
         assert_eq!(
             format!("{:?}", found.fields["k"]),
             format!("{:?}", wanted["k"]),
             "{written}"
         );
     }
+}
+
+/// Properties as people write them, with comments.
+const ORDINARY: [&str; 7] = [
+    "title: A # the title\ntags: [a, b] # mine\nstatus: open\n",
+    "# about\ntitle: A\n\n# tags\ntags:\n  - a # first\n  - b\n\n# end\n",
+    "tags:\n- a\n- b\naliases: []\nup: \"[[A]]\" # link\ndate: 2024-01-01\n",
+    "tags: a\nrating: 5 # of 10\nnested:\n  a: 1 # one\n  b: [x, y]\n",
+    "tags: # none yet\nlist: [\n  a, # A\n  b\n]\ndone: false\n",
+    "summary: >-\n  a # no comment\n  b\ntext: |\n  c\n\n  d\ntags: ['#a', \"b\"]\n",
+    "url: https://x.y/#z\ncolor: '#fff' # white\ntags: [a] \nempty:\n",
+];
+
+/// What people change in them, and whether that can be done.
+fn ordinary_changes(note: &str) -> Vec<(String, bool)> {
+    let found = Properties::of_note(note);
+    let all = found.frontmatter.as_ref().unwrap();
+    let told: Mapping = (all.fields.iter())
+        .map(|(key, value)| (key.as_str().into(), value.clone()))
+        .collect();
+    let mut tried = Vec::new();
+    let mut add = |what: String, key: &str, changed: Result<String, NotChangeable>| {
+        if let Ok(changed) = &changed {
+            let after = Properties::of_note(changed).frontmatter.unwrap();
+            for (name, value) in all.fields.iter().filter(|(name, _)| *name != key) {
+                assert_eq!(after.fields.get(name), Some(value), "{what}: {changed:?}");
+            }
+        }
+        tried.push((what, changed.is_ok()));
+    };
+    let set = |key: &str, new: Value| {
+        set_told_properties(note, &Mapping::from_iter([(key.into(), new)]), &told)
+    };
+    add(
+        "as told".into(),
+        "",
+        set_told_properties(note, &told, &told),
+    );
+    add("new one".into(), "", set("new", 1.into()));
+    let tags = found.tags_name();
+    let tagged = change_properties(note, |all| {
+        all.change_items(tags, |_| false, vec!["new".into()]);
+    });
+    add("one more tag".into(), tags, tagged);
+    for (key, value) in &all.fields {
+        add(format!("{key} removed"), key, without(note, key));
+        let mut values = vec!["x".into(), Value::Null, vec![Value::from("x")].into()];
+        if let Value::Sequence(items) = value {
+            let more = |at: usize| {
+                let mut items = items.clone();
+                items.insert(at, "new".into());
+                Value::from(items)
+            };
+            values.extend([more(0), more(items.len())]);
+            values.push(items.iter().rev().cloned().collect::<Vec<_>>().into());
+            values.extend((0..items.len()).map(|at| {
+                let mut items = items.clone();
+                items.remove(at);
+                Value::from(items)
+            }));
+        }
+        for new in values {
+            add(format!("{key} to {new:?}"), key, set(key, new));
+        }
+    }
+    tried
+}
+
+#[test]
+fn no_ordinary_change_is_refused() {
+    let mut count = 0;
+    for properties in ORDINARY {
+        for end in ["\n", "\r\n"] {
+            let note = format!("---\n{properties}---\ntext\n").replace('\n', end);
+            for (what, is_done) in ordinary_changes(&note) {
+                assert!(is_done, "{what} in {note:?}");
+                count += 1;
+            }
+        }
+    }
+    assert!(count > 200, "{count}");
+}
+
+#[test]
+fn only_a_value_that_another_property_uses_cannot_be_changed() {
+    let note = "---\na: &x [1, 2] # anchor\nb: *x\ntags: [t]\n---\ntext\n";
+    for (what, is_done) in ordinary_changes(note) {
+        assert_eq!(is_done, !what.starts_with("a "), "{what}");
+    }
+}
+
+/// How many of the empty lines above the closing fence belong to a text is a question of the reader. Whatever it tells, it has to be so
+/// after a change too.
+#[test]
+fn a_text_at_the_end_of_the_properties_is_told_the_same_after_each_change() {
+    let told = |note: &str| {
+        let found = Properties::of_note(note);
+        assert_eq!(found.unknown, None, "{note:?}");
+        found.frontmatter.unwrap().fields
+    };
+    let (mut refused, mut all) = (0, 0);
+    for mark in ["|", "|-", "|+", ">", ">-", ">+", "|+2", "|+ # c"] {
+        for (start, text) in [("k:", "k"), ("k:\n- a\n-", "l"), ("k:\n  m:", "m")] {
+            for empty in 0..4 {
+                for end in ["\n", "\r\n"] {
+                    let indent = if text == "m" { "    " } else { "  " };
+                    let lines = "\n".repeat(empty);
+                    let note = format!("---\nz: 1\n{start} {mark}\n{indent}t\n{lines}---\nb")
+                        .replace('\n', end);
+                    let before = told(&note);
+                    let k = before["k"].clone();
+                    let as_told: Mapping = before
+                        .iter()
+                        .map(|(key, value)| (key.as_str().into(), value.clone()))
+                        .collect();
+                    assert_eq!(set_properties(&note, &as_told).as_ref(), Ok(&note));
+
+                    let mut check = |changed: Result<String, NotChangeable>, wanted: &Value| {
+                        all += 1;
+                        let Ok(changed) = changed else {
+                            refused += 1;
+                            return;
+                        };
+                        assert_eq!(
+                            told(&changed).get("k"),
+                            Some(wanted),
+                            "{note:?} to {changed:?}"
+                        );
+                        assert!(changed.ends_with(&format!("---{end}b")), "{changed:?}");
+                    };
+                    check(set_properties(&note, &yaml("new: 2")), &k);
+                    check(set_properties(&note, &yaml("z: [2]")), &k);
+                    check(change_properties(&note, |all| all.remove("z")), &k);
+                    check(Ok(save(&note)), &k);
+                    if let Value::Sequence(items) = &k {
+                        let other: Vec<_> = items.iter().rev().cloned().collect();
+                        let more: Vec<_> = items.iter().cloned().chain(["c".into()]).collect();
+                        for new in [other, more.clone()] {
+                            let new = Value::from(new);
+                            let asked = Mapping::from_iter([("k".into(), new.clone())]);
+                            check(set_properties(&note, &asked), &new);
+                        }
+                        let added = change_properties(&note, |all| {
+                            all.change_items("k", |_| false, vec!["c".into()])
+                        });
+                        check(added, &more.into());
+                    }
+                }
+            }
+        }
+    }
+    assert!(refused * 4 < all, "{refused} of {all} refused");
+}
+
+/// Whoever calls it may have the entries in another order than the note.
+#[test]
+fn minus_zeros_go_by_the_name_and_not_by_the_place() {
+    let note = "---\nk: {1: 5, 2: -0, z: 0}\n---\n";
+    let mut found = Properties::of_note(note).frontmatter.unwrap();
+    found
+        .fields
+        .insert("k".into(), yaml("{z: 0, '1': 5, '2': 0}").into());
+    keep_negative_zeros(note, &mut found);
+    let wanted = Value::from(yaml("{z: 0, '1': 5, '2': -0.0}"));
+    assert_eq!(format!("{:?}", found.fields["k"]), format!("{wanted:?}"));
 }
 
 #[test]

@@ -12,17 +12,17 @@ export function buildTaskGroups(note: Pick<NoteDetail, 'tasks'>): Map<string, Ta
  */
 export function buildTaskHashes(note: Pick<NoteDetail, 'body' | 'tasks'>): Map<string, string> {
 	const hashes = new Map<string, string>();
-	// The editor also ends a line there, and the daemon does not. So the lines would not match.
-	if (/\r(?!\n)/.test(note.body)) return hashes;
-	const lines = note.body.split(/\r?\n/);
+	// Without the mark at the start of a file, which the editor does not show.
+	const lines = note.body.replace(/^\uFEFF+/, '').split(/\r?\n/);
 	for (const { position, content_hash } of note.tasks ?? []) {
 		const line = lines[position.line - 1];
-		if (line !== undefined && content_hash) hashes.set(line, content_hash);
+		// The editor also ends a line at a CR alone, and the daemon does not. So this is no line there.
+		if (line !== undefined && content_hash && !line.includes('\r')) hashes.set(line, content_hash);
 	}
 	return hashes;
 }
 
-/** A line without what saving takes away at its end. Not `trimEnd`, which takes more, such as a no-break space. */
+/** A line without what an older daemon takes away at its end when it saves. Not `trimEnd`, which takes more, such as a no-break space. */
 function saved(line: string): string {
 	let end = line.length;
 	while (end > 0 && ' \t\r'.includes(line[end - 1])) end--;
@@ -33,7 +33,7 @@ function saved(line: string): string {
  * Those of the hashes that stand for one of the `lines` of the editor only. The daemon refuses the
  * others, but only as long as the equal lines are there: if one of them changes on disk, it would
  * take the other. All lines count, also in frontmatter, code and comments, as for the daemon, and
- * without white space at the end, which saving takes away.
+ * without white space at the end, which an older one takes away when it saves.
  */
 export function uniqueTaskHashes(
 	hashes: Map<string, string>,

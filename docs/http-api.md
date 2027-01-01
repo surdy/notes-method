@@ -132,7 +132,7 @@ Rich daemon status for resilient clients and diagnostics.
 **Notes:**
 - `api_schema` is the daemon compatibility contract version.
 - `vaults[*].state` is `"ready"` or `"rebuilding"`.
-- `vaults[*].parse_warning_count` is the number of notes in the vault that parsed in a degraded way (e.g. valid `---` frontmatter delimiters wrapping invalid YAML, which is silently dropped during indexing).
+- `vaults[*].parse_warning_count` is the number of notes in the vault that parsed in a degraded way (e.g. valid `---` frontmatter delimiters around YAML that Obsidian cannot read either, such as one with a name twice; the note is then indexed without properties).
 - `vaults[*].parse_warnings` lists up to 100 of those notes. Each entry has `path` (vault-relative), `stage` (`"frontmatter"`; `"tasks"` for a note that is too large to be parsed, so its tasks, links, tags and inline fields are in no list; or `"links"` if only its links, tags and inline fields are not, or some of them, because a part of it is nested too deep), `reason` (the parser error), and `occurred_at`.
 - `vaults[*].parse_warnings_truncated` is `true` when more than 100 notes have warnings and the list was capped.
 - `watchers[*].state` is `"healthy"`, `"degraded"`, or `"polling"`.
@@ -390,20 +390,16 @@ List all notes in a vault from the SQLite cache.
   {
     "path": "Customers/Acme Corp/Acme Corp.md",
     "title": "Acme Corp",
-    "type": "customer",
-    "customer": "Acme Corp",
-    "stream": null,
-    "state": "Active",
-    "status": null,
-    "date": null,
+    "tags": ["customer"],
     "created_at": "2026-01-15",
     "updated_at": "2026-04-01",
-    "archived": false,
     "mtime_unix": 0,
-    "frontmatter": { "..." }
+    "frontmatter": { "type": "customer", "tags": ["customer"], "...": "..." }
   }
 ]
 ```
+
+`tags` are all tags of the note, as in the `tags` table: those in its properties, also if they are called `Tags`, and those in its text. `frontmatter.tags` has the same, and is empty if nothing that the note has there is a tag. It is not there if the note has neither.
 
 ### `GET /api/v/{vault}/notes/{path...}`
 
@@ -414,9 +410,9 @@ Fetch a single note with full metadata (body, links, tags, tasks, inline fields,
 curl http://127.0.0.1:27183/api/v/work/notes/Customers/Acme%20Corp/Acme%20Corp.md
 ```
 
-**Response:** `200 OK` — full `Note` object including `frontmatter`, `body`, `tasks`, `links`, `text_tags`, `inline_fields`, `blocks`, and `hash`. All positions in it count from the start of `body`. Lists and SQL give lines from the start of the file.
+**Response:** `200 OK` — full `Note` object including `frontmatter`, `body`, `tasks`, `links`, `text_tags`, `property_tags`, `inline_fields`, `blocks`, and `hash`. All positions in it count from the start of `body`. Lists and SQL give lines from the start of the file.
 
-- `links`, `text_tags` and `blocks` are [what Obsidian finds](obsidian-differences.md#links-tags-and-inline-fields) in the text. Tags of the properties are only in `frontmatter`.
+- `links`, `text_tags` and `blocks` are [what Obsidian finds](obsidian-differences.md#links-tags-and-inline-fields) in the text. Those in the properties are in `property_tags` and `property_links`, which are there only if there are any; a link has `target`, `display_text` and `is_markdown`.
 - `before_body` is the file up to the start of `body`: the properties with their fences, comments and line endings, or nothing. `before_body` followed by `body` is the whole file, byte for byte. Use both to edit a note as a text; `raw_frontmatter` is without the blank lines at its end.
 - `blocks` has the blocks with an id, `^id`, which a link can lead to.
 - `links_unknown` is there only for a note that is too large to be parsed, or has a part that is nested too deep, and says which. In the first case `links`, `text_tags`, `inline_fields` and `blocks` are empty, although the note may have some. In the second they have what was found, and there may be more.
@@ -611,7 +607,7 @@ Replace a note's content. It is saved as it was sent, apart from the [dates](#sa
 
 ### `PATCH /api/v/{vault}/notes/{path...}`
 
-Set properties of a note, and its [dates](#save-pipeline). Only the lines of properties that get another value change. New ones go to the end of the properties, and a note without properties gets some.
+Set properties of a note, and its [dates](#save-pipeline). `tags`, in any case of its letters, is the property that has the tags of the note: if that is written `Tags`, it is changed and keeps its name. Only a request with both `tags` and `Tags` means each of them. Only the lines of properties that get another value change. New ones go to the end of the properties, and a note without properties gets some.
 
 **Request body:**
 ```json
@@ -865,7 +861,7 @@ A comment on the line of an item, or behind a single value, belongs to that item
 
 The memory tools write only the properties that a request names. All others of the fact stay as they are, and none is added.
 
-**The editor of the app** still changes more: a note with Windows line endings (CR LF) gets LF in all lines when it is saved there, and blank lines at the end of the properties are lost.
+**The editor of the app** follows the same rule: a note is different only where something was typed, and in its dates. Every line keeps its ending, LF, CR LF or a CR alone, and a new line gets that of the line it was typed in, but never a CR alone. A byte order mark, blank lines anywhere and the end of the file stay as they are.
 
 `POST /notes-section/{path...}` sets no date at all, so that nothing outside of the markers changes. See [managed sections](managed-sections.md).
 
@@ -1663,7 +1659,7 @@ Preview where a note would be routed based on `.notesmith/routing.yaml` rules.
 
 ### `POST /api/v/{vault}/route/apply`
 
-Apply routing rules to move notes to their destinations. Routing applies configured field/tag mutations, stamps `archived: true` and `archived-at`, then moves the note.
+Apply routing rules to move notes to their destinations. Routing applies the field and tag changes of the rule, then moves the note. `move_to` sees the note with these changes.
 
 **Request body (specific notes):**
 ```json
@@ -1706,7 +1702,15 @@ Apply routing rules to move notes to their destinations. Routing applies configu
 A text that somebody saves at the same moment is never replaced by an older one: it is read again, and filed by the rule that matches it. With `on_exists: overwrite`, the note at the destination is replaced in one step, and stays if the move fails. The note is saved with its changes at the destination before the old one is removed, so requests that fail leave it unchanged at its old place. If the old one cannot be removed, or another program saved it again in the meantime, the answer is `500` with `"error": "old_note_left"`, and both are there.
 
 **Errors:** as for `route/preview`, and
-- `409` — there is a file at the destination already, or the note was saved again each time it was to be filed; it stays as it is. Notes of the request that were filed before it stay filed
+- `409` — there is a file at the destination already, or the note was saved again each time it was to be filed; it stays as it is
+
+The daemon gives all notes of the request their places before it moves the first. **If one cannot be filed, none is**: if it cannot be read, has no rule, may not be changed or moved, for example because it or a folder is read-only, or if its place is taken.
+
+- **Two notes of a request never get the same place**, whatever `on_exists` says, also if the rules write it in two ways, such as `Out/n.md` and `Out/./n.md`, or by a folder that is a link. With `rename` the second one gets a number, and otherwise the answer is `409`. `overwrite` only replaces notes that are not in the request.
+- All are checked against the vault as it is before the first move. A note can go where one before it in the request was, but not into a folder that can only be made after another note has left its name. Send two requests for that.
+- A note that is named twice is filed once.
+
+**It can still stop half way** for reasons that show only when a note is moved: a full disk, a name that is too long for the file system, or another program that changes a note or a folder meanwhile. Then the notes before that one stay filed, and the answer has only the error.
 
 ---
 
