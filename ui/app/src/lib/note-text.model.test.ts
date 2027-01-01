@@ -34,6 +34,8 @@ interface Held {
 
 interface Page {
 	isGone: boolean;
+	/** What it sees of the storage. Windows are processes of their own, so this can be a moment behind. */
+	seen: Map<string, string>;
 	kept: KeptTexts;
 	texts: NoteTexts;
 	/** The open note, and what its editor shows. */
@@ -71,6 +73,7 @@ class Model {
 		const { kept } = this.pages[0];
 		kept.put({ id: 'first', vault: 'v', path: 'a.md', text: 'start.0', isExact: true, hash: 'v0' });
 		kept.fail('first', 'start.0', { kind: 'other', message: '' });
+		for (const page of this.pages) this.seeAll(page);
 	}
 
 	private newPage(): Page {
@@ -78,14 +81,19 @@ class Model {
 		const isLive = () => !page.isGone;
 		const kept = new KeptTexts({
 			get length() {
-				return entries.size;
+				return page.seen.size;
 			},
-			key: (index) => [...entries.keys()][index] ?? null,
-			getItem: (key) => entries.get(key) ?? null,
-			removeItem: (key) => void (isLive() && entries.delete(key)),
+			key: (index) => [...page.seen.keys()][index] ?? null,
+			getItem: (key) => page.seen.get(key) ?? null,
+			removeItem: (key) => {
+				if (!isLive()) return;
+				page.seen.delete(key);
+				entries.delete(key);
+			},
 			setItem: (key, value) => {
 				if (!isLive()) return;
 				if (this.isFull) throw new Error('full');
+				page.seen.set(key, value);
 				entries.set(key, value);
 				this.stored.add(JSON.parse(value).text);
 			}
@@ -102,8 +110,12 @@ class Model {
 			}
 		});
 		this.ended.set(kept.page, Promise.withResolvers());
-		const page: Page = { isGone: false, kept, texts, note: null, shown: '', opening: 0, isOpening: false };
+		const page: Page = { isGone: false, seen: new Map(entries), kept, texts, note: null, shown: '', opening: 0, isOpening: false };
 		return page;
+	}
+
+	private seeAll(page: Page) {
+		page.seen = new Map(this.entries);
 	}
 
 	private hold<T>(page: Page, what: string, work: () => T): Promise<T> {
@@ -176,6 +188,8 @@ class Model {
 		// Else the user is warned, and stays.
 		if (!page.texts.keepAll()) return;
 		page.isGone = true;
+		// Until others hear that it is gone, they see all that it wrote.
+		for (const other of this.pages) this.seeAll(other);
 		const next = this.newPage();
 		this.pages[this.pages.indexOf(page)] = next;
 		this.ended.get(page.kept.page)!.resolve();
@@ -265,6 +279,7 @@ class Model {
 		// A window does a few things in a row, while the other one waits for an answer.
 		if (this.random(5) === 0) this.turn = this.random(this.pages.length);
 		const page = this.pages[this.turn];
+		for (const window of this.pages) if (this.random(4) > 0) this.seeAll(window);
 		this.log.push(`${this.pages.indexOf(page)} ${name}`);
 		void run(page);
 		await vi.advanceTimersByTimeAsync(0);
@@ -278,6 +293,7 @@ class Model {
 		this.isFull = false;
 		for (const page of this.pages) this.close(page);
 		for (let round = 0; round < 200; round += 1) {
+			for (const page of this.pages) this.seeAll(page);
 			await vi.advanceTimersByTimeAsync(100);
 			if (!this.answer() && round > 100) break;
 			await vi.advanceTimersByTimeAsync(0);
@@ -286,9 +302,14 @@ class Model {
 		expect(this.held).toEqual([]);
 		// What is left is shown to the user in some window, and does not wait for a page that is gone.
 		const left = this.pages.flatMap(({ kept }) => kept.all());
-		const shown = new Set(left.filter(({ failed }) => failed).map(({ id }) => id));
-		const unseen = left.filter(({ id }) => !shown.has(id)).map(({ text }) => text);
+		const shown = left.filter(({ failed }) => failed).map(({ text }) => text);
+		const unseen = this.lostFrom(left.map(({ text }) => text), shown);
 		expect(unseen, this.log.join('\n')).toEqual([]);
+	}
+
+	private lostFrom(texts: Iterable<string>, places: string[]): string[] {
+		const isIn = (text: string) => places.some((place) => place === text || place.startsWith(`${text}.`));
+		return [...texts].filter((text) => !isIn(text));
 	}
 
 	private look() {
@@ -298,10 +319,8 @@ class Model {
 			...kept.all().map(({ text }) => text),
 			...(note ? [shown] : [])
 		]);
-		const lostFrom = (texts: Set<string>, places: string[]) =>
-			[...texts].filter((text) => !places.some((place) => place === text || place.startsWith(`${text}.`)));
 		// What was once in the storage has to outlive a crash, also while an editor still shows it.
-		const lost = { stored: lostFrom(this.stored, safe), typed: lostFrom(this.typed, [...safe, ...here]) };
+		const lost = { stored: this.lostFrom(this.stored, safe), typed: this.lostFrom(this.typed, [...safe, ...here]) };
 		expect(lost, this.log.join('\n')).toEqual({ stored: [], typed: [] });
 	}
 }

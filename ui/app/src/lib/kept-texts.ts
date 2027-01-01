@@ -26,6 +26,9 @@ export interface KeptText {
 	failed?: KeptFailure;
 }
 
+/** A kept text that another one goes on from. */
+export type KeptFrom = Pick<KeptText, 'id' | 'text'>;
+
 type TextStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem' | 'key' | 'length'>;
 
 const PREFIX = 'notesmith:kept-text:';
@@ -53,8 +56,8 @@ export class KeptTexts {
 	private readonly failures = writable<KeptText[]>([]);
 	/** The texts that wait for the user, the oldest first. */
 	readonly failed: Readable<KeptText[]> = this.failures;
-	/** Texts that the storage did not take, and the one that it still had then. They go with the page. */
-	private readonly onlyHere = new Map<string, { kept: KeptText; stored: string | null }>();
+	/** Texts that the storage did not take, and the one there that each goes on from. They go with the page. */
+	private readonly onlyHere = new Map<string, { kept: KeptText; from?: KeptFrom }>();
 	private readonly storage: TextStorage | null;
 
 	constructor(storage: TextStorage | null) {
@@ -64,51 +67,33 @@ export class KeptTexts {
 	newId = newId;
 
 	/**
-	 * Writes a text down in the place of `known`, the one that the caller wrote or read there. Nothing is written if there is another
-	 * one: see `change`. If nothing is there, the text is new, or was taken for saved too early.
+	 * Writes a text down. Windows are processes of their own, so nobody can compare and write in one step. So each text has an id of its
+	 * own, and only who made that id writes other texts under it, until it has failed. Who goes on with the text of another id names it as
+	 * `from`: it is taken away once this one is stored, and then the result is true. At worst a text is there twice.
 	 */
-	put(kept: Omit<KeptText, 'page' | 'at'>, known: string | null = null): boolean {
-		const next = { ...kept, page: this.page, at: Date.now() };
-		if (this.get(kept.id) === null) {
-			this.write(next);
-			return true;
-		}
-		if (this.hasNewerStored(kept.id)) {
-			this.onlyHere.delete(kept.id);
-			return false;
-		}
-		return this.change(kept.id, [known, kept.text], () => next);
+	put(kept: Omit<KeptText, 'page' | 'at'>, from?: KeptFrom): boolean {
+		this.write({ ...kept, page: this.page, at: Date.now() }, from);
+		return !this.onlyHere.has(kept.id);
 	}
 
-	/**
-	 * All that changes a text which is there comes through here. Another window can go on with the same one, so what the caller has read
-	 * can be old after any wait. `known` is that. If there is another text now, it is a newer one and stays, and the result is false.
-	 */
-	private change(id: string, known: (string | null)[], change: (now: KeptText) => KeptText | null): boolean {
-		const now = this.get(id);
-		if (now === null || !known.includes(now.text)) return false;
+	/** Changes what is known of a text, or takes it away, if it still is the one that the caller has read. */
+	private change(id: string, text: string | null, change: (now: KeptText) => KeptText | null): boolean {
+		const now = this.onlyHere.get(id)?.kept ?? this.read(PREFIX + id);
+		if (now === null || now.text !== text) return false;
 		const next = change(now);
 		if (next) this.write(next);
 		else this.delete(id);
 		return true;
 	}
 
-	/** Another window wrote to the storage after it had not taken the text of this page. */
-	private hasNewerStored(id: string): boolean {
-		const own = this.onlyHere.get(id);
-		const stored = own ? this.read(PREFIX + id) : null;
-		return own !== undefined && stored !== null && stored.text !== own.stored;
-	}
-
-	private write(kept: KeptText) {
+	private write(kept: KeptText, from = this.onlyHere.get(kept.id)?.from) {
 		try {
-			if (!this.storage || this.hasNewerStored(kept.id)) throw new Error('Not for the storage');
+			if (!this.storage) throw new Error('No storage');
 			this.storage.setItem(PREFIX + kept.id, JSON.stringify(kept));
 			this.onlyHere.delete(kept.id);
+			if (from) this.remove(from.id, from.text);
 		} catch {
-			const before = this.onlyHere.get(kept.id);
-			const stored = before ? before.stored : (this.read(PREFIX + kept.id)?.text ?? null);
-			this.onlyHere.set(kept.id, { kept, stored });
+			this.onlyHere.set(kept.id, { kept, from });
 		}
 		if (kept.failed || this.isShown(kept.id)) this.refresh();
 	}
@@ -117,8 +102,9 @@ export class KeptTexts {
 		return get(this.failures).some((kept) => kept.id === id);
 	}
 
+	/** Not one that another text goes on from here, also if the storage still has it. */
 	get(id: string): KeptText | null {
-		return this.onlyHere.get(id)?.kept ?? this.read(PREFIX + id);
+		return this.all().find((kept) => kept.id === id) ?? null;
 	}
 
 	private read(key: string): KeptText | null {
@@ -131,19 +117,20 @@ export class KeptTexts {
 
 	/** Lets this text wait for the user. */
 	fail(id: string, text: string | null, failed: KeptFailure): boolean {
-		return this.change(id, [text], (now) => ({ ...now, failed }));
+		return this.get(id) !== null && this.change(id, text, (now) => ({ ...now, failed }));
 	}
 
 	/** Takes this text away. */
 	remove(id: string, text: string | null): boolean {
-		return this.change(id, [text], () => null);
+		return this.change(id, text, () => null);
 	}
 
 	private delete(id: string) {
-		const isOfOther = this.hasNewerStored(id);
+		const from = this.onlyHere.get(id)?.from;
 		this.onlyHere.delete(id);
+		if (from) this.remove(from.id, from.text);
 		try {
-			if (!isOfOther) this.storage?.removeItem(PREFIX + id);
+			this.storage?.removeItem(PREFIX + id);
 		} catch {
 			// Then there was nothing to remove either.
 		}
@@ -162,7 +149,10 @@ export class KeptTexts {
 		} catch {
 			// What this page has is still there.
 		}
-		for (const { kept } of this.onlyHere.values()) found.set(kept.id, kept);
+		for (const { kept, from } of this.onlyHere.values()) {
+			if (from && found.get(from.id)?.text === from.text) found.delete(from.id);
+			found.set(kept.id, kept);
+		}
 		return [...found.values()].sort((left, right) => left.at - right.at);
 	}
 
