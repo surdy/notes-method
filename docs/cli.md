@@ -523,8 +523,15 @@ A note is only replaced or deleted if nobody has saved it since it was read. If
 somebody saves it all the time, the document counts as failed, and the next pass
 tries again. So does one whose note cannot be saved, for example because it is
 read-only: nothing is written for it then, and the other documents go on. If only
-its second note was saved, the reason says where that is. If you change `source_path`
-during the pass, the note stays as it is too. A note
+its second note was saved, the reason says where that is.
+
+If you change `source_path` in a note during the pass, the note stays as it is too. A
+changed document counts as failed then, and the next pass makes a new note for it. A
+renamed document gets its own new note at once. If you rename the note itself during the
+pass, the document counts as failed, and the next pass goes on with the note under its new
+name.
+
+A note
 whose properties cannot be changed safely, for example because all of them are in
 `{…}`, stays as it is except for its `source_hash`, and the new text goes into a
 second note. A name that is too long for ` (new text)` is cut for the second note.

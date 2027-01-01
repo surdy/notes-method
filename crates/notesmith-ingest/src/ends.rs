@@ -512,9 +512,51 @@ fn a_note_that_is_gone_is_made_by_the_next_pass() {
         let _ = fs::remove_file(&path);
     }));
     let said = vault.pass_of(&worker);
-    said.failed(None, "it is gone");
+    said.failed(None, "it is not there any more");
     said.failed(None, &format!("; the new text is in {SECOND}"));
     vault.pass().is(TALK, ItemOutcome::Ingested, None);
+}
+
+/// The report names the note where it is now, and the next pass goes on with it.
+#[test]
+fn a_note_that_gets_another_name_during_the_pass_is_found() {
+    let moved = "ingested/my note.md";
+    for is_renamed in [false, true] {
+        for has_additions in [false, true] {
+            let vault = Vault::new();
+            vault.put("raw/talk.pdf", &pdf("version one"));
+            vault.pass();
+            if has_additions {
+                vault.add(TALK, "mine\n");
+            }
+            if is_renamed {
+                fs::rename(vault.at("raw/talk.pdf"), vault.at("raw/new.pdf")).unwrap();
+            } else {
+                vault.put("raw/talk.pdf", &pdf("version two"));
+            }
+            let note = vault.read(TALK);
+            let (from, to) = (vault.at(TALK), vault.at(moved));
+            let mut worker = vault.worker();
+            worker.meanwhile = Some(Box::new(move |_| {
+                let _ = fs::rename(&from, &to);
+            }));
+            let said = vault.pass_of(&worker);
+            said.failed(moved, "ingested/talk.md: it is not there any more");
+            assert!(said.orphaned.is_empty(), "{:?}", said.orphaned);
+            assert_eq!(vault.read(moved), note);
+
+            let next = vault.pass();
+            match (is_renamed, has_additions) {
+                (true, _) => next.is("ingested/new.md", ItemOutcome::Renamed, None),
+                (_, true) => next.is(moved, ItemOutcome::Kept, Some(SECOND)),
+                (_, false) => next.is(moved, ItemOutcome::Reingested, None),
+            }
+            let all: String = vault.notes().iter().map(|note| vault.read(note)).collect();
+            assert_eq!(all.matches("mine\n").count(), usize::from(has_additions));
+            let has_second = has_additions && !is_renamed;
+            assert_eq!(vault.notes().len(), 1 + usize::from(has_second));
+        }
+    }
 }
 
 /// As on a full disk: nothing can be created, and the reason is known.

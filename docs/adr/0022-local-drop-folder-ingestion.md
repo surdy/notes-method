@@ -135,8 +135,13 @@ The note is also the user's. A changed document does not write its note anew:
   seconds and then ends with a message, without counting any document as failed. Where
   there are no locks, the pass goes on without.
 - The user can change notes during a pass. A note that was saved since it was read is
-  read again, and it is left alone if it does not name its document any more. All
-  second notes are looked up again then as well.
+  read again. All second notes are looked up again then as well.
+- If the note does not name its document any more when it is read again, it is left
+  alone. A changed document counts as failed then, until the next pass makes a new note
+  for it. A renamed document, whose note does not follow it then, gets its own new note
+  at once.
+- If the note has another name by then, the document counts as failed in both cases, and
+  the report names the note where it is. The next pass goes on with it.
 - `status` and `reason` come back when a document cannot be read any more, also if the
   user has removed them, as nobody would see otherwise why the text is missing.
 

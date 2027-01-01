@@ -210,7 +210,7 @@ struct Done {
 /// How often to try a change of a note that is saved by others each time.
 const MAX_TRIES: usize = 5;
 const SAVED_ALL_THE_TIME: &str = "somebody saves it all the time; the next pass tries again";
-const GONE: &str = "it is gone; the next pass tries again";
+const GONE: &str = "it is not there any more; the next pass tries again";
 
 /// One raw file found in the drop folder.
 struct RawFile {
@@ -396,7 +396,14 @@ impl IngestWorker {
             _ => None,
         };
         let mut others = tried.into_iter().chain([self.note_path_for(&raw.rel_path)]);
-        others.find(|note| is_about(note, &raw.rel_path))
+        let found = others.find(|note| is_about(note, &raw.rel_path));
+        // The user can have given it another name during the pass. A new document had none.
+        found.or_else(|| {
+            let source_path = &sidecar?.source_path;
+            let (now, _) = self.scan_sidecars(&NativeVaultEngine).ok()?;
+            let note = now.into_iter().find(|it| it.source_path == *source_path)?;
+            Some(note.note_path)
+        })
     }
 
     /// Vault-relative path of the ingestion ledger, e.g. `raw/log.md`.
@@ -927,11 +934,12 @@ impl IngestWorker {
             };
             self.meanwhile(&old_path);
             match delete_unchanged(&self.vault_root, &old_path, &blake3_of(&old)) {
-                // It was saved meanwhile, so the new note is without that.
-                Ok(false) => {
+                // It was saved meanwhile, so the new note is without that. Or it has another name,
+                // and there would be two.
+                Ok(false) | Err(NotesmithError::NoteNotFound { .. }) => {
                     let _ = delete_unchanged(&self.vault_root, &path, &created.hash);
                 }
-                Ok(true) | Err(NotesmithError::NoteNotFound { .. }) => {
+                Ok(true) => {
                     return Ok(Followed::To(path.to_string()));
                 }
                 Err(error) => {
