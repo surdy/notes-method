@@ -11,10 +11,30 @@
 	overflow-wrap: break-word;
 }
 
+/* Chromium would place all letters of a line again for each line that they end in, see `layout-cost.ts`. */
+.note-page[data-slow-letters],
+.note-page[data-slow-letters] * {
+	font-kerning: none !important;
+}
+
 /* The text that a search has found, see `note-find.ts`. */
 .note-page ::highlight(note-hit) {
 	background-color: var(--accent-bg);
 	text-decoration: underline 2px var(--accent);
+}
+
+/* The parts of a very long paragraph, see `long-lines.ts`. Only its first line has the indentation, and only its last one is the last. */
+.note-page .line-rest:not(.line-indented) {
+	text-indent: 0;
+}
+
+.note-page .line-open {
+	text-align-last: auto;
+}
+
+/* With `dir="auto"`, browsers give each line of a `pre` the direction of its first letter, and a style can say other things. `appendParted` asks for it. */
+.note-page .line-code {
+	unicode-bidi: var(--line-bidi);
 }
 
 .note-page p {

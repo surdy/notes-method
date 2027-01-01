@@ -877,7 +877,7 @@ test('a line stays a line in a long paragraph, and bullets are next to their tex
 			const [list, own] = [item.parentElement!.getBoundingClientRect(), item.getBoundingClientRect()];
 			const isRight = getComputedStyle(item).direction === 'rtl';
 			const box = item.querySelector('input')!;
-			return { isRight, room: isRight ? list.right - own.right : own.left - list.left, gap: getComputedStyle(box).marginInlineEnd, isParted: box.parentElement !== item };
+			return { isRight, room: isRight ? list.right - own.right : own.left - list.left, gap: getComputedStyle(box).marginInlineEnd, isParted: !!item.querySelector(':scope > div') };
 		})
 	);
 	expect(items.map(({ isRight }) => isRight)).toEqual([false, true, false]);

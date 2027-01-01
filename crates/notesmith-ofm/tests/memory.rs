@@ -274,7 +274,7 @@ const ONE_OF_EACH: &str = "\u{feff}---\ntags: [a, 'b #c']\nlink: \"[[d#e|f]]\"\n
     $z$ $$a$$ %%b%% <b>c</b>\n\n$$\nd\n$$\n\n%%\ne\n%%\n\n```rust f\ng\n```\n\n    h\n\n***\n\n<div>\ni\n</div>\n\nj\n^k\n";
 
 /// Attributes that are read and written anew, elements that start again, moves and end in others, and cells with directions.
-const RAW_HTML: [&str; 6] = [
+const RAW_HTML: [&str; 7] = [
     "<table><tr><td>1<table><td>\u{5d0}<td>2</table>b<td>&amp; c<th></table>",
     "a <b class=\"tag c math\" STYLE='color: red; position: fixed; width: 1px' id=\"&copy;d\" data-E=\"&lt;&#x66;\" onclick=g title=\"\u{5d0}&quot;\">h\n\n\
      **i** <i>j [[k|l <u>m]] [n </b>](o)\n\n> p <code>q\n\n- r</i>\n\n<pre><code>s</code></pre>\n",
@@ -282,6 +282,7 @@ const RAW_HTML: [&str; 6] = [
     "<a href=\"&#104;ttps://a.b\">c <div><div><p>d <a href=e>f</a> g</p></div></div>\n\nh </a></p><img srcset=\"i 1x, j&amp;k 2x\">\n",
     "| a | <b>c |\n|---|---|\n| <i>d | </table> [e](f) |\n\n<select><option>g<option>h</select> <marquee><b>i</marquee>j <ul><li>k<li>l\n",
     "- [ ] <select>![[a.md]]</select> ![[b.md]]\n",
+    "<b style=\"c\\6flor: rgb(1 2 3) /* a */; position: fixed; font-family: 'a\\27 b'; background: u\\72l(((c)))\">d</b>\n",
 ];
 
 /// Lists and mappings as keys, which are written again as the package `yaml` does it: in lines, with long texts folded,

@@ -18,8 +18,8 @@
  */
 import createDOMPurify, { type Config, type DOMPurify } from 'dompurify';
 import { API_BASE } from './api/core';
-import { BLOCKS, directionOfText, HEAVY, LayoutCost, LETTERS, WHOLE } from './layout-cost';
-import { partLongLines, stretches, type Line } from './long-lines';
+import { BLOCKS, directionOfText, hasColumns, HEAVY, LayoutCost, LETTERS, WHOLE } from './layout-cost';
+import { appendParted, partLongLines, stretches, type Line } from './long-lines';
 import { pauses } from './pauses';
 import { localLink } from './safe-html';
 
@@ -93,6 +93,8 @@ export const LIMITS = {
 	players: 200,
 	/** Of gradients, see `limitGradients`. As much as 200 simple ones, or 20 that repeat, which take WebKit about five seconds if each fills the window. */
 	gradients: 2200,
+	/** So many elements with columns in one another. Chromium lays each out several times, with what is in it: twelve take it half a minute. */
+	columns: 2,
 	/** Of elements in one another. The library stops at 400 in each part. */
 	depth: 500,
 	/** On one element. The library stops at 64, and has some of its own. */
@@ -488,6 +490,8 @@ class PageBuilder {
 	/** How much more is laid out at once. */
 	private room = POUR;
 	private readonly cost: LayoutCost;
+	/** Whether the letters of what came before are not moved nearer to one another. */
+	private isApart = false;
 	/** The one that is in no element, at the end of what is shown. */
 	private readonly line: Line = { isOpen: false, last: null };
 	/** What its count says about some of the nodes. */
@@ -558,9 +562,17 @@ class PageBuilder {
 		// The holder can have too many for one call.
 		const nodes = document.createDocumentFragment();
 		while (holder.firstChild && holder.firstChild !== end) nodes.append(holder.firstChild);
+		limitColumns(nodes, this.limits.columns);
 		await this.dress?.(nodes, this.shown, this.pause);
 		await partLongLines(nodes, this.pause, this.line);
 		for (const [node, work] of await this.cost.count(nodes, this.pause)) this.works.set(node, work);
+		for (const element of this.cost.tooSlow.splice(0)) removeColumns(element);
+		if (this.cost.hasSlowLetters) {
+			// What came before was not known to be a part of so much.
+			if (!this.isApart) for (const before of this.isShown ? [this.element, this.complete] : [this.complete]) keepApart(before);
+			this.isApart = true;
+			keepApart(nodes);
+		}
 		// Backwards, as those that are in others are skipped there.
 		for (const element of this.autos.reverse()) {
 			if (!nodes.contains(element)) continue;
@@ -580,8 +592,9 @@ class PageBuilder {
 			for (const { nodes, into } of later.rests) rests.push({ nodes, into: into ?? rest.into });
 			const change = () => {
 				if (!this.isShown) this.element.replaceChildren();
+				this.element.toggleAttribute('data-slow-letters', this.cost.hasSlowLetters);
 				this.isShown = true;
-				rest.into.append(rest.nodes);
+				appendParted(rest.into, rest.nodes);
 			};
 			if (this.again) this.again.swap(change);
 			else {
@@ -761,6 +774,34 @@ class PageBuilder {
 		const number = value.slice(key.length + 1);
 		return /^\d{1,15}$/.test(number) ? Number(number) : null;
 	}
+}
+
+/** Those that are in too many others with columns have none of their own, also across notes that are embedded. */
+function limitColumns(nodes: DocumentFragment, most: number) {
+	const around: Element[] = [];
+	for (const element of nodes.querySelectorAll('[style*="column" i]')) {
+		if (!hasColumns(element)) continue;
+		while (around.length > 0 && !around[around.length - 1].contains(element)) around.pop();
+		if (around.length < most) around.push(element);
+		else removeColumns(element);
+	}
+}
+
+/** For the rule on `data-slow-letters` in `note.css`. An `!important` of the note would win against it, and the last one in an element does. */
+function keepApart(nodes: ParentNode) {
+	for (const element of nodes.querySelectorAll('[style*="font" i]')) {
+		const style = element.getAttribute('style')!;
+		if (/!\s*important/i.test(style)) element.setAttribute('style', `${style}; font-kerning: none !important`);
+	}
+}
+
+function removeColumns(element: Element) {
+	const others = element
+		.getAttribute('style')!
+		.split('; ')
+		.filter((it) => !/^column(?:s|-count)\s*:/i.test(it));
+	if (others.length > 0) element.setAttribute('style', others.join('; '));
+	else element.removeAttribute('style');
 }
 
 /**
@@ -1246,10 +1287,13 @@ function prepareMedia(element: Element, address: MediaAddress) {
 	}
 }
 
-/** Text, colour, size and space, as in `style.rs`. Nothing that lays an element over others or loads something. */
+/**
+ * Text, colour, size and space, as in `style.rs`. Nothing that lays an element over others or loads something. The library writes
+ * styles without `\` and comments, so what has one here goes.
+ */
 const STYLES = new RegExp(
 	`^(?:${[
-		'background(?:-color|-image)?|box-sizing|tab-size|(?:accent-)?color|direction|unicode-bidi|hyphens|opacity|(?:row-|column-)?gap',
+		'background(?:-color|-image)?|box-sizing|tab-size|(?:accent-)?color|direction|unicode-bidi|hyphens|opacity|(?:row-|column-)?gap|column(?:s|-count)|object-fit',
 		'font(?:-(?:family|kerning|size|stretch|style|weight|variant(?:-(?:alternates|caps|east-asian|ligatures|numeric|position))?))?',
 		'(?:min-|max-)?(?:width|inline-size)|min-(?:height|block-size)',
 		'(?:margin|padding)(?:-(?:top|right|bottom|left|(?:block|inline)(?:-start|-end)?))?',
@@ -1260,6 +1304,11 @@ const STYLES = new RegExp(
 		'list-style(?:-(?:image|position|type))?|white-space(?:-collapse)?|word-(?:break|spacing|wrap)|overflow-wrap|letter-spacing'
 	].join('|')})$`
 );
+/** The five of `object-fit`. */
+const FIT = /^(?:fill|contain|cover|none|scale-down)$/i;
+const COUNT = /^\+?0*[1-4]$/;
+/** One number with a unit. */
+const WIDTH = /^[+.\d][A-Za-z\d+.-]*[A-Za-z]$/;
 /** What says how high it is, as in `clean.rs`. */
 const HIGH = new Set(['img', 'video', 'audio', 'hr', 'input', 'progress', 'meter']);
 /** Only for what no content can run out of: elsewhere that would be over an embedded note and its title. */
@@ -1297,6 +1346,8 @@ const HEX = /#[0-9A-Fa-f]*(?![A-Za-z0-9-])/y;
 const QUOTED = /"[^"\\\p{Cc}]*"|'[^'\\\p{Cc}]*'/uy;
 const WORD = /[A-Za-z][A-Za-z0-9-]*/y;
 const FONT_WORD = /[\p{Alphabetic}_][\p{Alphabetic}\w-]*/uy;
+/** Such as `-apple-system`. */
+const OWN_FONT = /-+[\p{Alphabetic}_][\p{Alphabetic}\w-]*(?!\()/uy;
 /** None has a `-`, but the power can. */
 const NUMBER = /\+?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?/y;
 /** Nothing if it goes on with what no unit has. */
@@ -1318,9 +1369,26 @@ function allowedStyle(style: string, hasHeight: boolean): string {
 	return style.split(';').filter(isAllowed).map(trimmed).join('; ');
 }
 
+/** A value without the `!important` behind it, if there is no other `!`. */
+function withoutImportant(value: string): string | null {
+	const at = value.indexOf('!');
+	if (at < 0) return trimmed(value);
+	return /^important$/i.test(trimmed(value.slice(at + 1))) ? trimmed(value.slice(0, at)) : null;
+}
+
+/** How many columns, as a plain number, and for `columns` also how wide they are at least. */
+function isColumns(property: string, value: string): boolean {
+	const parts = withoutImportant(value)?.split(/[ \t\n\r\f]+/) ?? [];
+	const others = parts.filter((it) => !COUNT.test(it));
+	if (parts.length - others.length !== 1 || others.length > 1) return false;
+	return others.every((it) => property === 'columns' && WIDTH.test(it) && isStyle('width', it, false));
+}
+
 /** Words, numbers, colours, and texts in quotes for a font or a list. No bracket or quote stays open. As `is_value` in `style.rs`. */
 function isStyle(property: string, value: string, hasHeight: boolean): boolean {
 	if (!STYLES.test(property) && !(hasHeight && HEIGHT.test(property))) return false;
+	if (/^column(?:s|-count)$/.test(property)) return isColumns(property, value);
+	if (property === 'object-fit') return FIT.test(withoutImportant(value) ?? '');
 	const isFont = /^font(?:-family)?$/.test(property);
 	const hasText = isFont || /^list-style(?:-type)?$/.test(property);
 	let isLine = property === 'line-height';
@@ -1360,6 +1428,7 @@ function isStyle(property: string, value: string, hasHeight: boolean): boolean {
 			at++;
 			continue;
 		}
+		if (isFont && depth === 0 && read(OWN_FONT)) continue;
 		const isName = isFont && (depth === 0 || /[A-Za-z]/.test(value[at]));
 		const word = read(isName ? FONT_WORD : WORD);
 		if (word) {

@@ -12,6 +12,7 @@
 //! Written from the HTML standard, 13.2.5 "Tokenization", and by the captures. The lists were not taken from another
 //! program.
 
+use crate::Refusal;
 use crate::chars::is_white_space;
 use crate::entity::{Rules, decoded, is_in_entity, open_end};
 use crate::footnote::Number;
@@ -21,7 +22,7 @@ use crate::html::{
 use crate::maths;
 use crate::open::{self, Element, Elements, End, Insertion};
 use crate::source::offset;
-use crate::{Refusal, style};
+use crate::style::Style;
 use std::borrow::Cow;
 use std::ops::Range;
 
@@ -2561,7 +2562,10 @@ impl<'p> Cleaner<'p> {
                     element.name,
                     "img" | "video" | "audio" | "hr" | "input" | "progress" | "meter"
                 );
-                self.push_parts(name, style::allowed(value, has_height), "; ");
+                match Style::read(value) {
+                    Ok(style) => self.push_parts(name, style.allowed(has_height), "; "),
+                    Err(refusal) => self.html.refusal = Some(refusal),
+                }
                 return false;
             }
         };
