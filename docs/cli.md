@@ -533,8 +533,10 @@ its second note was saved, the reason says where that is.
 If you change `source_path` in a note during the pass, the note stays as it is too. A
 changed document counts as failed then, and the next pass makes a new note for it. A
 renamed document gets its own new note at once. If you rename the note itself during the
-pass, the document counts as failed, and the next pass goes on with the note under its new
-name.
+pass, the document counts as failed. The reason says where the note was, and the next pass
+goes on with it under its new name. In a linked folder, where notes are not searched for,
+the document gets a new note, and the renamed one stays as it is. The same goes for a
+second note that is to get a new text.
 
 A note
 whose properties cannot be changed safely, for example because all of them are in
@@ -557,7 +559,8 @@ entry with `kept` ends with ` | new_text=` and the path of the second note, and 
 `failed` ends with ` | reason=` and the error. In names and reasons, a `|` is written as
 `\u{7c}`, a line break as `\n`, other control characters in the same way, and `\` as
 `\\`, so that each entry is one line, and ` | ` is only between its fields. If a failed
-document has no note, the entry names the document in its place.
+document is in place of the note, it is not known where its note is: it can have been
+renamed, moved or deleted during the pass, or it was never made. The reason says more.
 
 The JSON output lists the notes with their second ones in `new_texts`, and all failed
 documents with the reason in `errors`. The text output has a line for each.

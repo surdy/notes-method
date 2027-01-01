@@ -62,6 +62,16 @@ impl Vault {
         vault
     }
 
+    /// Put the only note into a linked folder, which is there as long as the result.
+    #[cfg(unix)]
+    fn link_notes(&self) -> tempfile::TempDir {
+        let elsewhere = tempfile::tempdir().unwrap();
+        fs::copy(self.at(TALK), elsewhere.path().join("talk.md")).unwrap();
+        fs::remove_dir_all(self.at("ingested")).unwrap();
+        std::os::unix::fs::symlink(elsewhere.path(), self.at("ingested")).unwrap();
+        elsewhere
+    }
+
     fn root(&self) -> &Path {
         self.0.path()
     }
@@ -156,7 +166,7 @@ impl Said {
         let [line] = &self.log[..] else {
             panic!("{:?}", self.log);
         };
-        // Without a note, the line names the document twice.
+        // If nobody knows where the note is, the line names the document twice.
         let note = note.unwrap_or(&item.source_path);
         let mut wanted = format!(" | {note} | status={status} | source={}", item.source_path);
         if !item.source_hash.is_empty() {
@@ -472,9 +482,14 @@ fn another_pass_or_the_user_is_faster_with_the_second_note() {
     let raw = &worker.scan_raw_files()[0];
     let bytes = fs::read(&raw.abs_path).unwrap();
     let document = worker.extract(raw, &bytes, &hash_bytes(&bytes));
-    let found = worker.update(&NativeVaultEngine, TALK, &document, &seconds);
-    let wanted = Some("ingested/new name.md".to_string());
-    assert_eq!(found.unwrap(), (ItemOutcome::Kept, wanted));
+    let error = worker.update(&NativeVaultEngine, TALK, &document, &seconds);
+    let error = error.unwrap_err().to_string();
+    assert!(
+        error.contains("ingested/other.md, it is not there any more"),
+        "{error}"
+    );
+    let found = "ingested/new name.md";
+    vault.pass().is(TALK, ItemOutcome::Kept, Some(found));
     assert_eq!(vault.notes(), ["ingested/new name.md", TALK]);
 }
 
@@ -483,10 +498,7 @@ fn another_pass_or_the_user_is_faster_with_the_second_note() {
 #[test]
 fn another_pass_is_faster_in_a_linked_folder() {
     let vault = Vault::with_additions();
-    let elsewhere = tempfile::tempdir().unwrap();
-    fs::rename(vault.at(TALK), elsewhere.path().join("talk.md")).unwrap();
-    fs::remove_dir(vault.at("ingested")).unwrap();
-    std::os::unix::fs::symlink(elsewhere.path(), vault.at("ingested")).unwrap();
+    let _elsewhere = vault.link_notes();
     vault.pass().is(TALK, ItemOutcome::Kept, Some(SECOND));
     vault.put("raw/talk.pdf", &pdf("version three"));
 
@@ -517,7 +529,7 @@ fn a_note_that_is_gone_is_made_by_the_next_pass() {
     vault.pass().is(TALK, ItemOutcome::Ingested, None);
 }
 
-/// The report names the note where it is now, and the next pass goes on with it.
+/// The report says where it was, and the next pass goes on with it.
 #[test]
 fn a_note_that_gets_another_name_during_the_pass_is_found() {
     let moved = "ingested/my note.md";
@@ -541,7 +553,8 @@ fn a_note_that_gets_another_name_during_the_pass_is_found() {
                 let _ = fs::rename(&from, &to);
             }));
             let said = vault.pass_of(&worker);
-            said.failed(moved, "ingested/talk.md: it is not there any more");
+            let reason = "ingested/talk.md: it is not there any more (renamed, moved or deleted)";
+            said.failed(None, reason);
             assert!(said.orphaned.is_empty(), "{:?}", said.orphaned);
             assert_eq!(vault.read(moved), note);
 
@@ -557,6 +570,63 @@ fn a_note_that_gets_another_name_during_the_pass_is_found() {
             assert_eq!(vault.notes().len(), 1 + usize::from(has_second));
         }
     }
+}
+
+/// The scan does not enter a linked folder, so the document gets a new note. All else stays.
+#[cfg(unix)]
+#[test]
+fn a_note_that_gets_another_name_in_a_linked_folder_stays() {
+    for is_moved_out in [false, true] {
+        let vault = Vault::with_additions();
+        let elsewhere = vault.link_notes();
+        let note = vault.read(TALK);
+        let moved = match is_moved_out {
+            true => "my note.md",
+            false => "ingested/my note.md",
+        };
+        let (from, to) = (vault.at(TALK), vault.at(moved));
+        let mut worker = vault.worker();
+        worker.meanwhile = Some(Box::new(move |_| {
+            if let Ok(note) = fs::read(&from) {
+                fs::write(&to, note).unwrap();
+                fs::remove_file(&from).unwrap();
+            }
+        }));
+        let said = vault.pass_of(&worker);
+        said.failed(None, "ingested/talk.md: it is not there any more");
+        assert_eq!(vault.read(moved), note);
+        match is_moved_out {
+            // It is where the scan finds it.
+            true => vault
+                .pass()
+                .is(moved, ItemOutcome::Kept, Some("my note (new text).md")),
+            false => vault.pass().is(TALK, ItemOutcome::Ingested, None),
+        }
+        assert!(vault.read(moved).ends_with("mine\n"));
+        drop(elsewhere);
+    }
+}
+
+/// The user renames the second note, which was just made, and saves the first one.
+#[test]
+fn a_second_note_of_this_pass_that_gets_another_name_is_found_by_the_next_one() {
+    let moved = "ingested/other.md";
+    let vault = Vault::with_additions();
+    let (talk, second, other) = (vault.at(TALK), vault.at(SECOND), vault.at(moved));
+    let mut worker = vault.worker();
+    worker.meanwhile = Some(Box::new(move |_| {
+        if fs::rename(&second, &other).is_ok() {
+            let old = fs::read_to_string(&talk).unwrap();
+            fs::write(&talk, old + "line\n").unwrap();
+        }
+    }));
+    let said = vault.pass_of(&worker);
+    said.failed(
+        TALK,
+        "ingested/talk (new text).md, it is not there any more",
+    );
+    vault.pass().is(TALK, ItemOutcome::Kept, Some(moved));
+    assert_eq!(vault.notes(), [moved, TALK]);
 }
 
 /// As on a full disk: nothing can be created, and the reason is known.

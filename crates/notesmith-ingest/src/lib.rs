@@ -101,8 +101,8 @@ pub enum ItemOutcome {
 pub struct IngestItem {
     /// Vault-relative path of the raw file.
     pub source_path: String,
-    /// Vault-relative path of the sidecar note, or `None` if the document has none because it
-    /// failed.
+    /// Vault-relative path of the sidecar note. `None` if the document failed, and it is not
+    /// known where its note is: it can have been moved, or there can be none.
     pub note_path: Option<String>,
     /// Content hash of the raw file (`sha256:…`), or empty when the file could
     /// not be read. Surfaced in the ingestion ledger (#264).
@@ -210,7 +210,8 @@ struct Done {
 /// How often to try a change of a note that is saved by others each time.
 const MAX_TRIES: usize = 5;
 const SAVED_ALL_THE_TIME: &str = "somebody saves it all the time; the next pass tries again";
-const GONE: &str = "it is not there any more; the next pass tries again";
+const GONE: &str =
+    "it is not there any more (renamed, moved or deleted); the next pass looks for it";
 
 /// One raw file found in the drop folder.
 struct RawFile {
@@ -343,7 +344,7 @@ impl IngestWorker {
             if let ItemOutcome::Failed(reason) = &outcome {
                 tracing::warn!(
                     item = %raw.rel_path,
-                    note = note_path.as_deref().unwrap_or("none"),
+                    note = note_path.as_deref().unwrap_or("unknown"),
                     reason,
                     "the document failed; the next pass tries again"
                 );
@@ -375,7 +376,8 @@ impl IngestWorker {
         Ok(report)
     }
 
-    /// The note that a document has after it failed, if there is one.
+    /// Where the note of a document is after it failed, if that is known. To look for one that was
+    /// moved would take a scan for each, so the next pass does that.
     fn note_after(
         &self,
         error: &IngestError,
@@ -396,14 +398,7 @@ impl IngestWorker {
             _ => None,
         };
         let mut others = tried.into_iter().chain([self.note_path_for(&raw.rel_path)]);
-        let found = others.find(|note| is_about(note, &raw.rel_path));
-        // The user can have given it another name during the pass. A new document had none.
-        found.or_else(|| {
-            let source_path = &sidecar?.source_path;
-            let (now, _) = self.scan_sidecars(&NativeVaultEngine).ok()?;
-            let note = now.into_iter().find(|it| it.source_path == *source_path)?;
-            Some(note.note_path)
-        })
+        others.find(|note| is_about(note, &raw.rel_path))
     }
 
     /// Vault-relative path of the ingestion ledger, e.g. `raw/log.md`.
@@ -650,14 +645,7 @@ impl IngestWorker {
         };
         let mut written_beside = None;
         let mut reason = SAVED_ALL_THE_TIME.to_string();
-        let mut scanned;
-        let mut seconds = seconds;
-        for number in 0..MAX_TRIES {
-            if number > 0 {
-                // The user can have given them other names, or can have changed them.
-                scanned = self.scan_sidecars(engine)?.1;
-                seconds = &scanned;
-            }
+        for _ in 0..MAX_TRIES {
             let old = match engine.read(&self.vault_root, &path) {
                 Ok(old) => old,
                 Err(NotesmithError::NoteNotFound { .. }) => {
@@ -744,6 +732,12 @@ impl IngestWorker {
                     None => (promote_to_reingest(document.outcome.clone()), None),
                 });
             }
+            if let Some((second, _)) = &second {
+                let second = VaultPath::new(second.as_str());
+                if !self.has_text_of(engine, &second, document) {
+                    return Err(second_is_gone(note_path, &second));
+                }
+            }
             written_beside = second;
             reason = SAVED_ALL_THE_TIME.to_string();
         }
@@ -756,8 +750,8 @@ impl IngestWorker {
     /// A second note that the user has not changed gets the new text. If there is none, a further
     /// one is made.
     ///
-    /// Returns None if the user has just saved or moved one of them. All of them must be looked at
-    /// again then, or the same text could be in two notes.
+    /// Returns None if the user has just saved one of them: it must be read again then. If one was
+    /// just moved, this is an error, or the same text could be in two notes.
     fn put_beside(
         &self,
         engine: &NativeVaultEngine,
@@ -772,7 +766,8 @@ impl IngestWorker {
             match self.update_second(engine, &path, note_path, document)? {
                 Second::Written => return Ok(Some((path.to_string(), true))),
                 Second::Stays => {}
-                Second::Gone | Second::Saved => return Ok(None),
+                Second::Gone => return Err(second_is_gone(note_path, &path)),
+                Second::Saved => return Ok(None),
             }
         }
         let content = apply_save_pipeline(&self.render_note(document, Some(note_path)));
@@ -1201,6 +1196,14 @@ fn seconds_of(document: &Document, seconds: &[SecondNote]) -> impl Iterator<Item
 fn is_note_of(properties: &serde_yaml::Mapping, source_path: &str) -> bool {
     said(properties, "source_path") == Some(source_path)
         && !properties.contains_key("new_text_from")
+}
+
+/// To look for it would take a scan for each, so the next pass does that.
+fn second_is_gone(note_path: &str, second: &VaultPath) -> IngestError {
+    IngestError::Write {
+        path: note_path.to_string(),
+        reason: format!("as for the one with its new text, {second}, {GONE}"),
+    }
 }
 
 fn write_error(path: &VaultPath, error: NotesmithError) -> IngestError {

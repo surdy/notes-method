@@ -135,13 +135,15 @@ The note is also the user's. A changed document does not write its note anew:
   seconds and then ends with a message, without counting any document as failed. Where
   there are no locks, the pass goes on without.
 - The user can change notes during a pass. A note that was saved since it was read is
-  read again. All second notes are looked up again then as well.
+  read again, a second one too.
 - If the note does not name its document any more when it is read again, it is left
   alone. A changed document counts as failed then, until the next pass makes a new note
   for it. A renamed document, whose note does not follow it then, gets its own new note
   at once.
-- If the note has another name by then, the document counts as failed in both cases, and
-  the report names the note where it is. The next pass goes on with it.
+- If the note, or a second one that is to get the new text, is not where it was by then,
+  the document counts as failed, whether it was changed or renamed. The reason names the
+  old place, and the next pass looks for the note: to scan the vault again for each such
+  note would take minutes in a large one.
 - `status` and `reason` come back when a document cannot be read any more, also if the
   user has removed them, as nobody would see otherwise why the text is missing.
 
@@ -155,7 +157,8 @@ Known limits:
   nobody knows whose note it is: it stays untouched, and the document gets a new note,
   which the report counts as `ingested`.
 - In a linked folder, which the scan does not enter, a second note is found by its name
-  only. After the user has renamed it, the next version makes one more; nothing is lost.
+  only. After the user has renamed it, the next version makes one more. A first note that
+  is renamed there is not found either, and the document gets a new one. Nothing is lost.
 - No link can lead to a note with `#`, `^`, `|`, `[` or `]` in its path, in Obsidian
   neither, so `belongs_to` is its path as text then.
 
@@ -193,7 +196,8 @@ append-only ledger at `raw/log.md`:
 - **Status tokens:** `ingested | reingest | kept | renamed | failed | unsupported`.
   `kept` (§4a) ends with ` | new_text=` and the path of the second note. `failed`
   ends with ` | reason=` and the error. Nothing counts as failed without a reason.
-- **The first field** is the note. If a document failed and has none, it is the document.
+- **The first field** is the note. If a document failed and it is not known
+  where its note is, it is the document.
 - **One entry is one line.** All values are escaped in one place: `|` is `\u{7c}`, a
   line break `\n`, another control character `\u{…}`, and `\` is `\\`. All other names
   are written as they are, as in older entries. If the last entry was cut off, the next
