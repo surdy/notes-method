@@ -8,7 +8,7 @@
 //! runs one incremental pass and is fully runnable by hand, like `embed`.
 
 use notesmith_config::{GlobalConfig, VaultConfig};
-use notesmith_ingest::{IngestReport, IngestWorker};
+use notesmith_ingest::{IngestReport, IngestWorker, one_line};
 
 use crate::commands::vault::OutputFormat;
 
@@ -61,10 +61,11 @@ impl IngestCommand {
                         r.orphaned.len()
                     );
                     for (note, new_text) in new_texts(r) {
+                        let (note, new_text) = (one_line(note), one_line(new_text));
                         println!("  {note} keeps its text; the new one is in {new_text}");
                     }
-                    for (source, error) in errors(r) {
-                        println!("  {source}: {error}");
+                    for (source, error) in r.errors() {
+                        println!("  {}: {}", one_line(source), one_line(error));
                     }
                 }
             }
@@ -88,17 +89,10 @@ fn ingest_json(vault: &str, r: &IngestReport) -> serde_json::Value {
         "new_texts": new_texts(r)
             .map(|(note, new_text)| serde_json::json!({ "note": note, "new_text": new_text }))
             .collect::<Vec<_>>(),
-        "errors": errors(r)
+        "errors": r.errors()
             .map(|(source, error)| serde_json::json!({ "source": source, "error": error }))
             .collect::<Vec<_>>(),
     })
-}
-
-/// The documents whose notes could not be saved.
-fn errors(r: &IngestReport) -> impl Iterator<Item = (&str, &str)> {
-    r.items
-        .iter()
-        .filter_map(|item| Some((item.source_path.as_str(), item.error.as_deref()?)))
 }
 
 /// The notes that the user has changed, each with the note that has the new text of the document.
@@ -140,15 +134,11 @@ mod tests {
             source_hash: String::new(),
             outcome,
             new_text_path: new_text_path.map(str::to_string),
-            error: None,
         };
-        let failed = IngestItem {
-            error: Some("it is read-only".to_string()),
-            ..item(ItemOutcome::Failed, None)
-        };
+        let failed = ItemOutcome::Failed("it is read-only".to_string());
         let report = IngestReport {
             items: vec![
-                failed,
+                item(failed, None),
                 item(ItemOutcome::Unchanged, None),
                 item(ItemOutcome::Kept, Some("ingested/talk (new text).md")),
             ],

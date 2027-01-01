@@ -258,7 +258,6 @@ fn failed_document_is_retried_on_next_pass() {
         assert_eq!(second.reingested() + second.failed(), 1);
         assert_eq!(second.unchanged(), 0);
     }
-    let _ = ItemOutcome::Failed;
 }
 
 // ---------------------------------------------------------------------------
@@ -908,7 +907,7 @@ fn a_note_that_cannot_be_saved_holds_up_no_other_and_nothing_is_written() {
     write_raw(root, "raw/z.pdf", &sample_pdf(&["another"]));
     let report = new_version(root, "version two");
     assert_eq!((report.failed(), report.ingested()), (1, 1));
-    let error = report.items[0].error.as_deref().unwrap();
+    let error = report.errors().next().unwrap().1;
     assert!(error.contains("ingested/talk.md is read-only"), "{error}");
     assert_eq!(note(root, "talk.md"), mine);
     assert_eq!(notes(root), ["talk.md", "z.md"]);
@@ -1037,22 +1036,34 @@ fn a_note_in_a_linked_folder_keeps_its_additions() {
 
 #[test]
 fn passes_at_the_same_time_make_one_second_note() {
-    for _ in 0..10 {
+    // The second time, there is one already, with a name that nobody can guess.
+    for round in 0..40 {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         new_version(root, "version one");
         let mine = edit(root, "talk.md", |note| note + "mine\n");
-        write_raw(root, "raw/talk.pdf", &sample_pdf(&["version two"]));
+        let mut second = "talk (new text).md";
+        if round % 2 == 1 {
+            new_version(root, "version two");
+            let path = |name| root.join("ingested").join(name);
+            fs::rename(path(second), path("other.md")).unwrap();
+            second = "other.md";
+        }
+        write_raw(root, "raw/talk.pdf", &sample_pdf(&["version three"]));
         let start = std::sync::Barrier::new(4);
         std::thread::scope(|scope| {
             for _ in 0..4 {
                 scope.spawn(|| {
                     start.wait();
-                    worker(root).run().unwrap();
+                    let report = worker(root).run().unwrap();
+                    assert_eq!(report.failed(), 0, "{report:?}");
                 });
             }
         });
-        assert_eq!(notes(root), ["talk (new text).md", "talk.md"]);
+        let mut wanted = [second, "talk.md"];
+        wanted.sort();
+        assert_eq!(notes(root), wanted);
+        assert!(note(root, second).contains("version three"));
         assert_eq!(own_lines(&note(root, "talk.md")), own_lines(&mine));
     }
 }

@@ -479,7 +479,8 @@ Each pass is incremental and content-hash driven:
   passes: `source_path` in its frontmatter says which document it belongs to
 - a **renamed** raw file (same content at a new path) moves its note without
   re-extraction
-- **failed** extractions (`status: failed`) are recorded and retried next pass
+- **failed** documents could not be read (then their note has `status: failed`), or
+  their note could not be saved. The next pass tries again
 - **unsupported** file types (`status: unsupported`) are recorded once and not
   retried while unchanged
 - **orphaned** notes (raw file removed) are reported, never deleted
@@ -520,7 +521,8 @@ changes or is renamed, nothing of it is lost:
 A note is only replaced or deleted if nobody has saved it since it was read. If
 somebody saves it all the time, the document counts as failed, and the next pass
 tries again. So does one whose note cannot be saved, for example because it is
-read-only: nothing is written for it then, and the other documents go on. A note
+read-only: nothing is written for it then, and the other documents go on. If only
+its second note was saved, the reason says where that is. A note
 whose properties cannot be changed safely, for example because all of them are in
 `{…}`, stays as it is except for its `source_hash`, and the new text goes into a
 second note. A name that is too long for ` (new text)` is cut for the second note.
@@ -533,9 +535,13 @@ per-vault append-only ledger at `raw/log.md` (#264):
 ```
 
 Status tokens are `ingested | reingest | kept | renamed | failed | unsupported`. An
-entry with `kept` ends with ` | new_text=` and the path of the second note, and one for a
-note that could not be saved with ` | reason=` and the error. The JSON
-output lists these pairs in `new_texts`, and the text output has a line for each. Notes that could not be saved are in `errors`, with the reason.
+entry with `kept` ends with ` | new_text=` and the path of the second note, and one with
+`failed` ends with ` | reason=` and the error. In names and reasons, a `|` is written as
+`\u{7c}`, a line break as `\n`, other control characters in the same way, and `\` as
+`\\`, so that each entry is one line, and ` | ` is only between its fields.
+
+The JSON output lists the notes with their second ones in `new_texts`, and all failed
+documents with the reason in `errors`. The text output has a line for each.
 Steady-state no-ops (unchanged files) are intentionally **not** logged, so the
 ledger stays a meaningful audit trail rather than a per-tick heartbeat. The
 ledger is purely derived observability — deleting `log.md` is always safe (it

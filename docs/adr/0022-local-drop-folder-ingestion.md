@@ -127,6 +127,10 @@ The note is also the user's. A changed document does not write its note anew:
 - Each write and each deletion first checks that the note is the one that was read,
   and whether it may be written, before a second note is made. A note that cannot be
   saved counts as failed, and the other documents go on.
+- Passes at the same time (the one of the daemon, and one by hand) need no lock. If a
+  second note was saved, or is gone, since it was read, all second notes are looked at
+  again: one can have the new text by now. A further one is made only if none has it
+  and none can take it.
 
 Known limits:
 
@@ -173,7 +177,11 @@ append-only ledger at `raw/log.md`:
 
 - **Status tokens:** `ingested | reingest | kept | renamed | failed | unsupported`.
   `kept` (§4a) ends with ` | new_text=` and the path of the second note. `failed`
-  ends with ` | reason=` and the error if the note could not be saved.
+  ends with ` | reason=` and the error. Nothing counts as failed without a reason.
+- **One entry is one line.** All values are escaped in one place: `|` is `\u{7c}`, a
+  line break `\n`, another control character `\u{…}`, and `\` is `\\`. All other names
+  are written as they are, as in older entries. If the last entry was cut off, the next
+  one still begins on its own line.
 - **Steady-state no-ops are not logged.** With a periodic scheduler (default 5
   min) an unchanged file recurs every tick; logging it would drown the signal
   and grow the append-only file unboundedly. `Unchanged` outcomes are therefore

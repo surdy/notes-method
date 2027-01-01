@@ -57,7 +57,7 @@ pub(crate) fn update_note(old: &str, document: &Document) -> Result<Changed, Not
         before.contains_key("status") && status != Some(STATUS_INGESTED) && !is_error(status);
     let is_read = document.outcome == ItemOutcome::Ingested;
 
-    if has_own_status && document.outcome == ItemOutcome::Failed {
+    if has_own_status && matches!(document.outcome, ItemOutcome::Failed(_)) {
         // Only the status could say that this has to be tried again. The old hash says it too.
         return Ok(Changed {
             note: old.to_string(),
@@ -428,7 +428,10 @@ pub(crate) mod tests {
 
     #[test]
     fn a_document_that_cannot_be_read_takes_no_text_of_the_user_away() {
-        let failed = broken(ItemOutcome::Failed, STATUS_FAILED);
+        let failed = broken(
+            ItemOutcome::Failed("it is broken".to_string()),
+            STATUS_FAILED,
+        );
         let ours = note("title: Old\nstatus: ingested\npage_count: 1\n");
         let found = updated(&ours, &failed).note;
         assert!(found.ends_with("\n# talk\n"), "{found}");
@@ -443,7 +446,10 @@ pub(crate) mod tests {
         // The next pass has nothing new to say, also later.
         let later = Document {
             ingested_at: "later".to_string(),
-            ..broken(ItemOutcome::Failed, STATUS_FAILED)
+            ..broken(
+                ItemOutcome::Failed("it is broken".to_string()),
+                STATUS_FAILED,
+            )
         };
         assert_eq!(updated(&found.note, &later).note, found.note);
 
@@ -458,7 +464,10 @@ pub(crate) mod tests {
 
     #[test]
     fn a_reason_of_the_user_stays() {
-        let failed = broken(ItemOutcome::Failed, STATUS_FAILED);
+        let failed = broken(
+            ItemOutcome::Failed("it is broken".to_string()),
+            STATUS_FAILED,
+        );
         let ours = updated(&note("status: ingested\n"), &failed).note;
         assert!(
             ours.contains("reason: it is broken\nreason_hash: "),
@@ -484,7 +493,10 @@ pub(crate) mod tests {
             let other = Document {
                 reason: Some("other".to_string()),
                 source_hash: "sha256:other".to_string(),
-                ..broken(ItemOutcome::Failed, STATUS_FAILED)
+                ..broken(
+                    ItemOutcome::Failed("it is broken".to_string()),
+                    STATUS_FAILED,
+                )
             };
             let found = updated(&mine, &other).note;
             let comment = own.split_once('#').map_or(own, |(_, comment)| comment);
@@ -510,7 +522,10 @@ pub(crate) mod tests {
 
     #[test]
     fn a_count_with_a_comment_does_not_go_away() {
-        let failed = broken(ItemOutcome::Failed, STATUS_FAILED);
+        let failed = broken(
+            ItemOutcome::Failed("it is broken".to_string()),
+            STATUS_FAILED,
+        );
         let own = "page_count: 1 # not the cover\n";
         let found = updated(&note(&format!("status: ingested\n{own}")), &failed);
         assert!(
