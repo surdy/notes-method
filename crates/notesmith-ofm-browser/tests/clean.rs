@@ -1524,6 +1524,32 @@ fn white_space_behind_a_template_stays_between_columns() {
     );
 }
 
+/// Nor are these, but the columns end before each of them, so the space behind it goes with the word.
+#[test]
+fn what_is_not_on_the_page_ends_the_columns() {
+    for gone in [
+        "<form>",
+        "<param>",
+        "<embed>",
+        "<script></script>",
+        "<style></style>",
+        "<svg></svg>",
+        "<iframe></iframe>",
+    ] {
+        let source = format!("<div><table><b>one</b><col>{gone} two</table><wbr>");
+        let page = page(&source);
+        check_balance(&page);
+        let mut native = shape(&source);
+        native.retain(|it| match it {
+            Node::Element(_, name, _) => {
+                !gone.contains(name.trim_start_matches("svg:")) || name == "b"
+            }
+            Node::Text(..) => true,
+        });
+        assert_eq!(shape(&page), native, "{source:?}\n{page}");
+    }
+}
+
 /// The same with what a browser drops, and what is something for it but not on our page, between texts. Without `<!doctype>`: html5ever takes
 /// the texts around it for one, but not the standard.
 #[test]
