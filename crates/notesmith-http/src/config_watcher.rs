@@ -1936,6 +1936,9 @@ mod tests {
         panic!("seen: {}, ongoing: {ongoing}, held: {held}", is_seen());
     }
 
+    /// Only so that a test ends at some time, also if what it waits for goes on for ever.
+    const LONGEST_TEST: Duration = Duration::from_secs(600);
+
     /// The vaults that were told of, until nothing goes on that tells of another one, except for
     /// the loads that the test has `held`. There may not be a late one either.
     async fn all_changed_vaults(
@@ -1946,8 +1949,10 @@ mod tests {
         everything_followed(state, held).await;
         let mut told = Vec::new();
         let quiet = CONFIG_DEBOUNCE_WINDOW * 4;
+        let end = Instant::now() + LONGEST_TEST;
         while let Ok(event) = tokio::time::timeout(quiet, events.recv()).await {
             told.push(event.unwrap().vault);
+            assert!(Instant::now() < end, "there is always one more");
         }
         told
     }
@@ -2166,12 +2171,16 @@ mod tests {
     /// with `Some`: if a pause of the test in the middle of a save takes [`CONFIG_DEBOUNCE_WINDOW`]
     /// on a busy computer, the daemon is right to take the file for whole.
     async fn until_in_time<T>(attempt: impl AsyncFn() -> Option<T>) -> T {
-        for _ in 0..200 {
-            if let Some(result) = attempt().await {
-                return result;
+        let attempts = async {
+            for _ in 0..200 {
+                if let Some(result) = attempt().await {
+                    return result;
+                }
             }
-        }
-        panic!("this computer is too busy for the test");
+            panic!("this computer is too busy for the test");
+        };
+        let ended = tokio::time::timeout(LONGEST_TEST, attempts).await;
+        ended.expect("the test does not end")
     }
 
     /// For the pause of a program that began at `since` to change the file, or to look at it.

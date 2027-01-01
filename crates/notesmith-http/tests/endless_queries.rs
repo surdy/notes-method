@@ -3,6 +3,7 @@
 
 use std::{
     fs,
+    io::Write,
     path::PathBuf,
     sync::{Arc, atomic::AtomicUsize},
     time::{Duration, Instant},
@@ -202,6 +203,12 @@ async fn use_beside<T>(
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn endless_queries_hold_up_nothing_and_are_stopped() {
+    // If a query did not end, the test would wait for its thread, even after it has failed.
+    std::thread::spawn(|| {
+        std::thread::sleep(Duration::from_secs(300));
+        let _ = writeln!(std::io::stderr(), "the test does not end");
+        std::process::exit(1);
+    });
     let server = Server::start().await;
     let idle = Server::start().await;
     let limit = Duration::from_secs(10);

@@ -952,9 +952,13 @@ mod tests {
         assert_eq!(patient.check("other", path, || Ok(())).await, Ok(()));
 
         release.send(()).unwrap();
-        while lock(&problems.checks)["stuck"].answer.has_changed().is_ok() {
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
+        let ended = async {
+            while lock(&problems.checks)["stuck"].answer.has_changed().is_ok() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        };
+        let ended = tokio::time::timeout(Duration::from_secs(60), ended).await;
+        ended.expect("the check does not end");
         assert!(problems.no_answer("stuck", path).is_none());
         let missing = path.join("missing");
         let check = move || check_vault_folder(&missing);

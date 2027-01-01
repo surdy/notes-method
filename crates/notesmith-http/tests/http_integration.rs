@@ -3837,10 +3837,13 @@ async fn sse_vault_not_found_returns_404() {
     server.server.abort();
 }
 
-/// The next piece of the stream that is not only there to keep it open.
-async fn next_event(chunks: &mut tokio::sync::mpsc::Receiver<String>) -> String {
+/// The next piece of the stream that is not only there to keep it open. It has to come by `end`, whatever else comes before.
+async fn next_event(
+    chunks: &mut tokio::sync::mpsc::Receiver<String>,
+    end: tokio::time::Instant,
+) -> String {
     loop {
-        let chunk = tokio::time::timeout(LONGEST_EVENT, chunks.recv()).await;
+        let chunk = tokio::time::timeout_at(end, chunks.recv()).await;
         let chunk = chunk
             .expect("no event comes")
             .expect("the stream has ended");
@@ -3884,7 +3887,8 @@ async fn sse_receives_note_created_event() {
     assert_eq!(resp.status(), reqwest::StatusCode::CREATED);
 
     // Wait for event
-    let event_text = next_event(&mut rx).await;
+    let end = tokio::time::Instant::now() + LONGEST_EVENT;
+    let event_text = next_event(&mut rx, end).await;
 
     assert!(
         event_text.contains("note.created"),
@@ -3952,8 +3956,9 @@ async fn sse_note_updated_event_includes_hash_matching_put_response() {
 
     // Collect SSE chunks until we see a note.updated payload.
     let mut buffered = String::new();
+    let end = tokio::time::Instant::now() + LONGEST_EVENT;
     let event_payload = loop {
-        buffered.push_str(&next_event(&mut rx).await);
+        buffered.push_str(&next_event(&mut rx, end).await);
         if let Some(payload) = extract_note_updated_payload(&buffered) {
             break payload;
         }
@@ -4023,7 +4028,8 @@ async fn sse_filters_events_by_vault() {
         .unwrap();
     assert_eq!(resp.status(), reqwest::StatusCode::CREATED);
 
-    let event_text = next_event(&mut rx).await;
+    let end = tokio::time::Instant::now() + LONGEST_EVENT;
+    let event_text = next_event(&mut rx, end).await;
 
     assert!(event_text.contains("test-vault"));
 

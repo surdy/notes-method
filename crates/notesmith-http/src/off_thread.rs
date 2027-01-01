@@ -153,7 +153,8 @@ mod tests {
         assert_eq!(status(first), BUSY);
         assert_eq!(status(WORKERS.run("b", |_| ()).await), BUSY);
         drop(sender);
-        drop(WORKERS.most.acquire().await.unwrap());
+        let turn = timeout(LONG, WORKERS.most.acquire()).await;
+        drop(turn.expect("the turn was not given back").unwrap());
         // On a busy computer even this can take longer than it may.
         for _ in 0..200 {
             if status(WORKERS.run("b", |_| ()).await).is_none() {
@@ -172,7 +173,7 @@ mod tests {
             begins.send(()).unwrap();
             hangs.recv().unwrap_or(());
         }));
-        has_begun.await.unwrap();
+        timeout(LONG, has_begun).await.unwrap().unwrap();
         // Nobody waits for it any more.
         first.abort();
         assert!(first.await.unwrap_err().is_cancelled());
@@ -202,7 +203,8 @@ mod tests {
                 // The answer stays the same.
                 sender.send((waiting.may_change(), SHORT)).unwrap();
             };
-            let answer = status(WORKERS.run("a", work).await);
+            let answer = timeout(LONG, WORKERS.run("a", work)).await;
+            let answer = status(answer.expect("no answer comes"));
             drop(answered);
             let (may_change, asked_after) = told.recv_timeout(LONG).unwrap();
             assert_eq!(told.recv_timeout(LONG).unwrap().0, may_change);
