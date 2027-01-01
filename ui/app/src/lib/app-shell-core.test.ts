@@ -197,6 +197,8 @@ describe('classifyAppShellEvent', () => {
 		expect(changeOf('note.moved', { from: 'old.md' })).toEqual({ paths: ['new.md', 'old.md'], hasNewNames: true });
 		expect(changeOf('note.moved')).toBe('any');
 		expect(changeOf('cache.rebuilt')).toBe('any');
+		expect(changeOf('file.changed', { path: '', paths: ['a.png'] })).toEqual({ files: ['a.png'] });
+		expect(changeOf('file.changed', { path: '' })).toBe('any');
 		for (const type of ['job.started', 'search.reindexed', 'config.changed', 'shutting_down']) expect(changeOf(type)).toBeNull();
 	});
 });

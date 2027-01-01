@@ -349,6 +349,7 @@ mod tests {
             config: None,
             hash: None,
             from: None,
+            paths: None,
         }
     }
 
@@ -538,6 +539,11 @@ mod tests {
         std::fs::rename(root.join("b"), root.join("c")).unwrap();
         reindex(&cache, root);
         tx.send(event(EventType::CacheRebuilt, "")).unwrap();
+        // Files that are no notes, and one that looks like a note.
+        let paths = vec!["a.png".to_string(), "c/n.md".to_string()];
+        tx.send(VaultEvent::files_changed("test-vault", paths))
+            .unwrap();
+        tx.send(event(EventType::FileChanged, "c/n.md")).unwrap();
         tokio::time::sleep(Duration::from_millis(400)).await;
         assert!(!root.join("out.json").exists());
 

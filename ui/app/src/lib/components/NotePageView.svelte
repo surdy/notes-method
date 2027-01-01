@@ -13,10 +13,9 @@
 	import { daemonHasNewPage, forgetDaemon } from '$lib/new-page';
 	import { dressNote, foldCallout, startsWithTitle, unfoldAround } from '$lib/note-dress';
 	import { copyWhole } from '$lib/long-lines';
-	import { haveSameNames } from '$lib/editor/wikilink-resolver';
 	import { focusIn, keepReader, type Click, type Kept } from '$lib/note-keep';
 	import { readPage, samePage, showPage, type PageAnswer, type PageTask, type ShownPage } from '$lib/note-page';
-	import { isAffected, NamesOnPage, Reloads, type VaultChange } from '$lib/note-reload';
+	import { isAffected, Reloads, type VaultChange } from '$lib/note-reload';
 	import { noteTexts } from '$lib/note-text';
 	import { NOTE_CLASS } from '$lib/safe-html';
 	import { settingsStore } from '$lib/settings.svelte';
@@ -56,7 +55,8 @@
 	/** A click on a task that is on its way. */
 	let toggling: Promise<void> = Promise.resolve();
 	let changes: VaultChange[] = [];
-	const names = new NamesOnPage<typeof vaultStore.notes>(haveSameNames);
+	/** The daemon is asked for a page. Nobody knows yet what will be on it. */
+	let isOnItsWay = false;
 	const isInFullscreen = () => !!document.fullscreenElement && !!noteElement?.contains(document.fullscreenElement);
 	const reloads = new Reloads(reload, () => !document.hidden && !isInFullscreen());
 
@@ -65,7 +65,6 @@
 		if (!element || !notePath) return;
 		stage = 'loading';
 		page = null;
-		names.forget();
 		wanted = null;
 		started = null;
 		headingStore.clear();
@@ -101,44 +100,25 @@
 		if (!path) return;
 		// Not only the note can have changed, but also the daemon.
 		if (change === 'any') forgetDaemon();
-		if (!isOnPage(change)) return;
-		changes.push(change);
-		reloads.ask();
+		const isShown = isOnPage(change);
+		if (isShown || isOnItsWay) changes.push(change);
+		if (isShown) reloads.ask();
 	}
 
 	function isOnPage(change: VaultChange): boolean {
 		const parts = page && 'parts' in page.answer ? page.answer.parts : [];
 		const files = new Set([path!, ...parts.map(({ file }) => file)]);
 		const isMissingSome = !!noteElement?.querySelector('.internal-embed.mod-empty');
-		return isAffected({ path: path!, hash: page?.hash ?? '', files, isMissingSome }, change);
-	}
-
-	function hasOtherNames(): boolean {
 		const embeds = Array.from(noteElement?.querySelectorAll('.internal-embed') ?? [], (it) => it.getAttribute('src') ?? '');
-		return names.hasOther(embeds, vaultStore.notes);
+		return isAffected({ path: path!, hash: page?.hash ?? '', files, isMissingSome, embeds }, change);
 	}
-
-	function followNames() {
-		if (hasOtherNames()) reloads.ask();
-	}
-
-	$effect(() => {
-		void vaultStore.notes;
-		untrack(followNames);
-	});
-
-	$effect(() => {
-		if (!vaultStore.error) return;
-		names.miss();
-		untrack(followNames);
-	});
 
 	async function reload() {
 		const [element, notePath] = [noteElement, path];
 		await toggling;
 		if (!element || !notePath || element !== noteElement || notePath !== path) return;
 		// The page can have it by now.
-		const isNew = changes.splice(0).some(isOnPage) || hasOtherNames();
+		const isNew = changes.some(isOnPage);
 		if (isNew) await load(element, notePath, { isByItself: true });
 	}
 
@@ -149,7 +129,6 @@
 		const { signal } = loading;
 		const vault = vaultStore.currentVault;
 		let kept: Kept | null = null;
-		let asked: ReturnType<typeof names.ask> | null = null;
 		const at = (wanted = tabStore.takePlace(notePath) ?? wanted);
 		try {
 			await noteTexts.settled(vault, (candidate) => candidate === notePath);
@@ -159,17 +138,14 @@
 			}
 			// The new page has them.
 			changes = [];
-			asked = names.ask(vaultStore.notes);
+			isOnItsWay = true;
 			const [answer, note] = await Promise.all([
 				getNotePage(vault, notePath, signal, at).then((response) => readPage(response)),
 				getNote(vault, notePath)
 			]);
 			signal.throwIfAborted();
 			const isSame = at === null && page && !page.isUsed && samePage(page.answer, answer) && ('hash' in answer || page.hash === note.hash);
-			if (isSame && stage === 'shown') {
-				names.end(asked, true);
-				return followNames();
-			}
+			if (isSame && stage === 'shown') return;
 			frontmatter = note.frontmatter ?? {};
 			stage = 'shown';
 			const groups = new Map('tasks' in answer ? answer.tasks.map((task) => [task.status_char, task.group]) : []);
@@ -203,9 +179,8 @@
 			});
 			page = { ...shown, path: notePath, hash: 'hash' in answer ? answer.hash : note.hash, answer, isUsed: false };
 			kept?.end();
-			names.end(asked, true);
-			// The list can have changed before its embeds were there.
-			followNames();
+			// What came meanwhile, and the daemon may have looked before.
+			if (changes.some(isOnPage)) reloads.ask();
 			if (!kept) await applySyntaxHighlighting(element, { signal, most: MOST_CODE });
 			const isWanted = wanted !== null;
 			wanted = null;
@@ -236,7 +211,7 @@
 			stage = 'failed';
 			error = cause instanceof Error ? cause.message : 'Failed to load note';
 		} finally {
-			if (asked) names.end(asked, false);
+			if (!signal.aborted) isOnItsWay = false;
 		}
 	}
 

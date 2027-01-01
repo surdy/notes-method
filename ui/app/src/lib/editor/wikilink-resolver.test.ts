@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, describe, it, expect, vi } from 'vitest';
 import type { NoteSummary } from '$lib/api';
-import { anchorOf, haveSameNames, noteFor, resolveWikilink, stripAnchor, splitWikilinkTarget } from './wikilink-resolver.ts';
+import { anchorOf, noteFor, resolveWikilink, stripAnchor, splitWikilinkTarget } from './wikilink-resolver.ts';
 
 function note(path: string, title = ''): NoteSummary {
 	return { path, title, tags: [] };
@@ -129,23 +129,6 @@ describe('noteFor', () => {
 		expect(both()).toEqual(['a/x.md', 'b/x.md']);
 		for (let i = 0; i < 20_001; i += 1) noteFor(`link ${i}`, all);
 		expect(both()).toEqual(['a/x.md', 'b/x.md']);
-	});
-});
-
-describe('haveSameNames', () => {
-	const like = { ...note('Fallback.md', 'chart.png'), other_files: ['in/Chart.png'] };
-	const before = [note('n.md'), like, note('a/b.md')];
-	const isSame = (after: NoteSummary[], ...links: string[]) => haveSameNames(links.length ? links : ['../in/chart.png#x'], before, after);
-
-	it('sees what comes and goes, by name and by title', () => {
-		expect(isSame([...before].reverse().map((it) => ({ ...it })))).toBe(true);
-		expect(isSame([note('n.md')])).toBe(false);
-		expect(isSame([{ ...like, other_files: undefined }])).toBe(false);
-		expect(isSame([{ ...like, title: 'other' }])).toBe(false);
-		expect(isSame([...before, note('chart.png.md')])).toBe(false);
-		expect(isSame([...before, note('c/B.md'), note('chart.md')])).toBe(true);
-		expect(isSame([...before, note('c/B.md')], 'chart.png', 'b')).toBe(false);
-		expect(isSame([note('n.md'), like, note('c/b.md')], 'b')).toBe(false);
 	});
 });
 

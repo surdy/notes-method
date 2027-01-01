@@ -104,7 +104,8 @@ export interface AppShellDependencies {
 	logger?: Pick<Console, 'error'>;
 }
 
-function changeOf({ type, path, from, hash }: VaultEvent): VaultChange | null {
+function changeOf({ type, path, from, hash, paths }: VaultEvent): VaultChange | null {
+	if (type === 'file.changed') return paths ? { files: paths } : 'any';
 	// Without `from` nobody knows which note is gone.
 	if (type === 'cache.rebuilt' || (type === 'note.moved' && !from)) return 'any';
 	if (type === 'note.updated' || type === 'task.updated') return { paths: [path], hash, hasNewNames: false };

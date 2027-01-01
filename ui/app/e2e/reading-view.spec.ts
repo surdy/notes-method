@@ -26,14 +26,14 @@ const PAGE = {
 	tasks: [task(6), task(20, 'done')]
 };
 
-type Answers = { html?: string; notes?: () => object[] | number | Promise<object[] | number>; copy?: object; body?: (path: string) => string; page?: (route: Route, count: number) => Promise<void>; toggle?: (route: Route) => Promise<void> };
+type Answers = { html?: string; copy?: object; body?: (path: string) => string; page?: (route: Route, count: number) => Promise<void>; toggle?: (route: Route) => Promise<void> };
 
 /** The app with an answer for each question, as the daemon gives it (`plans/viewer-switch.md`). */
 async function open(page: Page, { notePage = 1, isNew = true, isShown = true, ...answers }: Answers & { notePage?: number; isNew?: boolean; isShown?: boolean } = {}) {
 	// The dev server compiles the whole app for the first page that needs it.
 	test.setTimeout(90_000);
 	const asked: string[] = [];
-	await page.route(/^https?:\/\/[^/]+\/api\//, async (route) => {
+	await page.route(/^https?:\/\/[^/]+\/api\//, (route) => {
 		const path = new URL(route.request().url()).pathname;
 		asked.push(path);
 		if (path.endsWith('/api/app/vaults')) {
@@ -59,10 +59,6 @@ async function open(page: Page, { notePage = 1, isNew = true, isShown = true, ..
 			return route.fulfill({ json });
 		}
 		if (path.endsWith('/sidebar-config')) return route.fulfill({ json: { views: [] } });
-		if (path.endsWith('/notes') && answers.notes) {
-			const notes = await answers.notes();
-			return route.fulfill(typeof notes === 'number' ? { status: notes, json: { error: 'made up' } } : { json: notes });
-		}
 		const notes = ['Note', 'Other', 'Third'].map((title) => ({ path: `${title}.md`, title, tags: [] }));
 		return route.fulfill({ json: path.endsWith('/notes') ? notes : [] });
 	});
@@ -689,105 +685,50 @@ test('a key or a button that was pressed on the page before does not count for t
 	await expect.poll(() => sent).toHaveLength(1);
 });
 
-test.describe('a page with a picture is loaded again when the picture goes', () => {
-	const html = '<p>a picture <span class="internal-embed image-embed is-loaded" src="in/chart.png"><img src="in/chart.png"></span></p>';
-	const list = (title: string, other_files?: string[]) => [
-		{ path: 'Note.md', title: 'Note', tags: [] },
-		{ path: 'Like.md', title, tags: [], other_files }
-	];
-	const picture = ['in/chart.png'];
-	const cases: [string, object[], object[], string][] = [
-		['alone', list('chart.png', picture), list('chart.png'), 'note.updated'],
-		['with the note that has its title', list('chart.png', picture), list('').slice(0, 1), 'note.deleted'],
-		['and the title as well', list('chart.png', picture), list('other'), 'note.updated'],
-		['and a note gets its name as the title', list('other'), list('chart.png'), 'note.updated']
-	];
-	for (const [name, before, after, type] of cases) {
-		for (const order of ['the list comes first', 'the event comes first']) {
-			test(`${name}, ${order}`, async ({ page }) => {
-				let notes: object[] | Promise<object[]> = before;
-				const asked = await openWithEvents(page, {
-					notes: () => notes,
-					page: (route) => route.fulfill({ json: { ...PAGE, parts: [{ file: 'Note.md', frame: '', html }], tasks: [] } })
-				});
-				const loads = loadsOf(asked);
-				await tell(page, 'note.updated', 'Another.md', { hash: 'x' });
-				await page.waitForTimeout(700);
-				expect(loadsOf(asked)).toBe(loads);
+test.describe('a page is loaded again when a file that it embeds comes or goes', () => {
+	const picture = '<p>a picture <span class="internal-embed image-embed is-loaded" src="in/chart.png"><img src="in/chart.png"></span></p>';
+	const none = '<p>no picture <span class="internal-embed file-embed mod-empty" src="in/chart.png">gone</span></p>';
+	const answer = (isThere: boolean) => ({ json: { ...PAGE, parts: [{ file: 'Note.md', frame: '', html: isThere ? picture : none }], tasks: [] } });
+	const files = (page: Page, paths?: string[]) => tell(page, 'file.changed', '', { paths });
 
-				if (order === 'the list comes first') {
-					notes = after;
-					// Any event brings the list.
-					await tell(page, 'note.updated', 'Another.md', { hash: 'y' });
-					await expect.poll(() => loadsOf(asked)).toBe(loads + 1);
-				} else {
-					notes = new Promise((done) => setTimeout(() => done(after), 1000));
-				}
-				await tell(page, type, 'Like.md', { hash: 'x' });
-				await expect.poll(() => loadsOf(asked)).toBe(loads + 1);
-				await page.waitForTimeout(700);
-				expect(loadsOf(asked)).toBe(loads + 1);
-			});
+	test('whatever the list of notes does', async ({ page }) => {
+		let isThere = true;
+		const asked = await openWithEvents(page, { page: (route) => route.fulfill(answer(isThere)) });
+		const image = page.locator('.note-html img');
+		await expect(image).toHaveCount(1);
+		await page.route(/\/notes$/, (route) => route.fulfill({ status: 503, json: { error: 'made up' } }));
+		const loads = loadsOf(asked);
+		for (const [at, now] of [false, true, false, true].entries()) {
+			isThere = now;
+			await files(page, at === 2 ? undefined : ['x.png', 'Else/Chart.PNG']);
+			await expect(image).toHaveCount(now ? 1 : 0);
+			expect(loadsOf(asked)).toBe(loads + at + 1);
 		}
-	}
-
-	/** What the daemon answers after the picture is gone, one event after the other, and how often the page is asked for in all. */
-	const [before, after] = [list('chart.png', picture), list('chart.png')];
-	type Step = { notes: object[] | number; hasPage: boolean; late?: 'list' | 'page'; loads: number; isGone: boolean };
-	const answered: [string, Step[]][] = [
-		['the list fails', [{ notes: 503, hasPage: true, loads: 1, isGone: true }, { notes: after, hasPage: true, loads: 2, isGone: true }, { notes: [...after], hasPage: true, loads: 2, isGone: true }]],
-		['the page fails', [{ notes: after, hasPage: false, loads: 1, isGone: false }, { notes: [...after], hasPage: true, loads: 2, isGone: true }, { notes: [...after], hasPage: true, loads: 2, isGone: true }]],
-		['both fail', [{ notes: 503, hasPage: false, loads: 1, isGone: false }, { notes: after, hasPage: true, loads: 2, isGone: true }]],
-		['both fail, and the list is as before', [{ notes: 503, hasPage: false, loads: 1, isGone: false }, { notes: before, hasPage: true, loads: 2, isGone: true }]],
-		['the list is late', [{ notes: after, hasPage: true, late: 'list', loads: 1, isGone: true }]],
-		['the page is late', [{ notes: after, hasPage: true, late: 'page', loads: 1, isGone: true }, { notes: [...after], hasPage: true, loads: 1, isGone: true }]]
-	];
-	test('but not because the first list comes after the page', async ({ page }) => {
-		const listed = page.waitForResponse(/\/notes$/, { timeout: 90_000 });
-		const asked = await openWithEvents(page, {
-			async notes() {
-				await new Promise((done) => setTimeout(done, 3000));
-				return before;
-			},
-			page: (route) => route.fulfill({ json: { ...PAGE, parts: [{ file: 'Note.md', frame: '', html }], tasks: [] } })
-		});
-		await listed;
+		await files(page, ['in/other.png', 'chart.png/x.pdf']);
+		await tell(page, 'note.updated', 'chart.png.md', { hash: 'x' });
 		await page.waitForTimeout(1500);
-		expect(loadsOf(asked)).toBe(1);
+		expect(loadsOf(asked)).toBe(loads + 4);
 	});
 
-	for (const [name, steps] of answered) {
-		test(name, async ({ page }) => {
-			let step: Step | null = null;
-			const wait = (isIt: boolean) => new Promise((done) => setTimeout(done, isIt ? 1000 : 0));
-			const asked = await openWithEvents(page, {
-				async notes() {
-					const now = step;
-					await wait(now?.late === 'list');
-					return now?.notes ?? before;
-				},
-				async page(route) {
-					const now = step;
-					await wait(now?.late === 'page');
-					if (now && !now.hasPage) return route.fulfill({ status: 503, json: { error: 'made up' } });
-					const text = now ? '<p>no picture <span class="internal-embed file-embed mod-empty" src="in/chart.png">gone</span></p>' : html;
-					return route.fulfill({ json: { ...PAGE, parts: [{ file: 'Note.md', frame: '', html: text }], tasks: [] } });
+	test('also while the first page is on its way', async ({ page }) => {
+		let isThere = true;
+		const asked = await openWithEvents(page, {
+			async page(route, count) {
+				const now = answer(isThere);
+				if (count === 1) {
+					await expect.poll(() => page.evaluate(() => (window as unknown as { streams: unknown[] }).streams.length)).toBeGreaterThan(0);
+					await files(page, ['in/other.png']);
+					isThere = false;
+					await files(page, ['in/chart.png']);
+					await page.waitForTimeout(1000);
 				}
-			});
-			const image = page.locator('.note-html img');
-			await expect(image).toHaveCount(1);
-			const loads = loadsOf(asked);
-			for (const now of steps) {
-				step = now;
-				await tell(page, 'note.updated', 'Like.md', { hash: 'x' });
-				await expect.poll(() => loadsOf(asked)).toBe(loads + now.loads);
-				await expect(image).toHaveCount(now.isGone ? 0 : 1);
-				// Nobody asks again and again.
-				await page.waitForTimeout(now.late ? 2500 : 1500);
-				expect(loadsOf(asked)).toBe(loads + now.loads);
+				await route.fulfill(now);
 			}
 		});
-	}
+		await expect(page.locator('.note-html')).toContainText('no picture');
+		await page.waitForTimeout(1500);
+		expect(loadsOf(asked)).toBe(2);
+	});
 });
 
 test('a change of an embedded note counts also while the page is loaded after a click', async ({ page }) => {

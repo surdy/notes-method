@@ -46,6 +46,12 @@ function keyOf(text: string): string {
 	return normal(text).toLowerCase();
 }
 
+/** The same for all files that a link with the name of one of them can lead to. */
+export function fileKeyOf(path: string): string {
+	const key = keyOf(path);
+	return key.slice(key.lastIndexOf('/') + 1);
+}
+
 /**
  * The shortest first, then by the alphabet. Only the disk tells some apart, and then the one that is written as the library does comes
  * first. `resolve.rs` in `notesmith-index` has the same order.
@@ -190,27 +196,6 @@ export function noteFor(target: string, notes: NoteSummary[], from: string | nul
 	if (names.answers.size >= MOST_ANSWERS) names.answers.clear();
 	names.answers.set(asked, path);
 	return path;
-}
-
-/**
- * Whether the same files and notes have the names of these links in both lists. Where a link leads, and what the page of a note has of an
- * embedded file, can only be something else if not.
- */
-export function haveSameNames(links: Iterable<string>, before: NoteSummary[], after: NoteSummary[]): boolean {
-	const [old, now] = [namesOf(before), namesOf(after)];
-	const isSame = <T extends { path: string }>(a: T[] = [], b: T[] = []) => a.length === b.length && a.every(({ path }, at) => path === b[at].path);
-	const wanted = new Set<string>();
-	for (const link of links) {
-		const key = keyOf(stripAnchor(link));
-		// A title is that of the whole link, but the daemon tells of a file by the notes that have its name as their title.
-		wanted.add(key).add(key.slice(key.lastIndexOf('/') + 1));
-	}
-	return [...wanted].every(
-		(name) =>
-			isSame(old.files.get(name), now.files.get(name)) &&
-			isSame(old.files.get(`${name}.md`), now.files.get(`${name}.md`)) &&
-			isSame(old.titles.get(name), now.titles.get(name))
-	);
 }
 
 /** Like `noteFor`, and if there is none, what the user can have meant. Only for a click, as this looks at all notes. */

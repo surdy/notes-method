@@ -481,13 +481,17 @@ pub async fn reindex_vault(
 
     let writing = follower.as_ref().map(Follower::writing).transpose();
     let _writing = writing.map_err(|error| internal_error(error).into_response())?;
+    let mut changed = Vec::new();
     let unread = in_place(|| {
         let unread = vault.cache.unread(&vault_name, &unreadable, &notes)?;
         if !query.search_only {
             let periodic = &vault.vault_config.load().periodic;
+            let before = vault.cache.other_files_in_folder(&vault_name, "")?;
             vault
                 .cache
                 .set_other_files(&vault_name, &others, &unreadable)?;
+            let after = vault.cache.other_files_in_folder(&vault_name, "")?;
+            changed = before.symmetric_difference(&after).cloned().collect();
             vault
                 .cache
                 .reindex_except(&vault_name, &unread, &notes, periodic)?;
@@ -500,6 +504,13 @@ pub async fn reindex_vault(
         anyhow::Ok(unread)
     })
     .map_err(|error| internal_error(error).into_response())?;
+
+    // The watcher finds nothing new any more.
+    if !changed.is_empty() {
+        vault.files.mark_old();
+        let event = VaultEvent::files_changed(&vault_name, changed);
+        events::emit(&state.event_tx, &state.event_buffer, event);
+    }
 
     let now = chrono::Utc::now();
     let mut warnings = vault.parse_warnings.snapshot().warnings;
@@ -903,6 +914,14 @@ mod tests {
             "# Cache Only\n\ncache-only reindex\n",
         )
         .unwrap();
+        let files = state.read().await.vaults["work"].files.clone();
+        let has_picture = async || {
+            let list = files.list(&vault_root).await.ok().unwrap();
+            list.contains("Inbox/chart.png")
+        };
+        assert!(!has_picture().await);
+        fs::write(vault_root.join("Inbox/chart.png"), "").unwrap();
+        let mut events = state.read().await.event_tx.subscribe();
 
         let _ = reindex_vault(
             State(state.clone()),
@@ -928,6 +947,10 @@ mod tests {
                 )
                 .unwrap();
             assert_eq!(cache_count, 1);
+            // The watcher does not find the picture any more, so the pages that show it hear of it here.
+            let paths = events.try_recv().unwrap().paths.unwrap();
+            assert_eq!(paths, ["Inbox/chart.png"]);
+            assert!(has_picture().await);
             assert!(
                 vault
                     .search_index

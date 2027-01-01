@@ -2073,6 +2073,7 @@ The daemon keeps a ring buffer of the most recent 100 SSE events. Clients may al
 | `note.updated` | Note content changed |
 | `note.moved` | Note path changed (move, route, with its folder, or outside of Notesmith) |
 | `note.deleted` | Note removed |
+| `file.changed` | Files that are no notes, such as pictures, came, went or got another name |
 | `task.updated` | Task added or status toggled |
 | `note.captured` | New note captured |
 | `daily.created` | Daily note created |
@@ -2110,7 +2111,25 @@ The `from` field is present on `note.moved` events of notes that moved with
 their folder or outside of Notesmith, and holds the path that the note had
 before.
 
-Hooks do not run for `cache.rebuilt`.
+`file.changed` is one event for all files that changed at once, with the field
+`paths` and an empty `path`. A file with another name is there with both. If
+there are more than 100, `paths` is missing, and any file can have changed. It
+is not sent for hidden files, for those without an ending such as `.png`, nor if
+only the content of a file is new. If so many notes changed at the same time
+that `cache.rebuilt` is sent, that is the only event:
+
+```json
+{
+  "id": 42,
+  "vault": "work",
+  "type": "file.changed",
+  "path": "",
+  "timestamp": "2026-12-31T16:30:00.123-0700",
+  "paths": ["Pictures/chart.png"]
+}
+```
+
+Hooks do not run for `cache.rebuilt` and `file.changed`.
 
 **Config event payloads:**
 

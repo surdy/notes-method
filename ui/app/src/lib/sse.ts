@@ -27,6 +27,8 @@ export interface VaultEvent {
 	hash?: string;
 	/** Where a note was that moved, if the daemon knows. */
 	from?: string;
+	/** Of `file.changed`. Without them nobody knows which files. */
+	paths?: string[];
 }
 
 const EVENT_TYPES: readonly string[] = [
@@ -35,6 +37,7 @@ const EVENT_TYPES: readonly string[] = [
 	'note.updated',
 	'note.moved',
 	'note.deleted',
+	'file.changed',
 	'task.updated',
 	'note.captured',
 	'daily.created',

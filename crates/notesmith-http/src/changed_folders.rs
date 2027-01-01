@@ -23,6 +23,7 @@ use tokio::sync::OwnedMutexGuard;
 use crate::events::{self, EVENT_BUFFER_CAPACITY, EventBuffer, EventSender, EventType, VaultEvent};
 use crate::parse_warnings::ParseWarnings;
 use crate::server::SharedAppState;
+use crate::vault_files::VaultFiles;
 use crate::vault_folder::{check_indexed_vault_folder, check_vault_folder};
 use crate::watcher::WatcherState;
 
@@ -76,6 +77,7 @@ pub(crate) struct Follower {
     root: PathBuf,
     cache: Arc<VaultCache>,
     search_index: Arc<SearchIndex>,
+    files: Arc<VaultFiles>,
     config: Arc<VaultConfig>,
     parse_warnings: Arc<ParseWarnings>,
     watcher_state: WatcherState,
@@ -121,6 +123,7 @@ impl Follower {
             root: std::fs::canonicalize(&vault.root).unwrap_or_else(|_| vault.root.clone()),
             cache: vault.cache.clone(),
             search_index: vault.search_index.clone(),
+            files: vault.files.clone(),
             config: vault.vault_config.load_full(),
             parse_warnings: vault.parse_warnings.clone(),
             watcher_state: vault.watcher_state.clone(),
@@ -357,6 +360,12 @@ impl Follower {
         // If this fails, some are announced twice.
         if let Err(error) = self.cache.announced(&self.vault_name, &announced) {
             tracing::warn!(reason = %error, "could not look up the notes that were touched");
+        }
+        if !others_gone.is_empty() || !others_new.is_empty() {
+            // The pages are asked for again at once, and the watcher may have missed the files.
+            self.files.mark_old();
+            let paths = others_gone.into_iter().chain(others_new).collect();
+            events.push(VaultEvent::files_changed(&self.vault_name, paths));
         }
         if events.len() > MAX_EVENTS {
             events = vec![self.event(EventType::CacheRebuilt, "")];
@@ -624,8 +633,9 @@ mod tests {
                     .from
                     .map(|from| format!("{from} -> "))
                     .unwrap_or_default();
+                let paths = event.paths.unwrap_or_default().join(", ");
                 events.push(format!(
-                    "{} {from}{}",
+                    "{} {from}{}{paths}",
                     event.event_type.as_str(),
                     event.path
                 ));
@@ -1557,7 +1567,12 @@ mod tests {
             .unwrap()
         };
         assert_eq!((links().await, in_list().await.len()), (2, 0));
-        let told = ["note.updated s/c.png.md"];
+        let told = |paths: &str| {
+            [
+                format!("file.changed {paths}"),
+                "note.updated s/c.png.md".to_string(),
+            ]
+        };
 
         write(&vault.root, "s/c.png", "");
         vault.wait_until_indexed("a new file").await;
@@ -1565,34 +1580,59 @@ mod tests {
             (links().await, in_list().await),
             (0, vec!["s/c.png".to_string()])
         );
-        assert_eq!(vault.events_after(1).await, told);
+        assert_eq!(vault.events_after(2).await, told("s/c.png"));
 
-        // Nobody is interested in the others, nor in what is written to this one.
+        // No link leads to the others, and nobody asks what is in this one. Links never lead to the last three.
         write(&vault.root, "s/c.png", "other");
-        write(&vault.root, "s/e.png", "");
+        for path in ["s/e.png", "s/.e.png", ".notesmith/e.png", "s/Makefile"] {
+            write(&vault.root, path, "");
+        }
         fs::remove_file(vault.root.join("s/d.pdf")).unwrap();
         vault.wait_until_indexed("others").await;
-        assert_eq!(vault.events().await, [""; 0]);
+        // Perhaps in two events, and the settings have their own.
+        let events = vault.events_after(1).await;
+        let files = events
+            .iter()
+            .filter_map(|it| it.strip_prefix("file.changed "));
+        let files: Vec<_> = files.flat_map(|it| it.split(", ")).collect();
+        assert_eq!(files, ["s/d.pdf", "s/e.png"]);
+        assert!(
+            !events.iter().any(|it| it.starts_with("note.")),
+            "{events:?}"
+        );
 
         vault.rename("s/c.png", "s/x.png");
         vault.wait_until_indexed("another name").await;
-        assert_eq!(vault.events_after(1).await, told);
+        assert_eq!(vault.events_after(2).await, told("s/c.png, s/x.png"));
 
         // A folder without notes.
         fs::create_dir(vault.root.join("p")).unwrap();
         vault.rename("s/x.png", "p/c.png");
         vault.wait_until_indexed("in a folder").await;
-        assert_eq!(vault.events_after(1).await, told);
+        assert_eq!(vault.events_after(2).await, told("s/x.png, p/c.png"));
         fs::rename(vault.root.join("p"), vault.dir.path().join("p")).unwrap();
         vault.wait_until_indexed("out of the vault").await;
-        assert_eq!(vault.events_after(1).await, told);
+        assert_eq!(vault.events_after(2).await, told("p/c.png"));
 
         // The watcher was not there.
         vault.watcher = None;
         write(&vault.root, "s/c.png", "");
         vault.watch().await;
         vault.wait_until_indexed("without the watcher").await;
-        assert_eq!(vault.events_after(1).await, told);
+        assert_eq!(vault.events_after(2).await, told("s/c.png"));
+
+        // Whoever hears of it asks for a page, and has to get one with it.
+        vault.watcher = None;
+        let files = vault.state.read().await.vaults["v"].files.clone();
+        let has = async |path| files.list(&vault.root).await.ok().unwrap().contains(path);
+        assert!(!has("s/new.png").await);
+        write(&vault.root, "s/new.png", "");
+        assert!(!has("s/new.png").await, "the list is kept");
+        let follower = Follower::new(&vault.state, "v").await.unwrap();
+        let changed = Changed::everything_at(vec!["s/new.png".to_string()]);
+        follower.follow(&changed).unwrap();
+        drop(follower);
+        assert!(has("s/new.png").await);
     }
 
     #[tokio::test(flavor = "multi_thread")]
