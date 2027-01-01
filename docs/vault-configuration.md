@@ -685,7 +685,7 @@ Scripts receive a JSON payload on stdin:
 
 Hook failures are logged but do not fail the originating operation.
 
-If more than 100 notes change in one round, for example after a `git pull`, no hooks run for them.
+If more than 100 notes change in one round, for example after a `git pull`, no hooks run for them. Hooks run one after the other, and up to 100,000 changes wait for their turn.
 
 ---
 ## Skill File

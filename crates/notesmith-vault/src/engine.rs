@@ -401,6 +401,8 @@ pub struct InFolder<T> {
     /// Notes and folders that are there, but cannot be read, relative to the vault. What was
     /// known of them can still be right.
     pub unreadable: Vec<String>,
+    /// The paths of files that are no notes, if notes were looked for. Links can lead to them.
+    pub others: Vec<String>,
 }
 
 impl<T> Default for InFolder<T> {
@@ -408,6 +410,7 @@ impl<T> Default for InFolder<T> {
         Self {
             found: Vec::new(),
             unreadable: Vec::new(),
+            others: Vec::new(),
         }
     }
 }
@@ -421,8 +424,8 @@ pub fn notes_in_folder(root: &Path, folder: &str) -> InFolder<Note> {
         Err(error) => {
             tracing::warn!("folder {folder} cannot be read: {error}");
             InFolder {
-                found: Vec::new(),
                 unreadable: vec![folder.to_string()],
+                ..InFolder::default()
             }
         }
     }
@@ -434,6 +437,7 @@ pub fn note_paths(root: &Path) -> InFolder<String> {
     InFolder {
         found: notes.found.into_iter().map(|(path, _)| path).collect(),
         unreadable: notes.unreadable,
+        others: notes.others,
     }
 }
 
@@ -448,6 +452,7 @@ pub fn notes_and_files(root: &Path) -> InFolder<(String, PathBuf)> {
     InFolder {
         found: found.collect(),
         unreadable: files.unreadable,
+        others: files.others,
     }
 }
 
@@ -620,7 +625,9 @@ fn note_files(root: &Path, start: &Path) -> InFolder<PathBuf> {
         .filter_entry(|entry| !should_skip_entry(entry));
     for entry in entries {
         match entry {
-            Ok(entry) if !is_markdown_file_name(entry.path()) => {}
+            Ok(entry) if !is_markdown_file_name(entry.path()) => {
+                files.others.extend(other_file(root, &entry));
+            }
             Ok(entry) if entry.file_type().is_file() => files.found.push(entry.into_path()),
             Ok(entry) if entry.file_type().is_symlink() => match fs::metadata(entry.path()) {
                 Ok(target) if target.is_file() => files.found.push(entry.into_path()),
@@ -639,6 +646,21 @@ fn note_files(root: &Path, start: &Path) -> InFolder<PathBuf> {
     files
 }
 
+/// The path of a file that is no note, if a link can lead to it.
+fn other_file(root: &Path, entry: &DirEntry) -> Option<String> {
+    let kind = entry.file_type();
+    let is_file = || kind.is_file() || kind.is_symlink() && entry.path().is_file();
+    let path = path_in_vault(root, entry.path())?;
+    (can_be_other_file(&path) && is_file()).then_some(path)
+}
+
+/// Whether a file at this path of the vault is no note, and links can lead to it.
+pub fn can_be_other_file(path: &str) -> bool {
+    notesmith_ofm::is_seen_file(path)
+        && !path.split('/').any(is_reserved_folder)
+        && !is_markdown_file_name(Path::new(path))
+}
+
 fn read_notes(root: &Path, start: &Path) -> InFolder<Note> {
     let vault_name = root
         .file_name()
@@ -650,6 +672,7 @@ fn read_notes(root: &Path, start: &Path) -> InFolder<Note> {
     let mut notes = InFolder {
         found: Vec::with_capacity(files.found.len()),
         unreadable: files.unreadable,
+        others: files.others,
     };
     for path in files.found {
         // Per ADR 0009, a single unreadable/malformed note (e.g. a non-UTF-8 file) must not
@@ -1194,6 +1217,39 @@ mod tests {
         let mut listed = note_paths(root.path()).found;
         listed.sort();
         assert_eq!(listed, all);
+    }
+
+    #[test]
+    fn notes_in_folder_knows_the_other_files() {
+        let root = TempDir::new().unwrap();
+        for path in [
+            "a.md",
+            "b.png",
+            "f/c d.PDF",
+            "f/Makefile",
+            "f.d/Makefile",
+            "f/no end.",
+            "f.png/e.MD",
+            ".hidden/g.png",
+            "f/.h.png",
+            ".obsidian/i.json",
+        ] {
+            write_file(&root, path, "x");
+        }
+        let others = |folder: &str| {
+            let mut others = notes_in_folder(root.path(), folder).others;
+            others.sort();
+            others
+        };
+        assert_eq!(others("f"), ["f/c d.PDF"]);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            symlink(root.path().join("b.png"), root.path().join("link.png")).unwrap();
+            symlink(root.path().join("f"), root.path().join("link.f")).unwrap();
+            symlink("nowhere", root.path().join("gone.png")).unwrap();
+            assert_eq!(others(""), ["b.png", "f/c d.PDF", "link.png"]);
+        }
     }
 
     #[cfg(unix)]

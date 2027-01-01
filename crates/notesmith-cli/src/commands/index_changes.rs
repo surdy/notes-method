@@ -9,9 +9,11 @@ use std::{
 };
 
 use notesmith_config::GlobalConfig;
+use notesmith_core::{Note, VaultName, VaultPath};
+use notesmith_index::link_changes::{LeadsElsewhere, LinkChange, link_changes};
 use notesmith_vault::{
     index_changes::{Change, What, Why, compare},
-    notes_and_files,
+    notes_and_files, parse_note,
 };
 use serde_json::{Value, json};
 
@@ -28,7 +30,7 @@ pub(super) fn cmd_index_changes(
     format: OutputFormat,
 ) -> anyhow::Result<()> {
     let folder = Folder::find(global_config, target, cwd)?;
-    let report = Report::of(&folder.root);
+    let report = Report::of(&folder.root)?;
     let text = match format {
         OutputFormat::Text => report.text(&folder.name, with_notes),
         OutputFormat::Json => {
@@ -101,6 +103,17 @@ struct Count {
     notes: usize,
 }
 
+/// What the index needs to know where links lead. The texts of a whole vault would take too much memory.
+fn without_body(path: &str, text: &str) -> Note {
+    let mut note = parse_note(&VaultName::new("v"), &VaultPath::new(path), text);
+    note.body = String::new();
+    note.raw_frontmatter = None;
+    note.tasks = Vec::new();
+    note.blocks = Vec::new();
+    note.inline_fields = Vec::new();
+    note
+}
+
 #[derive(Default)]
 struct Report {
     notes: usize,
@@ -110,6 +123,10 @@ struct Report {
     moved: usize,
     counts: BTreeMap<(What, Kind, Why), Count>,
     changes: Vec<(String, Change)>,
+    /// Links that could lead to a note.
+    links: usize,
+    /// Those that lead elsewhere.
+    leads: Vec<LinkChange>,
     /// Notes that are too large, and the reason. What they had is among the changes.
     refused: Vec<(String, String)>,
     /// Those with a part that is nested too deep.
@@ -122,7 +139,8 @@ struct Report {
 }
 
 impl Report {
-    fn of(root: &Path) -> Self {
+    fn of(root: &Path) -> anyhow::Result<Self> {
+        let mut parsed = Vec::new();
         let mut notes = notes_and_files(root);
         notes.found.sort_unstable();
         let mut report = Self {
@@ -135,6 +153,7 @@ impl Report {
                     if leads_out(root, &file) {
                         report.outside.push(path.clone());
                     }
+                    parsed.push(without_body(&path, &text));
                     report.add(path, &text);
                 }
                 // Deleted or renamed meanwhile.
@@ -142,7 +161,21 @@ impl Report {
                 Err(_) => report.unreadable.push(path),
             }
         }
-        report
+        (report.links, report.leads) = link_changes(&parsed, &notes.others)?;
+        Ok(report)
+    }
+
+    fn leads(&self) -> BTreeMap<LeadsElsewhere, Count> {
+        let mut counts: BTreeMap<LeadsElsewhere, Count> = BTreeMap::new();
+        let mut last = BTreeMap::new();
+        for change in &self.leads {
+            let count = counts.entry(change.how).or_default();
+            count.all += 1;
+            if last.insert(change.how, &change.path) != Some(&change.path) {
+                count.notes += 1;
+            }
+        }
+        counts
     }
 
     fn add(&mut self, path: String, text: &str) {
@@ -211,6 +244,16 @@ impl Report {
                 }
             }
         }
+        writeln!(
+            to,
+            "\nWhere they lead: {} could lead to a note, {} otherwise than so far",
+            some(self.links, "link"),
+            self.leads.len()
+        )?;
+        for (how, Count { all, notes }) in self.leads() {
+            let notes = some(notes, "note");
+            writeln!(to, "{all:>7}  {} (in {notes})", how.text())?;
+        }
         writeln!(to)?;
         if self.moved > 0 {
             let moved = some(self.moved, "link");
@@ -244,6 +287,7 @@ impl Report {
             writeln!(to, "{what}, and not counted: {count}")?;
         }
         let has_notes = !(self.changes.is_empty()
+            && self.leads.is_empty()
             && self.refused.is_empty()
             && self.cut_off.is_empty()
             && self.outside.is_empty()
@@ -261,6 +305,10 @@ impl Report {
                     what => key_of(what).trim_end_matches('s').replace('_', " "),
                 };
                 writeln!(to, "  {path}:{line}: {what} {kind}, {}", it.why.text())?;
+            }
+            for it in &self.leads {
+                let (path, line, how) = (shown(&it.path), it.line.unwrap_or(1), it.how.text());
+                writeln!(to, "  {path}:{line}: {how}")?;
             }
             for (path, reason) in &self.refused {
                 writeln!(to, "  {}: unknown, because {reason}", shown(path))?;
@@ -309,7 +357,17 @@ impl Report {
             }
             json[key] = of_what;
         }
+        let leads = self.leads();
+        let leads = leads.iter().map(|(how, Count { all, notes })| {
+            json!({ "reason": how.text(), "count": all, "notes": notes })
+        });
+        json["where_links_lead"] =
+            json!({ "links": self.links, "other": leads.collect::<Value>() });
         if with_notes {
+            let leads = self.leads.iter().map(|it| {
+                json!({ "path": it.path, "line": it.line.unwrap_or(1), "reason": it.how.text() })
+            });
+            json["links_that_lead_elsewhere"] = leads.collect();
             let changes = self.changes.iter().map(|(path, it)| {
                 let (what, kind) = (key_of(it.what), Kind::of(it).name());
                 json!({ "path": path, "line": it.line, "what": what, "change": kind, "reason": it.why.text() })

@@ -1,5 +1,5 @@
 use std::{
-    collections::HashMap,
+    collections::{BTreeSet, HashMap},
     fs,
     path::{Component, Path as StdPath},
 };
@@ -40,6 +40,10 @@ pub struct NoteSummary {
     pub updated_at: Option<String>,
     pub mtime_unix: i64,
     pub frontmatter: Value,
+    /// The files that are no notes and have the name of this one, without its `.md`, or its title. A link leads to them first. If more
+    /// notes are like them, only the first has them.
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub other_files: BTreeSet<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -213,6 +217,10 @@ pub async fn list_notes(
         )
     })?;
 
+    let mut other_files = vault
+        .cache
+        .files_like_notes(&vault_name)
+        .map_err(internal_error)?;
     let conn = vault.cache.connection();
     let mut statement = conn
         .prepare(
@@ -240,6 +248,7 @@ pub async fn list_notes(
     for (path, title, created_at, updated_at, mtime_unix) in base_rows {
         let properties = note_properties(&conn, &vault_name, &path).map_err(internal_error)?;
         notes.push(NoteSummary {
+            other_files: other_files.remove(&path).unwrap_or_default(),
             path,
             title,
             tags: properties.tags,

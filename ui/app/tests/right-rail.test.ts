@@ -23,18 +23,13 @@ test('escapeSqlLiteral doubles single quotes for SQL string literals', () => {
 });
 
 test('right rail queries escape note paths before interpolating them', () => {
-	assert.equal(
-		buildBacklinksQuery(note.path),
-		"SELECT DISTINCT b.source_path, COALESCE(b.source_title, b.source_path) AS source_title FROM v_backlinks b WHERE b.target_path = 'Account Info' ORDER BY source_title"
-	);
-	assert.equal(
-		buildBacklinksQuery("Customers/O'Brien/Bob's Plan.md"),
-		"SELECT DISTINCT b.source_path, COALESCE(b.source_title, b.source_path) AS source_title FROM v_backlinks b WHERE b.target_path = 'Bob''s Plan' ORDER BY source_title"
-	);
-	assert.equal(
-		buildOutgoingLinksQuery(note.path),
-		"SELECT DISTINCT b.target_path, COALESCE(n.title, b.target_path) AS target FROM v_backlinks b LEFT JOIN v_notes n ON n.path = b.target_path WHERE b.source_path = 'Customers/O''Brien/Account Info.md' ORDER BY target"
-	);
+	const back = buildBacklinksQuery("Customers/O'Brien/Bob's Plan.md");
+	assert.equal(back.split("'Customers/O''Brien/Bob''s Plan.md'").length, 3);
+	assert.equal(back.includes("O'B"), false);
+
+	const outgoing = buildOutgoingLinksQuery(note.path);
+	assert.equal(outgoing.split("'Customers/O''Brien/Account Info.md'").length, 3);
+	assert.equal(outgoing.includes("O'B"), false);
 });
 
 test('buildRailMetadata shows all public fields generically', () => {

@@ -35,23 +35,28 @@ struct Open {
 impl Open {
     fn new(vault: &Vault) -> Self {
         let name = VaultName::new(&vault.name);
+        let read = |path: &str, text: &str| {
+            let path = VaultPath::new(path);
+            catch_unwind(|| notesmith_vault::parse_note(&name, &path, text))
+                .map_err(|_| "the vault parser panicked".to_string())
+        };
         let notes: BTreeMap<_, _> = vault
             .documents
             .iter()
             .map(|document| {
                 let note = text(document)
                     .map_err(|error| error.to_string())
-                    .and_then(|text| {
-                        let path = VaultPath::new(&document.path);
-                        catch_unwind(|| notesmith_vault::parse_note(&name, &path, text))
-                            .map_err(|_| "the vault parser panicked".to_string())
-                    });
+                    .and_then(|text| read(&document.path, text));
                 (document.path.clone(), note)
             })
             .collect();
+        // They are no cases, but links lead to them.
+        let made: Vec<_> = (vault.made.iter())
+            .filter_map(|(path, text)| read(path, text).ok())
+            .collect();
         Self {
             vault: vault.name.clone(),
-            index: index(&vault.name, notes.values().flatten()),
+            index: index(&vault.name, notes.values().flatten().chain(&made)),
             notes,
         }
     }
@@ -264,5 +269,121 @@ fn yaml(value: &Value) -> Json {
         Value::Tagged(tagged) => {
             Json::object([(tagged.tag.to_string().as_str(), yaml(&tagged.value))])
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::corpus;
+    use notesmith_index::VaultCache;
+    use notesmith_ofm::normal_path;
+    use notesmith_vault::can_be_other_file;
+    use serde_json::value::RawValue;
+    use std::path::Path;
+
+    /// `unresolvedLinks` only tells whether links lead somewhere. This is about where, for those to notes: the index does not say to which
+    /// other file one leads.
+    #[test]
+    fn links_lead_to_the_notes_that_obsidian_says() {
+        const IN_TEXTS: [&str; 3] = [
+            "link-properties/embed.md",
+            "link-properties/text-with-more.md",
+            "properties/boundary-link-in-list.md",
+        ];
+        let repository = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let mut wrong = Vec::new();
+        let (mut count, mut to_others) = (0, 0);
+        for vault in corpus::load(&repository).unwrap() {
+            let name = VaultName::new(&vault.name);
+            let texts = vault.documents.iter();
+            let texts = texts.filter_map(|it| Some((&it.path, text(it).ok()?)));
+            let made = vault.made.iter().map(|(path, text)| (path, text.as_str()));
+            let notes = texts.chain(made).map(|(path, text)| {
+                notesmith_vault::parse_note(&name, &VaultPath::new(path), text)
+            });
+            let notes: Vec<_> = notes.collect();
+            let others = vault.files.iter().filter(|path| can_be_other_file(path));
+            let others: Vec<_> = others.cloned().collect();
+            let cache = VaultCache::open_in_memory().unwrap();
+            cache.set_other_files(&vault.name, &others, &[]).unwrap();
+            cache.reindex(&vault.name, &notes).unwrap();
+
+            let index = cache.connection();
+            let mut select = index
+                .prepare(
+                    // One that says no more than `#Heading` leads to its own note, and the index has no target for it.
+                    "SELECT iif(target_path IS NULL, source_path, resolved_path), is_to_other
+                     FROM links WHERE source_path = ?1 AND kind <> 'external_link'",
+                )
+                .unwrap();
+            for document in &vault.documents {
+                let Ok(metadata) = &document.metadata else {
+                    continue;
+                };
+                // Others of the fields can be nested too deep for a `Value`.
+                let metadata: BTreeMap<&str, &RawValue> = serde_json::from_str(metadata).unwrap();
+                let resolved = metadata.get("resolvedLinks").map_or("{}", |it| it.get());
+                let resolved: BTreeMap<String, u64> = serde_json::from_str(resolved).unwrap();
+                let (mut wanted, mut wanted_others) = (BTreeMap::new(), 0);
+                for (path, times) in resolved {
+                    if can_be_other_file(&path) {
+                        wanted_others += times;
+                    } else {
+                        wanted.insert(path, times);
+                    }
+                }
+                let (mut found, mut found_others) = (BTreeMap::new(), 0);
+                let rows = select.query_map([&document.path], |row| {
+                    Ok((row.get::<_, Option<String>>(0)?, row.get::<_, bool>(1)?))
+                });
+                for (note, is_to_other) in rows.unwrap().map(Result::unwrap) {
+                    if let Some(note) = note {
+                        *found.entry(normal_path(&note)).or_default() += 1;
+                    }
+                    found_others += u64::from(is_to_other);
+                }
+                count += wanted.values().sum::<u64>();
+                to_others += wanted_others;
+                // Difference 29: these have a link inside a longer text of a property.
+                let has_more = IN_TEXTS.contains(&document.path.as_str());
+                if has_more == ((&found, found_others) == (&wanted, wanted_others)) {
+                    let (vault, path) = (&vault.name, &document.path);
+                    wrong.push(format!(
+                        "{vault}/{path}: {found:?} {found_others}, but {wanted:?} {wanted_others}"
+                    ));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{} of {count}: {wrong:#?}", wrong.len());
+        assert!(count > 500 && to_others > 20, "{count} {to_others}");
+    }
+
+    /// Notes that git cannot hold were there for Obsidian.
+    #[test]
+    fn a_link_leads_to_a_note_that_is_no_file_of_the_corpus() {
+        let missing = || Err("not captured".to_string());
+        let note = Document {
+            path: "a.md".into(),
+            file: Ok("[[Made]] [[Missing]]".into()),
+            pages: [missing(), missing()],
+            metadata: Err("not captured".into()),
+        };
+        let mut vault = Vault {
+            name: "v".into(),
+            by_feature: false,
+            documents: vec![note],
+            files: vec!["a.md".into()],
+            made: BTreeMap::new(),
+            rejected: Vec::new(),
+            drift: Vec::new(),
+        };
+        let unresolved = |vault: &Vault| {
+            let fields = Current.open(vault).metadata(&vault.documents[0]).unwrap();
+            fields["unresolvedLinks"].as_ref().map(ToString::to_string)
+        };
+        assert_eq!(unresolved(&vault).as_deref(), Some("{Made: 1, Missing: 1}"));
+        vault.made.insert("Made.md".into(), String::new());
+        assert_eq!(unresolved(&vault).as_deref(), Some("{Missing: 1}"));
     }
 }

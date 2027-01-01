@@ -371,6 +371,7 @@ notesmithTheme,
 createSqlBlockPlugin(() => vaultStore.currentVault),
 createOFMDecorations({
 notes: () => vaultStore.notes,
+path: () => currentPath,
 taskHashes: () => currentTaskHashes,
 taskGroups: hasNewBoxes ? () => currentTaskGroups : undefined,
 onNavigate: (path, at, link) => {

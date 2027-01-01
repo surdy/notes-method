@@ -2,7 +2,7 @@
 
 Notesmith has a new parser, `notesmith-ofm`, which is to show and index notes as Obsidian 1.16.2 does ([epic #309](https://github.com/surdy/notes-method/issues/309)). It is compared with the real Obsidian on thousands of notes. This page lists where the two differ **on purpose**. Any other difference is a mistake to be fixed.
 
-The reading view, **Copy as HTML** (which Obsidian does not have, see [what is in it](view-modes.md#copy-as-html)), [tasks](#tasks), and the [links, tags, inline fields and properties](#links-tags-and-inline-fields) that the index has go by it. Not yet which note a link leads to, renaming, and the editor ([#326](https://github.com/surdy/notes-method/issues/326)): for those this describes what is to come. None of it changes a note on disk.
+The reading view, **Copy as HTML** (which Obsidian does not have, see [what is in it](view-modes.md#copy-as-html)), [tasks](#tasks), and the [links, tags, inline fields and properties](#links-tags-and-inline-fields) that the index has, with the note that each link leads to, go by it. Not yet renaming and the editor ([#326](https://github.com/surdy/notes-method/issues/326)): for those this describes what is to come. None of it changes a note on disk.
 
 The maintainer decided all of these from 2026-12-26 to 2026-12-30. A new one needs such a decision too. The numbers stay as they are, so new ones are at the end of a table.
 
@@ -64,6 +64,7 @@ These are the cases of 10 that are known:
 | 20 | a Markdown image whose address holds the file itself, `data:`, but does not say that it is an image, such as `![](data:text/html,a)` | keeps the address | no image, only its text; those with `data:image/` stay |
 | 29 | a link inside a longer text of a property, such as `about: see [[A]] and [[B]]` | text; only a property, or an item in one, that is a link as a whole counts | counts as a link, in the index and in lists of links |
 | 30 | a whole number in the properties with more than about 16 digits, beyond 2^53, such as `id: 1234567890123456789` | rounded, to `1234567890123456800` | stays exactly as it is written |
+| 31 | a link such as `[[Ada Lovelace]]` where no file has this name, but a note has it as its `title` | leads nowhere, and a click makes a new note | leads to that note |
 
 ### Tasks
 
@@ -203,6 +204,8 @@ Notes come from many places: shared vaults, clipped web pages, agents. Notesmith
 29. **Links in the text of a property.** Notesmith has always counted them, and people and agents write sentences into properties, such as a summary that names two notes. Without this, such a note would vanish from the backlinks of the others. When the note is renamed, a link that is not known would lead nowhere from then on. Obsidian reads the same file as ever; only its own list of links is shorter.
 
 30. **Large whole numbers.** A rounded number is a wrong one. Numbers that long are mostly IDs, for which somebody searches, and which lead to nothing or to something else if a digit changes. The note itself is not changed either way, neither here nor in Obsidian.
+
+31. **Links by title.** Notesmith shows notes by their `title`, so people write links with it, and these have always worked here. The name of a file comes first, so each link that leads somewhere in Obsidian leads to the same note here. Only links that would lead nowhere get a target this way.
 
 **Tasks** follow Obsidian because the page and the lists of tasks must agree. Before, a box could be visible that the lists did not know, and a hidden line could count as a task. With one rule for both, each box that can be clicked is a task, and each task can be seen. Whoever uses a vault in both apps finds the same tasks.
 

@@ -1,7 +1,7 @@
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior};
 
 /// Whoever raises it gets a file of its own for the cache, see [`crate::versions`].
-pub(crate) const SCHEMA_VERSION: i64 = 9;
+pub(crate) const SCHEMA_VERSION: i64 = 10;
 
 /// Create the tables and views, or replace those of another schema version.
 ///
@@ -42,6 +42,7 @@ fn create_schema_in(conn: &Connection) -> rusqlite::Result<()> {
             DROP VIEW IF EXISTS v_streams;
             DROP TABLE IF EXISTS notes;
             DROP TABLE IF EXISTS note_suffixes;
+            DROP TABLE IF EXISTS other_files;
             DROP TABLE IF EXISTS fields;
             DROP TABLE IF EXISTS field_values;
             DROP TABLE IF EXISTS tags;
@@ -61,6 +62,9 @@ fn create_schema_in(conn: &Connection) -> rusqlite::Result<()> {
             vault_name TEXT NOT NULL,
             path TEXT NOT NULL,
             title TEXT,
+            -- The name of the file and the title, in the form in which links find them, see `resolve.rs`.
+            name_key TEXT NOT NULL DEFAULT '',
+            title_key TEXT,
             created_at TEXT,
             updated_at TEXT,
             word_count INTEGER,
@@ -74,17 +78,18 @@ fn create_schema_in(conn: &Connection) -> rusqlite::Result<()> {
 
         CREATE INDEX IF NOT EXISTS idx_notes_title ON notes(vault_name, title, path);
 
-        -- Every end of a note's path that begins after a slash: for a/b/c.md, b/c.md and
-        -- c.md. A link such as [[b/c]] finds its notes here without looking at the others.
-        CREATE TABLE IF NOT EXISTS note_suffixes (
+        CREATE INDEX IF NOT EXISTS idx_notes_name_key ON notes(vault_name, name_key);
+        CREATE INDEX IF NOT EXISTS idx_notes_title_key ON notes(vault_name, title_key);
+
+        -- The files that are no notes. A link leads to one of them before it leads to a note with the same name and `.md` behind it.
+        CREATE TABLE IF NOT EXISTS other_files (
             vault_name TEXT NOT NULL,
-            suffix TEXT NOT NULL COLLATE NOCASE,
-            note_path TEXT NOT NULL,
-            PRIMARY KEY (vault_name, suffix, note_path)
+            path TEXT NOT NULL,
+            name_key TEXT NOT NULL,
+            PRIMARY KEY (vault_name, path)
         ) WITHOUT ROWID;
 
-        CREATE INDEX IF NOT EXISTS idx_note_suffixes_note
-            ON note_suffixes(vault_name, note_path);
+        CREATE INDEX IF NOT EXISTS idx_other_files_name_key ON other_files(vault_name, name_key);
 
         CREATE TABLE IF NOT EXISTS fields (
             vault_name TEXT NOT NULL,
@@ -154,9 +159,18 @@ fn create_schema_in(conn: &Connection) -> rusqlite::Result<()> {
             link_text TEXT,
             kind TEXT NOT NULL,
             line_number INTEGER,
-            source TEXT NOT NULL DEFAULT 'body'
+            source TEXT NOT NULL DEFAULT 'body',
+            is_markdown INTEGER NOT NULL DEFAULT 0,
+            -- The last part of `target_path`, as `name_key` of the notes.
+            name_key TEXT,
+            -- The note that the link leads to, if there is one.
+            resolved_path TEXT,
+            -- Whether it leads to a file that is no note.
+            is_to_other INTEGER NOT NULL DEFAULT 0
         );
 
+        CREATE INDEX IF NOT EXISTS idx_links_name_key ON links(vault_name, name_key);
+        CREATE INDEX IF NOT EXISTS idx_links_resolved ON links(vault_name, resolved_path);
         CREATE INDEX IF NOT EXISTS idx_links_source ON links(vault_name, source_path);
         CREATE INDEX IF NOT EXISTS idx_links_target ON links(vault_name, target_path);
 
@@ -232,12 +246,12 @@ fn create_schema_in(conn: &Connection) -> rusqlite::Result<()> {
         DROP VIEW IF EXISTS v_backlinks;
         CREATE VIEW v_backlinks AS
         SELECT l.vault_name, l.source_path, l.target_path, l.link_text,
-               n.title as source_title, l.source
+               n.title as source_title, l.source, l.resolved_path, l.kind
         FROM links l
         JOIN notes n ON l.vault_name = n.vault_name AND l.source_path = n.path
         WHERE l.target_path IS NOT NULL;
 
-        -- `vault_stats` in notesmith-ops resolves links in the same four ways.
+        -- A link in Markdown to something with another ending can also mean a place out of the vault.
         DROP VIEW IF EXISTS v_dangling_links;
         CREATE VIEW v_dangling_links AS
         SELECT l.vault_name, l.source_path, n.title AS source_title,
@@ -245,24 +259,9 @@ fn create_schema_in(conn: &Connection) -> rusqlite::Result<()> {
         FROM links l
         JOIN notes n ON l.vault_name = n.vault_name AND l.source_path = n.path
         WHERE l.target_path IS NOT NULL
-          AND NOT EXISTS (
-              SELECT 1 FROM notes t
-              WHERE t.vault_name = l.vault_name
-                AND t.title = l.target_path
-                AND t.path <> l.source_path
-          )
-          AND NOT EXISTS (
-              SELECT 1 FROM notes t
-              WHERE t.vault_name = l.vault_name
-                AND t.path IN (l.target_path, l.target_path || '.md')
-                AND t.path <> l.source_path
-          )
-          AND NOT EXISTS (
-              SELECT 1 FROM note_suffixes t
-              WHERE t.vault_name = l.vault_name
-                AND t.suffix = l.target_path || '.md'
-                AND t.note_path <> l.source_path
-          );
+          AND l.resolved_path IS NULL
+          AND NOT l.is_to_other
+          AND (NOT l.is_markdown OR l.name_key LIKE '%.md' OR instr(l.name_key, '.') = 0);
 
         DROP VIEW IF EXISTS v_periodic;
         CREATE VIEW v_periodic AS
@@ -298,23 +297,22 @@ mod tests {
     }
 
     #[test]
-    fn a_cache_from_before_the_suffixes_of_paths_is_emptied() {
+    fn a_cache_from_before_links_had_their_notes_is_emptied() {
         let conn = Connection::open_in_memory().unwrap();
         create_schema(&conn).unwrap();
-        // Notes without their suffixes would leave links to them dangling.
+        // Otherwise all its links would count as dangling.
         conn.execute_batch(
             "DROP VIEW v_dangling_links;
-             DROP TABLE note_suffixes;
              CREATE VIEW v_dangling_links AS SELECT 'old' AS raw_target;
              INSERT INTO notes (vault_name, path, mtime_unix, content_hash)
              VALUES ('v', 'a/b.md', 0, '');
-             UPDATE _meta SET value = '5' WHERE key = 'schema_version';",
+             UPDATE _meta SET value = '9' WHERE key = 'schema_version';",
         )
         .unwrap();
 
         create_schema(&conn).unwrap();
 
-        for table in ["notes", "note_suffixes", "v_dangling_links"] {
+        for table in ["notes", "links", "v_dangling_links"] {
             let rows: i64 = conn
                 .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
                     row.get(0)

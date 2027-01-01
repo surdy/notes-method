@@ -126,7 +126,7 @@
 		const noteTarget = link.dataset.target;
 		if (!noteTarget) return;
 
-		links.open(noteTarget, { x: event.clientX, y: event.clientY });
+		links.open(noteTarget, { x: event.clientX, y: event.clientY }, path);
 	}
 
 	// A link inside the vault must not load another page into the window.
@@ -135,7 +135,7 @@
 		if (!href) return;
 
 		event.preventDefault();
-		links.openPath(href, contentElement);
+		links.openPath(href, contentElement, path);
 	}
 
 	async function handleTaskToggle(checkbox: HTMLInputElement) {
