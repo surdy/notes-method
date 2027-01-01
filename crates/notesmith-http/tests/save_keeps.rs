@@ -550,6 +550,13 @@ async fn two_notes_of_a_request_never_get_the_same_place() {
         (
             [
                 ("a.md", "skip", "Out/n.md"),
+                ("b.md", "rename", "Out/n.md/b.md"),
+            ],
+            None,
+        ),
+        (
+            [
+                ("a.md", "skip", "Out/n.md"),
                 ("b.md", "skip", "Out/n.md/b.md"),
             ],
             None,
