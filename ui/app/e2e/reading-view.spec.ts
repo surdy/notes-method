@@ -1041,8 +1041,13 @@ test('a link to a place finds it in a text that is not saved, or stays at the to
 			return route.fulfill({ json: isThird ? { ...PAGE, hash: 'h', tasks: [], lines_below: 200 } : { ...PAGE, parts: [{ file: 'Note.md', frame: '', html }], tasks: [] } });
 		}
 	});
-	// Nothing can be saved.
-	await page.route(/\/notes\/Third\.md/, (route) => (route.request().method() === 'PUT' ? route.fulfill({ status: 500, json: {} }) : route.fallback()));
+	// Nothing can be saved, and the app hears of it only when it is told below.
+	let hold = Promise.withResolvers<void>();
+	await page.route(/\/notes\/Third\.md/, async (route) => {
+		if (route.request().method() !== 'PUT') return route.fallback();
+		await hold.promise;
+		await route.fulfill({ status: 500, json: {} });
+	});
 	const link = page.locator('.note-html').getByText('to Far');
 	await link.click();
 	await expect(page.getByText(/Ln 201, Col 1\b/)).toBeVisible();
@@ -1067,12 +1072,15 @@ test('a link to a place finds it in a text that is not saved, or stays at the to
 			await expect(link).toBeVisible();
 			const kept = (text: string | null) =>
 				page.evaluate((text) => {
-					const keys = Object.keys(localStorage).filter((key) => key.startsWith('notesmith:kept-text:'));
+					const keys = Object.keys(localStorage).filter((key) => key.startsWith('notesmith:kept:'));
 					if (text !== null) for (const key of keys) localStorage.setItem(key, JSON.stringify({ ...JSON.parse(localStorage.getItem(key)!), text }));
 					return keys.map((key) => JSON.parse(localStorage.getItem(key)!).text);
 				}, text);
 			const text = lines.join('\n');
 			await expect.poll(() => kept(text)).toEqual([text]);
+			// The save of the note that was left fails only now. That must not bring back what was kept before.
+			hold.resolve();
+			hold = Promise.withResolvers();
 			const response = page.waitForResponse(/Third\.md\?at=/);
 			await link.click();
 			await (await response).finished();

@@ -41,6 +41,7 @@ export function attachPageLeave(): () => void {
 		if (!locks) await lifeEnds(localStorage, page);
 		else if (page !== replaced) await locks.request(lockName(page), () => {});
 	});
+	keptTexts.removeOldMarks();
 	keptTexts.refresh();
 
 	const onBeforeUnload = (event: BeforeUnloadEvent) => {
