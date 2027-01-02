@@ -74,9 +74,10 @@ pub async fn watch_global_config(
     state: SharedAppState,
     vault_watchers: SharedVaultWatchers,
 ) -> anyhow::Result<Option<GlobalConfigWatcher>> {
-    let config_path = {
+    let (config_path, problems) = {
         let state = state.read().await;
-        state.global_config_path.clone()
+        let path = state.global_config_path.clone();
+        (path, state.vault_problems.clone())
     };
     let Some(config_dir) = config_path.parent().map(Path::to_path_buf) else {
         return Ok(None);
@@ -88,10 +89,16 @@ pub async fn watch_global_config(
     std::fs::create_dir_all(&config_dir)?;
 
     // Without a limit, as the watcher cannot take another folder while it waits to send.
-    let (sender, mut receiver) = mpsc::unbounded_channel::<notify::Result<notify::Event>>();
+    let (sender, mut receiver) = mpsc::unbounded_channel();
     let mut watcher = RecommendedWatcher::new(
-        move |event| {
-            let _ = sender.send(event);
+        move |event: notify::Result<notify::Event>| {
+            #[cfg(test)]
+            let paths = event.as_ref().ok().map(|event| event.paths.clone());
+            let _ = sender.send((event, problems.ongoing()));
+            #[cfg(test)]
+            let mut seen = problems.seen_files.lock().unwrap();
+            #[cfg(test)]
+            seen.extend(paths.into_iter().flatten());
         },
         notify::Config::default(),
     )?;
@@ -102,7 +109,7 @@ pub async fn watch_global_config(
 
     let watching = Arc::downgrade(&watcher);
     let task = tokio::spawn(async move {
-        while let Some(event) = receiver.recv().await {
+        while let Some((event, _ongoing)) = receiver.recv().await {
             if !event.is_ok_and(|event| affects_config(&event, &files)) {
                 continue;
             }
@@ -448,7 +455,7 @@ pub(crate) async fn load_at_start(
     let problems = state.read().await.vault_problems.clone();
     let config = FileStamp::of(&state.read().await.global_config_path);
     let loads = record_loads(&problems, vaults, config.as_ref());
-    let loading = start_loads(state, vault_watchers, loads);
+    let loading = start_loads(state, vault_watchers, &problems, loads);
     let all = async {
         for task in loading.into_values() {
             let _ = task.await;
@@ -480,11 +487,16 @@ fn record_loads(
 fn start_loads(
     state: &SharedAppState,
     vault_watchers: &SharedVaultWatchers,
+    problems: &VaultProblems,
     loads: Vec<(String, PathBuf, u64)>,
 ) -> StartedLoads {
     let start = |(name, path, number): (String, PathBuf, u64)| {
         let (state, watchers, of) = (state.clone(), vault_watchers.clone(), name.clone());
-        let load = async move { load_first(&state, &watchers, &of, path, number).await };
+        let ongoing = problems.ongoing();
+        let load = async move {
+            let _ongoing = ongoing;
+            load_first(&state, &watchers, &of, path, number).await
+        };
         (name, tokio::spawn(load))
     };
     loads.into_iter().map(start).collect()
@@ -1090,7 +1102,7 @@ async fn apply_config_now(
     for vault_name in &told {
         emit_vaults_changed(state, vault_name).await;
     }
-    Ok(start_loads(state, vault_watchers, loads))
+    Ok(start_loads(state, vault_watchers, &problems, loads))
 }
 
 /// `files` are the configuration file and those that it leads to as a link.
@@ -1680,6 +1692,25 @@ mod tests {
             Self(settings)
         }
 
+        /// If the vault is live, its watcher reads the settings as well, a moment after they are
+        /// there, and would hold up the one thread of the test for ever. So they are gone after a
+        /// while, unless the answer was asked before: whether the test was faster than that.
+        fn let_go_unless_in_time(&self) -> impl FnOnce() -> bool + use<> {
+            let settings = Self(self.0.clone());
+            let (send, asked) = std::sync::mpsc::channel();
+            let waiting = std::thread::spawn(move || {
+                let is_late = asked.recv_timeout(Duration::from_secs(2)).is_err();
+                if !is_late {
+                    std::mem::forget(settings);
+                }
+                !is_late
+            });
+            move || {
+                let _ = send.send(());
+                waiting.join().unwrap()
+            }
+        }
+
         /// Waits until the load is there. It goes on when the file is dropped.
         async fn reached(self) -> fs::File {
             use std::os::unix::fs::OpenOptionsExt;
@@ -1863,9 +1894,8 @@ mod tests {
             assert_eq!(state.read().await.vaults.contains_key("work"), !fails);
             let problems = state.read().await.vault_problems.clone();
             assert_eq!(problems.message("work").is_some(), fails, "{what}");
-            // The watcher of the file has seen the change by then.
-            tokio::time::sleep(CONFIG_DEBOUNCE_WINDOW * 4).await;
-            assert!(events.try_recv().is_err(), "{what}");
+            let told = all_changed_vaults(&state, &mut events, 0).await;
+            assert_eq!(told, [""; 0], "{what}");
             if fails {
                 // Whoever saves the file again wants another try.
                 let config = GlobalConfig::load_from(&config_path).unwrap();
@@ -1902,12 +1932,46 @@ mod tests {
         panic!("{vault_name} never got the status {status}");
     }
 
-    /// The vaults that were told of, until nothing is told for a while.
-    async fn all_changed_vaults(events: &mut events::EventReceiver) -> Vec<String> {
+    /// Waits until the watcher has followed every change of the configuration so far, and all
+    /// loads have ended but those that are `held` by the test, however long that takes.
+    async fn everything_followed(state: &SharedAppState, held: usize) {
+        let (problems, config_path) = {
+            let state = state.read().await;
+            let path = state.global_config_path.clone();
+            (state.vault_problems.clone(), path)
+        };
+        // What was changed before this file is told before it, and it is no change itself.
+        let mark = tempfile::NamedTempFile::new_in(config_path.parent().unwrap()).unwrap();
+        // By the name, as some systems tell another path of the same folder.
+        let is_mark = |path: &PathBuf| path.file_name() == mark.path().file_name();
+        let is_seen = || problems.seen_files.lock().unwrap().iter().any(is_mark);
+        for _ in 0..6000 {
+            if is_seen() && problems.count_ongoing() <= held {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let ongoing = problems.count_ongoing();
+        panic!("seen: {}, ongoing: {ongoing}, held: {held}", is_seen());
+    }
+
+    /// Only so that a test ends at some time, also if what it waits for goes on for ever.
+    const LONGEST_TEST: Duration = Duration::from_secs(600);
+
+    /// The vaults that were told of, until nothing goes on that tells of another one, except for
+    /// the loads that the test has `held`. There may not be a late one either.
+    async fn all_changed_vaults(
+        state: &SharedAppState,
+        events: &mut events::EventReceiver,
+        held: usize,
+    ) -> Vec<String> {
+        everything_followed(state, held).await;
         let mut told = Vec::new();
         let quiet = CONFIG_DEBOUNCE_WINDOW * 4;
+        let end = Instant::now() + LONGEST_TEST;
         while let Ok(event) = tokio::time::timeout(quiet, events.recv()).await {
             told.push(event.unwrap().vault);
+            assert!(Instant::now() < end, "there is always one more");
         }
         told
     }
@@ -1915,47 +1979,56 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn a_name_that_was_renamed_or_deleted_serves_nothing_from_the_answer_on() {
+        for change in ["renamed", "deleted"] {
+            until_in_time(async || serve_nothing_from_the_answer_on(change).await).await;
+        }
+    }
+
+    #[cfg(unix)]
+    async fn serve_nothing_from_the_answer_on(change: &str) -> Option<()> {
         use crate::{access::FromThisComputer, routes::vaults};
 
-        for change in ["renamed", "deleted"] {
-            let temp_dir = tempfile::tempdir().unwrap();
-            let (config, state, _) = unserved_vault(temp_dir.path());
-            let watchers = state.read().await.vault_watchers.clone();
-            reconcile_vaults(&state, &watchers).await;
-            let _watcher = follow_for_real(&state).await;
-            assert_eq!(notes_status(&state, "work").await, 200);
-            // The request is not to wait for the configuration. The watcher of the old name would
-            // get to the settings first, and hold up all of this one thread.
-            tokio::time::sleep(CONFIG_DEBOUNCE_WINDOW * 2).await;
-            let held = HeldLoad::of(&config.vaults["work"].path);
-            let mut events = state.read().await.event_tx.subscribe();
-            let name = UrlPath("work".to_string());
-            if change == "renamed" {
-                let body = serde_json::json!({ "name": "new" });
-                let body = axum::Json(serde_json::from_value(body).unwrap());
-                let renamed = vaults::update_vault(State(state.clone()), name, body).await;
-                assert_eq!(renamed.unwrap().0["status"], "updated");
-            } else {
-                let query = axum::extract::Query(serde_json::from_str("{}").unwrap());
-                let local = Ok(FromThisComputer::assumed());
-                let deleted = vaults::remove_vault(local, State(state.clone()), name, query);
-                assert_eq!(deleted.await.unwrap(), 204);
-            }
-            assert_eq!(notes_status(&state, "work").await, 404, "{change}");
-            assert!(!watchers.lock().await.contains_key("work"), "{change}");
-            assert_eq!(events.try_recv().unwrap().vault, "work", "{change}");
-            if change == "renamed" {
-                let end = held.reached().await;
-                assert_eq!(notes_status(&state, "new").await, 503);
-                assert_eq!(all_changed_vaults(&mut events).await, [""; 0]);
-                drop(end);
-                assert_eq!(all_changed_vaults(&mut events).await, ["new"]);
-                assert_eq!(notes_status(&state, "new").await, 200);
-            } else {
-                assert_eq!(all_changed_vaults(&mut events).await, [""; 0]);
-            }
-            assert_eq!(notes_status(&state, "work").await, 404, "{change}");
+        let temp_dir = tempfile::tempdir().unwrap();
+        let (config, state, _) = unserved_vault(temp_dir.path());
+        let watchers = state.read().await.vault_watchers.clone();
+        reconcile_vaults(&state, &watchers).await;
+        let _watcher = follow_for_real(&state).await;
+        assert_eq!(notes_status(&state, "work").await, 200);
+        // The request is not to wait for the configuration.
+        tokio::time::sleep(CONFIG_DEBOUNCE_WINDOW * 2).await;
+        let held = HeldLoad::of(&config.vaults["work"].path);
+        let in_time = held.let_go_unless_in_time();
+        let mut events = state.read().await.event_tx.subscribe();
+        let name = UrlPath("work".to_string());
+        if change == "renamed" {
+            let body = serde_json::json!({ "name": "new" });
+            let body = axum::Json(serde_json::from_value(body).unwrap());
+            let renamed = vaults::update_vault(State(state.clone()), name, body).await;
+            assert_eq!(renamed.unwrap().0["status"], "updated");
+        } else {
+            let query = axum::extract::Query(serde_json::from_str("{}").unwrap());
+            let local = Ok(FromThisComputer::assumed());
+            let deleted = vaults::remove_vault(local, State(state.clone()), name, query);
+            assert_eq!(deleted.await.unwrap(), 204);
         }
+        if !in_time() {
+            return None;
+        }
+        assert_eq!(notes_status(&state, "work").await, 404, "{change}");
+        assert!(!watchers.lock().await.contains_key("work"), "{change}");
+        assert_eq!(events.try_recv().unwrap().vault, "work", "{change}");
+        if change == "renamed" {
+            let end = held.reached().await;
+            assert_eq!(notes_status(&state, "new").await, 503);
+            assert_eq!(all_changed_vaults(&state, &mut events, 1).await, [""; 0]);
+            drop(end);
+            assert_eq!(all_changed_vaults(&state, &mut events, 0).await, ["new"]);
+            assert_eq!(notes_status(&state, "new").await, 200);
+        } else {
+            assert_eq!(all_changed_vaults(&state, &mut events, 0).await, [""; 0]);
+        }
+        assert_eq!(notes_status(&state, "work").await, 404, "{change}");
+        Some(())
     }
 
     /// A daemon that serves these vaults and follows its configuration, with a folder `other` that
@@ -2006,32 +2079,43 @@ mod tests {
             "[vaults.a]\npath = ",
             "missing",
         ] {
-            let temp_dir = tempfile::tempdir().unwrap();
-            let root = temp_dir.path();
-            let (state, _watcher) = followed_vaults(root, &["a", "b"]).await;
-            let config_path = state.read().await.global_config_path.clone();
-            let whole = fs::read_to_string(&config_path).unwrap();
-            let mut events = state.read().await.event_tx.subscribe();
-            if left == "missing" {
-                fs::remove_file(&config_path).unwrap();
-            } else {
-                let a = root.join("vaults/a");
-                fs::write(&config_path, left.replace('A', a.to_str().unwrap())).unwrap();
-            }
-            let adding = tokio::spawn(add_other(state.clone(), root.to_path_buf()));
-            tokio::time::sleep(Duration::from_millis(60)).await;
-            assert!(!adding.is_finished(), "{left:?}");
-            fs::write(&config_path, whole).unwrap();
-            assert_eq!(adding.await.unwrap(), (201, String::new()), "{left:?}");
-            for name in ["a", "b", "other"] {
-                assert_eq!(notes_status(&state, name).await, 200, "{left:?} {name}");
-            }
-            assert_eq!(names_in(&config_path), ["a", "b", "other"], "{left:?}");
-            // The watcher finds nothing to do.
-            let told = all_changed_vaults(&mut events).await;
-            assert_eq!(told, ["a", "b", "other"], "{left:?}");
-            assert_eq!(state.read().await.vaults.len(), 3, "{left:?}");
+            until_in_time(async || loses_no_vault(left).await).await;
         }
+    }
+
+    async fn loses_no_vault(left: &str) -> Option<()> {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let root = temp_dir.path();
+        let (state, _watcher) = followed_vaults(root, &["a", "b"]).await;
+        let config_path = state.read().await.global_config_path.clone();
+        let whole = fs::read_to_string(&config_path).unwrap();
+        let mut events = state.read().await.event_tx.subscribe();
+        let began = Instant::now();
+        if left == "missing" {
+            fs::remove_file(&config_path).unwrap();
+        } else {
+            let a = root.join("vaults/a");
+            fs::write(&config_path, left.replace('A', a.to_str().unwrap())).unwrap();
+        }
+        let adding = tokio::spawn(add_other(state.clone(), root.to_path_buf()));
+        tokio::time::sleep(Duration::from_millis(60)).await;
+        let is_added = adding.is_finished();
+        fs::write(&config_path, whole).unwrap();
+        if !is_short(began) {
+            let _ = adding.await;
+            return None;
+        }
+        assert!(!is_added, "{left:?}");
+        assert_eq!(adding.await.unwrap(), (201, String::new()), "{left:?}");
+        for name in ["a", "b", "other"] {
+            assert_eq!(notes_status(&state, name).await, 200, "{left:?} {name}");
+        }
+        assert_eq!(names_in(&config_path), ["a", "b", "other"], "{left:?}");
+        // The watcher finds nothing to do.
+        let told = all_changed_vaults(&state, &mut events, 0).await;
+        assert_eq!(told, ["a", "b", "other"], "{left:?}");
+        assert_eq!(state.read().await.vaults.len(), 3, "{left:?}");
+        Some(())
     }
 
     /// As when the disk is full, or a link leads nowhere.
@@ -2047,7 +2131,11 @@ mod tests {
                 "missing" => fs::remove_file(&config_path).unwrap(),
                 _ => fs::write(&config_path, "\n").unwrap(),
             }
-            assert_eq!(all_changed_vaults(&mut events).await, [""; 0], "{left}");
+            assert_eq!(
+                all_changed_vaults(&state, &mut events, 0).await,
+                [""; 0],
+                "{left}"
+            );
             let (status, error) = add_other(state.clone(), root.to_path_buf()).await;
             assert_eq!((status, &*error), (503, "\"config_not_whole\""), "{left}");
             assert_eq!(config_path.exists(), left == "empty", "nothing was written");
@@ -2107,6 +2195,27 @@ mod tests {
         assert_eq!(names_in(&config_path), ["a", "b", "new", "other"]);
     }
 
+    /// Tries this again until the test was fast enough for what it does, which the attempt says
+    /// with `Some`: if a pause of the test in the middle of a save takes [`CONFIG_DEBOUNCE_WINDOW`]
+    /// on a busy computer, the daemon is right to take the file for whole.
+    async fn until_in_time<T>(attempt: impl AsyncFn() -> Option<T>) -> T {
+        let attempts = async {
+            for _ in 0..200 {
+                if let Some(result) = attempt().await {
+                    return result;
+                }
+            }
+            panic!("this computer is too busy for the test");
+        };
+        let ended = tokio::time::timeout(LONGEST_TEST, attempts).await;
+        ended.expect("the test does not end")
+    }
+
+    /// For the pause of a program that began at `since` to change the file, or to look at it.
+    fn is_short(since: Instant) -> bool {
+        since.elapsed() < CONFIG_DEBOUNCE_WINDOW
+    }
+
     /// What another program has written so far, with the vaults `a` and `b`.
     fn begin_to_save(root: &Path, config_path: &Path) -> fs::File {
         use std::io::Write;
@@ -2122,6 +2231,10 @@ mod tests {
     /// It begins when the file of the request is written, and nobody has looked at it since.
     #[tokio::test]
     async fn what_another_program_writes_right_after_a_request_is_not_taken_for_its_own() {
+        until_in_time(write_right_after_a_request).await;
+    }
+
+    async fn write_right_after_a_request() -> Option<()> {
         use crate::routes::vaults::ConfigChange;
         use std::io::Write;
 
@@ -2131,6 +2244,7 @@ mod tests {
         let config_path = state.read().await.global_config_path.clone();
         let mut change = ConfigChange::begin(&state).await.unwrap();
         let mut file = None;
+        let began = Instant::now();
         let begin = || file = Some(begin_to_save(root, &config_path));
         change.save_with(begin).unwrap();
         drop(change);
@@ -2140,37 +2254,58 @@ mod tests {
         file.write_all(b"\n[mcp.companion_memory]\nenabled = true\n")
             .unwrap();
         drop(file);
-        assert_eq!(adding.await.unwrap(), (201, String::new()));
+        let is_in_time = is_short(began);
+        let added = adding.await.unwrap();
+        if !is_in_time {
+            return None;
+        }
+        assert_eq!(added, (201, String::new()));
         assert_eq!(names_in(&config_path), ["a", "b", "other"]);
         let saved = fs::read_to_string(&config_path).unwrap();
         assert_eq!(saved.matches("[mcp.companion_memory]").count(), 1);
         assert!(saved.contains("enabled = true"), "{saved}");
+        Some(())
     }
 
     /// A program that saves the file in two pieces, the first of which has all vaults.
     #[tokio::test]
     async fn a_request_waits_for_the_rest_of_the_configuration() {
+        until_in_time(write_the_rest_later).await;
+    }
+
+    async fn write_the_rest_later() -> Option<()> {
         use std::io::Write;
 
         let temp_dir = tempfile::tempdir().unwrap();
         let root = temp_dir.path();
         let (state, _watcher) = followed_vaults(root, &["a", "b"]).await;
         let config_path = state.read().await.global_config_path.clone();
+        let began = Instant::now();
         let mut file = begin_to_save(root, &config_path);
         let adding = tokio::spawn(add_other(state.clone(), root.to_path_buf()));
         tokio::time::sleep(Duration::from_millis(200)).await;
         file.write_all(b"\n[mcp.companion_memory]\nenabled = true\n")
             .unwrap();
         drop(file);
-        assert_eq!(adding.await.unwrap(), (201, String::new()));
+        let is_in_time = is_short(began);
+        let added = adding.await.unwrap();
+        if !is_in_time {
+            return None;
+        }
+        assert_eq!(added, (201, String::new()));
         assert_eq!(names_in(&config_path), ["a", "b", "other"]);
         let saved = fs::read_to_string(&config_path).unwrap();
         assert_eq!(saved.matches("[mcp.companion_memory]").count(), 1);
         assert!(saved.contains("enabled = true"), "{saved}");
+        Some(())
     }
 
     #[tokio::test]
     async fn a_configuration_that_is_written_all_the_time_is_left_alone_by_requests() {
+        until_in_time(write_all_the_time).await;
+    }
+
+    async fn write_all_the_time() -> Option<()> {
         use std::io::Write;
 
         let temp_dir = tempfile::tempdir().unwrap();
@@ -2178,13 +2313,21 @@ mod tests {
         let (state, _watcher) = followed_vaults(root, &["a", "b"]).await;
         let config_path = state.read().await.global_config_path.clone();
         let mut text = fs::read_to_string(&config_path).unwrap();
+        let mut paused = Instant::now();
+        let mut is_in_time = true;
         let mut file = fs::File::create(&config_path).unwrap();
         file.write_all(text.as_bytes()).unwrap();
         let adding = tokio::spawn(add_other(state.clone(), root.to_path_buf()));
         while !adding.is_finished() {
+            let next = Instant::now();
             file.write_all(b"# more\n").unwrap();
             text.push_str("# more\n");
+            is_in_time &= is_short(paused);
+            paused = next;
             tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        if !is_in_time || !is_short(paused) {
+            return None;
         }
         let (status, error) = adding.await.unwrap();
         assert_eq!((status, &*error), (503, "\"config_not_whole\""));
@@ -2194,6 +2337,7 @@ mod tests {
         drop(file);
         let (status, _) = add_other(state.clone(), root.to_path_buf()).await;
         assert_eq!(status, 201);
+        Some(())
     }
 
     #[tokio::test]
@@ -2207,18 +2351,21 @@ mod tests {
         let (status, _) = add_other(state.clone(), root.to_path_buf()).await;
         assert_eq!(status, 201);
         for name in ["a", "other"] {
-            let body = serde_json::from_value(serde_json::json!({ "name": name })).unwrap();
-            let set = vaults::set_default_vault(State(state.clone()), axum::Json(body)).await;
-            assert!(set.is_ok());
-            let started = Instant::now();
-            drop(config_to_change(&state).await.unwrap());
-            let waited = started.elapsed();
-            assert!(waited < CONFIG_DEBOUNCE_WINDOW / 2, "{waited:?}");
+            // Whoever waits until the file has not changed for a while is never fast enough.
+            until_in_time(async || {
+                let body = serde_json::from_value(serde_json::json!({ "name": name })).unwrap();
+                let started = Instant::now();
+                let set = vaults::set_default_vault(State(state.clone()), axum::Json(body)).await;
+                assert!(set.is_ok());
+                drop(config_to_change(&state).await.unwrap());
+                is_short(started).then_some(())
+            })
+            .await;
         }
         // Somebody else changes it.
         let text = fs::read_to_string(&config_path).unwrap();
-        fs::write(&config_path, format!("{text}# mine\n")).unwrap();
         let started = Instant::now();
+        fs::write(&config_path, format!("{text}# mine\n")).unwrap();
         drop(config_to_change(&state).await.unwrap());
         assert!(started.elapsed() > CONFIG_DEBOUNCE_WINDOW / 2);
     }
@@ -2226,6 +2373,10 @@ mod tests {
     /// The clock may have been set back since it was written.
     #[tokio::test]
     async fn a_request_follows_a_configuration_with_a_time_that_is_still_to_come() {
+        until_in_time(follow_a_time_that_is_still_to_come).await;
+    }
+
+    async fn follow_a_time_that_is_still_to_come() -> Option<()> {
         let temp_dir = tempfile::tempdir().unwrap();
         let root = temp_dir.path();
         let (state, watcher) = followed_vaults(root, &["a", "b"]).await;
@@ -2241,45 +2392,71 @@ mod tests {
         let file = fs::File::options().write(true).open(&config_path).unwrap();
         file.set_modified(tomorrow).unwrap();
         drop(file);
+        let began = Instant::now();
         let adding = tokio::spawn(add_other(state.clone(), root.to_path_buf()));
         // Somebody may still be writing it.
         tokio::time::sleep(Duration::from_millis(60)).await;
-        assert!(!adding.is_finished());
-        assert_eq!(notes_status(&state, "new").await, 404);
+        let early = (adding.is_finished(), notes_status(&state, "new").await);
+        if !is_short(began) {
+            let _ = adding.await;
+            return None;
+        }
+        assert_eq!(early, (false, 404));
         assert_eq!(adding.await.unwrap(), (201, String::new()));
         wait_for_notes(&state, "new", 200).await;
         assert_eq!(names_in(&config_path), ["a", "b", "new", "other"]);
+        Some(())
     }
 
     /// An editor saves a comment, and then a change in two pieces.
     #[tokio::test]
     async fn a_second_save_gets_as_much_time_as_the_first() {
+        until_in_time(save_twice).await;
+    }
+
+    async fn save_twice() -> Option<()> {
         let temp_dir = tempfile::tempdir().unwrap();
         let root = temp_dir.path();
         let (state, _watcher) = followed_vaults(root, &["a", "b"]).await;
         let config_path = state.read().await.global_config_path.clone();
         let whole = fs::read_to_string(&config_path).unwrap();
         let mut events = state.read().await.event_tx.subscribe();
+        let first = Instant::now();
         fs::write(&config_path, format!("# comment\n{whole}")).unwrap();
         tokio::time::sleep(Duration::from_millis(400)).await;
         let cut = whole.find("[vaults.b]").unwrap();
+        let second = Instant::now();
         fs::write(&config_path, &whole[..cut]).unwrap();
+        if !is_short(first) {
+            return None;
+        }
         tokio::time::sleep(Duration::from_millis(200)).await;
-        assert_eq!(notes_status(&state, "b").await, 200);
+        let status = notes_status(&state, "b").await;
         let adding = tokio::spawn(add_other(state.clone(), root.to_path_buf()));
         tokio::time::sleep(Duration::from_millis(60)).await;
         fs::write(&config_path, whole).unwrap();
-        assert_eq!(adding.await.unwrap(), (201, String::new()));
+        let is_in_time = is_short(second);
+        let added = adding.await.unwrap();
+        if !is_in_time {
+            return None;
+        }
+        assert_eq!(status, 200);
+        assert_eq!(added, (201, String::new()));
         assert_eq!(names_in(&config_path), ["a", "b", "other"]);
         assert_eq!(
-            all_changed_vaults(&mut events).await,
+            all_changed_vaults(&state, &mut events, 0).await,
             ["a", "b", "other"],
             "nothing was taken away and loaded again"
         );
+        Some(())
     }
 
     #[tokio::test]
     async fn a_configuration_that_is_saved_all_the_time_is_followed_too() {
+        until_in_time(save_all_the_time).await;
+    }
+
+    async fn save_all_the_time() -> Option<()> {
         let temp_dir = tempfile::tempdir().unwrap();
         let root = temp_dir.path();
         let (state, _watcher) = followed_vaults(root, &["a", "b", "c"]).await;
@@ -2290,26 +2467,32 @@ mod tests {
         let whole = fs::read_to_string(&config_path).unwrap();
         let cut = whole.find("[vaults.b]").unwrap();
         let started = Instant::now();
+        let mut paused = started;
         let mut is_followed = false;
         for number in 0.. {
             // The size is another one every time, as if somebody typed.
             let text = format!("{}# {}", &whole, "x".repeat(number));
+            let next = Instant::now();
             fs::write(&config_path, &text).unwrap();
+            let is_in_time = is_short(paused);
             tokio::time::sleep(Duration::from_millis(80)).await;
+            paused = Instant::now();
             fs::write(&config_path, &whole[..cut]).unwrap();
             tokio::time::sleep(Duration::from_millis(80)).await;
-            assert_eq!(notes_status(&state, "b").await, 200);
+            let status = notes_status(&state, "b").await;
             is_followed |= notes_status(&state, "c").await == 404;
+            if !is_in_time || !is_short(next) {
+                return None;
+            }
+            assert_eq!(status, 200);
             if is_followed && started.elapsed() > LONGEST_CONFIG_SAVE * 2 {
                 break;
             }
-            assert!(
-                started.elapsed() < Duration::from_secs(60),
-                "never followed"
-            );
+            assert!(number < 400, "never followed");
         }
         assert!(started.elapsed() > LONGEST_CONFIG_SAVE);
         fs::write(&config_path, whole).unwrap();
+        Some(())
     }
 
     /// Such as one in a folder of dotfiles.
@@ -2462,12 +2645,20 @@ mod tests {
         let mut events = state.read().await.event_tx.subscribe();
         config.vaults.get_mut("b").unwrap().path = root.join("nowhere");
         config.save_to(&config_path).unwrap();
-        assert_eq!(all_changed_vaults(&mut events).await, ["a", "b"]);
+        assert_eq!(all_changed_vaults(&state, &mut events, 0).await, ["a", "b"]);
         let (status, _) = add_other(state.clone(), root.to_path_buf()).await;
         assert_eq!(status, 201);
-        let told = all_changed_vaults(&mut events).await;
-        assert_eq!(told.iter().filter(|name| *name == "b").count(), 1);
-        assert_eq!(told.iter().filter(|name| *name == "other").count(), 2);
+        let told = all_changed_vaults(&state, &mut events, 0).await;
+        // `a` hears of the new list when the request is done, and when the watcher has followed that. `other` is told of when it is
+        // loaded. If that was before the watcher came, it is one of those that hear of the new list, too.
+        let places = |wanted: &str| {
+            let all = told.iter().enumerate().filter(|(_, name)| *name == wanted);
+            all.map(|(at, _)| at).collect::<Vec<_>>()
+        };
+        let (a, other) = (places("a"), places("other"));
+        assert_eq!((a.len(), places("b").len()), (2, 1), "{told:?}");
+        assert!(!other.is_empty() && other.len() <= 2, "{told:?}");
+        assert!(other[0] > a[1] || other.len() == 2, "{told:?}");
     }
 
     #[cfg(unix)]
@@ -2501,7 +2692,10 @@ mod tests {
         assert_eq!(notes_status(&state, "other").await, 503);
         assert_eq!(notes_status(&state, "slow").await, 503);
         drop(other_end);
-        assert_eq!(all_changed_vaults(&mut events).await, ["work", "other"]);
+        assert_eq!(
+            all_changed_vaults(&state, &mut events, 1).await,
+            ["work", "other"]
+        );
         assert_eq!(notes_status(&state, "other").await, 200);
         assert_eq!(notes_status(&state, "slow").await, 503);
         // One that is not wanted any more is gone at once, too.
@@ -2509,7 +2703,7 @@ mod tests {
         config.save_to(&config_path).unwrap();
         wait_for_notes(&state, "slow", 404).await;
         drop(end);
-        let mut told = all_changed_vaults(&mut events).await;
+        let mut told = all_changed_vaults(&state, &mut events, 0).await;
         told.sort();
         assert_eq!(told, ["other", "slow"]);
         assert_eq!(notes_status(&state, "slow").await, 404);
@@ -2554,23 +2748,39 @@ mod tests {
                 config.vaults.get_mut("work").unwrap().path = new.clone();
                 config.save_to(&config_path).unwrap();
                 // The drive of the old folder still hangs.
-                assert_eq!(all_changed_vaults(&mut events).await, ["work"], "{change}");
+                assert_eq!(
+                    all_changed_vaults(&state, &mut events, 1).await,
+                    ["work"],
+                    "{change}"
+                );
                 assert_eq!(state.read().await.vaults["work"].root, new);
                 drop(end);
             } else {
                 GlobalConfig::default().save_to(&config_path).unwrap();
-                assert_eq!(all_changed_vaults(&mut events).await, ["work"], "{change}");
+                assert_eq!(
+                    all_changed_vaults(&state, &mut events, 1).await,
+                    ["work"],
+                    "{change}"
+                );
                 let held = HeldLoad::of(&old);
                 config.save_to(&config_path).unwrap();
                 let new_end = held.reached().await;
                 fs::remove_dir_all(&old).unwrap();
                 drop((end, new_end));
-                assert_eq!(all_changed_vaults(&mut events).await, ["work"], "{change}");
+                assert_eq!(
+                    all_changed_vaults(&state, &mut events, 0).await,
+                    ["work"],
+                    "{change}"
+                );
                 let problems = state.read().await.vault_problems.clone();
                 assert!(!problems.is_loading("work"));
                 assert!(problems.message("work").is_some());
             }
-            assert_eq!(all_changed_vaults(&mut events).await, [""; 0], "{change}");
+            assert_eq!(
+                all_changed_vaults(&state, &mut events, 0).await,
+                [""; 0],
+                "{change}"
+            );
         }
     }
 

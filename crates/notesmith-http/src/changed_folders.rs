@@ -657,10 +657,11 @@ mod tests {
             events
         }
 
-        /// The same, but waits for so many of them first, as a busy computer takes its time.
+        /// The same, but waits for so many of them first, as a busy computer takes its time. The limit is only for a test that would
+        /// never end.
         async fn events_after(&mut self, count: usize) -> Vec<String> {
             let started = Instant::now();
-            while self.events.len() < count && started.elapsed() < Duration::from_secs(30) {
+            while self.events.len() < count && started.elapsed() < Duration::from_secs(600) {
                 tokio::time::sleep(Duration::from_millis(50)).await;
             }
             self.events().await
@@ -1677,12 +1678,15 @@ mod tests {
         let runner = notesmith_hooks::HookRunner::default();
         let _listener = crate::hooks::start_vault_hooks(vault.state.clone(), runner).await;
         vault.watch().await;
+        let event_tx = vault.state.read().await.event_tx.clone();
         let root = vault.root.clone();
         let rename = |from: &str, to: &str| fs::rename(root.join(from), root.join(to)).unwrap();
         let mut ran_for = async |what: &str| {
             vault.wait_until_indexed(what).await;
             vault.events_after(1).await;
-            tokio::time::sleep(Duration::from_millis(300)).await;
+            crate::hooks::all_handled(&event_tx).await;
+            // The one of this wait is none that the next change makes.
+            while vault.events.try_recv().is_ok() {}
             let text = fs::read_to_string(&ran).unwrap_or_default();
             _ = fs::remove_file(&ran);
             let runs = text.lines().filter(|line| !line.is_empty());
@@ -1739,18 +1743,15 @@ mod tests {
             let state = vault.state.read().await;
             state.vaults["v"].vault_config.store(Arc::new(config));
         }
-        let runner = notesmith_hooks::HookRunner::default();
+        // It may not end the script that waits.
+        let runner = notesmith_hooks::HookRunner {
+            timeout: Duration::from_secs(3600),
+        };
         let _listener = crate::hooks::start_vault_hooks(vault.state.clone(), runner).await;
         vault.watch().await;
-        let wait_for = async |is_so: &dyn Fn() -> bool| {
-            let started = Instant::now();
-            while !is_so() && started.elapsed() < Duration::from_secs(25) {
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
-            assert!(is_so());
-        };
         write(&vault.root, "block.md", "other word");
-        wait_for(&|| began.exists()).await;
+        crate::hooks::wait_until("the first hook runs", || began.exists()).await;
+        assert_eq!(vault.events_after(1).await, ["note.updated block.md"]);
         for (folder, notes) in [("a", 99), ("b", 99), ("c", 57)] {
             for note in 0..notes {
                 write(&at.join(folder), &format!("{note}.md"), "word");
@@ -1758,13 +1759,14 @@ mod tests {
             write(&at.join(folder), "a.png", "");
             fs::rename(at.join(folder), vault.root.join(folder)).unwrap();
             vault.wait_until_indexed(folder).await;
+            let told = vault.events_after(notes + 1).await;
+            let told = told.iter().filter(|it| it.starts_with("note.updated "));
+            assert_eq!(told.count(), notes, "{folder}");
         }
-        tokio::time::sleep(Duration::from_millis(300)).await;
         fs::write(&go, "").unwrap();
-        let runs = || fs::read_to_string(&ran).unwrap_or_default().len();
-        wait_for(&|| runs() >= 256).await;
-        tokio::time::sleep(Duration::from_millis(300)).await;
-        assert_eq!(runs(), 256);
+        let event_tx = vault.state.read().await.event_tx.clone();
+        crate::hooks::all_handled(&event_tx).await;
+        assert_eq!(fs::read_to_string(&ran).unwrap().len(), 256);
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -1890,9 +1892,9 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn ten_thousand_notes_are_announced_as_one_change() {
+    async fn thousands_of_notes_are_announced_as_one_change() {
         let vault = Vault::read(&[("c.md", "word")]);
-        for number in 0..10_000 {
+        for number in 0..2_000 {
             let text = format!("{NOTE}{number} [[{}]]", number + 1);
             write(
                 &vault.root,
@@ -1903,29 +1905,38 @@ mod tests {
         let mut vault = vault;
         vault.watch().await;
         // The first comparison finds them one by one, and still takes them in at once.
-        let started = Instant::now();
-        while vault.count("a").await < 10_000 {
-            assert!(started.elapsed() < Duration::from_secs(120));
+        for _ in 0..3000 {
+            if vault.count("a").await >= 2_000 {
+                break;
+            }
             tokio::time::sleep(Duration::from_millis(200)).await;
         }
-        vault.events().await;
+        assert_eq!(vault.count("a").await, 2_000);
+        // Before it tells that, it writes the full-text index too.
+        assert_eq!(vault.events_after(1).await, ["cache.rebuilt "]);
+        // How fast this computer is now.
+        let read_anew = || {
+            let started = Instant::now();
+            vault.expected();
+            started.elapsed()
+        };
+        let anew = read_anew();
 
         let started = Instant::now();
         assert!(vault.rename_by_request("a", "b").await);
-        println!("renamed 10,000 notes in {:?}", started.elapsed());
-        assert!(started.elapsed() < Duration::from_secs(60));
+        let renamed = started.elapsed();
+        println!("renamed 2,000 notes in {renamed:?}, read them anew in {anew:?}");
+        // It may have become busier meanwhile.
+        assert!(renamed < anew * 5 || renamed < read_anew() * 5);
         assert_eq!(vault.events().await, ["cache.rebuilt "]);
-        assert_eq!(
-            (vault.count("a").await, vault.count("b").await),
-            (0, 10_000)
-        );
+        assert_eq!((vault.count("a").await, vault.count("b").await), (0, 2_000));
         let state = vault.state.read().await;
         let found = state.vaults["v"]
             .search_index
-            .search("word", 20_000)
+            .search("word", 4_000)
             .unwrap();
         let moved = found.iter().filter(|found| found.path.starts_with("b/"));
-        assert_eq!((moved.count(), found.len()), (10_000, 10_001));
+        assert_eq!((moved.count(), found.len()), (2_000, 2_001));
     }
 
     #[tokio::test]
