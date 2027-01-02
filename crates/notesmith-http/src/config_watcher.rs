@@ -290,12 +290,34 @@ async fn add_vault_live_within(
     budget: WaitBudget,
 ) -> anyhow::Result<Loaded> {
     let loaded = load_or_explain(state, vault_watchers, vault_name, vault_path, budget).await;
-    let problems = state.read().await.vault_problems.clone();
+    let (problems, config_path) = {
+        let state = state.read().await;
+        let problems = state.vault_problems.clone();
+        (problems, state.global_config_path.clone())
+    };
+    let seen = match &loaded {
+        Err(_) => path_in_config(&config_path, vault_name).await,
+        Ok(_) => Ok(None),
+    };
+    let _turn = problems.config_turn().await;
+    let live = live(state, vault_name).await;
+    let is_served = live.is_some_and(|(root, _)| root == vault_path);
+    let loaded = loaded.or_else(|error| {
+        let is_other = |path: anyhow::Result<Option<PathBuf>>| {
+            path.is_ok_and(|path| path.as_deref() != Some(vault_path))
+        };
+        if is_other(seen) && is_other(path_in_config_now(&config_path, vault_name)) {
+            // Why it failed is no news about the folder that the configuration has now.
+            return Ok(Loaded::Outdated);
+        }
+        is_served.then_some(Loaded::AlreadyLive).ok_or(error)
+    });
     match &loaded {
-        Ok(Loaded::Added | Loaded::AlreadyLive) => {
+        // It may have been replaced again, and then there can be something newer about it.
+        Ok(Loaded::Added | Loaded::AlreadyLive) if is_served => {
             problems.clear(vault_name);
         }
-        Ok(Loaded::Outdated) => {}
+        Ok(_) => {}
         Err(error) => problems.record(vault_name, error),
     }
     loaded
@@ -1079,7 +1101,21 @@ async fn apply_config_now(
     });
     plan.to_remove.retain(is_meant);
     not_served.retain(|name| is_meant(name) && !new_config.vaults.contains_key(name));
-    if plan.to_add.is_empty() && plan.to_remove.is_empty() && not_served.is_empty() {
+    // The folder that should have replaced the one of a served vault could not be loaded, and is
+    // not in the configuration any more. Whoever loads a vault clears what there is about it.
+    let mut served_again = problems.names();
+    served_again.retain(|name| {
+        let path = new_config.vaults.get(name).map(|vault| &vault.path);
+        path.is_some() && path == current_vaults.get(name) && !problems.is_loading(name)
+    });
+    for vault_name in &served_again {
+        problems.clear(vault_name);
+    }
+    if plan.to_add.is_empty()
+        && plan.to_remove.is_empty()
+        && not_served.is_empty()
+        && served_again.is_empty()
+    {
         return Ok(HashMap::new());
     }
     for vault_name in &not_served {
@@ -2129,6 +2165,93 @@ mod tests {
                     assert_eq!(served, Some((old.clone(), vec!["Note.md".to_string()])));
                 }
             }
+        }
+    }
+
+    /// A folder that should replace the one of a vault goes while it is opened, and the
+    /// configuration has the old one again.
+    #[tokio::test]
+    async fn a_vault_that_is_served_has_no_problem_of_another_folder() {
+        use crate::changed_folders::hanging::Hanging;
+
+        for change in [
+            "back after it failed",
+            "back before it fails",
+            "removed",
+            "a third one",
+        ] {
+            let temp_dir = tempfile::tempdir().unwrap();
+            let root = fs::canonicalize(temp_dir.path()).unwrap();
+            let (mut config, state, watchers) = unserved_vault(&root);
+            reconcile_vaults(&state, &watchers).await;
+            let (old, new) = (config.vaults["work"].path.clone(), root.join("vaults/new"));
+            fs::create_dir(&new).unwrap();
+            let config_path = state.read().await.global_config_path.clone();
+            config.vaults.get_mut("work").unwrap().path = new.clone();
+            config.save_to(&config_path).unwrap();
+            let problem = async || {
+                let list = crate::routes::vaults::list_vaults(State(state.clone())).await;
+                let list = list.unwrap().0;
+                (list[0]["name"].clone(), list[0]["problem"].clone())
+            };
+            let fine = (serde_json::json!("work"), serde_json::Value::Null);
+
+            // As who tries again to load a vault, and has not heard of a newer configuration.
+            let hanging = Hanging::new("watch", &new);
+            let load = tokio::spawn({
+                let (state, watchers, new) = (state.clone(), watchers.clone(), new.clone());
+                async move { add_vault_live(&state, &watchers, "work", &new).await }
+            });
+            hanging.reached().await;
+            fs::remove_dir(&new).unwrap();
+            let fail = async || {
+                drop(hanging);
+                let loaded = load.await.unwrap();
+                match change {
+                    "back after it failed" => assert!(loaded.is_err()),
+                    _ => assert_eq!(loaded.unwrap(), Loaded::Outdated, "{change}"),
+                }
+            };
+            let mut events = state.read().await.event_tx.subscribe();
+            match change {
+                "back after it failed" => {
+                    fail().await;
+                    assert_ne!(problem().await, fine, "{change}");
+                    config.vaults.get_mut("work").unwrap().path = old.clone();
+                    config.save_to(&config_path).unwrap();
+                    reconcile_vaults(&state, &watchers).await;
+                    assert_eq!(problem().await, fine, "{change}");
+                    // Whoever shows the list asks for it again.
+                    assert_eq!(events.try_recv().unwrap().vault, "work");
+                }
+                "removed" => {
+                    GlobalConfig::default().save_to(&config_path).unwrap();
+                    reconcile_vaults(&state, &watchers).await;
+                    fail().await;
+                    let problems = state.read().await.vault_problems.names();
+                    assert_eq!(problems, [""; 0], "{change}");
+                    config.vaults.get_mut("work").unwrap().path = old.clone();
+                    config.save_to(&config_path).unwrap();
+                    reconcile_vaults(&state, &watchers).await;
+                }
+                _ => {
+                    let path = if change == "a third one" {
+                        root.join("vaults/third")
+                    } else {
+                        old.clone()
+                    };
+                    fs::create_dir_all(&path).unwrap();
+                    fs::write(path.join("Note.md"), "# Note\n").unwrap();
+                    config.vaults.get_mut("work").unwrap().path = path;
+                    config.save_to(&config_path).unwrap();
+                    reconcile_vaults(&state, &watchers).await;
+                    fail().await;
+                }
+            }
+            assert_eq!(problem().await, fine, "{change}");
+            let served = state.read().await.vaults["work"].root.clone();
+            assert_eq!(served, config.vaults["work"].path, "{change}");
+            assert_eq!(notes_status(&state, "work").await, 200, "{change}");
         }
     }
 
@@ -3731,12 +3854,14 @@ mod tests {
             fs::write(new.join("New.md"), "# New\n").unwrap();
             // One that cannot be loaded does not replace it.
             let missing = temp_dir.path().join("missing");
+            config.vaults.get_mut("work").unwrap().path = missing.clone();
+            let config_path = state.read().await.global_config_path.clone();
+            config.save_to(&config_path).unwrap();
             let failed = add_vault_live(&state, &vault_watchers, "work", &missing).await;
             failed.unwrap_err();
             drop(follower.writing().unwrap());
 
             config.vaults.get_mut("work").unwrap().path = new.clone();
-            let config_path = state.read().await.global_config_path.clone();
             config.save_to(&config_path).unwrap();
             if is_removed_first {
                 reconcile_vaults(&state, &vault_watchers).await;
