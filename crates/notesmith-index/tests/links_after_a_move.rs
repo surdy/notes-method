@@ -263,6 +263,15 @@ fn each_link_leads_where_it_did_or_its_note_is_named() {
             .map(|path| (path.clone(), fs::canonicalize(root.join(path)).unwrap()))
             .collect();
         rename_new(&root.join(&from), &root.join(&to)).unwrap();
+        if random.below(4) == 0 {
+            // Somebody saves another note there at once.
+            let path = match from.ends_with(".md") {
+                true => root.join(&from),
+                false => root.join(&from).join("Foo.md"),
+            };
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, "new\n").unwrap();
+        }
         // It can also be named by a path through a folder that is a link.
         let way = random.below(3) == 0 && cfg!(unix);
         let named_as = |path: &str| match path.strip_prefix("a/") {

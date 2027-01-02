@@ -155,6 +155,41 @@ fn no_note_is_cut_off_if_the_program_ends_while_links_are_rewritten() {
     assert!((0..NOTES).all(is_new));
 }
 
+/// The new one is not the note to which the links led.
+#[test]
+fn a_note_that_is_saved_at_the_old_path_of_a_moved_one_does_not_get_its_links() {
+    let cases = [
+        (&[("a/Note.md", "a/Z.md")][..], "a/Note", "a/Z"),
+        (&[("a/Note.md", "b/Note.md")], "a/Note", "b/Note"),
+        (&[("a", "b")], "a/Note", "b/Note"),
+        // The note of a folder has another name too, and its old one is free at both places.
+        (&[("a/a.md", "b/b.md"), ("a", "b")], "a/a", "b/b"),
+        (&[("a/a.md", "b/b.md"), ("a", "b")], "a/Note", "b/Note"),
+    ];
+    for (moved, from, to) in cases {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        let links = |to: &str| format!("---\nup: '[[{to}]]'\n---\n[[{to}]] [x]({to}.md)\n");
+        fs::write(root.join("n.md"), links(from)).unwrap();
+        // As after the move, and then somebody saves new ones.
+        for (from, to) in moved.iter().filter(|(_, to)| to.ends_with(".md")) {
+            for path in [to, from] {
+                fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+                fs::write(root.join(path), "").unwrap();
+            }
+        }
+        for path in [from, to, "b/a"] {
+            let path = root.join(format!("{path}.md"));
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, "").unwrap();
+        }
+        let result = update_links(root, moved, &Known::default()).unwrap();
+        assert_eq!(result.not_updated, [""; 0], "{moved:?}");
+        let text = fs::read_to_string(root.join("n.md")).unwrap();
+        assert_eq!(text, links(to), "{moved:?}");
+    }
+}
+
 #[test]
 fn a_note_is_saved_or_deleted_but_not_both() {
     let root = tempfile::tempdir().unwrap();

@@ -346,13 +346,21 @@ pub fn update_links(
                 to: Some(path),
             };
         }
-        let moved = moved.iter().find_map(|[from, to]| {
-            let below = path.strip_prefix(to.as_deref()?)?;
-            let is_it = below.is_empty() || below.starts_with('/');
-            is_it.then(|| from.as_ref().map(|from| format!("{from}{below}")))
+        let below = |path: &str, folder: &Option<String>| {
+            let below = path.strip_prefix(folder.as_deref()?)?;
+            (below.is_empty() || below.starts_with('/')).then(|| below.to_string())
+        };
+        let from = moved.iter().enumerate().find_map(|(pair, [from, to])| {
+            let below = below(&path, to)?;
+            Some((Some(pair), format!("{}{below}", from.as_ref()?)))
         });
+        let (pair, from) = from.unwrap_or_else(|| (None, path.clone()));
+        // What was there has moved, so this is another file, which somebody has saved there since.
+        let moved_by = moved
+            .iter()
+            .position(|[old, _]| below(&from, old).is_some());
         Moved {
-            from: moved.unwrap_or_else(|| Some(path.clone())),
+            from: (moved_by == pair).then_some(from),
             to: Some(path),
         }
     });
