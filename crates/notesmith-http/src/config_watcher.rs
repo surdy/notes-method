@@ -865,6 +865,11 @@ async fn unload(
         if !live.is_some_and(|vault| Arc::ptr_eq(&vault.cache, cache)) {
             return;
         }
+        if let Some(vault) = live {
+            // A rename may still go on. This is soon, as who writes for long has the turn.
+            let old = vault.watcher_state.clone();
+            old.set_replaced(true).await;
+        }
         remove_live(&mut state, vault_name);
         watchers.remove(vault_name);
         let error = anyhow::Error::from(problem.clone());
@@ -1938,6 +1943,17 @@ mod tests {
         answer.await.unwrap().status().as_u16()
     }
 
+    async fn post_status(state: &SharedAppState, what: &str, body: &str) -> u16 {
+        let access = state.read().await.access.clone();
+        let routes = crate::server::routes(state.clone(), PathBuf::from("no-app"));
+        let request = Request::post(format!("/api/v/{what}"))
+            .header("host", "localhost")
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string()));
+        let answer = GuardedRouter::new(routes, access).oneshot(request.unwrap());
+        answer.await.unwrap().status().as_u16()
+    }
+
     /// Each on a drive of its own, and more of them than the daemon has threads for its tasks.
     #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
     async fn vaults_on_drives_that_hang_hold_up_no_other_one() {
@@ -2035,6 +2051,138 @@ mod tests {
             let all_hang = hanging.iter().all(|it| it.is_asked() == Some(true));
             drop(hanging);
             assert!(others.is_ok() && all_hang, "{when}: {what}");
+        }
+    }
+
+    const RENAMES: [(&str, &str); 3] = [
+        ("notes-rename/a/Note.md", r#"{"name":"b"}"#),
+        ("notes-move/a/Note.md", r#"{"destination":"b.md"}"#),
+        ("folders-rename/a", r#"{"name":"b"}"#),
+    ];
+
+    /// Two vaults can have the same files, so that renames in all of them wait for it. Nobody else does.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn a_drive_that_hangs_during_a_rename_holds_up_only_renames() {
+        use crate::changed_folders::{Follower, hanging::Hanging};
+
+        let temp_dir = tempfile::tempdir().unwrap();
+        let root = fs::canonicalize(temp_dir.path()).unwrap();
+        let (mut config, state, watchers) = unserved_vault(&root);
+        for name in ["work", "bad"] {
+            let path = root.join("vaults").join(name);
+            fs::create_dir_all(path.join("a")).unwrap();
+            fs::write(path.join("a/Note.md"), "# Note\n").unwrap();
+            let registration = VaultRegistration { path };
+            config.vaults.insert(name.to_string(), registration);
+        }
+        let config_path = state.read().await.global_config_path.clone();
+        config.save_to(&config_path).unwrap();
+        reconcile_vaults(&state, &watchers).await;
+
+        let hanging = Hanging::new("links", &root.join("vaults/bad"));
+        let rename = |vault: &str, (what, body): (&str, &'static str)| {
+            let (state, what) = (state.clone(), format!("{vault}/{what}"));
+            tokio::spawn(async move { post_status(&state, &what, body).await })
+        };
+        let bad = rename("bad", RENAMES[0]);
+        hanging.reached().await;
+        let waiting = rename("work", RENAMES[2]);
+        let others = async {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            drop(watchers.lock().await);
+            drop(state.write().await);
+            assert_eq!(notes_status(&state, "work").await, 200);
+            // Who saves a note needs this, also in the vault with the rename that waits.
+            assert!(Follower::new(&state, "work").await.is_some());
+            config.vaults.remove("bad");
+            config.save_to(&config_path).unwrap();
+            reconcile_vaults(&state, &watchers).await;
+            assert!(!state.read().await.vaults.contains_key("bad"));
+        };
+        let others = tokio::time::timeout(Duration::from_secs(60), others).await;
+        let is_waiting = !bad.is_finished() && !waiting.is_finished();
+        let hangs = hanging.is_asked() == Some(true);
+        drop(hanging);
+        assert!(others.is_ok() && hangs && is_waiting);
+        assert_eq!((bad.await.unwrap(), waiting.await.unwrap()), (200, 200));
+    }
+
+    /// What has begun ends in the folder where it began, and no other vault hears of it.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn a_vault_that_is_replaced_during_a_rename() {
+        use crate::changed_folders::hanging::Hanging;
+
+        for (at, request) in RENAMES.into_iter().enumerate() {
+            for has_begun in [true, false] {
+                for what in ["replaced", "renamed", "unloaded, then replaced"] {
+                    let case = format!("{at}, {has_begun}, {what}");
+                    let temp_dir = tempfile::tempdir().unwrap();
+                    let root = fs::canonicalize(temp_dir.path()).unwrap();
+                    let (mut config, state, watchers) = unserved_vault(&root);
+                    let old = config.vaults["work"].path.clone();
+                    let new = root.join("vaults/new");
+                    for path in [&old, &new] {
+                        fs::create_dir_all(path.join("a")).unwrap();
+                        fs::write(path.join("a/Note.md"), "# One\n").unwrap();
+                        fs::write(path.join("Links.md"), "[[a/Note]]\n").unwrap();
+                    }
+                    reconcile_vaults(&state, &watchers).await;
+
+                    let step = if has_begun { "links" } else { "rename" };
+                    let hanging = Hanging::new(step, &old);
+                    let rename = tokio::spawn({
+                        let (state, (what, body)) = (state.clone(), request);
+                        async move { post_status(&state, &format!("work/{what}"), body).await }
+                    });
+                    hanging.reached().await;
+                    let is_there = !what.starts_with("unloaded");
+                    if !is_there {
+                        fs::rename(&old, root.join("away")).unwrap();
+                        look(&state, &watchers).await;
+                    }
+                    let work = config.vaults.remove("work").unwrap();
+                    let (now, folder) = match what {
+                        // The same folder with another name.
+                        "renamed" => ("other", &work.path),
+                        _ => ("work", &new),
+                    };
+                    let registration = VaultRegistration {
+                        path: folder.clone(),
+                    };
+                    config.vaults.insert(now.to_string(), registration);
+                    let config_path = state.read().await.global_config_path.clone();
+                    config.save_to(&config_path).unwrap();
+                    reconcile_vaults(&state, &watchers).await;
+                    let live = state.read().await.vaults[now].root.clone();
+                    assert_eq!(&live, folder, "{case}");
+                    let mut events = state.read().await.event_tx.subscribe();
+                    drop(hanging);
+
+                    let status = rename.await.unwrap();
+                    assert_eq!(status, if has_begun { 200 } else { 404 }, "{case}");
+                    let link = match (has_begun, at) {
+                        (false, _) => "[[a/Note]]\n",
+                        (_, 0) => "[[a/b]]\n",
+                        (_, 1) => "[[b]]\n",
+                        _ => "[[b/Note]]\n",
+                    };
+                    let text = |folder: &Path| fs::read_to_string(folder.join("Links.md")).unwrap();
+                    if is_there {
+                        assert_eq!(text(&old), link, "{case}");
+                    }
+                    assert_eq!(text(&new), "[[a/Note]]\n", "{case}");
+                    while let Ok(event) = events.try_recv() {
+                        assert_ne!(event.vault, "work", "{case}: {event:?}");
+                    }
+                    if now == "work" {
+                        let state = state.read().await;
+                        let notes = state.vaults["work"].cache.hashes_in_folder("work", "");
+                        let notes: BTreeSet<_> = notes.unwrap().into_keys().collect();
+                        let wanted = ["Links.md", "a/Note.md"].map(str::to_string);
+                        assert_eq!(notes, wanted.into(), "{case}");
+                    }
+                }
+            }
         }
     }
 

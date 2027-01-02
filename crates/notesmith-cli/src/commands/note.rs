@@ -291,6 +291,13 @@ async fn cmd_move(
             json["from"].as_str().unwrap_or_default(),
             json["to"].as_str().unwrap_or_default()
         );
+        if let Some(reason) = json["links_error"].as_str() {
+            println!("links to it were not updated: {reason}");
+        }
+        for path in json["notes_not_updated"].as_array().into_iter().flatten() {
+            let path = path.as_str().unwrap_or_default();
+            println!("may have links that lead elsewhere now: {path}");
+        }
     })
     .await
 }

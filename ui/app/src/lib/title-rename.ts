@@ -8,7 +8,7 @@ import { noteTexts } from './note-text.ts';
  * Kept as pure functions so they can be unit-tested without DOM/jsdom.
  */
 
-import type { RenameNoteResponse } from './api/notes.ts';
+import type { LinksAnswer, RenameNoteResponse } from './api/notes.ts';
 
 export function computeStem(notePath: string): string | null {
 	if (!notePath) return null;
@@ -22,6 +22,13 @@ export function validateName(name: string): string | null {
 	if (/[\\/:*?"<>|]/.test(name)) return 'Name contains invalid characters';
 	if (name === '.' || name === '..') return 'Invalid name';
 	return null;
+}
+
+/** What to know before a note gets this name, or null. */
+export function warningFor(name: string): string | null {
+	return /[#^[\]]/.test(name)
+		? 'No link can lead to a name with #, ^, [ or ], so links to this note will not be updated. Press Enter again to rename it.'
+		: null;
 }
 
 export function hasFrontmatterTitle(frontmatter: Record<string, unknown> | null | undefined): boolean {
@@ -50,12 +57,13 @@ export function renameNoteWhenSaved(
 	});
 }
 
-/** What to say after a rename if some notes may still link to the old name. */
+/** What to say after a note or a folder was renamed if links in some notes may lead elsewhere now. */
 export function oldLinksNotice(
-	response: Pick<RenameNoteResponse, 'notes_not_updated' | 'links_error'>
+	response: Pick<LinksAnswer, 'notes_not_updated' | 'links_error'>,
+	what = 'note'
 ): string | null {
 	if (response.links_error) {
-		return `The note has its new name, but links to the old name were not updated: ${response.links_error}`;
+		return `The ${what} has its new name, but links to the old name were not updated: ${response.links_error}`;
 	}
 	const paths = response.notes_not_updated;
 	if (!paths?.length) return null;
@@ -69,5 +77,5 @@ export function oldLinksNotice(
 	]
 		.filter(Boolean)
 		.join(' and ');
-	return `${who.charAt(0).toUpperCase()}${who.slice(1)} may still link to the old name: ${named}${more}`;
+	return `${who.charAt(0).toUpperCase()}${who.slice(1)} may have links that lead elsewhere now: ${named}${more}`;
 }

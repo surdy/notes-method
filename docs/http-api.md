@@ -754,9 +754,14 @@ Move a note to another vault-relative path.
 ```json
 {
   "from": "Follow Up.md",
-  "to": "Customers/Acme/Follow Up.md"
+  "to": "Customers/Acme/Follow Up.md",
+  "references_rewritten": 2,
+  "notes_not_updated": [],
+  "links_error": null
 }
 ```
+
+Links to the note, and those in it, are updated so that each leads to the same note as before. Most stay as they are, as `[[Follow Up]]` leads there wherever the note is. The last three fields are those of [`notes-rename`](#post-apivvaultnotes-renamepath).
 
 A move never replaces anything. A move onto the same path changes nothing and answers `200`, and one that only changes the case of letters works on file systems that ignore case.
 
@@ -773,7 +778,9 @@ A move never replaces anything. A move onto the same path changes nothing and an
 
 Rename a note within its current folder. The `.md` extension is added automatically; users supply only the bare name. Case-only renames (e.g. `Foo.md` → `foo.md`) are supported on case-insensitive filesystems.
 
-After the rename succeeds, the daemon rewrites every `[[wikilink]]` and `![[embed]]` whose target matches the old basename across the vault. Frontmatter, fenced code blocks, and inline code spans are left untouched. The wikilink rewrite is best-effort: if it fails, the rename still succeeds, and the answer says what was not updated.
+After the rename succeeds, the daemon updates the links in all notes that led to this one: `[[…]]`, `![[…]]`, `[text](…)`, `[label]: …`, also in properties and in comments `%%…%%`. Code, formulas, HTML, `<!-- … -->` and links to other notes with the same name stay. Only the bytes of the link that name the note change, and a folder that the author wrote stays. If the new name alone would lead to another note, the link gets the whole path. If another note already has the new name, links that led to that get its path, so each link leads to the same note as before. See [what differs from Obsidian](obsidian-differences.md#links-tags-and-inline-fields).
+
+The rename itself does not wait for that: if a link cannot be updated, the note has its new name all the same, and the answer says what was not updated. Each note is written as a whole or not at all.
 
 **Request body:**
 ```json
@@ -793,9 +800,11 @@ After the rename succeeds, the daemon rewrites every `[[wikilink]]` and `![[embe
 }
 ```
 
-`notes_not_updated` lists the paths of notes that may still link to the old name, because they could not be read or written, are marked as read-only, are not UTF-8, or were saved again and again meanwhile. A folder that cannot be read is listed by its own path, with `/` at the end. Notes deleted meanwhile are not listed.
+`notes_not_updated` lists the paths of notes that may have a link which no longer leads where it did. Some could not be read or written, are marked as read-only, are not UTF-8, or were saved again and again meanwhile. In others, a link cannot say where it has to lead: one by a title that two notes have, or one to a note whose name differs from the new one only in how an accent is stored. Their other links are updated. A note that is in the vault a second time, by a symbolic link, is updated where it is, and the other place is listed if a link leads elsewhere from there. A folder that cannot be read is listed by its own path, with `/` at the end. Notes deleted meanwhile are not listed.
 
-`links_error` is `null`, or says why no links were updated at all. The note has its new name nevertheless.
+Symbolic links themselves are never changed. If one leads to its file no more after the rename, the notes with links to it are listed. A file outside of the vault is never changed, and updating the links does not read it; the index does, as at any other time. Where a symbolic link leads to one, it is listed if the index knows a link in it that leads elsewhere now, also one that the new name takes over.
+
+`links_error` is `null`, or says why no links were updated at all, such as with a `#`, `^`, `[` or `]` in the new name, to which no link can lead. The note has its new name nevertheless.
 
 A text saved while the links are rewritten is never replaced by an older one.
 
@@ -806,9 +815,9 @@ A text saved while the links are rewritten is never replaced by an older one.
 
 ### `POST /api/v/{vault}/folders-rename/{path...}`
 
-Rename a folder within its current parent folder. If the folder contains a same-name folder note, the daemon also renames that note to match the new folder name. Wikilinks and embeds are not rewritten: a link by name, such as `[[Kickoff]]`, still leads to its note, and one with the old folder in its path does not.
+Rename a folder within its current parent folder. If the folder contains a same-name folder note, the daemon also renames that note to match the new folder name. Links to the notes in it are updated as after [`notes-rename`](#post-apivvaultnotes-renamepath), and so are links of these notes that begin with `./` or `../`: a link that leads to its note anyway, such as `[[Kickoff]]`, stays, and one with the old folder gets the new one.
 
-When the answer comes, queries, search and links know the new paths. Semantic search follows with the next embedding pass, without computing the vectors again. Each note in the folder is announced with a `note.moved` event, or all of them with one `cache.rebuilt` event if there are more than 100. The daemon does the same for folders that are renamed, moved, deleted or added outside of Notesmith.
+When the answer comes, queries, search and links know the new paths. Semantic search follows with the next embedding pass, without computing the vectors again. Each note in the folder is announced with a `note.moved` event, and each whose links were updated, there or elsewhere, with `note.updated` (for a moved one after its `note.moved`); or all of them with one `cache.rebuilt` event if there are more than 100 events. The daemon does the same for folders that are renamed, moved, deleted or added outside of Notesmith.
 
 **Request body:**
 ```json
@@ -823,7 +832,10 @@ When the answer comes, queries, search and links know the new paths. Semantic se
   "from": "Customers/Acme",
   "to": "Customers/Globex",
   "folder_note_from": "Customers/Acme/Acme.md",
-  "folder_note_to": "Customers/Globex/Globex.md"
+  "folder_note_to": "Customers/Globex/Globex.md",
+  "references_rewritten": 4,
+  "notes_not_updated": [],
+  "links_error": null
 }
 ```
 

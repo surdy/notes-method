@@ -6,6 +6,7 @@ mod comment_check;
 pub mod engine;
 mod frontmatter;
 pub mod index_changes;
+mod link_rewrite;
 mod list_edit;
 pub mod managed_section;
 mod new_folder;
@@ -19,16 +20,16 @@ pub mod syntax;
 pub mod task_changes;
 mod temp_file;
 mod toggle;
-pub mod wikilink_rewrite;
 
 pub use change_file::{change_file, copy_file, replace_file};
 pub use change_note::{change_note, change_note_if};
 pub use engine::{
     FileStamp, InFolder, NativeVaultEngine, can_be_other_file, check_move, delete_unchanged,
-    file_paths, is_gone, note_paths, note_stamps, notes_and_files, notes_in_folder, real_folder,
-    real_place,
+    file_paths, is_gone, links_on_disk, note_paths, note_stamps, notes_and_files, notes_in_folder,
+    real_folder, real_place,
 };
 pub use frontmatter::extract_frontmatter;
+pub use link_rewrite::{Known, Move, Moved, Rewritten, UpdatedLinks, title_order, update_links};
 pub use managed_section::{
     ManagedSectionError, ManagedSectionUpdate, begin_marker, end_marker, update_managed_section,
 };
@@ -44,4 +45,3 @@ pub use save_pipeline::{
     apply_save_pipeline, apply_save_pipeline_with_timestamp, parse_frontmatter_mapping,
 };
 pub use toggle::{NotToggled, TaskPlace, replace_mark, toggle_at};
-pub use wikilink_rewrite::{WikilinkRewriteResult, rewrite_wikilinks};

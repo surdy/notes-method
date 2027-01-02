@@ -13,7 +13,8 @@
 	import { inputPalette } from '$lib/input-palette.svelte';
 	import { configuredNoteIcon } from '$lib/note-icons';
 	import { tabStore } from '$lib/tab-store.svelte';
-	import { toastStore } from '$lib/toast-store.svelte';
+	import { oldLinksNotice } from '$lib/title-rename';
+	import { LONG_TOAST_MS, toastStore } from '$lib/toast-store.svelte';
 	import type { FolderNode } from '$lib/tree-builder';
 	import { vaultStore } from '$lib/stores.svelte';
 
@@ -104,14 +105,16 @@
 
 				try {
 					const vault = vaultStore.currentVault;
-					await renameWhenSaved({
+					const result = await renameWhenSaved({
 						isMoved: (path) => path.startsWith(`${node.path}/`),
 						hasUnsaved: (isMoved) => noteTexts.hasUnsaved(vault, isMoved),
 						rename: () => renameFolder(vault, node.path, nextName),
 						open: (result) =>
 							tabStore.rewritePaths((path) => remapPathAfterFolderRename(path, result))
 					});
-					toastStore.add('Folder renamed.', 'success');
+					const notice = oldLinksNotice(result, 'folder');
+					if (notice) toastStore.add(notice, 'warning', LONG_TOAST_MS);
+					else toastStore.add('Folder renamed.', 'success');
 					await vaultStore.loadNotes();
 				} catch (cause) {
 					console.error('Failed to rename folder', cause);

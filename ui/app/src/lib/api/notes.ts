@@ -28,21 +28,26 @@ export interface WriteNoteResponse {
 	hash: string;
 }
 
-export interface RenameFolderResponse {
+/** What became of the links to what has another name now. */
+export interface LinksAnswer {
+	/** Older daemons do not say it for folders. */
+	references_rewritten?: number;
+	/** Notes that may have links which lead elsewhere now, and folders, which end in `/`. Older daemons do not say. */
+	notes_not_updated?: string[];
+	/** Why no links were updated at all. Older daemons do not say. */
+	links_error?: string | null;
+}
+
+export interface RenameFolderResponse extends LinksAnswer {
 	from: string;
 	to: string;
 	folder_note_from: string | null;
 	folder_note_to: string | null;
 }
 
-export interface RenameNoteResponse {
+export interface RenameNoteResponse extends LinksAnswer {
 	from: string;
 	to: string;
-	references_rewritten: number;
-	/** Notes that may still link to the old name, and folders, which end in `/`. Older daemons do not say. */
-	notes_not_updated?: string[];
-	/** Why no links were updated at all. Older daemons do not say. */
-	links_error?: string | null;
 }
 
 export type TaskMutationStatus =

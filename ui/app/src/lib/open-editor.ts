@@ -74,6 +74,8 @@ export async function renameWhenSaved<T>(options: {
 		} catch {
 			throw new NotSavedError();
 		}
+		// The links in another note can change with the name. What is typed there is saved before, or it would be made from an old version.
+		if (!editor && current) await endsWithin(current.save().catch(() => {}), SAVED_WITHIN_MS);
 		if (await options.hasUnsaved(options.isMoved)) {
 			throw new NotSavedError();
 		}

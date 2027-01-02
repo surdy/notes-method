@@ -9,8 +9,10 @@
 //! cache has their paths, and no link leads to a note as long as one of them fits.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::path::PathBuf;
 
 use notesmith_ofm::{Files, Resolver, normal_path};
+use notesmith_vault::{Known, title_order};
 use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::stop::check_not_stopping;
@@ -120,6 +122,35 @@ pub(crate) fn resolve_vault(
         Notes::with(conn, vault_name, &key)?.resolve_all()?;
     }
     Ok(())
+}
+
+/// What has to be known of a vault before a note or folder moves.
+pub(crate) fn known_before_move(
+    conn: &Connection,
+    vault_name: &str,
+    links_on_disk: BTreeMap<String, PathBuf>,
+) -> rusqlite::Result<Known> {
+    // Without a title, a note has the name of its file for one, which moves with it. By itself SQLite would go through all notes with the
+    // same title for each of them.
+    let mut titles = conn.prepare_cached(
+        "SELECT path, title FROM notes WHERE vault_name = ?1 AND EXISTS (
+             SELECT 1 FROM fields INDEXED BY idx_fields_note_key WHERE vault_name = ?1 AND note_path = path AND key = 'title' AND value = title
+         )",
+    )?;
+    let titles = titles.query_map([vault_name], |row| Ok((row.get(0)?, row.get(1)?)))?;
+    let mut links = conn.prepare_cached(
+        "SELECT DISTINCT target_path FROM links INDEXED BY idx_links_source
+         WHERE vault_name = ?1 AND source_path = ?2 AND name_key IS NOT NULL",
+    )?;
+    let links_in = links_on_disk.keys().map(|note| {
+        let links = links.query_map([vault_name, note], |row| row.get(0))?;
+        Ok((note.clone(), links.collect::<rusqlite::Result<_>>()?))
+    });
+    Ok(Known {
+        links_in: links_in.collect::<rusqlite::Result<_>>()?,
+        titles: titles.collect::<rusqlite::Result<_>>()?,
+        links_on_disk,
+    })
 }
 
 fn named(conn: &Connection, vault_name: &str, path: &str) -> rusqlite::Result<Option<Named>> {
@@ -342,14 +373,9 @@ impl<'a> Notes<'a> {
             Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
         })?;
         let best = rows.collect::<rusqlite::Result<Vec<_>>>()?;
-        let wanted = normal_path(title);
-        let best = best.into_iter().min_by_key(|(path, title)| {
-            let is_other = normal_path(title) != wanted;
-            let normal = normal_path(path);
-            let length = normal.encode_utf16().count();
-            let is_not_normal = normal != *path;
-            (is_other, length, normal, is_not_normal, path.clone())
-        });
+        let best = best
+            .into_iter()
+            .min_by_key(|(path, other)| title_order(title, other, path));
         Ok(best.map(|(path, _)| path))
     }
 }

@@ -6,7 +6,7 @@
 //! the notes on the disk are compared with those in the cache, and only what differs is
 //! changed and announced. To do the same again changes nothing.
 
-use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, MutexGuard};
 
@@ -36,6 +36,8 @@ const MAX_EVENTS: usize = EVENT_BUFFER_CAPACITY;
 pub(crate) struct Changed {
     pub folders: BTreeSet<String>,
     pub notes: BTreeSet<String>,
+    /// Notes that moved and were changed as well, by their new path. Others are known by their content.
+    pub moved: BTreeMap<String, String>,
     /// Files that are no notes. Links lead to them as well.
     pub others: BTreeSet<String>,
 }
@@ -47,6 +49,7 @@ impl Changed {
             folders: paths.iter().cloned().collect(),
             notes: paths.iter().cloned().collect(),
             others: paths.into_iter().collect(),
+            ..Self::default()
         }
     }
 
@@ -196,9 +199,9 @@ impl Follower {
         let others = others.symmetric_difference(&cached);
         let others = others.filter(|path| !cached.contains(*path) || !unreadable.contains(path));
         Ok(Changed {
-            folders: BTreeSet::new(),
             notes: missed,
             others: others.cloned().collect(),
+            ..Changed::default()
         })
     }
 
@@ -332,7 +335,7 @@ impl Follower {
             self.parse_warnings.update_for_note(note, time);
         }
 
-        let mut events = self.events(&removed, &now, &before);
+        let mut events = self.events(&removed, &now, &before, &changed.moved);
         let gone = removed.iter().map(|(path, _)| (path.as_str(), None));
         let there = now
             .iter()
@@ -357,6 +360,8 @@ impl Follower {
             });
             announced.insert(path, hash.map(String::as_str));
         }
+        // It may have been replaced since, and nobody hears of this under its name then.
+        let _writing = self.writing()?;
         // If this fails, some are announced twice.
         if let Err(error) = self.cache.announced(&self.vault_name, &announced) {
             tracing::warn!(reason = %error, "could not look up the notes that were touched");
@@ -404,24 +409,42 @@ impl Follower {
         removed: &[(String, String)],
         now: &[Note],
         before: &HashMap<String, String>,
+        known: &BTreeMap<String, String>,
     ) -> Vec<VaultEvent> {
         let appeared = now
             .iter()
             .filter(|note| !before.contains_key(note.path.as_str()));
-        let moved = moves(removed, appeared);
+        let gone: HashSet<_> = removed.iter().map(|(path, _)| path.as_str()).collect();
+        let (known, appeared): (Vec<_>, Vec<_>) = appeared
+            .map(|note| (note, known.get(note.path.as_str())))
+            .partition(|(_, from)| from.is_some_and(|from| gone.contains(from.as_str())));
+        let known: HashMap<_, _> = known
+            .iter()
+            .filter_map(|(note, from)| Some((note.path.as_str(), from.as_ref()?.as_str())))
+            .collect();
+        let taken: HashSet<_> = known.values().copied().collect();
+        let others: Vec<_> = removed
+            .iter()
+            .filter(|(path, _)| !taken.contains(path.as_str()))
+            .cloned()
+            .collect();
+        let mut moved = moves(&others, appeared.into_iter().map(|(note, _)| note));
+        moved.extend(&known);
         let left: HashSet<_> = moved.values().copied().collect();
         let deleted = removed
             .iter()
             .filter(|(path, _)| !left.contains(path.as_str()))
             .map(|(path, _)| self.event(EventType::NoteDeleted, path));
-        let changed = now.iter().map(|note| {
+        let changed = now.iter().flat_map(|note| {
             let path = note.path.as_str();
-            match moved.get(path) {
-                Some(from) => self.event(EventType::NoteMoved, path).with_from(*from),
-                None => self
-                    .event(EventType::NoteUpdated, path)
-                    .with_hash(note.hash.clone()),
-            }
+            let from = moved.get(path);
+            let has_moved =
+                from.map(|from| self.event(EventType::NoteMoved, path).with_from(*from));
+            let has_changed = (from.is_none() || known.contains_key(path)).then(|| {
+                self.event(EventType::NoteUpdated, path)
+                    .with_hash(note.hash.clone())
+            });
+            has_moved.into_iter().chain(has_changed)
         });
         deleted.chain(changed).collect()
     }
@@ -767,7 +790,7 @@ mod tests {
         let mut vault = Vault::watched(&[
             ("in/old/old.md", "folder word"),
             ("in/old/a.md", NOTE),
-            ("in/old/deep/er/b.md", "word"),
+            ("in/old/deep/er/b.md", "word [[in/old/a]]"),
             ("in/older/c.md", "word [[a]] [[in/old/a]]"),
         ])
         .await;
@@ -778,6 +801,9 @@ mod tests {
             "note.moved in/old/a.md -> in/new/a.md",
             "note.moved in/old/deep/er/b.md -> in/new/deep/er/b.md",
             "note.moved in/old/old.md -> in/new/new.md",
+            // The links of these two have the new name.
+            "note.updated in/new/deep/er/b.md",
+            "note.updated in/older/c.md",
         ];
         assert_eq!(vault.events().await, moved, "and none from the watcher");
         vault.assert_indexed("after the watcher").await;
@@ -785,7 +811,7 @@ mod tests {
         assert!(vault.rename_by_request("in/new", "third").await);
         assert!(vault.rename_by_request("in/third", "old").await);
         vault.assert_indexed("two in a row").await;
-        assert_eq!(vault.events().await.len(), 6);
+        assert_eq!(vault.events().await.len(), 10);
         vault.assert_indexed("at last").await;
     }
 
@@ -1595,13 +1621,13 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn links_to_notes_in_a_renamed_folder_resolve_by_name_and_not_by_the_old_path() {
+    async fn links_to_notes_in_a_renamed_folder_follow_if_the_request_renames_it() {
         let vault = Vault::read(&[("old/b.md", "x"), ("a.md", "[[b]] [[old/b]] [[new/b]]")]);
         let dangling = async || -> String {
             let state = vault.state.read().await;
             let conn = state.vaults["v"].cache.connection();
             conn.query_row(
-                "SELECT group_concat(raw_target) FROM v_dangling_links",
+                "SELECT ifnull(group_concat(raw_target), '') FROM v_dangling_links",
                 [],
                 |row| row.get(0),
             )
@@ -1609,7 +1635,9 @@ mod tests {
         };
         assert_eq!(dangling().await, "new/b");
         assert!(vault.rename_by_request("old", "new").await);
-        assert_eq!(dangling().await, "old/b");
+        assert_eq!(dangling().await, "");
+        let text = fs::read_to_string(vault.root.join("a.md")).unwrap();
+        assert_eq!(text, "[[b]] [[new/b]] [[new/b]]");
     }
 
     /// A picture comes before a note whose name is that of the picture and `.md`.
@@ -2108,7 +2136,7 @@ mod tests {
         let vault = Vault::read(&[("n.md", "word")]);
         let before = vault.indexed().await;
         write(&vault.root, "new.md", "word");
-        let follower = Follower::new(&vault.state, "v").await.unwrap();
+        let mut follower = Follower::new(&vault.state, "v").await.unwrap();
         let changed = Changed {
             folders: ["".to_string()].into(),
             ..Changed::default()
@@ -2116,6 +2144,23 @@ mod tests {
         follower.watcher_state.set_replaced(true).await;
         follower.follow(&changed).unwrap_err();
         assert_eq!(vault.indexed().await, before);
+        follower.watcher_state.set_replaced(false).await;
+
+        // It is replaced just after its indexes have the note, and nobody hears of that.
+        let mut events = follower.event_tx.subscribe();
+        let watcher_state = follower.watcher_state.clone();
+        follower.meanwhile = Box::new(move |step| {
+            if step == Step::Applied {
+                let watcher_state = watcher_state.clone();
+                let replace = move || {
+                    let runtime = tokio::runtime::Runtime::new().unwrap();
+                    runtime.block_on(watcher_state.set_replaced(true));
+                };
+                std::thread::spawn(replace).join().unwrap();
+            }
+        });
+        follower.follow(&changed).unwrap_err();
+        assert!(events.try_recv().is_err());
         follower.watcher_state.set_replaced(false).await;
 
         // What is written already is waited for.

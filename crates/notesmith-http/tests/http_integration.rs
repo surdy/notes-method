@@ -2503,6 +2503,203 @@ async fn rename_note_says_if_no_links_were_updated() {
 }
 
 #[tokio::test]
+async fn links_follow_a_note_that_moves_and_a_folder_with_another_name() {
+    let server = TestServer::with_files(&[
+        ("a/a.md", "[[n]] [[a/n]] [x](./n.md) [[../top]]"),
+        ("a/n.md", "[[a]] [[a/a|a]] [[top]]"),
+        (
+            "top.md",
+            "---\nup: '[[a/a]]'\n---\n[[a]] [[n]] [[a/n#h|n]] `[[a/n]]`",
+        ),
+    ])
+    .await;
+    let send = async |route: &str, body: serde_json::Value| {
+        let url = server.url(&format!("/api/v/test-vault/{route}"));
+        let response = reqwest::Client::new()
+            .post(url)
+            .json(&body)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), reqwest::StatusCode::OK);
+        response.json::<serde_json::Value>().await.unwrap()
+    };
+    let body = send("folders-rename/a", serde_json::json!({ "name": "b" })).await;
+    assert_eq!(
+        stored_note(&server, "b/b.md"),
+        "[[n]] [[b/n]] [x](./n.md) [[../top]]"
+    );
+    assert_eq!(stored_note(&server, "b/n.md"), "[[b]] [[b/b|a]] [[top]]");
+    assert_eq!(
+        stored_note(&server, "top.md"),
+        "---\nup: '[[b/b]]'\n---\n[[b]] [[n]] [[b/n#h|n]] `[[a/n]]`"
+    );
+    assert_eq!(body["references_rewritten"], 6);
+    assert_eq!(body["notes_not_updated"], serde_json::json!([]));
+    assert_eq!(body["links_error"], serde_json::Value::Null);
+
+    let body = send(
+        "notes-move/b/b.md",
+        serde_json::json!({ "destination": "c/d/b.md" }),
+    )
+    .await;
+    let moved = stored_note(&server, "c/d/b.md");
+    assert_eq!(moved, "[[n]] [[b/n]] [x](b/n.md) [[top]]");
+    assert_eq!(stored_note(&server, "b/n.md"), "[[b]] [[c/d/b|a]] [[top]]");
+    assert!(stored_note(&server, "top.md").contains("up: '[[c/d/b]]'"));
+    assert_eq!(body["references_rewritten"], 4);
+
+    server.server.abort();
+}
+
+#[tokio::test]
+async fn notes_with_links_that_lead_elsewhere_now_are_named() {
+    let server = TestServer::with_files(&[
+        ("Bar.md", "---\ntitle: Alias\n---\n"),
+        ("long/Foo.md", "---\ntitle: Alias\n---\n"),
+        ("n.md", "[[Alias]] [[/Bar]]"),
+    ])
+    .await;
+    let response = reqwest::Client::new()
+        .post(server.url("/api/v/test-vault/notes-move/Bar.md"))
+        .json(&serde_json::json!({ "destination": "longer/Bar.md" }))
+        .send()
+        .await
+        .unwrap();
+    let body = response.json::<serde_json::Value>().await.unwrap();
+    assert_eq!(body["notes_not_updated"], serde_json::json!(["n.md"]));
+    assert_eq!(stored_note(&server, "n.md"), "[[Alias]] [[longer/Bar]]");
+
+    server.server.abort();
+}
+
+/// Links on the disk that lead to what moved, and notes outside of the vault, whose links only the index knows.
+#[cfg(unix)]
+#[tokio::test]
+async fn links_on_the_disk_are_compared_before_and_after_a_rename() {
+    let outside = tempfile::tempdir().unwrap();
+    let private = outside.path().join("private.md");
+    fs::write(&private, "[[New]]").unwrap();
+    let server = TestServer::with_files(&[
+        ("Foo.md", ""),
+        ("sub/New.md", ""),
+        ("n.md", "[[a]] [[Foo]]"),
+    ])
+    .await;
+    std::os::unix::fs::symlink("Foo.md", server.root.join("a.md")).unwrap();
+    std::os::unix::fs::symlink(&private, server.root.join("private.md")).unwrap();
+    let client = reqwest::Client::new();
+    let reindexed = client.post(server.url("/api/app/vaults/test-vault/reindex"));
+    assert!(reindexed.send().await.unwrap().status().is_success());
+    let response = client
+        .post(server.url("/api/v/test-vault/notes-rename/Foo.md"))
+        .json(&serde_json::json!({ "name": "New" }))
+        .send()
+        .await
+        .unwrap();
+    let body = response.json::<serde_json::Value>().await.unwrap();
+    let named = serde_json::json!(["private.md", "n.md"]);
+    assert_eq!(body["notes_not_updated"], named, "{body}");
+    assert_eq!(stored_note(&server, "n.md"), "[[a]] [[New]]");
+    assert_eq!(fs::read_to_string(&private).unwrap(), "[[New]]");
+
+    server.server.abort();
+}
+
+/// Nothing can link to such a name, but the note itself has links.
+#[tokio::test]
+async fn links_in_a_note_follow_it_also_if_none_can_lead_there() {
+    let note = "[t](./t.md) [[t]]";
+    let server = TestServer::with_files(&[("a/x #1.md", note), ("a/t.md", "")]).await;
+    let response = reqwest::Client::new()
+        .post(server.url("/api/v/test-vault/notes-move/a/x%20%231.md"))
+        .json(&serde_json::json!({ "destination": "b/x #1.md" }))
+        .send()
+        .await
+        .unwrap();
+    let body = response.json::<serde_json::Value>().await.unwrap();
+    assert_eq!(body["links_error"], serde_json::Value::Null);
+    assert_eq!(body["references_rewritten"], 1);
+    assert_eq!(stored_note(&server, "b/x #1.md"), "[t](a/t.md) [[t]]");
+
+    server.server.abort();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn links_lead_to_the_note_after_two_renames_at_once() {
+    let mut both = 0;
+    for _ in 0..30 {
+        let others: Vec<_> = (0..40).map(|number| format!("{number}.md")).collect();
+        let mut files = vec![("x/n.md", "[t](../0.md)")];
+        files.extend(others.iter().map(|path| (path.as_str(), "[[x/n]] [[n]]")));
+        let server = TestServer::with_files(&files).await;
+        let rename = async |route: &str, name: &str| {
+            let response = reqwest::Client::new()
+                .post(server.url(&format!("/api/v/test-vault/{route}")))
+                .json(&serde_json::json!({ "name": name }))
+                .send();
+            response.await.unwrap().status().is_success()
+        };
+        let (note, folder) = tokio::join!(
+            rename("notes-rename/x/n.md", "m"),
+            rename("folders-rename/x", "y")
+        );
+        assert!(folder);
+        both += usize::from(note);
+        let wanted = if note {
+            "[[y/m]] [[m]]"
+        } else {
+            "[[y/n]] [[n]]"
+        };
+        for path in &others {
+            assert_eq!(stored_note(&server, path), wanted);
+        }
+        server.server.abort();
+    }
+    println!("{both} times both");
+}
+
+/// Whoever renames a note is promised that nothing but the links changes in others.
+#[tokio::test]
+async fn rename_note_changes_only_the_bytes_of_links() {
+    let text = |name: &str| {
+        format!(
+            "\u{feff}---\r\nz: \"[[{name}]]\" # why\r\n\r\na:   1.0\r\n---\r\n[[{name}|a]]  \r\n`[[Old]]` [b]({name}.md)\r\n\r\n\r\n"
+        )
+    };
+    let server = TestServer::with_files(&[
+        ("Old.md", "# Old\n"),
+        ("A.md", &text("Old")),
+        ("New #1.md", ""),
+    ])
+    .await;
+    fs::write(server.root.join("B.md"), b"\xff [[Old]]").unwrap();
+    let rename = async |path: &str, name: &str| {
+        let url = server.url(&format!("/api/v/test-vault/notes-rename/{path}"));
+        let request = reqwest::Client::new().post(url);
+        let response = request
+            .json(&serde_json::json!({ "name": name }))
+            .send()
+            .await
+            .unwrap();
+        response.json::<serde_json::Value>().await.unwrap()
+    };
+    let body = rename("Old.md", "New").await;
+    assert_eq!(stored_note(&server, "A.md"), text("New"));
+    assert_eq!(body["references_rewritten"], 3);
+    assert_eq!(body["notes_not_updated"], serde_json::json!(["B.md"]));
+
+    let body = rename("New.md", "New ^2").await;
+    assert!(server.root.join("New ^2.md").exists());
+    assert_eq!(stored_note(&server, "A.md"), text("New"));
+    assert_eq!(body["references_rewritten"], 0);
+    let error = body["links_error"].as_str().unwrap();
+    assert!(error.contains("no link can lead to"), "{error}");
+
+    server.server.abort();
+}
+
+#[tokio::test]
 async fn rename_note_renames_file_and_rewrites_wikilinks() {
     let server = TestServer::with_files(&[
         ("Inbox/Old Name.md", "# Old\n"),
