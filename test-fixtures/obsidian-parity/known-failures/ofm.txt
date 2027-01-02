@@ -56,8 +56,6 @@ handwritten/raw-html/boundary-tag-tabindex-one.md :: html/strict-off
 handwritten/raw-html/boundary-tag-tabindex-one.md :: html/strict-on
 handwritten/raw-html/boundary-tag-template.md :: html/strict-off
 handwritten/raw-html/boundary-tag-template.md :: html/strict-on
-handwritten/raw-html/malformed-element-attribute-with-blank-line.md :: html/strict-off
-handwritten/raw-html/malformed-element-attribute-with-blank-line.md :: html/strict-on
 links/embed-files/other-base.md :: html/strict-off
 links/embed-files/other-base.md :: html/strict-on
 links/link-html/tag-note-as-the-app-writes-it.md :: html/strict-off
