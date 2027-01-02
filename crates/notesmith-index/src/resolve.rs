@@ -9,6 +9,7 @@
 //! cache has their paths, and no link leads to a note as long as one of them fits.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::path::PathBuf;
 
 use notesmith_ofm::{Files, Resolver, normal_path};
 use notesmith_vault::{Known, title_order};
@@ -123,11 +124,11 @@ pub(crate) fn resolve_vault(
     Ok(())
 }
 
-/// What has to be known of a vault before the note or folder at this path moves.
+/// What has to be known of a vault before a note or folder moves.
 pub(crate) fn known_before_move(
     conn: &Connection,
     vault_name: &str,
-    path: &str,
+    links_on_disk: BTreeMap<String, PathBuf>,
 ) -> rusqlite::Result<Known> {
     // Without a title, a note has the name of its file for one, which moves with it. By itself SQLite would go through all notes with the
     // same title for each of them.
@@ -137,16 +138,18 @@ pub(crate) fn known_before_move(
          )",
     )?;
     let titles = titles.query_map([vault_name], |row| Ok((row.get(0)?, row.get(1)?)))?;
-    // `0` follows `/`.
-    let mut linking = conn.prepare_cached(
-        "SELECT source_path FROM links WHERE vault_name = ?1 AND resolved_path = ?2
-         UNION SELECT source_path FROM links
-         WHERE vault_name = ?1 AND resolved_path > ?2 || '/' AND resolved_path < ?2 || '0'",
+    let mut links = conn.prepare_cached(
+        "SELECT DISTINCT target_path FROM links INDEXED BY idx_links_source
+         WHERE vault_name = ?1 AND source_path = ?2 AND name_key IS NOT NULL",
     )?;
-    let linking = linking.query_map([vault_name, path], |row| row.get(0))?;
+    let links_in = links_on_disk.keys().map(|note| {
+        let links = links.query_map([vault_name, note], |row| row.get(0))?;
+        Ok((note.clone(), links.collect::<rusqlite::Result<_>>()?))
+    });
     Ok(Known {
+        links_in: links_in.collect::<rusqlite::Result<_>>()?,
         titles: titles.collect::<rusqlite::Result<_>>()?,
-        linking: linking.collect::<rusqlite::Result<_>>()?,
+        links_on_disk,
     })
 }
 

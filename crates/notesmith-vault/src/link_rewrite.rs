@@ -2,14 +2,14 @@
 //!
 //! Only the bytes that name the file are changed. What a link led to before is what it leads to afterwards.
 
-use crate::engine::notes_and_files;
+use crate::engine::{links_on_disk, notes_and_files};
 use crate::frontmatter::extract_frontmatter;
 use crate::temp_file::{TempFile, lock_changes};
 use notesmith_core::is_markdown_file_name;
 use notesmith_ofm::metadata::{self, link_places_in_property};
 use notesmith_ofm::properties::{Data, Value};
 use notesmith_ofm::{Files, LinkPlace, NoFiles, Resolver, link_places, normal_path, parse};
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::{fs, io};
@@ -59,7 +59,10 @@ struct Names {
 
 impl Names {
     /// `titles` has those that are in the notes.
-    fn new<'p>(paths: impl Iterator<Item = Option<&'p str>>, titles: &HashMap<File, &str>) -> Self {
+    fn new<'p>(
+        paths: impl Iterator<Item = Option<&'p str>>,
+        titles: &HashMap<File, String>,
+    ) -> Self {
         let mut best: HashMap<String, (bool, &str, File)> = HashMap::new();
         let (mut by_title, mut by_title_key) = (HashMap::new(), HashMap::new());
         for (file, path) in paths.enumerate() {
@@ -71,7 +74,11 @@ impl Names {
             if is_markdown_file_name(Path::new(path)) {
                 // Without one the name of the file is the title. It counts for what [`Files`] does not see, in a folder such as `.a`.
                 let stem = Path::new(path).file_stem().and_then(|it| it.to_str());
-                let title = titles.get(&file).copied().or(stem).unwrap_or_default();
+                let title = titles
+                    .get(&file)
+                    .map(String::as_str)
+                    .or(stem)
+                    .unwrap_or_default();
                 let order = (title_order(title, title, path), file);
                 let first = by_title_key.entry(key_of(title)).or_insert(order.clone());
                 *first = first.clone().min(order.clone());
@@ -127,14 +134,28 @@ const NO_NAME: &str = "a link in it cannot say where it leads now";
 const BY_TITLE: &str = "a link in it by title leads to another note now";
 
 impl Move {
-    /// With all files. `titles` has the old path and the title of each note that has one in its properties.
-    pub fn new(files: Vec<Moved>, titles: &[(String, String)]) -> Self {
-        let by_old: HashMap<_, _> = (files.iter().enumerate())
-            .filter_map(|(file, it)| Some((it.from.as_deref()?, file)))
-            .collect();
-        let titles: HashMap<_, _> = titles
-            .iter()
-            .filter_map(|(path, title)| Some((*by_old.get(path.as_str())?, title.as_str())))
+    /// With all files. `titles` has the old path and the title of each note that has one in its properties, and `new_titles` the same with
+    /// the new path for those that were not there.
+    pub fn new(
+        files: Vec<Moved>,
+        titles: &[(String, String)],
+        new_titles: &[(String, String)],
+    ) -> Self {
+        let by_old = files.iter().enumerate();
+        let by_old = by_old.filter_map(|(file, it)| Some((it.from.as_deref()?, file)));
+        let by_old: HashMap<_, _> = by_old.collect();
+        let new = files.iter().enumerate().filter(|(_, it)| it.from.is_none());
+        let new = new.filter_map(|(file, it)| Some((it.to.as_deref()?, file)));
+        let new: HashMap<_, _> = new.collect();
+        let titled = |by_path: &HashMap<&str, File>, titles: &'_ [(String, String)]| {
+            let titled = titles.iter();
+            let titled = titled
+                .filter_map(|(path, title)| Some((*by_path.get(path.as_str())?, title.clone())));
+            titled.collect::<Vec<_>>()
+        };
+        let titles: HashMap<_, _> = titled(&by_old, titles)
+            .into_iter()
+            .chain(titled(&new, new_titles))
             .collect();
         let before = Names::new(files.iter().map(|it| it.from.as_deref()), &titles);
         let after = Names::new(files.iter().map(|it| it.to.as_deref()), &titles);
@@ -161,13 +182,15 @@ impl Move {
         }
     }
 
-    /// Whether to parse the note, which takes much longer than this. A link in a note that did not move can only change if it has an old or a
-    /// new name, or a title.
+    /// Whether to parse the note, which takes much longer than this. It is not only if that is for nothing for sure: a link in a note that did
+    /// not move can only change if it has an old or a new name, or a title.
     fn can_change(&self, note: &Note, content: &str) -> bool {
+        if can_hide_letters(content) {
+            return true;
+        }
         // Each link has one of them, also one whose bracket is an entity's: that is no link.
         content.contains('[')
             && (note.before != note.after
-                || can_hide_letters(content)
                 || self.names.as_ref().is_none_or(|names| {
                     let content = content.to_ascii_lowercase();
                     let has = |parts: &Vec<String>| parts.iter().all(|it| content.contains(it));
@@ -187,58 +210,14 @@ impl Move {
     /// The note with its links as they have to be. `path` is where the note is now. An error says why nothing may be changed in it.
     pub fn rewrite(&self, path: &str, content: &str) -> Result<Rewritten, String> {
         let note = self.note(path);
-        let mut result = Rewritten {
+        if self.can_change(&note, content) {
+            return note.rewrite(content);
+        }
+        Ok(Rewritten {
             text: content.to_string(),
             links: 0,
             left: None,
-        };
-        if !self.can_change(&note, content) {
-            return Ok(result);
-        }
-        let old = Links::of(content)?;
-        let mut edits = Vec::new();
-        let mut edit =
-            |place: &LinkPlace, text: &str, edits: &mut Vec<_>| match note.edit(place, text) {
-                Ok(edit) => edits.extend(edit),
-                Err(reason) => result.left = Some(reason),
-            };
-        for place in &old.in_body {
-            edit(place, content, &mut edits);
-        }
-        let mut wanted = Vec::with_capacity(old.values.len());
-        // What is in a list or mapping is there again for each of its aliases.
-        let mut seen = HashSet::new();
-        for value in &old.values {
-            let Told::Text(text) = &value.told else {
-                wanted.push(value.told.clone());
-                continue;
-            };
-            let mut in_text = Vec::new();
-            for place in link_places_in_property(text).map_err(|it| it.to_string())? {
-                edit(&place, text, &mut in_text);
-            }
-            wanted.push(Told::Text(replaced(text, &in_text)));
-            let raw = &content[value.span.clone()];
-            // An alias `*a` has the text of its anchor, which is changed there.
-            if in_text.is_empty() || raw.starts_with('*') || !seen.insert(value.span.start) {
-                continue;
-            }
-            let places = Places::of(raw, text);
-            for (range, name) in &in_text {
-                let at = (places.as_ref())
-                    .and_then(|it| it.range(range))
-                    .ok_or("a link in its properties is written in a way that cannot be changed")?;
-                let at = value.span.start + at.start..value.span.start + at.end;
-                edits.push((at, quoted(raw, name)));
-            }
-        }
-        if !edits.is_empty() {
-            edits.sort_by_key(|(range, _)| range.start);
-            let new = replaced(content, &edits);
-            note.check(&old, &wanted, &new)?;
-            (result.text, result.links) = (new, edits.len());
-        }
-        Ok(result)
+        })
     }
 
     /// Those of the paths from where a link leads elsewhere than before. The note is at all of them, and had the text `old`.
@@ -272,22 +251,28 @@ fn parts_of_name(path: &str) -> Option<Vec<String>> {
     (!parts.is_empty()).then_some(parts)
 }
 
-/// Whether a letter or digit may be written in another way: as `%41` in an address, `&#65;` or `&fjlig;` in Markdown, `"\u0041"` or over the
-/// end of a line in a property, or as one of the two signs that are `k` and `i` in small letters.
+/// Whether a letter, digit or bracket may be written in another way: as `%41` in an address, as an entity such as `&#65;` or `&fjlig;`, with
+/// any `\` in the properties, where it can also join two lines, or as one of the two signs that have `k` and `i` for a small letter.
 fn can_hide_letters(content: &str) -> bool {
-    let is_code = |(at, sign): (usize, &str)| {
-        let mut next = content[at + sign.len()..].chars();
-        match (sign, next.next()) {
-            ("\\", Some(it)) => matches!(it, 'u' | 'U' | 'x' | '\n' | '\r'),
-            ("%", Some('3'..='7')) => next.next().is_some_and(|it| it.is_ascii_hexdigit()),
-            _ => false,
-        }
+    let is_code = |(at, _): (usize, &str)| {
+        let code = content.as_bytes().get(at + 1..at + 3);
+        code.is_some_and(|it| it.iter().all(u8::is_ascii_hexdigit))
+    };
+    let is_entity = |(at, _): (usize, &str)| {
+        let rest = &content[at + 1..];
+        let end = rest.find(|it: char| !it.is_ascii_alphanumeric() && it != '#');
+        end.is_some_and(|end| end > 0 && rest[end..].starts_with(';'))
+    };
+    let properties = match notesmith_ofm::frontmatter(content) {
+        Some(fences) => &content[..fences.body],
+        // Such a note can be too long to look.
+        None if content.trim_start_matches('\u{feff}').starts_with("---") => content,
+        None => "",
     };
     content.contains(['\u{212a}', '\u{130}'])
-        || content.contains("&#")
-        || content.contains("&fjlig;")
-        || content.match_indices('\\').any(is_code)
+        || properties.contains('\\')
         || content.match_indices('%').any(is_code)
+        || content.match_indices('&').any(is_entity)
 }
 
 /// How often to rewrite a note that is saved again each time.
@@ -303,13 +288,15 @@ pub struct UpdatedLinks {
     pub not_updated: Vec<String>,
 }
 
-/// What the index has of the notes before the move. Without it, links by title are not looked at.
+/// What was known of the notes before the move. Without the index, links by title and those in notes that are not read are not looked at.
 #[derive(Debug, Default, Clone)]
 pub struct Known {
-    /// The path and the title of each note that has one in its properties.
+    /// What [`links_on_disk`] said.
+    pub links_on_disk: BTreeMap<String, PathBuf>,
+    /// The path and the title of each note that has one in its properties, as the index has it.
     pub titles: Vec<(String, String)>,
-    /// The notes with a link to one that moves.
-    pub linking: BTreeSet<String>,
+    /// What each link says that the index has for the notes in `links_on_disk`.
+    pub links_in: HashMap<String, Vec<String>>,
 }
 
 /// Updates the links of all notes after files or folders moved. `moved` has their paths in the vault, from where and to where, and for a
@@ -317,6 +304,7 @@ pub struct Known {
 /// does not keep the others from it, and is named in the result. It is an error if the vault folder itself cannot be read.
 ///
 /// A note that is a link on the disk to a file which is none of the notes, such as one outside of the vault, is neither read nor changed.
+/// Links on the disk are never changed. If one leads to its file no more, the notes with links to it are named.
 pub fn update_links(
     vault_root: &Path,
     moved: &[(&str, &str)],
@@ -341,14 +329,22 @@ pub fn update_links(
     for to in moved.iter().filter_map(|[_, to]| to.as_ref()) {
         // Whoever moves one again meanwhile updates the links once more.
         let file = vault_root.join(to);
-        let is_note = is_markdown_file_name(&file) && !file.is_dir();
+        let is_gone_or_file = fs::symlink_metadata(&file).map_or(true, |it| it.is_file());
+        let is_note = is_markdown_file_name(&file) && is_gone_or_file;
         if is_note && !notes.iter().any(|(path, _)| path == to) {
             notes.push((to.clone(), file));
         }
     }
     notes.sort();
+    let on_disk = LinksOnDisk::compare(vault_root, &real_root, &moved, known);
     let paths = notes.iter().map(|(path, _)| path.clone());
     let files = paths.chain(found.others).map(|path| {
+        if on_disk.new.contains(&path) {
+            return Moved {
+                from: None,
+                to: Some(path),
+            };
+        }
         let moved = moved.iter().find_map(|[from, to]| {
             let below = path.strip_prefix(to.as_deref()?)?;
             let is_it = below.is_empty() || below.starts_with('/');
@@ -360,37 +356,43 @@ pub fn update_links(
         }
     });
     let gone = moved.iter().filter(|[_, to]| to.is_none());
-    let gone = gone.map(|[from, _]| Moved {
-        from: from.clone(),
+    let gone = gone.filter_map(|[from, _]| from.clone());
+    let gone = gone.chain(on_disk.gone.iter().cloned()).map(|from| Moved {
+        from: Some(from),
         to: None,
     });
-    let files = Move::new(files.chain(gone).collect(), &known.titles);
+    let files = Move::new(
+        files.chain(gone).collect(),
+        &known.titles,
+        &on_disk.new_titles,
+    );
 
     // By links on the disk, a note can be there several times. It is changed where it is.
     let is_note: HashSet<_> = notes.iter().map(|(path, _)| Path::new(path)).collect();
     let mut others: HashMap<PathBuf, Vec<&str>> = HashMap::new();
     let mut real_notes = Vec::new();
     for (path, file) in &notes {
-        if !is_link_on_disk(file) {
+        let Some(real) = on_disk.now.get(path) else {
             real_notes.push((path, file));
-            continue;
-        }
-        let Ok(real) = fs::canonicalize(file) else {
             continue;
         };
         let real = real.strip_prefix(&real_root).ok();
-        match real.filter(|it| is_note.contains(it)) {
-            Some(real) => others.entry(real.to_path_buf()).or_default().push(path),
-            None if known.linking.contains(files.note(path).before) => {
-                result.not_updated.push(path.clone());
-            }
-            None => {}
+        if let Some(real) = real.filter(|it| is_note.contains(it)) {
+            others.entry(real.to_path_buf()).or_default().push(path);
+            continue;
+        }
+        // What it leads to is no note of the vault, and not read. The index knows its links.
+        let note = files.note(path);
+        let mut links = known.links_in.get(note.before).into_iter().flatten();
+        if links.any(|link| note.has_lost(link)) {
+            warn!(path, "links in this note lead elsewhere now");
+            result.not_updated.push(path.clone());
         }
     }
     for (path, file) in real_notes {
         let others = others.get(Path::new(path));
         let (mut left, mut texts) = (None, None);
-        let updated = fs::read_to_string(file).and_then(|content| {
+        let updated = read_here(file).and_then(|content| {
             rewrite_note(file, content, |content| {
                 if others.is_some() {
                     texts = Some((content.to_string(), content.to_string()));
@@ -452,8 +454,97 @@ fn seen_path(vault_root: &Path, real_root: &Path, path: &str) -> Option<String> 
     Some(if is_same { path.to_string() } else { seen })
 }
 
-fn is_link_on_disk(file: &Path) -> bool {
-    fs::symlink_metadata(file).is_ok_and(|it| it.is_symlink())
+/// The files that are links on the disk, which can lead nowhere or to another file after the move.
+struct LinksOnDisk {
+    now: BTreeMap<String, PathBuf>,
+    /// The old paths of those that lead to their file no more.
+    gone: Vec<String>,
+    /// The new paths of those that lead to another file than before, or led nowhere.
+    new: BTreeSet<String>,
+    /// The new paths and the titles of `new`, if they lead to a note with one. What is outside of the vault has none that is known.
+    new_titles: Vec<(String, String)>,
+}
+
+impl LinksOnDisk {
+    fn compare(
+        vault_root: &Path,
+        real_root: &Path,
+        moved: &[[Option<String>; 2]],
+        known: &Known,
+    ) -> Self {
+        let now = links_on_disk(vault_root);
+        // Where a path of the vault is now.
+        let place_of = |path: &str| {
+            let to = moved.iter().find_map(|[from, to]| {
+                let below = path.strip_prefix(from.as_deref()?)?;
+                let is_it = below.is_empty() || below.starts_with('/');
+                is_it.then(|| to.as_ref().map(|to| format!("{to}{below}")))
+            });
+            to.unwrap_or_else(|| Some(path.to_string()))
+        };
+        let in_vault = |file: &Path| {
+            let path = file.strip_prefix(real_root).ok()?.to_str()?;
+            Some(path.replace(std::path::MAIN_SEPARATOR, "/"))
+        };
+        let (mut gone, mut same) = (Vec::new(), BTreeSet::new());
+        for (path, file) in &known.links_on_disk {
+            let file = match in_vault(file) {
+                Some(file) => place_of(&file).map(|it| real_root.join(it)),
+                None => Some(file.clone()),
+            };
+            let place = place_of(path);
+            let leads_to = place.as_ref().and_then(|it| now.get(it));
+            match place {
+                Some(place) if leads_to.is_some() && leads_to == file.as_ref() => {
+                    same.insert(place);
+                }
+                _ => gone.push(path.clone()),
+            }
+        }
+        let new: BTreeSet<_> = (now.keys().filter(|it| !same.contains(*it)))
+            .cloned()
+            .collect();
+        let mut new_titles = Vec::new();
+        if !new.is_empty() {
+            let titles = known.titles.iter();
+            let titles = titles.filter_map(|(path, title)| Some((place_of(path)?, title)));
+            let titles: HashMap<_, _> = titles.collect();
+            for path in &new {
+                let title = now.get(path).and_then(|file| titles.get(&in_vault(file)?));
+                new_titles.extend(title.map(|title| (path.clone(), title.to_string())));
+            }
+        }
+        Self {
+            now,
+            gone,
+            new,
+            new_titles,
+        }
+    }
+}
+
+/// The text of a note that is at this place itself, and not behind a link that took its place a moment ago. Folders above it that are
+/// replaced by links in that moment are not noticed.
+fn read_here(path: &Path) -> io::Result<String> {
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
+    {
+        use rustix::fs::OFlags;
+        use std::os::unix::fs::OpenOptionsExt;
+
+        // A pipe would make this wait for someone who writes.
+        options.custom_flags((OFlags::NOFOLLOW | OFlags::NONBLOCK).bits() as i32);
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "android", target_vendor = "apple")))]
+    if fs::symlink_metadata(path)?.is_symlink() {
+        return Err(io::Error::other("it is a link to a file elsewhere"));
+    }
+    let file = options.open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(io::Error::other("it is no file"));
+    }
+    io::read_to_string(file)
 }
 
 /// Replace a note, which had the text `content`, by what `rewrite` makes of it, and return how
@@ -468,17 +559,13 @@ fn rewrite_note(
         if count == 0 {
             return Ok(0);
         }
-        // Since a moment ago. The new file would take the place of the link.
-        if is_link_on_disk(path) {
-            return Err(io::Error::other("it is a link to a file elsewhere"));
-        }
         // A note marked as read-only is not for us to change unasked.
         if fs::metadata(path)?.permissions().readonly() {
             return Err(io::Error::other("it is read-only"));
         }
         let temp = TempFile::write(path, new_content.as_bytes())?;
         let _lock = lock_changes(path);
-        let current = fs::read_to_string(path)?;
+        let current = read_here(path)?;
         if current == content {
             temp.replace(path)?;
             return Ok(count);
@@ -501,6 +588,64 @@ impl Note<'_> {
 
     fn leads_to(&self, link: &str) -> Option<File> {
         self.files.after.any(self.after, link)
+    }
+
+    fn rewrite(&self, content: &str) -> Result<Rewritten, String> {
+        let mut result = Rewritten {
+            text: content.to_string(),
+            links: 0,
+            left: None,
+        };
+        let old = Links::of(content)?;
+        let mut edits = Vec::new();
+        let mut edit =
+            |place: &LinkPlace, text: &str, edits: &mut Vec<_>| match self.edit(place, text) {
+                Ok(edit) => edits.extend(edit),
+                Err(reason) => result.left = Some(reason),
+            };
+        for place in &old.in_body {
+            edit(place, content, &mut edits);
+        }
+        let mut wanted = Vec::with_capacity(old.values.len());
+        // What is in a list or mapping is there again for each of its aliases.
+        let mut seen = HashSet::new();
+        for value in &old.values {
+            let Told::Text(text) = &value.told else {
+                wanted.push(value.told.clone());
+                continue;
+            };
+            let mut in_text = Vec::new();
+            for place in link_places_in_property(text).map_err(|it| it.to_string())? {
+                edit(&place, text, &mut in_text);
+            }
+            wanted.push(Told::Text(replaced(text, &in_text)));
+            let raw = &content[value.span.clone()];
+            // An alias `*a` has the text of its anchor, which is changed there.
+            if in_text.is_empty() || raw.starts_with('*') || !seen.insert(value.span.start) {
+                continue;
+            }
+            let places = Places::of(raw, text);
+            for (range, name) in &in_text {
+                let at = (places.as_ref())
+                    .and_then(|it| it.range(range))
+                    .ok_or("a link in its properties is written in a way that cannot be changed")?;
+                let at = value.span.start + at.start..value.span.start + at.end;
+                edits.push((at, quoted(raw, name)));
+            }
+        }
+        if !edits.is_empty() {
+            edits.sort_by_key(|(range, _)| range.start);
+            let new = replaced(content, &edits);
+            self.check(&old, &wanted, &new)?;
+            (result.text, result.links) = (new, edits.len());
+        }
+        Ok(result)
+    }
+
+    /// Whether a link that says the same as before leads elsewhere now, if it led to a file.
+    fn has_lost(&self, link: &str) -> bool {
+        let file = self.led_to(link);
+        file.is_some() && self.leads_to(link) != file
     }
 
     /// Whether the new link leads where the old one did, if that led to a file.
@@ -888,7 +1033,16 @@ mod tests {
             from: Some(from.to_string()),
             to: Some(to.to_string()),
         };
-        Move::new(moved.iter().map(file).collect(), &[])
+        Move::new(moved.iter().map(file).collect(), &[], &[])
+    }
+
+    /// To be asked for before anything moves.
+    #[cfg(unix)]
+    fn on_disk(root: &Path) -> Known {
+        Known {
+            links_on_disk: links_on_disk(root),
+            ..Known::default()
+        }
     }
 
     /// With `old.md` as `new.md`.
@@ -934,6 +1088,161 @@ mod tests {
             .collect();
         let new = files(&all).rewrite("n.md", "[[old/z/Foo]]").unwrap();
         assert_eq!(new.text, "[[new/z/Foo]]");
+    }
+
+    struct Random(u64);
+
+    impl Random {
+        /// xorshift64
+        fn below(&mut self, count: usize) -> usize {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            (self.0 >> 20) as usize % count
+        }
+
+        /// The name in one of the ways in which a link can have it.
+        fn written(&mut self, name: &str, is_address: bool) -> String {
+            let mut all = String::new();
+            // In some, all is as it is.
+            let odd = [1, 4, 40][self.below(3)];
+            for character in name.chars() {
+                let mut character = character;
+                if self.below(odd * 4) == 0 {
+                    character = match character {
+                        'k' | 'K' => '\u{212a}',
+                        it if it.is_ascii_lowercase() => it.to_ascii_uppercase(),
+                        it => it.to_ascii_lowercase(),
+                    };
+                }
+                if !is_address {
+                    all.push(character);
+                    continue;
+                }
+                let must = character == ' ' || character == '%';
+                match self.below(if must { 2 } else { odd + 4 }) {
+                    0 => {
+                        for byte in character.encode_utf8(&mut [0; 4]).bytes() {
+                            let code = format!("%{byte:02x}");
+                            all += &if self.below(2) == 0 {
+                                code.to_uppercase()
+                            } else {
+                                code
+                            };
+                        }
+                    }
+                    1 if must => all += if character == ' ' { "&#x20;" } else { "%25" },
+                    1 => all += &format!("&#{};", character as u32),
+                    2 => all += &format!("&#x{:X};", character as u32),
+                    3 if character.is_ascii_punctuation() => all += &format!("\\{character}"),
+                    _ if character == '&' => all += "&amp;",
+                    _ => all.push(character),
+                }
+            }
+            all.replace(
+                "fj",
+                if self.below(2) == 0 && is_address {
+                    "&fjlig;"
+                } else {
+                    "fj"
+                },
+            )
+        }
+
+        fn link(&mut self, name: &str) -> String {
+            match self.below(4) {
+                0 => format!("[a]({}.md)", self.written(name, true)),
+                1 => format!("[a](<{}.md> 't')", self.written(name, true)),
+                2 => format!("![[{}#h|b]]", self.written(name, false)),
+                _ => format!("[[{}]]", self.written(name, false)),
+            }
+        }
+
+        fn note(&mut self, name: &str) -> String {
+            let link = self.link(name);
+            match self.below(7) {
+                0 => format!("{link} text"),
+                1 => format!("[r]: {}.md\n\n[r]", self.written(name, true)),
+                2 => format!("---\na: '{}'\n---\n", link.replace('\'', "''")),
+                3 => format!("---\na: see {link}\n---\n"),
+                4 => format!("---\na: >-\n  {}\n---\n", link.replace(' ', "\n  ")),
+                _ => {
+                    let mut text = String::new();
+                    for character in link.chars() {
+                        let code = character as u32;
+                        text += &match self.below(12) {
+                            0 if code < 256 => format!("\\x{code:02x}"),
+                            1 => format!("\\u{code:04X}"),
+                            2 => format!("\\U{code:08x}"),
+                            3 => format!("\\\n  {}", character.to_string().replace(' ', "\\ ")),
+                            _ if matches!(character, '"' | '\\') => format!("\\{character}"),
+                            _ => character.to_string(),
+                        };
+                    }
+                    format!("---\na: \"{text}\"\n---\n")
+                }
+            }
+        }
+    }
+
+    /// What is done to be fast changes nothing.
+    #[test]
+    fn no_note_is_left_out_that_has_to_change() {
+        const NAMES: [&str; 7] = [
+            "Kit Book",
+            "fjord & ice",
+            "Foo",
+            "x%41 (y)",
+            "it's",
+            "kiB",
+            "B\u{fc}cher 2",
+        ];
+        let random = &mut Random(0x9e37_79b9_7f4a_7c15);
+        let (mut changed, mut left, mut skipped) = (0, 0, 0);
+        for _ in 0..20_000 {
+            let [name, old, new, title] = [0; 4].map(|_| NAMES[random.below(NAMES.len())]);
+            let file = |from: &str, to: &str| Moved {
+                from: Some(from.to_string()),
+                to: Some(to.to_string()),
+            };
+            let (from, to) = (format!("{old}.md"), format!("sub/{new}.md"));
+            let all = vec![
+                file(&from, &to),
+                file("other.md", "other.md"),
+                file("n.md", "n.md"),
+            ];
+            let titles = [
+                (from, title.to_string()),
+                ("other.md".to_string(), title.to_string()),
+            ];
+            let files = Move::new(all, &titles, &[]);
+            let text = random.note(name);
+            let wanted = files.note("n.md").rewrite(&text);
+            assert_eq!(
+                files.rewrite("n.md", &text),
+                wanted,
+                "{old} is {new}: {text}"
+            );
+            let wanted = wanted.unwrap_or_else(|error| panic!("{error}: {text}"));
+            changed += wanted.links;
+            left += usize::from(wanted.left.is_some());
+            skipped += usize::from(!files.can_change(&files.note("n.md"), &text));
+        }
+        assert!(
+            changed > 1000 && left > 200 && skipped > 1000,
+            "{changed} {left} {skipped}"
+        );
+    }
+
+    #[test]
+    fn two_signs_have_a_small_letter_of_ascii() {
+        for character in ('\u{80}'..=char::MAX).filter(|it| !matches!(it, '\u{212a}' | '\u{130}')) {
+            let key = key_of(&character.to_string());
+            assert!(
+                !key.contains(|it: char| it.is_ascii_alphanumeric()),
+                "{character:?}"
+            );
+        }
     }
 
     /// Each link is looked up in the text once, and not with all others.
@@ -1129,12 +1438,15 @@ mod tests {
         symlink(&outside, root.join("sub/Bar.md")).unwrap();
         fs::write(root.join("Bar.md"), "").unwrap();
 
-        let result = update_links(&root, &[("Foo.md", "Bar.md")], &Known::default()).unwrap();
+        let known = on_disk(&root);
+        let result = update_links(&root, &[("Foo.md", "Bar.md")], &known).unwrap();
         assert_eq!(result.notes, ["sub/z.md"]);
         assert!(result.not_updated.is_empty(), "{:?}", result.not_updated);
         let text = fs::read_to_string(root.join("a.md")).unwrap();
         assert_eq!(text, "[[Bar]] [[sub/Bar]]");
-        assert!(is_link_on_disk(&root.join("a.md")) && is_link_on_disk(&root.join("b.md")));
+        for link in ["a.md", "b.md"] {
+            fs::read_link(root.join(link)).unwrap();
+        }
         assert_eq!(fs::read_to_string(&outside).unwrap(), "[[Foo]]");
     }
 
@@ -1171,8 +1483,9 @@ mod tests {
             }
             fs::write(root.join("sub/z.md"), text).unwrap();
             symlink("sub/z.md", root.join("a.md")).unwrap();
+            let known = on_disk(root);
             fs::rename(root.join(moved.0), root.join(moved.1)).unwrap();
-            let result = update_links(root, &[moved], &Known::default()).unwrap();
+            let result = update_links(root, &[moved], &known).unwrap();
             let new = fs::read_to_string(root.join("sub/z.md")).unwrap();
             assert_eq!(new, wanted, "{moved:?}");
             let named: &[&str] = if is_named { &["a.md"] } else { &[] };
@@ -1203,8 +1516,12 @@ mod tests {
         symlink(&outside, root.join("folder")).unwrap();
         fs::write(root.join("n.md"), "[[Foo]]").unwrap();
         let known = Known {
-            linking: ["b.md", "n.md"].map(str::to_string).into(),
-            ..Known::default()
+            links_in: [(
+                "b.md".to_string(),
+                ["Foo", "Bar"].map(str::to_string).into(),
+            )]
+            .into(),
+            ..on_disk(&root)
         };
         let result = update_links(&root, &[("Foo.md", "Bar.md")], &known);
         // There is no such note, but it may have been moved on.
@@ -1219,6 +1536,91 @@ mod tests {
             ["b.md", "n.md"],
             "nothing can lead there"
         );
+    }
+
+    /// A link on the disk can lead nowhere or to another file when it or what it leads to has moved, and one that led nowhere can lead to a
+    /// note then.
+    #[cfg(unix)]
+    #[test]
+    fn notes_that_link_through_a_broken_link_on_the_disk_are_named() {
+        use std::os::unix::fs::symlink;
+
+        for (link, leads_to, moved, text, is_named) in [
+            ("a.md", "Foo.md", ("Foo.md", "New.md"), "[[a]] [[x]]", true),
+            ("a.md", "Foo.md", ("Foo.md", "New.md"), "[[x]]", false),
+            ("a.png", "b.png", ("b.png", "c.png"), "![[a.png]]", true),
+            ("a.md", "sub/Foo.md", ("sub", "new"), "[[a]]", true),
+            // Both move.
+            ("sub/a.md", "Foo.md", ("sub", "new"), "[[sub/a]]", false),
+            // There is another file now where it leads to.
+            ("sub/a.md", "Foo.md", ("sub/a.md", "a.md"), "[[a]]", true),
+            ("sub/a.md", "../x.md", ("sub/a.md", "a.md"), "[[a]]", true),
+            // By the title `a`, this led to `x.md`.
+            ("a.md", "New.md", ("Foo.md", "New.md"), "[[a]]", true),
+            ("a.md", "New.md", ("Foo.md", "New.md"), "[[x]]", false),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path();
+            fs::create_dir(root.join("sub")).unwrap();
+            for path in ["Foo.md", "b.png", "x.md", "sub/Foo.md", "sub/b.md"] {
+                fs::write(root.join(path), path).unwrap();
+            }
+            fs::write(root.join("n.md"), text).unwrap();
+            symlink(leads_to, root.join(link)).unwrap();
+            let known = Known {
+                titles: vec![("x.md".to_string(), "a".to_string())],
+                ..on_disk(root)
+            };
+            fs::rename(root.join(moved.0), root.join(moved.1)).unwrap();
+            let result = update_links(root, &[moved], &known).unwrap();
+            let named: &[&str] = if is_named { &["n.md"] } else { &[] };
+            assert_eq!(result.not_updated, named, "{link} {leads_to} {moved:?}");
+        }
+    }
+
+    /// What a link on the disk leads to now has the title, and the link has the shortest path.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_on_the_disk_has_the_title_of_its_note() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::create_dir(root.join("long")).unwrap();
+        for (path, text) in [("long/Foo.md", ""), ("y.md", ""), ("n.md", "[[T]]")] {
+            fs::write(root.join(path), text).unwrap();
+        }
+        std::os::unix::fs::symlink("long/New.md", root.join("a.md")).unwrap();
+        let known = Known {
+            titles: ["y.md", "long/Foo.md"]
+                .map(|path| (path.to_string(), "T".to_string()))
+                .into(),
+            ..on_disk(root)
+        };
+        let moved = ("long/Foo.md", "long/New.md");
+        fs::rename(root.join(moved.0), root.join(moved.1)).unwrap();
+        let result = update_links(root, &[moved], &known).unwrap();
+        assert_eq!(result.not_updated, ["n.md"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_that_takes_the_place_of_a_note_is_not_followed() {
+        let dir = tempfile::tempdir().unwrap();
+        let (note, outside) = (dir.path().join("n.md"), dir.path().join("outside"));
+        fs::write(&outside, "[[old]] private").unwrap();
+        fs::write(&note, "[[old]]").unwrap();
+        let mut seen = Vec::new();
+        rewrite_note(&note, "[[old]]".to_string(), |content| {
+            seen.push(content.to_string());
+            fs::remove_file(&note).unwrap();
+            std::os::unix::fs::symlink(&outside, &note).unwrap();
+            renamed(content)
+        })
+        .unwrap_err();
+        assert_eq!(seen, ["[[old]]"]);
+        read_here(&note).unwrap_err();
+        fs::read_link(&note).unwrap();
+        assert_eq!(fs::read_to_string(&outside).unwrap(), "[[old]] private");
+        read_here(dir.path()).unwrap_err();
     }
 
     #[cfg(unix)]

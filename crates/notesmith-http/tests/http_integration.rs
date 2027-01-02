@@ -2573,6 +2573,39 @@ async fn notes_with_links_that_lead_elsewhere_now_are_named() {
     server.server.abort();
 }
 
+/// Links on the disk that lead to what moved, and notes outside of the vault, whose links only the index knows.
+#[cfg(unix)]
+#[tokio::test]
+async fn links_on_the_disk_are_compared_before_and_after_a_rename() {
+    let outside = tempfile::tempdir().unwrap();
+    let private = outside.path().join("private.md");
+    fs::write(&private, "[[New]]").unwrap();
+    let server = TestServer::with_files(&[
+        ("Foo.md", ""),
+        ("sub/New.md", ""),
+        ("n.md", "[[a]] [[Foo]]"),
+    ])
+    .await;
+    std::os::unix::fs::symlink("Foo.md", server.root.join("a.md")).unwrap();
+    std::os::unix::fs::symlink(&private, server.root.join("private.md")).unwrap();
+    let client = reqwest::Client::new();
+    let reindexed = client.post(server.url("/api/app/vaults/test-vault/reindex"));
+    assert!(reindexed.send().await.unwrap().status().is_success());
+    let response = client
+        .post(server.url("/api/v/test-vault/notes-rename/Foo.md"))
+        .json(&serde_json::json!({ "name": "New" }))
+        .send()
+        .await
+        .unwrap();
+    let body = response.json::<serde_json::Value>().await.unwrap();
+    let named = serde_json::json!(["private.md", "n.md"]);
+    assert_eq!(body["notes_not_updated"], named, "{body}");
+    assert_eq!(stored_note(&server, "n.md"), "[[a]] [[New]]");
+    assert_eq!(fs::read_to_string(&private).unwrap(), "[[New]]");
+
+    server.server.abort();
+}
+
 /// Nothing can link to such a name, but the note itself has links.
 #[tokio::test]
 async fn links_in_a_note_follow_it_also_if_none_can_lead_there() {

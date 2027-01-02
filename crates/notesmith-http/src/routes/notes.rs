@@ -15,8 +15,8 @@ use notesmith_core::{Note, VaultEngine, VaultName, VaultPath};
 use notesmith_index::SearchResult;
 use notesmith_index::note_properties::note_properties;
 use notesmith_vault::{
-    Known, Properties, append_text, apply_save_pipeline, keep_negative_zeros, parse_note_with,
-    rename_new, same_entry, set_told_properties, syntax::count_from_body,
+    Known, Properties, append_text, apply_save_pipeline, keep_negative_zeros, links_on_disk,
+    parse_note_with, rename_new, same_entry, set_told_properties, syntax::count_from_body,
 };
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
@@ -867,7 +867,7 @@ pub async fn move_note(
     let from = VaultPath::new(note_path);
     let to = VaultPath::new(request.destination);
     let _turn = one_at_a_time();
-    let known = known_before_move(vault, &vault_name, from.as_str());
+    let known = known_before_move(vault, &vault_name);
     vault
         .engine
         .move_path(&vault.root, &from, &to)
@@ -901,12 +901,20 @@ fn one_at_a_time() -> MutexGuard<'static, ()> {
 /// Obsidian writes links with these all the same, but none of them leads to the note.
 const NOT_IN_LINKS: [char; 4] = ['#', '^', '[', ']'];
 
-/// Without it links by title are not looked at, but all others are updated.
-fn known_before_move(vault: &VaultState, vault_name: &str, path: &str) -> Known {
-    let known = in_place(|| vault.cache.known_before_move(vault_name, path));
-    known.unwrap_or_else(|error| {
-        tracing::warn!("could not look up links by title before {path} moves: {error}");
-        Known::default()
+/// Without the index, links by title and those in files outside of the vault are not looked at, but all others are updated.
+fn known_before_move(vault: &VaultState, vault_name: &str) -> Known {
+    in_place(|| {
+        let links_on_disk = links_on_disk(&vault.root);
+        let known = vault
+            .cache
+            .known_before_move(vault_name, links_on_disk.clone());
+        known.unwrap_or_else(|error| {
+            tracing::warn!("could not ask the index for links before a move: {error}");
+            Known {
+                links_on_disk,
+                ..Known::default()
+            }
+        })
     })
 }
 
@@ -1001,7 +1009,7 @@ pub async fn rename_note(
     }
 
     let _turn = one_at_a_time();
-    let known = known_before_move(vault, &vault_name, &from);
+    let known = known_before_move(vault, &vault_name);
     rename_new(&from_abs, &to_abs)
         .map_err(|error| rename_error(error, "a note with that name already exists", &to))?;
 
@@ -1078,7 +1086,7 @@ pub async fn rename_folder(
     }
 
     let _turn = one_at_a_time();
-    let known = known_before_move(vault, &vault_name, &from);
+    let known = known_before_move(vault, &vault_name);
     rename_new(&from_abs, &to_abs)
         .map_err(|error| rename_error(error, "destination folder already exists", &to))?;
 

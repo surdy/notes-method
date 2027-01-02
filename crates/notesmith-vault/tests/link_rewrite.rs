@@ -15,7 +15,7 @@ fn rewritten(
         from: Some(path.to_string()),
         to: Some(now(path)),
     };
-    let files = Move::new(files.iter().map(moved).collect(), &[]);
+    let files = Move::new(files.iter().map(moved).collect(), &[], &[]);
     let new = files.rewrite(&now(path), text)?;
     assert_eq!(new.links > 0, new.text != text, "{text:?}");
     match new.left {
@@ -426,7 +426,7 @@ fn links_by_title_are_named_if_they_lead_elsewhere() {
     ] {
         let all = ["Bar.md", "long/Foo.md", "x/One.md", "n.md"];
         let all = all.map(|path| moved(path, if path == from { to } else { path }));
-        let new = Move::new(all.to_vec(), &titles)
+        let new = Move::new(all.to_vec(), &titles, &[])
             .rewrite("n.md", text)
             .unwrap();
         assert_eq!(new.text, wanted, "{from} is {to}");

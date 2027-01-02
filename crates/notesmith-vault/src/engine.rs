@@ -11,7 +11,7 @@ use notesmith_core::{
 };
 use notesmith_ofm::normal_path;
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     fs,
     io::{self, ErrorKind},
     path::{Path, PathBuf},
@@ -644,6 +644,28 @@ fn note_files(root: &Path, start: &Path) -> InFolder<PathBuf> {
         }
     }
     files
+}
+
+/// The files of [`notes_and_files`] that are links on the disk, by their paths in the vault, and the file that each of them leads to. One
+/// that leads nowhere is not there. Nothing is read.
+pub fn links_on_disk(root: &Path) -> BTreeMap<String, PathBuf> {
+    let entries = WalkDir::new(root)
+        .min_depth(1)
+        .into_iter()
+        .filter_entry(|entry| !should_skip_entry(entry));
+    let links = entries
+        .flatten()
+        .filter(|entry| entry.file_type().is_symlink());
+    let links = links.filter_map(|entry| {
+        let path = if is_markdown_file_name(entry.path()) {
+            relative_vault_path(root, entry.path()).ok()?.to_string()
+        } else {
+            other_file(root, &entry)?
+        };
+        let real = fs::canonicalize(entry.path()).ok()?;
+        real.is_file().then_some((path, real))
+    });
+    links.collect()
 }
 
 /// The path of a file that is no note, if a link can lead to it.

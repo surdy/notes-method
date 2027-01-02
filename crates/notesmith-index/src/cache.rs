@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -502,14 +502,19 @@ impl VaultCache {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// What [`notesmith_vault::update_links`] needs, before the note or folder at this path moves.
+    /// What [`notesmith_vault::update_links`] needs, before a note or folder moves. `links_on_disk` is what
+    /// [`notesmith_vault::links_on_disk`] says then.
     pub fn known_before_move(
         &self,
         vault_name: &str,
-        path: &str,
+        links_on_disk: BTreeMap<String, PathBuf>,
     ) -> anyhow::Result<notesmith_vault::Known> {
         let conn = self.connection();
-        Ok(crate::resolve::known_before_move(&conn, vault_name, path)?)
+        Ok(crate::resolve::known_before_move(
+            &conn,
+            vault_name,
+            links_on_disk,
+        )?)
     }
 
     pub fn has_other_file(&self, vault_name: &str, path: &str) -> anyhow::Result<bool> {

@@ -3,10 +3,10 @@
 
 use notesmith_core::VaultEngine;
 use notesmith_index::VaultCache;
-use notesmith_vault::{NativeVaultEngine, note_paths, rename_new, update_links};
+use notesmith_vault::{NativeVaultEngine, links_on_disk, note_paths, rename_new, update_links};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// xorshift64
 struct Random(u64);
@@ -47,20 +47,39 @@ const NAMES: [&str; 8] = [
 ];
 const TITLES: [&str; 4] = ["Alias", "alias", "Foo", "B\u{fc}cher"];
 
-/// What each note leads to, and with how many links. Notes that are not there, and files that are none, are left out.
-fn targets(root: &Path) -> (VaultCache, BTreeMap<String, BTreeMap<String, usize>>) {
+/// Where the links of each note lead, in their order.
+type Targets = BTreeMap<String, Vec<To>>;
+
+#[derive(Clone, Debug, PartialEq)]
+enum To {
+    /// The file itself, if the path is a link on the disk.
+    Note(PathBuf),
+    OtherFile,
+    Nowhere,
+}
+
+fn targets(root: &Path) -> (VaultCache, Targets) {
     let cache = VaultCache::open_in_memory().unwrap();
     let notes = NativeVaultEngine.scan(root).unwrap();
     cache.reindex("v", &notes).unwrap();
-    let mut all: BTreeMap<String, BTreeMap<String, usize>> = BTreeMap::new();
+    let others = note_paths(root).others;
+    cache.set_other_files("v", &others, &[]).unwrap();
+    let mut all = Targets::new();
     {
         let conn = cache.connection();
         let mut select = conn
-            .prepare("SELECT source_path, resolved_path FROM links WHERE resolved_path IS NOT NULL")
+            .prepare("SELECT source_path, resolved_path, is_to_other FROM links ORDER BY rowid")
             .unwrap();
-        let rows = select.query_map([], |row| Ok((row.get(0)?, row.get(1)?)));
-        for (note, target) in rows.unwrap().map(Result::unwrap) {
-            *all.entry(note).or_default().entry(target).or_default() += 1;
+        let rows = select.query_map([], |row| {
+            Ok((row.get(0)?, row.get::<_, Option<String>>(1)?, row.get(2)?))
+        });
+        for (note, target, is_to_other) in rows.unwrap().map(Result::unwrap) {
+            let to = match (target, is_to_other) {
+                (Some(path), _) => To::Note(fs::canonicalize(root.join(path)).unwrap()),
+                (None, true) => To::OtherFile,
+                (None, false) => To::Nowhere,
+            };
+            all.entry(note).or_default().push(to);
         }
     }
     (cache, all)
@@ -83,6 +102,9 @@ fn link(random: &mut Random) -> String {
         _ => random.of(&NAMES),
     };
     let path = format!("{folder}{name}");
+    if random.below(12) == 0 {
+        return format!("![[{folder}pic.png]]");
+    }
     match random.below(8) {
         0 => format!("![[{path}#h]]"),
         1 => format!("[[{path}.md|b]]"),
@@ -126,33 +148,68 @@ fn note(random: &mut Random) -> String {
     text
 }
 
+/// A file or nothing at a place that is free, and where it leads.
+#[cfg(unix)]
+fn link_on_the_disk(random: &mut Random, root: &Path, outside: &Path, notes: &[&str], to: &str) {
+    let ending = if random.below(8) == 0 { "png" } else { "md" };
+    let place = format!("{}{}.{ending}", random.of(&FOLDERS), random.of(&NAMES));
+    let target = match random.below(9) {
+        0 => outside.join("private.md"),
+        1 => outside.join("other.md"),
+        // It leads nowhere before, and maybe to a note then.
+        2 => root.join(to),
+        // Maybe to another link, or through a folder that is one.
+        3 => root
+            .join(random.of(&FOLDERS))
+            .join(format!("{}.md", random.of(&NAMES))),
+        4 => root.join("to a").join(format!("{}.md", random.of(&NAMES))),
+        _ => root.join(random.of(notes)),
+    };
+    let (file, folder) = (root.join(&place), root.join(&place));
+    let folder = folder.parent().unwrap();
+    fs::create_dir_all(folder).unwrap();
+    // From the folder that it is in, which can move.
+    let up: PathBuf = (folder.strip_prefix(root).unwrap().components())
+        .map(|_| "..")
+        .collect();
+    let target = match target.strip_prefix(root) {
+        Ok(path) if random.below(2) == 0 => up.join(path),
+        _ => target,
+    };
+    // Another file may be there.
+    let _ = std::os::unix::fs::symlink(target, file);
+}
+
 #[test]
 fn each_link_leads_where_it_did_or_its_note_is_named() {
-    let (mut moves, mut changed, mut named, mut needless) = (0, 0, 0, 0);
-    for seed in 1..=600_u64 {
+    let (mut moves, mut changed, mut named, mut needless, mut broken, mut unread) =
+        (0, 0, 0, 0, 0, 0);
+    let first = std::env::var("FIRST_VAULT").map_or(1, |it| it.parse().unwrap());
+    let count = std::env::var("VAULTS").map_or(600, |it| it.parse().unwrap());
+    for seed in first..first + count {
         let random = &mut Random(0x9e37_79b9_7f4a_7c15_u64.wrapping_mul(seed));
         let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().join("vault");
-        fs::create_dir(&root).unwrap();
+        let dir = fs::canonicalize(dir.path()).unwrap();
+        let (root, outside) = (dir.join("vault"), dir.join("outside"));
+        for folder in [&root, &outside] {
+            fs::create_dir_all(folder).unwrap();
+        }
         let mut notes = BTreeSet::new();
-        for _ in 0..9 {
+        for _ in 0..8 {
             let path = format!("{}{}.md", random.of(&FOLDERS), random.of(&NAMES));
             fs::create_dir_all(root.join(&path).parent().unwrap()).unwrap();
             fs::write(root.join(&path), note(random)).unwrap();
             notes.insert(path);
         }
-        let notes: Vec<_> = notes.iter().map(String::as_str).collect();
-        #[cfg(unix)]
-        for number in 0..random.below(3) {
-            let place = format!(
-                "{}link {number}.md",
-                if random.below(2) == 0 { "" } else { "links/" }
-            );
-            fs::create_dir_all(root.join(&place).parent().unwrap()).unwrap();
-            let target = root.join(random.of(&notes));
-            std::os::unix::fs::symlink(target, root.join(place)).unwrap();
+        if random.below(2) == 0 {
+            fs::write(root.join("pic.png"), "").unwrap();
         }
-        let (from, to) = if random.below(4) == 0 {
+        let notes: Vec<_> = notes.iter().map(String::as_str).collect();
+        let private = ["private.md", "other.md"].map(|name| (outside.join(name), note(random)));
+        for (file, text) in &private {
+            fs::write(file, text).unwrap();
+        }
+        let (from, to) = if random.below(3) == 0 {
             let folders = ["a", "caf\u{e9}", "a/b c", "cafe\u{301}"];
             let from = random.of(&folders);
             (from.to_string(), format!("{from} 2"))
@@ -160,51 +217,84 @@ fn each_link_leads_where_it_did_or_its_note_is_named() {
             let to = format!("{}{}.md", random.of(&FOLDERS), random.of(&NAMES));
             (random.of(&notes).to_string(), to)
         };
+        #[cfg(unix)]
+        std::os::unix::fs::symlink("a", root.join("to a")).unwrap();
+        #[cfg(unix)]
+        for _ in 0..random.below(8) {
+            link_on_the_disk(random, &root, &outside, &notes, &to);
+        }
+        // Sometimes the link itself moves.
+        let links = links_on_disk(&root);
+        let from = match links.keys().next() {
+            Some(link)
+                if random.below(4) == 0 && from.ends_with(".md") && link.ends_with(".md") =>
+            {
+                link.clone()
+            }
+            _ => from,
+        };
         let (cache, before) = targets(&root);
-        let known = cache.known_before_move("v", &from).unwrap();
-        if !root.join(&from).exists() || root.join(&to).exists() {
+        let known = cache.known_before_move("v", links.clone()).unwrap();
+        if !root.join(&from).exists() || fs::symlink_metadata(root.join(&to)).is_ok() {
             continue;
         }
         fs::create_dir_all(root.join(&to).parent().unwrap()).unwrap();
-        #[cfg(unix)]
-        let links: Vec<_> = (note_paths(&root).found.into_iter())
-            .filter_map(|path| Some((fs::read_link(root.join(&path)).ok()?, path)))
+        let notes_before: BTreeMap<_, _> = (note_paths(&root).found.into_iter())
+            .map(|path| (path.clone(), fs::canonicalize(root.join(path)).unwrap()))
             .collect();
         rename_new(&root.join(&from), &root.join(&to)).unwrap();
+        // It can also be named by a path through a folder that is a link.
+        let way = random.below(3) == 0 && cfg!(unix);
+        let named_as = |path: &str| match path.strip_prefix("a/") {
+            Some(rest) if way && path.ends_with(".md") => format!("to a/{rest}"),
+            _ => path.to_string(),
+        };
         let now = |path: &str| match path.strip_prefix(&from) {
             Some(rest) if rest.is_empty() || rest.starts_with('/') => format!("{to}{rest}"),
             _ => path.to_string(),
         };
-        // As their user would do it: they lead to the note that moved.
-        #[cfg(unix)]
-        for (target, path) in links {
-            let target = target.strip_prefix(&root).unwrap().to_str().unwrap();
-            fs::remove_file(root.join(now(&path))).unwrap();
-            std::os::unix::fs::symlink(root.join(now(target)), root.join(now(&path))).unwrap();
+        let file_now = |file: &Path| match file.strip_prefix(&root) {
+            Ok(path) => root.join(now(path.to_str().unwrap())),
+            Err(_) => file.to_path_buf(),
+        };
+        let result = update_links(&root, &[(&named_as(&from), &named_as(&to))], &known).unwrap();
+        for (file, text) in &private {
+            assert_eq!(&fs::read_to_string(file).unwrap(), text);
         }
-        let result = update_links(&root, &[(&from, &to)], &known).unwrap();
         moves += 1;
         changed += result.links;
         named += result.not_updated.len();
         let (_, after) = targets(&root);
         for (note, old) in before {
+            let file = file_now(&notes_before[&note]);
             let note = now(&note);
-            let old: BTreeMap<_, _> = (old.iter())
-                .map(|(path, count)| (now(path), *count))
-                .collect();
+            // A link on the disk that leads to this note no more.
+            if fs::canonicalize(root.join(&note)).ok().as_ref() != Some(&file) {
+                broken += 1;
+                continue;
+            }
+            let is_named = result.not_updated.contains(&note);
+            unread += usize::from(is_named && !file.starts_with(&root));
             let new = after.get(&note).cloned().unwrap_or_default();
+            let old = old.into_iter().map(|to| match to {
+                To::Note(file) => To::Note(file_now(&file)),
+                to => to,
+            });
+            let old: Vec<_> = old.collect();
             // One that led nowhere may lead to a note now.
-            let is_right = (old.iter()).all(|(path, count)| new.get(path) >= Some(count));
-            needless += usize::from(is_right && result.not_updated.contains(&note));
+            let is_right = old.len() == new.len()
+                && (old.iter().zip(&new)).all(|(old, new)| *old == To::Nowhere || old == new);
+            needless += usize::from(is_right && is_named);
             assert!(
-                is_right || result.not_updated.contains(&note),
-                "vault {seed}, {from:?} is {to:?}: {note} led to {old:?}, and now to {new:?}\n{}",
+                is_right || is_named,
+                "vault {seed}, {from:?} is {to:?}, {links:?}: {note} led to {old:?}, and now to {new:?}\n{}",
                 fs::read_to_string(root.join(&note)).unwrap(),
             );
         }
     }
     println!(
-        "{moves} moves, {changed} links changed, {named} notes named, {needless} though nothing is missing"
+        "{moves} moves, {changed} links changed, {named} notes named, {needless} though nothing is missing, {broken} links on the disk broken, {unread} notes outside named"
     );
-    assert!(moves > 300 && changed > 200, "{moves} {changed}");
+    #[cfg(unix)]
+    assert!(moves > 300 && changed > 200 && broken > 50 && unread > 10);
 }
