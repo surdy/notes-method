@@ -7,7 +7,7 @@
 //! changed and announced. To do the same again changes nothing.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, MutexGuard};
 
 use anyhow::Context;
@@ -121,9 +121,9 @@ impl Follower {
             }
         };
         let vault = state.vaults.get(vault_name)?;
-        Some(Self {
+        let mut follower = Self {
             vault_name: vault_name.to_string(),
-            root: std::fs::canonicalize(&vault.root).unwrap_or_else(|_| vault.root.clone()),
+            root: vault.root.clone(),
             cache: vault.cache.clone(),
             search_index: vault.search_index.clone(),
             files: vault.files.clone(),
@@ -135,11 +135,17 @@ impl Follower {
             _turn: turn,
             #[cfg(test)]
             meanwhile: Box::new(|_| {}),
-        })
+        };
+        // Everybody waits for the state while somebody has it, and a drive can hang.
+        drop(state);
+        follower.root = in_place(|| real_path(&follower.root));
+        Some(follower)
     }
 
     /// Whether there is a folder at `path`, or the cache has files from one.
     pub fn is_folder(&self, path: &str) -> anyhow::Result<bool> {
+        #[cfg(test)]
+        hanging::ask("folder", &self.root);
         let (cache, vault) = (&self.cache, &self.vault_name);
         Ok(real_folder(&self.root, path)?.is_some()
             || !cache.hashes_in_folder(vault, path)?.is_empty()
@@ -161,6 +167,8 @@ impl Follower {
     /// The files that are only on the disk or only in the cache. After the vault was loaded also
     /// the notes that changed since it was read, which can be long ago.
     pub fn missed(&self) -> anyhow::Result<Changed> {
+        #[cfg(test)]
+        hanging::ask("files", &self.root);
         let InFolder {
             found,
             unreadable,
@@ -440,7 +448,79 @@ impl Follower {
     }
 }
 
-/// Runs what takes seconds with many notes. Others use this thread's place meanwhile.
+/// Drives that hang, for the tests: whoever asks one of them waits until the test lets it go.
+#[cfg(test)]
+pub(crate) mod hanging {
+    use std::{
+        collections::BTreeMap,
+        path::{Path, PathBuf},
+        sync::{Condvar, Mutex},
+        time::{Duration, Instant},
+    };
+
+    type What = (&'static str, PathBuf);
+
+    /// What hangs, and whether somebody waits for it.
+    static ALL: Mutex<BTreeMap<What, bool>> = Mutex::new(BTreeMap::new());
+    static LET_GO: Condvar = Condvar::new();
+    /// Only so that a test ends at some time. No timer of the runtime can do that while this has
+    /// its only thread.
+    const LONGEST: Duration = Duration::from_secs(120);
+
+    pub(crate) fn ask(what: &'static str, folder: &Path) {
+        let asked = (what, folder.to_path_buf());
+        let mut all = ALL.lock().unwrap();
+        let began = Instant::now();
+        while let Some(is_waiting) = all.get_mut(&asked) {
+            *is_waiting = true;
+            if began.elapsed() >= LONGEST {
+                all.remove(&asked);
+                LET_GO.notify_all();
+                return;
+            }
+            all = LET_GO.wait_timeout(all, LONGEST).unwrap().0;
+        }
+    }
+
+    /// Until this is dropped, it hangs when it is asked for this.
+    pub(crate) struct Hanging(What);
+
+    impl Hanging {
+        pub fn new(what: &'static str, folder: &Path) -> Self {
+            let asked = (what, folder.to_path_buf());
+            ALL.lock().unwrap().insert(asked.clone(), false);
+            Self(asked)
+        }
+
+        pub async fn reached(&self) {
+            while self.is_asked() == Some(false) {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        }
+
+        /// `None` if somebody waited for too long.
+        pub fn is_asked(&self) -> Option<bool> {
+            ALL.lock().unwrap().get(&self.0).copied()
+        }
+    }
+
+    impl Drop for Hanging {
+        fn drop(&mut self) {
+            ALL.lock().unwrap().remove(&self.0);
+            LET_GO.notify_all();
+        }
+    }
+}
+
+/// Without links in it, if it is there.
+pub(crate) fn real_path(root: &Path) -> PathBuf {
+    #[cfg(test)]
+    hanging::ask("path", root);
+    std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf())
+}
+
+/// Runs what takes seconds with many notes, or for ever on a drive that hangs. Others use this
+/// thread's place meanwhile.
 pub(crate) fn in_place<T>(work: impl FnOnce() -> T) -> T {
     let runtime = tokio::runtime::Handle::try_current().map(|handle| handle.runtime_flavor());
     match runtime {
@@ -504,7 +584,6 @@ fn moves<'a>(
 #[cfg(test)]
 mod tests {
     use std::fs;
-    use std::path::Path;
     use std::time::{Duration, Instant};
 
     use axum::{

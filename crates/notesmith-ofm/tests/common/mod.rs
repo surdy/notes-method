@@ -611,6 +611,26 @@ pub fn all(bytes: usize) -> Vec<(&'static str, String)> {
         "texts beside a table",
         after("<table>", "b</td> </td><c></c>"),
     ));
+    patterns.push(("elements beside a table", after("<table>", "<br> ")));
+    patterns.push((
+        "tables with something beside their cells",
+        after("", "<table><b>a</b></table>"),
+    ));
+    patterns.push((
+        "tables in what moves out of tables",
+        after("", "<table><div>a"),
+    ));
+    patterns.push((
+        "tables in cells with something beside them",
+        after(
+            "",
+            "<table><i>a</i><td><table><i>b</i><td>c</table></table>",
+        ),
+    ));
+    patterns.push((
+        "items that stay in their tables",
+        after("<li>", "<table><div><li>a<b></b>"),
+    ));
     patterns
 }
 

@@ -630,6 +630,21 @@ fn parts_share_the_length() {
         }
         assert!(fits + is_less > 0, "{fits} {is_less}");
     }
+    // What tells the cleaner that a text leaves its table is not on the page. So it needs no more than one that is before it.
+    for (source, before) in [
+        ("<div><table>a</table></div>", "<div>a<table></table></div>"),
+        (
+            "<div><table>a<tr>b</tr>c</table><table>d</table></div>",
+            "<div>abc<table><tr></tr></table>d<table></table></div>",
+        ),
+    ] {
+        let least = |source: &str| {
+            let whole = with(source, usize::MAX).unwrap();
+            let least = (length(&whole)..).find(|it| with(source, *it).is_ok());
+            (whole, least)
+        };
+        assert_eq!(least(source), least(before));
+    }
     assert_eq!(with(&big, 1000), Err(Refusal::TooMuchHtml));
     assert_eq!(with("", 3), Err(Refusal::TooMuchHtml));
     assert_eq!(with("", 4).map(|it| it.parts.len()), Ok(1));
@@ -1305,7 +1320,7 @@ fn the_text_before_a_place_counts_as_it_is_shown() {
         (
             "<table><tr><td>rocket</td></tr><textarea>x</textarea></table>".into(),
             "span",
-            None,
+            Some(1),
         ),
         (
             "<table><tr><td>rocket</td></tr> < </table>".into(),
@@ -1335,15 +1350,15 @@ fn the_text_before_a_place_counts_as_it_is_shown() {
             Some(4),
         ),
         (
-            // White space in an element that goes before the table goes with it, so there is no number. That goes for the element with the place too.
+            // White space in an element that goes before the table goes with it, and so does the element with the place.
             "<table>a<caption>rocket</caption><b> </b></table>".into(),
             "span",
-            None,
+            Some(2),
         ),
         (
             "<table><i>\n\nb</i> <tr><td>rocket</table>".into(),
             "p",
-            None,
+            Some(2),
         ),
         (
             "<table><caption>a rocket</caption>b</table>".into(),
@@ -1376,30 +1391,36 @@ fn the_text_before_a_place_counts_as_it_is_shown() {
             "span",
             Some(3),
         ),
-        // The page has it where the note has it, and the browser does not, because something else is before it that moves.
+        // Elements move before the table too.
         (
             "<table><b>a</b>rocket<tr><td>b</td></tr></table>".into(),
             "span",
-            None,
+            Some(1),
         ),
         (
             "<table><tr><td>rocket</td></tr><b>a</b> b</table>".into(),
             "span",
-            None,
+            Some(3),
         ),
         (
             "<table><tr><td>rocket</td></tr><b>a</b><tr><x-y> </x-y></tr></table>".into(),
             "span",
-            None,
+            Some(2),
         ),
         (
             "<table><b>a</b>c<tr><td>b<table>d<tr><td>rocket</td></tr></table></td></tr></table>"
                 .into(),
             "span",
-            None,
+            Some(4),
         ),
         (
             "<table><tr><td>rocket</td></tr><b></b><x-y> </x-y></table>".into(),
+            "span",
+            Some(1),
+        ),
+        // This would end the heading around the table if it were before it. So it stays, and all behind it, and the browser has another order.
+        (
+            "<h1><table><h2>a</h2>b<tr><td>rocket</td></tr></table></h1>".into(),
             "span",
             None,
         ),
@@ -1419,7 +1440,7 @@ fn the_text_before_a_place_counts_as_it_is_shown() {
         (
             "ab\n\n<table><tr>\n\nb rocket\n\n</tr></table>".into(),
             "p",
-            None,
+            Some(2),
         ),
     ] {
         let found = hit(&source);
@@ -1578,7 +1599,21 @@ fn a_sign_is_found() {
     for (source, before) in [
         ("<p>a < b < c</p>", Some(2)),
         ("<table><tr><td>a</td></tr>b < c < d</table>", Some(2)),
-        ("<table><b>x</b><tr><td>a</td></tr>b < c</table>", None),
+        ("<table><b>x</b><tr><td>a</td></tr>b < c</table>", Some(3)),
+        // White space counts that moves with an element, or in a text, and not what stays in the table.
+        (
+            "<table> <b> x </b> <tr><td>a</td></tr> b < c</table>",
+            Some(6),
+        ),
+        (
+            "<table><x> \n</x><tr><td>a</td></tr>\n<!-- d -->< c</table>",
+            Some(2),
+        ),
+        // One heading cannot be in another one on a page, so all of this stays in the table.
+        (
+            "<h1><table><h2>x</h2><tr><td>a</td></tr>b < c</table>",
+            None,
+        ),
     ] {
         let at = source.find("< ").map(At::Byte);
         let page = asked(
