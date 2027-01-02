@@ -714,6 +714,15 @@ impl IngestWorker {
             let is_written = match &note {
                 Some(note) if *note == old => true,
                 Some(note) => {
+                    self.meanwhile(&path);
+                    // The hashes in this note say that the new text is there. Nobody would look for
+                    // it again.
+                    if let Some((second, _)) = &second {
+                        let second = VaultPath::new(second.as_str());
+                        if !self.has_text_of(engine, &second, document) {
+                            return Err(second_is_gone(note_path, &second));
+                        }
+                    }
                     let written = self.write_unchanged(engine, &path, &old, note);
                     written.map_err(|error| match error {
                         IngestError::Write { reason, .. } => failed(&reason, second.as_ref()),
@@ -731,12 +740,6 @@ impl IngestWorker {
                     Some((second, _)) => (ItemOutcome::Kept, Some(second)),
                     None => (promote_to_reingest(document.outcome.clone()), None),
                 });
-            }
-            if let Some((second, _)) = &second {
-                let second = VaultPath::new(second.as_str());
-                if !self.has_text_of(engine, &second, document) {
-                    return Err(second_is_gone(note_path, &second));
-                }
             }
             written_beside = second;
             reason = SAVED_ALL_THE_TIME.to_string();
@@ -849,6 +852,7 @@ impl IngestWorker {
         let linked = change_properties(&note, |properties| {
             properties.set("belongs_to", link_to(note_path));
         });
+        self.meanwhile(path);
         let is_written = self.write_unchanged(engine, path, &old, &linked.unwrap_or(note))?;
         Ok(match is_written {
             true => Second::Written,
@@ -916,6 +920,7 @@ impl IngestWorker {
                 }
             };
             if sidecar.note_path == new_note_path {
+                self.meanwhile(&old_path);
                 if self.write_unchanged(engine, &old_path, &old, &note)? {
                     return Ok(Followed::To(new_note_path.to_string()));
                 }
@@ -1047,7 +1052,6 @@ impl IngestWorker {
         note: &str,
     ) -> Result<bool, IngestError> {
         let note = apply_save_pipeline(note);
-        self.meanwhile(path);
         let written = engine.write(&self.vault_root, path, Some(&blake3_of(old)), &note);
         match written {
             Ok(WriteResult::Written { .. }) => Ok(true),

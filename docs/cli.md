@@ -538,6 +538,10 @@ goes on with it under its new name. In a linked folder, where notes are not sear
 the document gets a new note, and the renamed one stays as it is. The same goes for a
 second note that is to get a new text.
 
+If you move, rename or delete a second note just while a pass is at work on its document,
+that may be noticed only when the document changes again: `new_text_from` can go on naming
+the old file, or there is one second note more. What you wrote is never lost by it.
+
 A note
 whose properties cannot be changed safely, for example because all of them are in
 `{…}`, stays as it is except for its `source_hash`, and the new text goes into a

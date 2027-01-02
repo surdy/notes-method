@@ -149,6 +149,11 @@ The note is also the user's. A changed document does not write its note anew:
 
 Known limits:
 
+- What somebody does with a second note while a pass is at work on its document may be
+  noticed only when the document changes again. If the note is moved just while the
+  document is renamed, its `new_text_from` can go on naming the old file. If it is moved
+  just while it gets a new text, there can be one second note more, above all in a linked
+  folder. What the user has written is never lost by it.
 - Passes of other users or on other computers do not see the lock. They can make a
   second note too many then, but nothing is lost.
 - What another program saves in the instant between that last check and the replacing

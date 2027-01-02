@@ -607,26 +607,40 @@ fn a_note_that_gets_another_name_in_a_linked_folder_stays() {
     }
 }
 
-/// The user renames the second note, which was just made, and saves the first one.
+/// The user renames or deletes the second note, which was just made. Were the first one saved
+/// then, it would say that the new text is there.
 #[test]
-fn a_second_note_of_this_pass_that_gets_another_name_is_found_by_the_next_one() {
+fn a_second_note_that_goes_away_before_the_first_is_saved_is_not_forgotten() {
     let moved = "ingested/other.md";
-    let vault = Vault::with_additions();
-    let (talk, second, other) = (vault.at(TALK), vault.at(SECOND), vault.at(moved));
-    let mut worker = vault.worker();
-    worker.meanwhile = Some(Box::new(move |_| {
-        if fs::rename(&second, &other).is_ok() {
-            let old = fs::read_to_string(&talk).unwrap();
-            fs::write(&talk, old + "line\n").unwrap();
+    for is_deleted in [false, true] {
+        for is_saved in [false, true] {
+            let vault = Vault::with_additions();
+            let (talk, second, other) = (vault.at(TALK), vault.at(SECOND), vault.at(moved));
+            let mut worker = vault.worker();
+            worker.meanwhile = Some(Box::new(move |changed| {
+                assert_eq!(changed.as_str(), TALK);
+                match is_deleted {
+                    true => fs::remove_file(&second).unwrap(),
+                    false => fs::rename(&second, &other).unwrap(),
+                }
+                if is_saved {
+                    let old = fs::read_to_string(&talk).unwrap();
+                    fs::write(&talk, old + "line\n").unwrap();
+                }
+            }));
+            let before = vault.read(TALK);
+            let said = vault.pass_of(&worker);
+            let reason = format!("{SECOND}, it is not there any more");
+            said.failed(TALK, &reason);
+            let added = if is_saved { "line\n" } else { "" };
+            assert_eq!(vault.read(TALK), before + added);
+
+            let found = if is_deleted { SECOND } else { moved };
+            vault.pass().is(TALK, ItemOutcome::Kept, Some(found));
+            assert_eq!(vault.notes().len(), 2);
+            assert!(vault.read(found).contains("version two"));
         }
-    }));
-    let said = vault.pass_of(&worker);
-    said.failed(
-        TALK,
-        "ingested/talk (new text).md, it is not there any more",
-    );
-    vault.pass().is(TALK, ItemOutcome::Kept, Some(moved));
-    assert_eq!(vault.notes(), [moved, TALK]);
+    }
 }
 
 /// As on a full disk: nothing can be created, and the reason is known.
