@@ -29,7 +29,7 @@ pub use engine::{
     real_place,
 };
 pub use frontmatter::extract_frontmatter;
-pub use link_rewrite::{Move, UpdatedLinks, update_links};
+pub use link_rewrite::{Known, Move, Moved, Rewritten, UpdatedLinks, title_order, update_links};
 pub use managed_section::{
     ManagedSectionError, ManagedSectionUpdate, begin_marker, end_marker, update_managed_section,
 };

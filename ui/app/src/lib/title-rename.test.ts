@@ -135,19 +135,19 @@ describe('renameNoteWhenSaved', () => {
 
 describe('oldLinksNotice', () => {
 	it('says how many notes still have old links, and names some', () => {
-		expect(oldLinksNotice({ notes_not_updated: ['a.md'] })).toBe('1 note may still link to the old name: a.md');
+		expect(oldLinksNotice({ notes_not_updated: ['a.md'] })).toBe('1 note may have links that lead elsewhere now: a.md');
 		const five = ['a.md', 'b.md', 'c.md', 'd.md', 'e.md'];
 		expect(oldLinksNotice({ notes_not_updated: five })).toBe(
-			'5 notes may still link to the old name: a.md, b.md, c.md and 2 more'
+			'5 notes may have links that lead elsewhere now: a.md, b.md, c.md and 2 more'
 		);
 	});
 
 	it('does not count folders as notes', () => {
 		expect(oldLinksNotice({ notes_not_updated: ['a.md', 'b/'] })).toBe(
-			'1 note and the notes in 1 folder may still link to the old name: a.md, b/'
+			'1 note and the notes in 1 folder may have links that lead elsewhere now: a.md, b/'
 		);
 		expect(oldLinksNotice({ notes_not_updated: ['b/', 'c/'] })).toBe(
-			'The notes in 2 folders may still link to the old name: b/, c/'
+			'The notes in 2 folders may have links that lead elsewhere now: b/, c/'
 		);
 	});
 

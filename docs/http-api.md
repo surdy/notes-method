@@ -800,7 +800,9 @@ The rename itself does not wait for that: if a link cannot be updated, the note 
 }
 ```
 
-`notes_not_updated` lists the paths of notes that may still link to the old name, because they could not be read or written, are marked as read-only, are symbolic links to a file outside of the vault, are not UTF-8, were saved again and again meanwhile, or have a link or a part that cannot be read or changed, such as one with escaped brackets in a property. A folder that cannot be read is listed by its own path, with `/` at the end. Notes deleted meanwhile are not listed.
+`notes_not_updated` lists the paths of notes that may have a link which no longer leads where it did. Some could not be read or written, are marked as read-only, are not UTF-8, or were saved again and again meanwhile. In others, a link cannot say where it has to lead: one by a title that two notes have, or one to a note whose name differs from the new one only in how an accent is stored. Their other links are updated. A note that is in the vault a second time, by a symbolic link, is updated where it is, and the other place is listed if a link leads elsewhere from there. A folder that cannot be read is listed by its own path, with `/` at the end. Notes deleted meanwhile are not listed.
+
+A symbolic link to a file outside of the vault is neither read nor changed. It is listed if the index knows a link in it to a note that was renamed.
 
 `links_error` is `null`, or says why no links were updated at all, such as with a `#`, `^`, `[` or `]` in the new name, to which no link can lead. The note has its new name nevertheless.
 

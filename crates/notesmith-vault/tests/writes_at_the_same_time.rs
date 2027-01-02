@@ -14,7 +14,7 @@ use std::{
 
 use notesmith_core::{NotesmithError, VaultEngine, VaultPath, WriteResult};
 use notesmith_vault::{
-    NativeVaultEngine, change_file, create_note, delete_unchanged, rename_new, update_links,
+    Known, NativeVaultEngine, change_file, create_note, delete_unchanged, rename_new, update_links,
 };
 
 const THREADS: usize = 8;
@@ -120,7 +120,7 @@ fn no_note_is_cut_off_if_the_program_ends_while_links_are_rewritten() {
     const VAULT: &str = "NOTESMITH_TEST_VAULT_TO_REWRITE";
     const NOTES: usize = 1000;
     if let Some(root) = std::env::var_os(VAULT) {
-        update_links(Path::new(&root), &[("old.md", "new.md")]).unwrap();
+        update_links(Path::new(&root), &[("old.md", "new.md")], &Known::default()).unwrap();
         return;
     }
     let root = tempfile::tempdir().unwrap();
@@ -151,7 +151,7 @@ fn no_note_is_cut_off_if_the_program_ends_while_links_are_rewritten() {
     let count = (0..NOTES).filter(|number| is_new(*number)).count();
     assert!((6..NOTES).contains(&count), "{count} are new");
     // The next rename finds the notes as they are.
-    update_links(root.path(), &[("old.md", "new.md")]).unwrap();
+    update_links(root.path(), &[("old.md", "new.md")], &Known::default()).unwrap();
     assert!((0..NOTES).all(is_new));
 }
 
@@ -221,7 +221,7 @@ fn a_note_whose_links_are_rewritten_by_several_at_once_is_never_cut_off() {
             for _ in 0..THREADS {
                 scope.spawn(|| {
                     start.wait();
-                    update_links(root.path(), &[("old.md", "new.md")]).unwrap();
+                    update_links(root.path(), &[("old.md", "new.md")], &Known::default()).unwrap();
                     let seen = fs::read_to_string(&note).unwrap();
                     assert!(
                         seen == format!("[[new]] {filler} end"),
@@ -255,7 +255,7 @@ fn a_save_never_writes_into_the_note_itself() {
                 .write(root.path(), &path, None, "after")
                 .unwrap();
         } else {
-            update_links(root.path(), &[("old.md", "new.md")]).unwrap();
+            update_links(root.path(), &[("old.md", "new.md")], &Known::default()).unwrap();
         }
         assert_ne!(fs::read_to_string(&note).unwrap(), old, "{change}");
         assert_eq!(fs::read_to_string(&before).unwrap(), old, "{change}");
@@ -301,7 +301,7 @@ fn no_line_is_lost_while_several_save_and_others_rewrite_the_links() {
         start.wait();
         while savers.iter().any(|saver| !saver.is_finished()) {
             for (old, new) in [("a.md", "b.md"), ("b.md", "a.md")] {
-                update_links(root.path(), &[(old, new)]).unwrap();
+                update_links(root.path(), &[(old, new)], &Known::default()).unwrap();
             }
         }
     });
@@ -408,7 +408,7 @@ fn notes_deleted_while_links_are_rewritten_are_not_listed() {
                 }
             });
             start.wait();
-            update_links(root.path(), &[("old.md", "new.md")]).unwrap()
+            update_links(root.path(), &[("old.md", "new.md")], &Known::default()).unwrap()
         });
         assert!(result.not_updated.is_empty(), "{:?}", result.not_updated);
         assert_eq!(files(root.path()), 0);

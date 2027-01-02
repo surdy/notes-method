@@ -1,6 +1,6 @@
 //! What renaming a note changes in the notes that link to it.
 
-use notesmith_vault::Move;
+use notesmith_vault::{Move, Moved};
 
 /// The note that was at `path` after `from` was renamed or moved to `to`, in a vault with these files.
 fn rewritten(
@@ -11,11 +11,17 @@ fn rewritten(
     text: &str,
 ) -> Result<String, String> {
     let now = |path: &str| if path == from { to } else { path }.to_string();
-    let files: Vec<_> = files.iter().map(|it| now(it)).collect();
-    let came_from = |path: &str| (path == to).then(|| from.to_string());
-    let (new, count) = Move::new(&files, came_from).rewrite(&now(path), text)?;
-    assert_eq!(count > 0, new != text, "{text:?}");
-    Ok(new)
+    let moved = |path: &&str| Moved {
+        from: Some(path.to_string()),
+        to: Some(now(path)),
+    };
+    let files = Move::new(files.iter().map(moved).collect(), &[]);
+    let new = files.rewrite(&now(path), text)?;
+    assert_eq!(new.links > 0, new.text != text, "{text:?}");
+    match new.left {
+        Some(reason) => Err(reason.to_string()),
+        None => Ok(new.text),
+    }
 }
 
 /// `Foo.md` becomes `New.md`, and `n.md` has the text.
@@ -125,9 +131,6 @@ fn only_the_bytes_of_the_link_change_in_properties() {
 #[test]
 fn what_cannot_be_changed_is_named() {
     let files = ["Foo.md", "n.md"];
-    let text = "---\na: \"[[F\\u006fo]]\"\n---\n[[Foo]]";
-    let error = rewritten(&files, "Foo.md", "New.md", "n.md", text).unwrap_err();
-    assert!(error.contains("properties"), "{error}");
     // Behind `[[` in a plain text this would start a comment.
     let text = "---\na: b [[Foo]]\n---";
     assert!(rewritten(&files, "Foo.md", "x: y.md", "n.md", text).is_err());
@@ -304,14 +307,129 @@ fn a_name_is_found_however_it_is_written() {
         };
         assert_eq!(new, wanted, "{text}");
     }
-    for text in [
-        "---\na: \"[[\\x46jord kit]]\"\n---\n",
-        "---\na: \"[[Fjo\\\n  rd kit]]\"\n---\n",
+    for link in [
+        "[[\\x46jord kit|a]]",
+        "[[Fjo\\\n  rd kit|a]]",
+        "\\x5b[F\\u006aord\\x20k\\U00000069t|\\u0061]]",
     ] {
-        rewritten(&files, "Fjord kit.md", "New.md", "n.md", text).unwrap_err();
+        let text = format!("---\na: \"\\u00e9 {link} \\\"\"\n---\n");
+        let new = rewritten(&files, "Fjord kit.md", "New.md", "n.md", &text).unwrap();
+        let start = link.find("[F").or(link.find("[\\x46")).unwrap();
+        let end = link.find('|').unwrap();
+        let wanted = format!("{}[New{}", &link[..start], &link[end..]);
+        assert_eq!(new, text.replace(link, &wanted));
     }
     // Without letters from a to z.
     let files = ["日本.md", "n.md"];
     let new = rewritten(&files, "日本.md", "東京.md", "n.md", "[[日本]]").unwrap();
     assert_eq!(new, "[[東京]]");
+}
+
+/// With accents in the other form, a hard space and a `/` that is not written as one.
+#[test]
+fn folders_in_links_keep_their_bytes() {
+    let files = ["caf\u{e9} x/a/Foo.md", "n.md", "Foo.md"];
+    for folder in [
+        "cafe\u{301} x/a/",
+        "caf\u{e9}\u{a0}x/a/",
+        "./cafe\u{301}\u{a0}x/a/",
+    ] {
+        for form in [
+            "[[{}#h|b]]",
+            "---\na: 'see [[{}|b]]'\n---\n",
+            "[x](<{}.md#h>)",
+        ] {
+            let text = |name: &str| form.replace("{}", &format!("{folder}{name}"));
+            let to = "caf\u{e9} x/a/New.md";
+            let new = rewritten(&files, files[0], to, "n.md", &text("Foo"));
+            assert_eq!(new, Ok(text("New")));
+            // Another folder: what is the same in both stays, and so does the name.
+            if !folder.starts_with('.') {
+                let new = rewritten(
+                    &files,
+                    files[0],
+                    "caf\u{e9} x/b/Foo.md",
+                    "n.md",
+                    &text("Foo"),
+                );
+                assert_eq!(new, Ok(text("Foo").replace("x/a/", "x/b/")));
+            }
+        }
+    }
+    let files = ["a b/Foo.md", "n.md", "Foo.md"];
+    for folder in [
+        "a%20b/",
+        "a%20b&sol;",
+        "a&#32;b&#47;",
+        "a%20b&#x2F;",
+        "&#97;%20b\\/",
+        "/a%20b/",
+        "&sol;a%20b&sol;",
+    ] {
+        let text =
+            |name: &str| format!("[x]({folder}{name}.md#h \"title\")\n\n[y]: {folder}{name}.md");
+        let new = rewritten(&files, files[0], "a b/New.md", "n.md", &text("Foo"));
+        assert_eq!(new, Ok(text("New")));
+    }
+}
+
+/// Such a link cannot say which of them it means, and is not changed. All others are.
+#[test]
+fn links_by_title_are_named_if_they_lead_elsewhere() {
+    let moved = |from: &str, to: &str| Moved {
+        from: Some(from.to_string()),
+        to: Some(to.to_string()),
+    };
+    let titles = [
+        ("Bar.md", "Alias"),
+        ("long/Foo.md", "alias"),
+        ("x/One.md", "Only"),
+    ];
+    let titles = titles.map(|(path, title)| (path.to_string(), title.to_string()));
+    for (from, to, text, wanted, is_left) in [
+        (
+            "Bar.md",
+            "longer/Bar.md",
+            "[[alias]] [[/Bar]]",
+            "[[alias]] [[longer/Bar]]",
+            false,
+        ),
+        (
+            "Bar.md",
+            "longer/Bar.md",
+            "[[ALIAS]] [[/Bar]]",
+            "[[ALIAS]] [[longer/Bar]]",
+            true,
+        ),
+        (
+            "Bar.md",
+            "Baz.md",
+            "[[ALIAS]] [[Bar]]",
+            "[[ALIAS]] [[Baz]]",
+            false,
+        ),
+        (
+            "x/One.md",
+            "much/longer/One.md",
+            "[[only]]",
+            "[[only]]",
+            false,
+        ),
+        // A file with this name comes first.
+        (
+            "Bar.md",
+            "Only.md",
+            "[[only]] [[Bar]]",
+            "[[only]] [[Only]]",
+            true,
+        ),
+    ] {
+        let all = ["Bar.md", "long/Foo.md", "x/One.md", "n.md"];
+        let all = all.map(|path| moved(path, if path == from { to } else { path }));
+        let new = Move::new(all.to_vec(), &titles)
+            .rewrite("n.md", text)
+            .unwrap();
+        assert_eq!(new.text, wanted, "{from} is {to}");
+        assert_eq!(new.left.is_some(), is_left, "{text}: {from} is {to}");
+    }
 }

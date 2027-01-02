@@ -57,7 +57,7 @@ export function renameNoteWhenSaved(
 	});
 }
 
-/** What to say after a note or a folder was renamed if some notes may still link to the old name. */
+/** What to say after a note or a folder was renamed if links in some notes may lead elsewhere now. */
 export function oldLinksNotice(
 	response: Pick<LinksAnswer, 'notes_not_updated' | 'links_error'>,
 	what = 'note'
@@ -77,5 +77,5 @@ export function oldLinksNotice(
 	]
 		.filter(Boolean)
 		.join(' and ');
-	return `${who.charAt(0).toUpperCase()}${who.slice(1)} may still link to the old name: ${named}${more}`;
+	return `${who.charAt(0).toUpperCase()}${who.slice(1)} may have links that lead elsewhere now: ${named}${more}`;
 }

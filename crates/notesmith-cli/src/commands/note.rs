@@ -296,7 +296,7 @@ async fn cmd_move(
         }
         for path in json["notes_not_updated"].as_array().into_iter().flatten() {
             let path = path.as_str().unwrap_or_default();
-            println!("may still have a link to the old path: {path}");
+            println!("may have links that lead elsewhere now: {path}");
         }
     })
     .await

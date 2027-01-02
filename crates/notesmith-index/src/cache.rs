@@ -502,6 +502,16 @@ impl VaultCache {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// What [`notesmith_vault::update_links`] needs, before the note or folder at this path moves.
+    pub fn known_before_move(
+        &self,
+        vault_name: &str,
+        path: &str,
+    ) -> anyhow::Result<notesmith_vault::Known> {
+        let conn = self.connection();
+        Ok(crate::resolve::known_before_move(&conn, vault_name, path)?)
+    }
+
     pub fn has_other_file(&self, vault_name: &str, path: &str) -> anyhow::Result<bool> {
         let conn = self.connection();
         let mut select = conn.prepare_cached(

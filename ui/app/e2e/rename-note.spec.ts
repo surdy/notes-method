@@ -44,7 +44,7 @@ test('a rename says how many notes still link to the old name', async ({ page })
 	const input = page.getByRole('textbox', { name: 'Note name' });
 	await input.fill('New');
 	await input.press('Enter');
-	const notice = page.getByText(`2 notes may still link to the old name: ${long}, Closed.md`);
+	const notice = page.getByText(`2 notes may have links that lead elsewhere now: ${long}, Closed.md`);
 	await expect(notice).toBeVisible();
 	await expect(page.locator('.title-header')).toHaveText('New');
 	expect(await notice.evaluate((text) => text.scrollWidth - text.clientWidth)).toBe(0);

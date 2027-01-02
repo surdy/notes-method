@@ -7,7 +7,7 @@
 use crate::address::{file_in_vault, in_vault, meaning, part, shown};
 use crate::chars::is_white_space;
 use crate::footnote::{self, Footnotes, lower_case};
-use crate::places::LinkPlace;
+use crate::places::{LinkPlace, between};
 use crate::properties::{Data, List, Mapping, Properties};
 use crate::source::{Steps, offset};
 use crate::tag;
@@ -922,8 +922,12 @@ pub fn link_places_in_property(text: &str) -> Result<Vec<LinkPlace>, Refusal> {
         if file.is_empty() {
             return Ok(());
         }
+        let source = text.get(range.clone()).unwrap_or_default();
+        let slashes = source.match_indices('/');
+        let slashes = slashes.map(|(at, _)| range.start + at..range.start + at + 1);
         places.try_reserve(1).map_err(|_| Refusal::OutOfMemory)?;
         places.push(LinkPlace {
+            parts: between(&range, slashes)?,
             range,
             file: file.to_string(),
             is_address,

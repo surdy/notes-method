@@ -15,8 +15,8 @@ use notesmith_core::{Note, VaultEngine, VaultName, VaultPath};
 use notesmith_index::SearchResult;
 use notesmith_index::note_properties::note_properties;
 use notesmith_vault::{
-    Properties, append_text, apply_save_pipeline, keep_negative_zeros, parse_note_with, rename_new,
-    same_entry, set_told_properties, syntax::count_from_body,
+    Known, Properties, append_text, apply_save_pipeline, keep_negative_zeros, parse_note_with,
+    rename_new, same_entry, set_told_properties, syntax::count_from_body,
 };
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
@@ -24,7 +24,7 @@ use serde_json::{Map, Value, json};
 
 use crate::changed_folders::{Changed, Follower, in_place};
 use crate::events::{self, EventType, VaultEvent};
-use crate::server::SharedAppState;
+use crate::server::{SharedAppState, VaultState};
 
 use super::helpers::{
     WriteNoteResponse, build_note_document, change_note, internal_error,
@@ -193,7 +193,7 @@ pub struct RenameFolderResponse {
 #[derive(Debug, Default, Serialize)]
 pub struct LinksAnswer {
     pub references_rewritten: usize,
-    /// Notes that may still have links to the old place, and folders that cannot be read. Those end in `/`.
+    /// Notes that may have links which lead elsewhere now, and folders that cannot be read. Those end in `/`.
     pub notes_not_updated: Vec<String>,
     /// Why no links were updated at all, although the note or folder has moved.
     pub links_error: Option<String>,
@@ -867,6 +867,7 @@ pub async fn move_note(
     let from = VaultPath::new(note_path);
     let to = VaultPath::new(request.destination);
     let _turn = one_at_a_time();
+    let known = known_before_move(vault, &vault_name, from.as_str());
     vault
         .engine
         .move_path(&vault.root, &from, &to)
@@ -874,7 +875,7 @@ pub async fn move_note(
 
     let links = match from == to {
         true => LinksAnswer::default(),
-        false => update_links(&vault.root, &[(from.as_str(), to.as_str())]).0,
+        false => update_links(&vault.root, &[(from.as_str(), to.as_str())], &known).0,
     };
 
     events::emit(
@@ -900,9 +901,22 @@ fn one_at_a_time() -> MutexGuard<'static, ()> {
 /// Obsidian writes links with these all the same, but none of them leads to the note.
 const NOT_IN_LINKS: [char; 4] = ['#', '^', '[', ']'];
 
+/// Without it links by title are not looked at, but all others are updated.
+fn known_before_move(vault: &VaultState, vault_name: &str, path: &str) -> Known {
+    let known = in_place(|| vault.cache.known_before_move(vault_name, path));
+    known.unwrap_or_else(|error| {
+        tracing::warn!("could not look up links by title before {path} moves: {error}");
+        Known::default()
+    })
+}
+
 /// After notes or folders moved from the first path to the second. They stay there whatever becomes of the links. Also
 /// the paths of the notes that have other links now: the watcher sees them, but only later.
-fn update_links(vault_root: &StdPath, moved: &[(&str, &str)]) -> (LinksAnswer, Vec<String>) {
+fn update_links(
+    vault_root: &StdPath,
+    moved: &[(&str, &str)],
+    known: &Known,
+) -> (LinksAnswer, Vec<String>) {
     let error = |text: &str| {
         let answer = LinksAnswer {
             links_error: Some(text.to_string()),
@@ -920,7 +934,7 @@ fn update_links(vault_root: &StdPath, moved: &[(&str, &str)]) -> (LinksAnswer, V
     if moved.iter().any(loses_links) {
         return error("no link can lead to a name with `#`, `^`, `[` or `]`");
     }
-    match in_place(|| notesmith_vault::update_links(vault_root, moved)) {
+    match in_place(|| notesmith_vault::update_links(vault_root, moved, known)) {
         Ok(updated) => {
             let answer = LinksAnswer {
                 references_rewritten: updated.links,
@@ -987,10 +1001,11 @@ pub async fn rename_note(
     }
 
     let _turn = one_at_a_time();
+    let known = known_before_move(vault, &vault_name, &from);
     rename_new(&from_abs, &to_abs)
         .map_err(|error| rename_error(error, "a note with that name already exists", &to))?;
 
-    let (links, _) = update_links(&vault.root, &[(&from, &to)]);
+    let (links, _) = update_links(&vault.root, &[(&from, &to)], &known);
 
     events::emit(
         &state.event_tx,
@@ -1063,6 +1078,7 @@ pub async fn rename_folder(
     }
 
     let _turn = one_at_a_time();
+    let known = known_before_move(vault, &vault_name, &from);
     rename_new(&from_abs, &to_abs)
         .map_err(|error| rename_error(error, "destination folder already exists", &to))?;
 
@@ -1102,7 +1118,7 @@ pub async fn rename_folder(
         moved.push((from.as_str(), to.as_str()));
     }
     moved.push((&from, &to));
-    let (links, notes) = update_links(&vault.root, &moved);
+    let (links, notes) = update_links(&vault.root, &moved, &known);
 
     let came_from = |now: &str| {
         moved.iter().find_map(|(from, to)| {

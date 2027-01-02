@@ -32,7 +32,7 @@ export interface WriteNoteResponse {
 export interface LinksAnswer {
 	/** Older daemons do not say it for folders. */
 	references_rewritten?: number;
-	/** Notes that may still link to the old name, and folders, which end in `/`. Older daemons do not say. */
+	/** Notes that may have links which lead elsewhere now, and folders, which end in `/`. Older daemons do not say. */
 	notes_not_updated?: string[];
 	/** Why no links were updated at all. Older daemons do not say. */
 	links_error?: string | null;

@@ -2552,6 +2552,27 @@ async fn links_follow_a_note_that_moves_and_a_folder_with_another_name() {
     server.server.abort();
 }
 
+#[tokio::test]
+async fn notes_with_links_that_lead_elsewhere_now_are_named() {
+    let server = TestServer::with_files(&[
+        ("Bar.md", "---\ntitle: Alias\n---\n"),
+        ("long/Foo.md", "---\ntitle: Alias\n---\n"),
+        ("n.md", "[[Alias]] [[/Bar]]"),
+    ])
+    .await;
+    let response = reqwest::Client::new()
+        .post(server.url("/api/v/test-vault/notes-move/Bar.md"))
+        .json(&serde_json::json!({ "destination": "longer/Bar.md" }))
+        .send()
+        .await
+        .unwrap();
+    let body = response.json::<serde_json::Value>().await.unwrap();
+    assert_eq!(body["notes_not_updated"], serde_json::json!(["n.md"]));
+    assert_eq!(stored_note(&server, "n.md"), "[[Alias]] [[longer/Bar]]");
+
+    server.server.abort();
+}
+
 /// Nothing can link to such a name, but the note itself has links.
 #[tokio::test]
 async fn links_in_a_note_follow_it_also_if_none_can_lead_there() {
@@ -2613,14 +2634,13 @@ async fn rename_note_changes_only_the_bytes_of_links() {
             "\u{feff}---\r\nz: \"[[{name}]]\" # why\r\n\r\na:   1.0\r\n---\r\n[[{name}|a]]  \r\n`[[Old]]` [b]({name}.md)\r\n\r\n\r\n"
         )
     };
-    let refused = "---\na: \"[[O\\u006cd]]\"\n---\n[[Old]]";
     let server = TestServer::with_files(&[
         ("Old.md", "# Old\n"),
         ("A.md", &text("Old")),
-        ("B.md", refused),
         ("New #1.md", ""),
     ])
     .await;
+    fs::write(server.root.join("B.md"), b"\xff [[Old]]").unwrap();
     let rename = async |path: &str, name: &str| {
         let url = server.url(&format!("/api/v/test-vault/notes-rename/{path}"));
         let request = reqwest::Client::new().post(url);
@@ -2634,7 +2654,6 @@ async fn rename_note_changes_only_the_bytes_of_links() {
     let body = rename("Old.md", "New").await;
     assert_eq!(stored_note(&server, "A.md"), text("New"));
     assert_eq!(body["references_rewritten"], 3);
-    assert_eq!(stored_note(&server, "B.md"), refused);
     assert_eq!(body["notes_not_updated"], serde_json::json!(["B.md"]));
 
     let body = rename("New.md", "New ^2").await;
