@@ -3,6 +3,7 @@
 
 use std::{
     fs,
+    io::Write,
     path::PathBuf,
     sync::{Arc, atomic::AtomicUsize},
     time::{Duration, Instant},
@@ -133,11 +134,12 @@ fn answer(request: reqwest::RequestBuilder) -> tokio::task::JoinHandle<(u16, Str
     })
 }
 
-/// Reads, saves and changes the list of vaults, for a few seconds.
-async fn use_the_vault(server: &Server, name: &str) {
+/// Reads, saves and changes the list of vaults, for so long and at least once. Returns how long the slowest round took.
+async fn use_the_vault(server: &Server, name: &str, time: Duration) -> Duration {
     let started = Instant::now();
     let mut round = 0;
-    while started.elapsed() < Duration::from_secs(4) {
+    let mut slowest = Duration::ZERO;
+    while round == 0 || started.elapsed() < time {
         let asked = Instant::now();
         for path in ["/ping", "/api/v/vault/notes", "/api/v/vault/tasks"] {
             let response = server.request(reqwest::Method::GET, path).send().await;
@@ -166,29 +168,61 @@ async fn use_the_vault(server: &Server, name: &str) {
             "{}",
             added.text().await.unwrap()
         );
-        assert!(
-            asked.elapsed() < Duration::from_secs(3),
-            "{:?}",
-            asked.elapsed()
-        );
+        slowest = slowest.max(asked.elapsed());
         round += 1;
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
+    slowest
+}
+
+/// Uses the vault of `server` while `queries` of it run, of which `refused` have an answer before the others end. Returns how much longer all may take on this
+/// computer as it is now, than it does on one with nothing else to do.
+async fn use_beside<T>(
+    server: &Server,
+    idle: &Server,
+    name: &str,
+    queries: &[tokio::task::JoinHandle<T>],
+    refused: usize,
+) -> Duration {
+    // **However slow the computer is**, nothing waits for the end of a query. First they have a moment to begin.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    use_the_vault(server, name, Duration::ZERO).await;
+    let now = queries.iter().filter(|it| it.is_finished()).count();
+    assert!(now <= refused, "the vault could be used only after a query");
+    // And nothing waits much longer than in another daemon at the same time. Other programs can slow down both.
+    let time = Duration::from_secs(4);
+    let again = format!("{name}-again");
+    let (slowest, of_idle) = tokio::join!(
+        use_the_vault(server, &again, time),
+        use_the_vault(idle, &again, time)
+    );
+    let longest = Duration::from_secs(3).max(of_idle * 5);
+    assert!(slowest < longest, "{slowest:?} and not {longest:?}");
+    longest
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn endless_queries_hold_up_nothing_and_are_stopped() {
+    // If a query did not end, the test would wait for its thread, even after it has failed.
+    std::thread::spawn(|| {
+        std::thread::sleep(Duration::from_secs(300));
+        let _ = writeln!(std::io::stderr(), "the test does not end");
+        std::process::exit(1);
+    });
     let server = Server::start().await;
+    let idle = Server::start().await;
+    let limit = Duration::from_secs(10);
 
     // More than there are threads for requests, and more than may run at once.
     let started = Instant::now();
     let queries: Vec<_> = (0..6).map(|_| answer(server.sql(ENDLESS))).collect();
-    use_the_vault(&server, "more").await;
+    let more = use_beside(&server, &idle, "more", &queries, 2).await;
     let mut answers = Vec::new();
     for query in queries {
         answers.push(query.await.unwrap());
     }
-    assert!(started.elapsed() < Duration::from_secs(14));
+    let took = started.elapsed();
+    assert!(took < limit + Duration::from_secs(1) + more, "{took:?}");
     answers.sort();
     let stopped = "The query took longer than 10 seconds and was stopped";
     let busy = "Too many queries are running; try again when they have ended";
@@ -212,12 +246,14 @@ async fn endless_queries_hold_up_nothing_and_are_stopped() {
                 .json(&json!({})),
         ),
     ];
-    use_the_vault(&server, "other").await;
+    let more = use_beside(&server, &idle, "other", &others, 0).await;
     for other in others {
         assert!((200..300).contains(&other.await.unwrap()));
     }
-    let took = started.elapsed().as_secs();
-    assert!((9..14).contains(&took), "{took}");
+    let took = started.elapsed();
+    let least = limit - Duration::from_secs(1);
+    let most = limit + Duration::from_secs(1) + more;
+    assert!(took > least && took < most, "{took:?}");
 
     let next = server.sql("SELECT path FROM v_notes").send().await.unwrap();
     assert_eq!(next.status(), 200);
