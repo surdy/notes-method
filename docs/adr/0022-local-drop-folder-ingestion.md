@@ -91,6 +91,7 @@ source_hash: "sha256:…"           # hash of the raw bytes at ingest time
 source_mtime: "2026-07-15T10:00:00-07:00"
 ingested_at: "2026-07-15T10:02:00-07:00"
 status: "ingested"                # ingested | failed | unsupported
+text_hash: "sha256:…"             # hash of the text below, as the worker wrote it
 # type-specific: duration, page_count, …
 ---
 ```
@@ -101,6 +102,74 @@ binary. Note **exists** → processed; note **absent** → pending;
 `source_hash` **≠** the raw file's current hash → needs re-ingest. These fields
 index through the existing SQLite `fields` metadata pipeline, so `source_type`,
 `duration`, etc. are joinable in hybrid search (ADR 0019 §3).
+
+### 4a. Additions of the user are kept
+
+The note is also the user's. A changed document does not write its note anew:
+
+- Only the worker's own properties change, each on its own line. One that the user
+  has changed keeps their value, except for those that identify the document
+  (`source_path`, `source_hash`, `source_mtime`, `ingested_at`, `text_hash`, `reason_hash`). The
+  worker takes a value for its own if it looks like one: a `title` that is also the
+  heading or the file name, one of the three `status` values, a number as a count, a `reason` with the hash
+  `reason_hash`. A line with a comment is never removed, except for that of `reason_hash`. A `reason` of an older
+  version has no hash, so one that names the error of a parser stays.
+- The text is replaced only if its hash is still `text_hash`. The hash is taken
+  without regard to line endings and empty lines at the end, which editors change.
+- Otherwise the new text goes into a second note, `<name> (new text).md`, with
+  `belongs_to` (a link to the note) and `new_text_from` (the raw file) in place of
+  `source_path`, so it never counts as the note of a document. The first note gets
+  the new `source_hash`, which says that this version is done, and the `text_hash`
+  of the new text, so a user who takes that text over gets updates in place again.
+- A note without `text_hash` counts as changed, unless it has nothing but the heading.
+- If nothing else can be changed in the properties, such as `{…}` on one line, only
+  the value of `source_hash` is replaced, so the note still says which version is done.
+- Each write and each deletion first checks that the note is the one that was read,
+  and whether it may be written, before a second note is made. A note that cannot be
+  saved counts as failed, and the other documents go on.
+- Only one pass is at work on a vault at a time, from the scan to the last write. It has
+  a lock of the system on an empty file in the state folder of the user
+  (`$XDG_STATE_HOME/notesmith/locks`, by default `~/.local/state/notesmith/locks`, on macOS
+  `~/Library/Application Support/notesmith/locks`), not in the vault, where it would be
+  synchronized. The lock goes away with its process. Another pass waits up to 10
+  seconds and then ends with a message, without counting any document as failed. Where
+  there are no locks, the pass goes on without.
+- The user can change notes during a pass. A note that was saved since it was read is
+  read again, a second one too.
+- If the note does not name its document any more when it is read again, it is left
+  alone. A changed document counts as failed then, until the next pass makes a new note
+  for it. A renamed document, whose note does not follow it then, gets its own new note
+  at once.
+- If the note, or a second one that is to get the new text, is not where it was by then,
+  the document counts as failed, whether it was changed or renamed. The reason names the
+  old place, and the next pass looks for the note: to scan the vault again for each such
+  note would take minutes in a large one.
+- `status` and `reason` come back when a document cannot be read any more, also if the
+  user has removed them, as nobody would see otherwise why the text is missing.
+
+Known limits:
+
+- What somebody does with a second note while a pass is at work on its document may be
+  noticed only when the document changes again. If the note is moved just while the
+  document is renamed, its `new_text_from` can go on naming the old file. If it is moved
+  just while it gets a new text, there can be one second note more, above all in a linked
+  folder. What the user has written is never lost by it.
+- Passes of other users or on other computers do not see the lock. They can make a
+  second note too many then, but nothing is lost.
+- What another program saves in the instant between that last check and the replacing
+  or deleting of the file is lost, as with all notes that Notesmith saves.
+- If the user changes or removes `source_path`, or if the properties cannot be read,
+  nobody knows whose note it is: it stays untouched, and the document gets a new note,
+  which the report counts as `ingested`.
+- In a linked folder, which the scan does not enter, a second note is found by its name
+  only. After the user has renamed it, the next version makes one more. A first note that
+  is renamed there is not found either, and the document gets a new one. Nothing is lost.
+- No link can lead to a note with `#`, `^`, `|`, `[` or `]` in its path, in Obsidian
+  neither, so `belongs_to` is its path as text then.
+
+Rejected: merging both texts (there is no common ancestor to merge from, as the old
+document is gone), and adding `text_hash` to all old notes in one pass (it would
+save every note, also those that nobody needs to touch).
 
 ### 5. Processed-state is hash-based, not tag-based
 
@@ -129,7 +198,15 @@ append-only ledger at `raw/log.md`:
 ## [2026-07-15T09:12:00Z] ingest | ingested/talk.md | status=ingested | source=raw/talk.pdf | hash=abc123def456
 ```
 
-- **Status tokens:** `ingested | reingest | renamed | failed | unsupported`.
+- **Status tokens:** `ingested | reingest | kept | renamed | failed | unsupported`.
+  `kept` (§4a) ends with ` | new_text=` and the path of the second note. `failed`
+  ends with ` | reason=` and the error. Nothing counts as failed without a reason.
+- **The first field** is the note. If a document failed and it is not known
+  where its note is, it is the document.
+- **One entry is one line.** All values are escaped in one place: `|` is `\u{7c}`, a
+  line break `\n`, another control character `\u{…}`, and `\` is `\\`. All other names
+  are written as they are, as in older entries. If the last entry was cut off, the next
+  one still begins on its own line.
 - **Steady-state no-ops are not logged.** With a periodic scheduler (default 5
   min) an unchanged file recurs every tick; logging it would drown the signal
   and grow the append-only file unboundedly. `Unchanged` outcomes are therefore
@@ -216,7 +293,7 @@ invalidation, and `Embedder` / `VectorStore` choice.
 - The daemon stays lean; if ingestion falls behind, existing notes and vectors
   keep working and freshness degrades gracefully.
 - Generated notes are clearly identifiable (`source_path` + `source_hash`) and
-  safe to update in place on re-ingest.
+  safe to update in place on re-ingest, as additions of the user are kept (§4a).
 - A clear boundary is set: automatic ingestion produces clean text; **any
   agent-authored structuring is a separate, opt-in step**, preserving the ADR
   0015 no-daemon-LLM invariant.
