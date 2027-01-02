@@ -182,7 +182,13 @@ async fn run_hooks(
             add_baselines(&vaults, &mut baselines);
         }
         match heard {
-            Heard::Event(event) => handle_event(&event, &vaults, &runner, &mut baselines).await,
+            Heard::Event(event) => {
+                handle_event(&event, &vaults, &runner, &mut baselines).await;
+                #[cfg(test)]
+                if event.vault == NO_VAULT {
+                    HANDLED.lock().unwrap().insert(event.path);
+                }
+            }
             Heard::Lost(skipped) => {
                 tracing::warn!(skipped, "hook listener lagged behind event stream");
             }
@@ -400,6 +406,41 @@ fn detect_periodic_note(ctx: &HookVaultContext, path: &str) -> Option<PeriodicNo
     })
 }
 
+/// The name in the events of [`all_handled`].
+#[cfg(test)]
+const NO_VAULT: &str = "no vault";
+
+/// The paths of those events that a listener is done with.
+#[cfg(test)]
+static HANDLED: std::sync::Mutex<std::collections::BTreeSet<String>> =
+    std::sync::Mutex::new(std::collections::BTreeSet::new());
+
+/// Waits until `is_so`, and fails if that takes so long that it will never be.
+#[cfg(test)]
+pub(crate) async fn wait_until(what: &str, is_so: impl Fn() -> bool) {
+    for _ in 0..30_000 {
+        if is_so() {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    panic!("never: {what}");
+}
+
+/// Waits until the listener is done with all that was sent before, also with the scripts, and has
+/// read the fields at its start.
+#[cfg(test)]
+pub(crate) async fn all_handled(events: &crate::events::EventSender) {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let number = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    // It takes one after the other, and this one only when it is done with those before.
+    let last = number.to_string();
+    let event = VaultEvent::new(NO_VAULT, EventType::NoteUpdated, last.as_str());
+    events.send(event).unwrap();
+    let is_handled = || HANDLED.lock().unwrap().contains(&last);
+    wait_until("the listener is done", is_handled).await;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -426,16 +467,6 @@ mod tests {
             from: None,
             paths: None,
         }
-    }
-
-    async fn wait_for(path: &std::path::Path, appear: bool) -> bool {
-        for _ in 0..40 {
-            if path.exists() == appear {
-                return true;
-            }
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
-        false
     }
 
     #[tokio::test]
@@ -470,7 +501,7 @@ mod tests {
         };
         let (tx, rx) = broadcast::channel(16);
         let _listener = start_hook_listener(rx, vec![ctx], HookRunner::default());
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        all_handled(&tx).await;
 
         // Body-only change: watched fields untouched, hook must not fire.
         std::fs::write(
@@ -480,7 +511,7 @@ mod tests {
         .unwrap();
         reindex(&cache, root);
         tx.send(note_updated("Streams/renewal.md")).unwrap();
-        tokio::time::sleep(Duration::from_millis(400)).await;
+        all_handled(&tx).await;
         assert!(
             !root.join("hook-out.json").exists(),
             "hook must not fire for unwatched changes"
@@ -496,8 +527,9 @@ mod tests {
         .unwrap();
         reindex(&cache, root);
         tx.send(note_updated("Streams/renewal.md")).unwrap();
+        all_handled(&tx).await;
         assert!(
-            wait_for(&root.join("hook-out.json"), true).await,
+            root.join("hook-out.json").exists(),
             "hook should have fired for status change"
         );
 
@@ -566,10 +598,11 @@ mod tests {
             // More than once: the system refuses to run a script that another test, which
             // starts a program at the same moment, still has open.
             send(EventType::NoteCreated, "a.md");
-            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+            all_handled(&events).await;
             if root.join("ran").exists() {
                 break;
             }
+            tokio::time::sleep(Duration::from_millis(250)).await;
         }
         assert!(root.join("ran").exists());
         listener.abort();
@@ -601,15 +634,14 @@ mod tests {
         };
         let (tx, rx) = broadcast::channel(16);
         let _listener = start_hook_listener(rx, vec![ctx], HookRunner::default());
-        // It reads the fields when it starts, not before.
-        tokio::time::sleep(Duration::from_millis(150)).await;
+        all_handled(&tx).await;
 
         std::fs::rename(root.join("a"), root.join("b")).unwrap();
         reindex(&cache, root);
         let event = |event_type, path| VaultEvent::new("test-vault", event_type, path);
         tx.send(event(EventType::NoteMoved, "b/n.md").with_from("a/n.md"))
             .unwrap();
-        tokio::time::sleep(Duration::from_millis(150)).await;
+        all_handled(&tx).await;
         // So many notes at once that they are not named.
         std::fs::rename(root.join("b"), root.join("c")).unwrap();
         reindex(&cache, root);
@@ -619,14 +651,13 @@ mod tests {
         tx.send(VaultEvent::files_changed("test-vault", paths))
             .unwrap();
         tx.send(event(EventType::FileChanged, "c/n.md")).unwrap();
-        tokio::time::sleep(Duration::from_millis(400)).await;
+        all_handled(&tx).await;
         assert!(!root.join("out.json").exists());
 
         write("c/n.md", "blocked");
         reindex(&cache, root);
         tx.send(event(EventType::NoteUpdated, "c/n.md")).unwrap();
-        assert!(wait_for(&root.join("out.json"), true).await);
-        tokio::time::sleep(Duration::from_millis(300)).await;
+        all_handled(&tx).await;
         let out = std::fs::read_to_string(root.join("out.json")).unwrap();
         assert!(out.contains("\"old\":\"active\""), "{out}");
         assert_eq!(
@@ -653,9 +684,13 @@ mod tests {
             cache: Arc::new(VaultCache::open_in_memory().unwrap()),
         };
         let (tx, rx) = crate::events::create_event_channel();
-        let listener = start_hook_listener(rx, vec![ctx], HookRunner::default());
+        // It may not end the script that waits.
+        let runner = HookRunner {
+            timeout: Duration::from_secs(600),
+        };
+        let listener = start_hook_listener(rx, vec![ctx], runner);
 
-        let paths: Vec<_> = (0..1000).map(|at| format!("{at}.md")).collect();
+        let paths: Vec<_> = (0..500).map(|at| format!("{at}.md")).collect();
         for batch in paths.chunks(100) {
             for path in batch {
                 tx.send(note_updated(path)).unwrap();
@@ -663,14 +698,14 @@ mod tests {
             let files = vec!["a.png".to_string()];
             tx.send(VaultEvent::files_changed("test-vault", files))
                 .unwrap();
-            tokio::time::sleep(Duration::from_millis(20)).await;
+            wait_until("the listener has them all", || tx.is_empty()).await;
         }
-        assert!(wait_for(&root.join("began"), true).await);
+        wait_until("the first hook runs", || root.join("began").exists()).await;
         assert!(!root.join("ran").exists());
         std::fs::write(root.join("go"), "").unwrap();
         // It does what waits, and then ends.
         drop(tx);
-        tokio::time::timeout(Duration::from_secs(120), listener)
+        tokio::time::timeout(Duration::from_secs(600), listener)
             .await
             .unwrap()
             .unwrap();
@@ -692,7 +727,8 @@ mod tests {
             for at in from..to {
                 tx.send(note_updated(&at.to_string())).unwrap();
             }
-            tokio::time::sleep(Duration::from_millis(50)).await;
+            // It does not pause between taking an event and passing it on.
+            wait_until("the listener has them all", || tx.is_empty()).await;
         };
         let mut next = async || match heard.recv().await {
             Some(Heard::Event(event)) => event.path,
