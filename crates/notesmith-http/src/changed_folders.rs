@@ -360,6 +360,8 @@ impl Follower {
             });
             announced.insert(path, hash.map(String::as_str));
         }
+        // It may have been replaced since, and nobody hears of this under its name then.
+        let _writing = self.writing()?;
         // If this fails, some are announced twice.
         if let Err(error) = self.cache.announced(&self.vault_name, &announced) {
             tracing::warn!(reason = %error, "could not look up the notes that were touched");
@@ -2134,7 +2136,7 @@ mod tests {
         let vault = Vault::read(&[("n.md", "word")]);
         let before = vault.indexed().await;
         write(&vault.root, "new.md", "word");
-        let follower = Follower::new(&vault.state, "v").await.unwrap();
+        let mut follower = Follower::new(&vault.state, "v").await.unwrap();
         let changed = Changed {
             folders: ["".to_string()].into(),
             ..Changed::default()
@@ -2142,6 +2144,23 @@ mod tests {
         follower.watcher_state.set_replaced(true).await;
         follower.follow(&changed).unwrap_err();
         assert_eq!(vault.indexed().await, before);
+        follower.watcher_state.set_replaced(false).await;
+
+        // It is replaced just after its indexes have the note, and nobody hears of that.
+        let mut events = follower.event_tx.subscribe();
+        let watcher_state = follower.watcher_state.clone();
+        follower.meanwhile = Box::new(move |step| {
+            if step == Step::Applied {
+                let watcher_state = watcher_state.clone();
+                let replace = move || {
+                    let runtime = tokio::runtime::Runtime::new().unwrap();
+                    runtime.block_on(watcher_state.set_replaced(true));
+                };
+                std::thread::spawn(replace).join().unwrap();
+            }
+        });
+        follower.follow(&changed).unwrap_err();
+        assert!(events.try_recv().is_err());
         follower.watcher_state.set_replaced(false).await;
 
         // What is written already is waited for.

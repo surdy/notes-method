@@ -1,8 +1,8 @@
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap},
+    collections::{BTreeSet, HashMap},
     fs,
     path::{Component, Path as StdPath, PathBuf},
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::Arc,
 };
 
 use axum::{
@@ -22,10 +22,12 @@ use notesmith_vault::{
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
+use tokio::sync::{Mutex, MutexGuard};
 
 use crate::changed_folders::{Changed, Follower, in_place};
 use crate::events::{self, EventBuffer, EventSender, EventType, VaultEvent};
 use crate::server::SharedAppState;
+use crate::watcher::WatcherState;
 
 use super::helpers::{
     WriteNoteResponse, build_note_document, change_note, internal_error,
@@ -857,6 +859,7 @@ pub async fn move_note(
     Path((vault_name, note_path)): Path<(String, String)>,
     Json(request): Json<MoveNoteRequest>,
 ) -> Result<Json<MoveNoteResponse>, (StatusCode, Json<Value>)> {
+    let _turn = one_at_a_time().await;
     let vault = Renaming::of(&state, vault_name).await?;
     in_place(|| move_note_in(&vault, note_path, request))
 }
@@ -868,8 +871,7 @@ fn move_note_in(
 ) -> Result<Json<MoveNoteResponse>, (StatusCode, Json<Value>)> {
     let from = VaultPath::new(note_path);
     let to = VaultPath::new(request.destination);
-    let _turn = one_at_a_time(&vault.root);
-    let known = known_before_move(vault);
+    let known = known_before_move(vault)?;
     NativeVaultEngine
         .move_path(&vault.root, &from, &to)
         .map_err(note_error)?;
@@ -889,11 +891,13 @@ fn move_note_in(
 }
 
 /// What a rename or a move needs of a vault. It reads all notes, and the drive can hang. So it does not hold the state meanwhile, for which
-/// everybody waits.
+/// everybody waits. If the vault is removed or replaced in that time, what has begun ends in the folder where it began: with only a part of
+/// the links updated, the others would lead nowhere. A vault that has the name then hears nothing of it.
 struct Renaming {
     vault_name: String,
     root: PathBuf,
     cache: Arc<VaultCache>,
+    watcher_state: WatcherState,
     event_tx: EventSender,
     event_buffer: Arc<EventBuffer>,
 }
@@ -905,12 +909,10 @@ impl Renaming {
     ) -> Result<Self, (StatusCode, Json<Value>)> {
         let state = state.read().await;
         let Some(vault) = state.vaults.get(&vault_name) else {
-            return Err((
-                StatusCode::NOT_FOUND,
-                Json(json!({ "error": format!("vault not found: {vault_name}") })),
-            ));
+            return Err(vault_not_found(&vault_name));
         };
         Ok(Self {
+            watcher_state: vault.watcher_state.clone(),
             root: vault.root.clone(),
             cache: vault.cache.clone(),
             event_tx: state.event_tx.clone(),
@@ -920,41 +922,51 @@ impl Renaming {
     }
 
     fn has_moved_to(&self, path: &str) {
+        let Ok(_writing) = self.watcher_state.writing() else {
+            tracing::info!(vault = %self.vault_name, "the vault was removed or replaced during a rename in it");
+            return;
+        };
         let event = VaultEvent::new(&self.vault_name, EventType::NoteMoved, path);
         events::emit(&self.event_tx, &self.event_buffer, event);
     }
 }
 
-/// Renames and moves in a vault come one after the other, each with its links. Otherwise one of them would write links to where the other
-/// one has just taken the note away. Do not wait for anything else with it.
-fn one_at_a_time(root: &StdPath) -> MutexGuard<'static, ()> {
-    static TURNS: Mutex<BTreeMap<PathBuf, &'static Mutex<()>>> = Mutex::new(BTreeMap::new());
-    #[cfg(test)]
-    crate::changed_folders::hanging::ask("rename", root);
-    let turn: &'static Mutex<()> = TURNS
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .entry(root.to_path_buf())
-        .or_insert_with(|| Box::leak(Box::default()));
-    in_place(|| turn.lock().unwrap_or_else(PoisonError::into_inner))
+/// Renames and moves come one after the other in all vaults, each with its links. Otherwise one of them would write links to where the other
+/// one has just taken the note away. Two vaults can have the same files, through links on the disk or as one is in the other. So a drive
+/// that hangs holds up the renames in all vaults, but nothing else.
+async fn one_at_a_time() -> MutexGuard<'static, ()> {
+    static TURN: Mutex<()> = Mutex::const_new(());
+    TURN.lock().await
 }
 
 /// Obsidian writes links with these all the same, but none of them leads to the note.
 const NOT_IN_LINKS: [char; 4] = ['#', '^', '[', ']'];
 
-/// Without the index, links by title and those in files outside of the vault are not looked at, but all others are updated.
-fn known_before_move(vault: &Renaming) -> Known {
+/// Without the index, links by title and those in files outside of the vault are not looked at, but all others are updated. An error if the
+/// index belongs to another vault by now. Nothing has moved then.
+fn known_before_move(vault: &Renaming) -> Result<Known, (StatusCode, Json<Value>)> {
+    #[cfg(test)]
+    crate::changed_folders::hanging::ask("rename", &vault.root);
     let links_on_disk = links_on_disk(&vault.root);
+    let writing = vault.watcher_state.writing();
+    let _writing = writing.map_err(|_| vault_not_found(&vault.vault_name))?;
     let known = vault
         .cache
         .known_before_move(&vault.vault_name, links_on_disk.clone());
-    known.unwrap_or_else(|error| {
+    Ok(known.unwrap_or_else(|error| {
         tracing::warn!("could not ask the index for links before a move: {error}");
         Known {
             links_on_disk,
             ..Known::default()
         }
-    })
+    }))
+}
+
+fn vault_not_found(vault_name: &str) -> (StatusCode, Json<Value>) {
+    (
+        StatusCode::NOT_FOUND,
+        Json(json!({ "error": format!("vault not found: {vault_name}") })),
+    )
 }
 
 /// After notes or folders moved from the first path to the second. They stay there whatever becomes of the links. Also
@@ -964,6 +976,8 @@ fn update_links(
     moved: &[(&str, &str)],
     known: &Known,
 ) -> (LinksAnswer, Vec<String>) {
+    #[cfg(test)]
+    crate::changed_folders::hanging::ask("links", vault_root);
     let error = |text: &str| {
         let answer = LinksAnswer {
             links_error: Some(text.to_string()),
@@ -1003,6 +1017,7 @@ pub async fn rename_note(
     Path((vault_name, note_path)): Path<(String, String)>,
     Json(request): Json<RenameNoteRequest>,
 ) -> Result<Json<RenameNoteResponse>, (StatusCode, Json<Value>)> {
+    let _turn = one_at_a_time().await;
     let vault = Renaming::of(&state, vault_name).await?;
     in_place(|| rename_note_in(&vault, note_path, request))
 }
@@ -1048,8 +1063,7 @@ fn rename_note_in(
         }));
     }
 
-    let _turn = one_at_a_time(&vault.root);
-    let known = known_before_move(vault);
+    let known = known_before_move(vault)?;
     rename_new(&from_abs, &to_abs)
         .map_err(|error| rename_error(error, "a note with that name already exists", &to))?;
 
@@ -1065,6 +1079,8 @@ pub async fn rename_folder(
     Path((vault_name, folder_path)): Path<(String, String)>,
     Json(request): Json<RenameFolderRequest>,
 ) -> Result<Json<RenameFolderResponse>, (StatusCode, Json<Value>)> {
+    // First, as others wait for the follower to save a note.
+    let _turn = one_at_a_time().await;
     // The watcher waits until the folder, its note and the indexes have the new name.
     let follower = Follower::new(&state, &vault_name).await;
     let vault = Renaming::of(&state, vault_name).await?;
@@ -1123,8 +1139,7 @@ fn rename_folder_in(
         }
     }
 
-    let _turn = one_at_a_time(&vault.root);
-    let known = known_before_move(vault);
+    let known = known_before_move(vault)?;
     rename_new(&from_abs, &to_abs)
         .map_err(|error| rename_error(error, "destination folder already exists", &to))?;
 

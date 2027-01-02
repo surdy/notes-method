@@ -24,7 +24,7 @@ impl Random {
     }
 }
 
-const FOLDERS: [&str; 8] = [
+const FOLDERS: [&str; 9] = [
     "",
     "",
     ".hidden/",
@@ -33,9 +33,10 @@ const FOLDERS: [&str; 8] = [
     "cafe\u{301}/",
     "a/b c/",
     "A/",
+    "100%/",
 ];
-/// Two are the same but for the form of the accent, and two but for the capitals.
-const NAMES: [&str; 8] = [
+/// Two are the same but for the form of the accent, two but for the capitals, and two if `%20` is read.
+const NAMES: [&str; 10] = [
     "Foo",
     "foo",
     "Bar",
@@ -44,6 +45,8 @@ const NAMES: [&str; 8] = [
     "x (y) & z",
     "New",
     "it's",
+    "b c",
+    "b%20c",
 ];
 const TITLES: [&str; 4] = ["Alias", "alias", "Foo", "B\u{fc}cher"];
 
@@ -96,6 +99,7 @@ fn link(random: &mut Random) -> String {
         "cafe\u{301}/",
         "a/b c/",
         "a/b\u{a0}c/",
+        "100%/",
     ]);
     let name = match random.below(5) {
         0 => random.of(&TITLES),
@@ -105,7 +109,8 @@ fn link(random: &mut Random) -> String {
     if random.below(12) == 0 {
         return format!("![[{folder}pic.png]]");
     }
-    match random.below(8) {
+    match random.below(9) {
+        _ if random.below(10) == 0 => "[a](100%/Foo.md)".to_string(),
         0 => format!("![[{path}#h]]"),
         1 => format!("[[{path}.md|b]]"),
         2 => format!("[a](<{path}.md>)"),
@@ -120,6 +125,7 @@ fn link(random: &mut Random) -> String {
                 .replace('/', "&sol;")
                 .replace('o', "&#111;")
         ),
+        5 => format!("![a]({}.md)", path.replace(' ', "%20")),
         _ => format!("[[{path}]]"),
     }
 }
@@ -132,7 +138,9 @@ fn note(random: &mut Random) -> String {
             text += &format!("title: {}\n", random.of(&TITLES));
         }
         let value = format!("see {} and {}", link(random), link(random));
-        text += &match random.below(3) {
+        text += &match random.below(4) {
+            // An address counts only if there is nothing else.
+            3 => format!("up: '{}'\n", link(random).replace('\'', "''")),
             0 => format!("up: '{}'\n", value.replace('\'', "''")),
             1 => format!(
                 "up: \"{}\"\n",
@@ -201,6 +209,13 @@ fn each_link_leads_where_it_did_or_its_note_is_named() {
             fs::write(root.join(&path), note(random)).unwrap();
             notes.insert(path);
         }
+        if random.below(6) == 0 {
+            for path in ["100%/Foo.md", "100%/b%20c.md"] {
+                fs::create_dir_all(root.join("100%")).unwrap();
+                fs::write(root.join(path), note(random)).unwrap();
+                notes.insert(path.to_string());
+            }
+        }
         if random.below(2) == 0 {
             fs::write(root.join("pic.png"), "").unwrap();
         }
@@ -216,6 +231,11 @@ fn each_link_leads_where_it_did_or_its_note_is_named() {
         } else {
             let to = format!("{}{}.md", random.of(&FOLDERS), random.of(&NAMES));
             (random.of(&notes).to_string(), to)
+        };
+        // To a name that needs a code in an address, which another note can have in its name.
+        let (from, to) = match notes.contains(&"100%/Foo.md") && random.below(2) == 0 {
+            true => ("100%/Foo.md".to_string(), "100%/b c.md".to_string()),
+            false => (from, to),
         };
         #[cfg(unix)]
         std::os::unix::fs::symlink("a", root.join("to a")).unwrap();

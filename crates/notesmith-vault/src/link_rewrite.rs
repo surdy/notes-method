@@ -132,6 +132,7 @@ const MOST_NAMES: usize = 20;
 
 const NO_NAME: &str = "a link in it cannot say where it leads now";
 const BY_TITLE: &str = "a link in it by title leads to another note now";
+const READ_IN_ANOTHER_WAY: &str = "with the new name its links would be read in another way";
 
 impl Move {
     /// With all files. `titles` has the old path and the title of each note that has one in its properties, and `new_titles` the same with
@@ -226,7 +227,7 @@ impl Move {
         if old == new && !paths.iter().any(can_change) {
             return Vec::new();
         }
-        let links = |text| Links::of(text).and_then(Links::all);
+        let links = |text| Links::of(text).and_then(|it| it.all());
         let (Ok(old), Ok(new)) = (links(old), links(new)) else {
             return paths.to_vec();
         };
@@ -600,18 +601,48 @@ impl Note<'_> {
     }
 
     fn rewrite(&self, content: &str) -> Result<Rewritten, String> {
+        let old = Links::of(content)?;
+        let mut left = BTreeSet::new();
+        for _ in 0..MAX_TRIES {
+            let wrong = match self.rewrite_without(content, &old, &left)? {
+                Ok(new) => return Ok(new),
+                Err(wrong) => wrong,
+            };
+            left.extend(wrong);
+        }
+        Err(READ_IN_ANOTHER_WAY.to_string())
+    }
+
+    /// Links that are in `left` stay, by their number in `Links::all`. If others would lead elsewhere in the new text, they are the error.
+    fn rewrite_without(
+        &self,
+        content: &str,
+        old: &Links,
+        left: &BTreeSet<usize>,
+    ) -> Result<Result<Rewritten, Vec<usize>>, String> {
         let mut result = Rewritten {
             text: content.to_string(),
             links: 0,
             left: None,
         };
-        let old = Links::of(content)?;
         let mut edits = Vec::new();
-        let mut edit =
-            |place: &LinkPlace, text: &str, edits: &mut Vec<_>| match self.edit(place, text) {
-                Ok(edit) => edits.extend(edit),
-                Err(reason) => result.left = Some(reason),
+        let mut number = 0;
+        let mut changed = Vec::new();
+        let mut edit = |place: &LinkPlace, text: &str, edits: &mut Vec<_>| {
+            let edit = match self.edit(place, text) {
+                Ok(Some(_)) if left.contains(&number) => Err(NO_NAME),
+                edit => edit,
             };
+            match edit {
+                Ok(Some(edit)) => {
+                    changed.push(number);
+                    edits.push(edit);
+                }
+                Ok(None) => {}
+                Err(reason) => result.left = Some(reason),
+            }
+            number += 1;
+        };
         for place in &old.in_body {
             edit(place, content, &mut edits);
         }
@@ -645,10 +676,13 @@ impl Note<'_> {
         if !edits.is_empty() {
             edits.sort_by_key(|(range, _)| range.start);
             let new = replaced(content, &edits);
-            self.check(&old, &wanted, &new)?;
+            let wrong = self.check(old, &wanted, &changed, &new)?;
+            if !wrong.is_empty() {
+                return Ok(Err(wrong));
+            }
             (result.text, result.links) = (new, edits.len());
         }
-        Ok(result)
+        Ok(Ok(result))
     }
 
     /// Whether a link that says the same as before leads elsewhere now, if it led to a file.
@@ -703,19 +737,32 @@ impl Note<'_> {
         written(place, &name, text).map(Some).ok_or(NO_NAME)
     }
 
-    /// Reads the new text again: it has to have the same links, and each leads where it should. All else in the properties is the same.
-    fn check(&self, old: &Links, wanted: &[Told], new: &str) -> Result<(), String> {
+    /// Reads the new text again: it has to have the same links, and all else in the properties is the same. Returns which of the links in
+    /// `changed` do not lead where they should, as the index reads them. In an address with a wrong `%`, for one, `%20` is no space.
+    fn check(
+        &self,
+        old: &Links,
+        wanted: &[Told],
+        changed: &[usize],
+        new: &str,
+    ) -> Result<Vec<usize>, String> {
         let new = Links::of(new)?;
-        let is_same = |old: &LinkPlace, new: &LinkPlace| {
-            // One that cannot be right stays.
-            old.file == new.file || self.leads(old, new)
-        };
-        let is_right = old.in_body.len() == new.in_body.len()
-            && (old.in_body.iter().zip(&new.in_body)).all(|(old, new)| is_same(old, new))
-            && new.values.iter().map(|it| &it.told).eq(wanted);
-        is_right
-            .then_some(())
-            .ok_or_else(|| "with the new name its links would be read in another way".to_string())
+        let has_same_values = new.values.iter().map(|it| &it.told).eq(wanted);
+        let (old, new) = (old.all()?, new.all()?);
+        let mut wrong = Vec::new();
+        let mut is_same = has_same_values && old.len() == new.len();
+        for (number, (old, new)) in old.iter().zip(&new).enumerate() {
+            if changed.binary_search(&number).is_ok() {
+                if !self.leads(old, new) {
+                    wrong.push(number);
+                }
+            } else {
+                is_same &= old.file == new.file;
+            }
+        }
+        is_same
+            .then_some(wrong)
+            .ok_or_else(|| READ_IN_ANOTHER_WAY.to_string())
     }
 }
 
@@ -761,8 +808,8 @@ impl Links {
     }
 
     /// Also those in the properties.
-    fn all(self) -> Result<Vec<LinkPlace>, String> {
-        let mut all = self.in_body;
+    fn all(&self) -> Result<Vec<LinkPlace>, String> {
+        let mut all = self.in_body.clone();
         for value in &self.values {
             if let Told::Text(text) = &value.told {
                 let links = file_links_in(text).map_err(|it| it.to_string())?;

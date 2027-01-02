@@ -460,3 +460,66 @@ fn addresses_with_a_wrong_percent_sign() {
     let new = rewritten(&["pic%.png", "n.md"], "pic%.png", "b c.png", "n.md", text);
     assert_eq!(new, Ok(text.replace("pic%", "b%20c")));
 }
+
+/// In an address with a wrong `%`, what stands for a space, for one, is read as it is written, and there can be a file with that name.
+#[test]
+fn a_new_name_in_an_address_with_a_wrong_percent_sign() {
+    let names = [
+        ("b c", "b%20c"),
+        ("b%c", "b%25c"),
+        ("b(c", "b%28c"),
+        ("b`c", "b%60c"),
+        ("b\"c", "b%22c"),
+        ("b\\c", "b%5Cc"),
+        ("b>c", "b%3Ec"),
+        ("b&amp;c", "b&%61mp;c"),
+    ];
+    for folder in ["100%", "a%zz", "%C3", "%ff/a b"] {
+        for (name, code) in names {
+            for ending in ["md", "png"] {
+                let (from, to) = (
+                    format!("{folder}/Foo.{ending}"),
+                    format!("{folder}/{name}.{ending}"),
+                );
+                let literal = format!("{folder}/{code}.{ending}");
+                let files = [from.as_str(), "n.md", "Other.md", &literal];
+                let moved = |path: &&str| Moved {
+                    from: Some(path.to_string()),
+                    to: Some(if *path == from { &to } else { *path }.to_string()),
+                };
+                for with_others in [true, false] {
+                    let files = &files[..if with_others { 4 } else { 3 }];
+                    let files = Move::new(files.iter().map(moved).collect(), &[], &[]);
+                    let property = format!("---\na: '[x](<{from}>)'\nb: '[[{from}]]'\n---\n");
+                    let picture = format!("![x](<{from}>) and [[{from}]]");
+                    for text in [property, picture] {
+                        let new = files.rewrite("n.md", &text).unwrap();
+                        // The other link in the same note is updated all the same.
+                        let wanted = text.replace(&format!("[[{from}]]"), &format!("[[{to}]]"));
+                        if new.left.is_some() {
+                            assert_eq!((new.text, new.links), (wanted, 1), "{text}");
+                        } else {
+                            // Nothing in the name needs a code there.
+                            let written = text.replace(&from, &to);
+                            assert_eq!((new.text, new.links), (written, 2), "{text}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let text = "---\na: '[x](100%/Foo.md)'\n---\n![](100%/Foo.md) [[Foo]]";
+    for files in [
+        &["100%/Foo.md", "n.md", "100%/b%20c.md"][..],
+        &["100%/Foo.md", "n.md"],
+    ] {
+        let moved = |path: &&str| Moved {
+            from: Some(path.to_string()),
+            to: Some(path.replace("Foo", "b c")),
+        };
+        let files = Move::new(files.iter().map(moved).collect(), &[], &[]);
+        let new = files.rewrite("n.md", text).unwrap();
+        assert!(new.left.is_some());
+        assert_eq!(new.text, text.replace("[[Foo]]", "[[b c]]"));
+    }
+}
