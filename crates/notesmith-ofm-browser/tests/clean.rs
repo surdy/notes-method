@@ -1382,6 +1382,56 @@ fn what_starts_again_before_what_is_left_out_is_around_what_is_behind_it() {
     }
 }
 
+/// By Chromium, WebKit and Firefox, as html5ever does not know all of them.
+#[test]
+fn what_a_browser_starts_again_before() {
+    let with = |gone: &str| {
+        page(&format!(
+            "<div><p><b>a</p>{gone}<textarea>x</textarea>y<wbr>"
+        ))
+    };
+    let again = with("<wbr>").replacen("<wbr>", "", 1);
+    assert!(again.contains("</p><b><textarea>x</textarea>y"), "{again}");
+    for gone in LEFT_OUT.into_iter().chain([
+        "<xmp>c</xmp>",
+        "<keygen>",
+        "<nobr></nobr>",
+        "<applet></applet>",
+        "<b is=x>c</b>",
+    ]) {
+        assert_eq!(with(gone), again, "{gone}");
+    }
+    let not = with("");
+    assert!(not.contains("</p><textarea>x</textarea><b>y"), "{not}");
+    for gone in [
+        "<listing></listing>",
+        "<rb></rb>",
+        "<rtc></rtc>",
+        "<search></search>",
+        "<form></form>",
+        "<dialog></dialog>",
+        "<noscript></noscript>",
+        "<iframe></iframe>",
+        "<script></script>",
+        "<style></style>",
+        "<template></template>",
+        "<param>",
+        "<track>",
+        "<link>",
+        "<meta>",
+        "<div is=x>c</div>",
+        "</x>",
+        "<!-- c -->",
+    ] {
+        assert_eq!(with(gone), not, "{gone}");
+    }
+    // Where nothing does that, a table is still alone in its paragraph.
+    let with = |gone: &str| page(&format!("<div><p><table><tr><td>c</table>{gone}</p></div>"));
+    for gone in LEFT_OUT {
+        assert_eq!(with(gone), with(""), "{gone}");
+    }
+}
+
 /// The same for what the writer makes, and what is another thing on our page: as behind a `wbr`, which is there.
 #[test]
 fn what_starts_again_is_around_what_the_writer_makes() {
@@ -1399,7 +1449,14 @@ fn what_starts_again_is_around_what_the_writer_makes() {
         "\n\n<textarea>x</textarea>",
         "\n\n$x$ and a[^1]\n\n[^1]: b",
     ] {
-        for around in ["<div><p><b>a</p>", "<div><p><i><b>a</p></div>", "<div><b>a"] {
+        for around in [
+            "<div><p><b>a</p>",
+            "<div><p><i><b>a</p></div>",
+            "<div><b>a",
+            "<div><p><b>a</p><p><table><tr><td>c</table>",
+            "<p><b>a</p><p><table><tr><td>c</table>",
+            "<table><tr><td>c<tr><b>a<tr>",
+        ] {
             for left_out in LEFT_OUT {
                 let with = |it: &str| page(&format!("{around}{it}{behind}"));
                 // As long, so that the places in the note are the same.

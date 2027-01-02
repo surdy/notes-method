@@ -2035,13 +2035,12 @@ impl<'p> Cleaner<'p> {
     /// Before something in a text that does not go on the page. For a browser it is there: what is still open though its block has ended
     /// starts again before it, and all that follows is in that.
     fn leave_out(&mut self) {
-        if self.open.is_in_select() || self.open.count_waiting() == 0 {
+        if self.open.count_waiting() == 0 {
             return;
         }
         if self.is_behind_table() || self.is_beside_table() {
             self.lone_in_paragraph(false);
         }
-        self.others += usize::from(self.is_outermost());
         self.before_text(false);
     }
 
