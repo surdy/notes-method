@@ -290,12 +290,6 @@ async fn add_vault_live_within(
     budget: WaitBudget,
 ) -> anyhow::Result<Loaded> {
     let loaded = load_or_explain(state, vault_watchers, vault_name, vault_path, budget).await;
-    #[cfg(test)]
-    if loaded.is_err() {
-        let path = vault_path.to_path_buf();
-        let ask = move || crate::changed_folders::hanging::ask("failed", &path);
-        tokio::task::spawn_blocking(ask).await?;
-    }
     let (problems, config_path) = {
         let state = state.read().await;
         let problems = state.vault_problems.clone();
@@ -305,22 +299,9 @@ async fn add_vault_live_within(
         Err(_) => path_in_config(&config_path, vault_name).await,
         Ok(_) => Ok(None),
     };
-    // Someone else may have loaded it from the same folder. That makes up for a failure only if
-    // the folder is there now: it may have gone again, and the vault is not unloaded yet.
-    let cache = match &loaded {
-        Err(_) => live_cache(state, vault_name, vault_path).await,
-        Ok(_) => None,
-    };
-    let cache = match cache {
-        Some(cache) => {
-            let checked = problems.check_there(vault_name, vault_path, &cache).await;
-            checked.is_ok().then_some(cache)
-        }
-        None => None,
-    };
     let _turn = problems.config_turn().await;
-    let live = live_cache(state, vault_name, vault_path).await;
-    let is_served = live.is_some();
+    let live = live(state, vault_name).await;
+    let is_served = live.is_some_and(|(root, _)| root == vault_path);
     let loaded = loaded.or_else(|error| {
         let is_other = |path: anyhow::Result<Option<PathBuf>>| {
             path.is_ok_and(|path| path.as_deref() != Some(vault_path))
@@ -329,10 +310,7 @@ async fn add_vault_live_within(
             // Why it failed is no news about the folder that the configuration has now.
             return Ok(Loaded::Outdated);
         }
-        match (cache, live) {
-            (Some(checked), Some(live)) if Arc::ptr_eq(&checked, &live) => Ok(Loaded::AlreadyLive),
-            _ => Err(error),
-        }
+        Err(error)
     });
     match &loaded {
         // It may have been replaced again, and then there can be something newer about it.
@@ -461,17 +439,6 @@ async fn live(state: &SharedAppState, vault_name: &str) -> Option<(PathBuf, Watc
     let state = state.read().await;
     let live = state.vaults.get(vault_name)?;
     Some((live.root.clone(), live.watcher_state.clone()))
-}
-
-/// The cache of the vault if it is served from this folder.
-async fn live_cache(
-    state: &SharedAppState,
-    vault_name: &str,
-    vault_path: &Path,
-) -> Option<Arc<VaultCache>> {
-    let state = state.read().await;
-    let live = state.vaults.get(vault_name)?;
-    (live.root == vault_path).then(|| live.cache.clone())
 }
 
 async fn load_and_insert(
@@ -2288,54 +2255,35 @@ mod tests {
         }
     }
 
-    /// Two load a vault at once, and the folder is not there for the one that ends last.
+    /// The configuration has another folder for a moment, just when it is looked at.
     #[tokio::test]
-    async fn a_failed_load_says_nothing_about_a_vault_only_if_its_folder_is_there() {
-        use crate::changed_folders::{Follower, hanging::Hanging};
+    async fn a_failed_load_is_told_if_the_configuration_has_its_folder_again() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let (mut config, state, watchers) = unserved_vault(temp_dir.path());
+        let path = config.vaults["work"].path.clone();
+        fs::remove_dir_all(&path).unwrap();
+        let (problems, config_path) = {
+            let state = state.read().await;
+            (
+                state.vault_problems.clone(),
+                state.global_config_path.clone(),
+            )
+        };
+        config.vaults.get_mut("work").unwrap().path = temp_dir.path().join("other");
+        config.save_to(&config_path).unwrap();
 
-        for is_gone_again in [false, true] {
-            let temp_dir = tempfile::tempdir().unwrap();
-            let root = fs::canonicalize(temp_dir.path()).unwrap();
-            let (config, state, watchers) = unserved_vault(&root);
-            let (path, away) = (config.vaults["work"].path.clone(), root.join("away"));
-            let problem = async || state.read().await.vault_problems.message("work");
-
-            fs::rename(&path, &away).unwrap();
-            let hanging = Hanging::new("failed", &path);
-            let load = tokio::spawn({
-                let (state, watchers, path) = (state.clone(), watchers.clone(), path.clone());
-                async move { add_vault_live(&state, &watchers, "work", &path).await }
-            });
-            hanging.reached().await;
-            fs::rename(&away, &path).unwrap();
-            let loaded = add_vault_live(&state, &watchers, "work", &path).await;
-            assert_eq!(loaded.unwrap(), Loaded::Added);
-
-            if !is_gone_again {
-                drop(hanging);
-                assert_eq!(load.await.unwrap().unwrap(), Loaded::AlreadyLive);
-                assert_eq!(problem().await, None);
-                assert_eq!(notes_status(&state, "work").await, 200);
-                continue;
-            }
-            // Such as of a request that takes long. The vault cannot be unloaded meanwhile.
-            let turn = Follower::new(&state, "work").await;
-            assert!(turn.is_some());
-            fs::rename(&path, &away).unwrap();
-            drop(hanging);
-            load.await.unwrap().unwrap_err();
-            look(&state, &watchers).await;
-            assert!(state.read().await.vaults.contains_key("work"));
-            assert!(problem().await.unwrap().contains("does not exist"));
-
-            drop(turn);
-            look(&state, &watchers).await;
-            assert!(state.read().await.vaults.is_empty());
-            fs::rename(&away, &path).unwrap();
-            look(&state, &watchers).await;
-            assert_eq!(problem().await, None);
-            assert_eq!(notes_status(&state, "work").await, 200);
-        }
+        let turn = problems.config_turn().await;
+        let load = tokio::spawn({
+            let (state, watchers, path) = (state.clone(), watchers.clone(), path.clone());
+            async move { add_vault_live(&state, &watchers, "work", &path).await }
+        });
+        // If it has not come to the turn by then, it finds the same.
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        config.vaults.get_mut("work").unwrap().path = path;
+        config.save_to(&config_path).unwrap();
+        drop(turn);
+        load.await.unwrap().unwrap_err();
+        assert!(problems.message("work").is_some());
     }
 
     async fn wait_for_notes(state: &SharedAppState, vault_name: &str, status: u16) {
