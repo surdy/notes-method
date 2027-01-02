@@ -14,14 +14,15 @@
 
 use crate::Refusal;
 use crate::chars::is_white_space;
-use crate::entity::{Rules, decoded, is_in_entity, open_end};
+use crate::entity::{self, Rules, decoded, is_in_entity, open_end};
 use crate::footnote::Number;
 use crate::html::{
     COPY_BUTTON, Html, is_letter_from_right, is_program, length_shown, move_back, without_blanks,
 };
 use crate::maths;
+use crate::moved;
 use crate::open::{self, Element, Elements, End, Insertion};
-use crate::source::offset;
+use crate::source::{Steps, offset};
 use crate::style::Style;
 use std::borrow::Cow;
 use std::ops::Range;
@@ -396,7 +397,7 @@ fn is_program_as_media(address: &str) -> bool {
     is_program(without_blanks(address)) && !address.starts_with("data:")
 }
 
-fn is_space(character: char) -> bool {
+pub(crate) fn is_space(character: char) -> bool {
     matches!(character, '\t' | '\n' | '\u{c}' | '\r' | ' ')
 }
 
@@ -425,6 +426,9 @@ const OF_HEAD: [&str; 11] = [
 const EMPTY: [&str; 9] = [
     "body", "embed", "form", "frame", "frameset", "keygen", "param", "source", "track",
 ];
+
+/// Nor these. Nothing starts again before them, as they are blocks or parts of `ruby`.
+const NOT_IN_TEXT: [&str; 4] = ["listing", "rb", "rtc", "search"];
 
 /// A tag of the note.
 struct Tag {
@@ -468,8 +472,9 @@ pub(crate) fn clean(
     cleaner.marks = reader.marks;
     let hit = reader.hit.and_then(|at| page.get(at..));
     cleaner.hit = hit.map(|rest| rest.as_ptr() as usize);
-    let (cleaned, all, is_moved) = cleaner.clean()?;
-    let mut page = with_directions_by_parents(with_what_is_inside(cleaned, most, all)?)?;
+    let (cleaned, all, most) = cleaner.clean()?;
+    let (moved, is_held) = moved::before_tables(cleaned, most)?;
+    let mut page = with_directions_by_parents(with_what_is_inside(moved, most, all)?)?;
     let marked = reader.place.and_then(|_| page.find(MARKED));
     if let Some(marked) = marked {
         page.replace_range(marked..marked + MARKED.len(), "");
@@ -479,7 +484,8 @@ pub(crate) fn clean(
     };
     page.remove(found);
     let before = length_shown(&page, marked.unwrap_or(0), found);
-    Ok((page, before.filter(|_| !is_moved)))
+    // What is held is not where the browser has it.
+    Ok((page, before.filter(|_| !is_held)))
 }
 
 /// Before the text that is looked for, until the page is done. No page has this, as a browser drops it.
@@ -797,7 +803,7 @@ fn scroll(tag: &str, html: &mut Html) {
     html.push(after);
 }
 
-/// What goes into an element. What a table has outside of its cells, a browser puts before it.
+/// What goes into an element. What a table still has outside of its cells, a browser puts before it.
 fn add_child(open: &mut [Around], child: Option<&Element>, is_blank: bool) {
     let is_table = child.is_some_and(|it| it.name == "table");
     let is_part = child.is_some_and(Element::is_part) && !is_table;
@@ -1176,6 +1182,13 @@ fn with_directions_by_parents(page: String) -> Result<String, Refusal> {
             at = find(&page, start, b"</svg>").map_or(page.len(), |it| start + it);
             continue;
         }
+        if matches!(tag, b"" | b"/" | b"!") {
+            // For [`moved`].
+            move_back(&mut page, from..start, to);
+            to += start - from;
+            from = at;
+            continue;
+        }
         let is_end = tag.starts_with(b"/");
         let name = tag.get(usize::from(is_end)..).unwrap_or_default();
         let name = name
@@ -1253,13 +1266,12 @@ fn find(page: &[u8], from: usize, what: &[u8]) -> Option<usize> {
 /// Whether an address leads to a file of the vault, and from where a page loads that, if from anywhere.
 pub(crate) type FindFile<'f> = &'f dyn Fn(&str) -> Result<Option<Option<String>>, Refusal>;
 
-/// The page with these tags too.
+/// The page with these tags too, and how much of it is not counted, see [`Html::push_early`].
 fn with_tags(
     page: &str,
     mut insertions: Vec<Insertion>,
-    moved: &str,
     most: usize,
-) -> Result<String, Refusal> {
+) -> Result<(String, usize), Refusal> {
     insertions.sort_unstable_by_key(|it| (it.at, it.order));
     let mut html = Html::new(page.len(), most);
     let mut from = 0;
@@ -1277,10 +1289,17 @@ fn with_tags(
                 html.push(element.name);
                 html.push(">");
             }
-            open::Tag::Text(start, end) => {
-                html.push(moved.get(start as usize..end as usize).unwrap_or_default());
-            }
             open::Tag::Copy(start, end) => {
+                html.push(page.get(start as usize..end as usize).unwrap_or_default());
+            }
+            open::Tag::Early(element, 0, 0) => {
+                html.push_early(element.name, element.name.len() + 2);
+                html.push("<");
+                html.push(element.name);
+                html.push(">");
+            }
+            open::Tag::Early(element, start, end) => {
+                html.push_early(element.name, (end - start) as usize);
                 html.push(page.get(start as usize..end as usize).unwrap_or_default());
             }
             open::Tag::End(element) => {
@@ -1291,7 +1310,47 @@ fn with_tags(
         }
     }
     html.push(page.get(from..).unwrap_or_default());
-    html.finish()
+    let early = html.early;
+    Ok((html.finish()?, early))
+}
+
+/// Right before a start tag that goes with its end tag if nothing is between them, see [`Cleaner::leave_out`].
+pub(crate) const EARLY: &str = "<?>";
+
+/// The page without these. In place, as in [`with_directions_by_parents`].
+fn without_empty(page: String) -> Result<String, Refusal> {
+    let mut page = page.into_bytes();
+    // Where those tags start and end, as long as nothing is behind the last one. They are right behind one another.
+    let mut empty: Vec<(usize, usize)> = Vec::new();
+    let (mut from, mut to, mut at) = (0, 0, 0);
+    while let Some(length) = find(&page, at, b"<") {
+        let start = at + length;
+        let Some(length) = find(&page, start, b">") else {
+            break;
+        };
+        at = start + length + 1;
+        let tag = page.get(start..at).unwrap_or_default();
+        let (is_early, is_end) = (tag == EARLY.as_bytes(), tag.starts_with(b"</"));
+        // Where this is when all before it is in its place.
+        let place = to + start - from;
+        if empty.last().is_some_and(|it| it.1 != place) {
+            empty.clear();
+        }
+        if is_early {
+            move_back(&mut page, from..start, to);
+            (from, to) = (at, place);
+            at += find(&page, at, b">").map_or(0, |it| it + 1);
+            empty.try_reserve(1).map_err(|_| Refusal::OutOfMemory)?;
+            empty.push((to, to + at - from));
+        } else if let Some((first, _)) = empty.pop().filter(|_| is_end) {
+            (from, to) = (at, first);
+        }
+    }
+    let end = page.len();
+    move_back(&mut page, from..end, to);
+    page.truncate(to + end - from);
+    // Whole tags go, so there is always one.
+    Ok(String::from_utf8(page).unwrap_or_default())
 }
 
 struct Cleaner<'p> {
@@ -1309,18 +1368,12 @@ struct Cleaner<'p> {
     marks: &'p [Mark],
     /// See [`Reader::hit`]. This is its address in memory.
     hit: Option<usize>,
-    /// Where these two are on the new page.
-    marked: Option<usize>,
-    found: Option<usize>,
-    /// The outermost table that has text in none of its cells, which a browser moves before it. By where its tag is.
-    moved: Option<usize>,
-    /// One of the two is in that. So between them there is not what the browser has there.
-    is_moved: bool,
+    /// It is on the new page.
+    is_found: bool,
     /// The next ones, or the one that this is in.
     notes: std::slice::Iter<'p, (u32, u32)>,
     note: Option<(u32, u32)>,
     html: Html,
-    most: usize,
     open: Elements,
     attributes: Attributes,
     /// Nothing so far that is in the body.
@@ -1331,8 +1384,8 @@ struct Cleaner<'p> {
     tables: usize,
     own_tables: usize,
     others: usize,
-    /// Where the last text of the note ends: see [`Cleaner::text`].
-    last_text: usize,
+    /// Where the last text right in a table ends, and whether it is only white space: see [`Cleaner::is_blank_run`].
+    run: (usize, bool),
     /// The name of an element of the note that is right in a table and does not go on the page, and how deep it is. A browser moves
     /// it before the table with all that is in it, white space too. Of others in it only those with the same name count: how many are open.
     gone: Option<(Range<usize>, usize, usize)>,
@@ -1463,14 +1516,10 @@ impl<'p> Cleaner<'p> {
             mark: None,
             marks: &[],
             hit: None,
-            marked: None,
-            found: None,
-            moved: None,
-            is_moved: false,
+            is_found: false,
             note: notes.next().copied(),
             notes,
             html: Html::new(page.len(), most),
-            most,
             open: Elements::default(),
             attributes: Attributes::default(),
             is_in_head: true,
@@ -1478,14 +1527,15 @@ impl<'p> Cleaner<'p> {
             tables: 0,
             own_tables: 0,
             others: 0,
-            last_text: 0,
+            run: (0, false),
             gone: None,
             coloured: Vec::new(),
             in_paragraph: Vec::new(),
         }
     }
 
-    fn clean(mut self) -> Result<(String, All, bool), Refusal> {
+    /// Also gives how long the page can be while it has the marks of [`moved`].
+    fn clean(mut self) -> Result<(String, All, usize), Refusal> {
         let page = self.page;
         // It stays, though a browser drops it: `html-blocks/1c68e2513c`.
         let start = page.len() - page.trim_start_matches(is_space).len();
@@ -1506,28 +1556,21 @@ impl<'p> Cleaner<'p> {
             _ => All::Other,
         };
         self.html.refusal = self.html.refusal.or(self.open.refusal);
-        let (mut html, most) = (self.html.finish()?, self.most);
+        let (most_for_now, mut early) = (self.html.most(), self.html.early);
+        // For the page without the empty ones, where all others count.
+        let most = most_for_now.saturating_sub(early);
+        let mut html = self.html.finish()?;
         if !self.open.insertions.is_empty() {
-            html = with_tags(&html, self.open.insertions, &self.open.moved, most)?;
+            let (page, more) = with_tags(&html, self.open.insertions, most_for_now)?;
+            (html, early) = (page, early + more);
         }
-        Ok((html, all, self.is_moved))
-    }
-
-    /// One of the places of the reader is here now.
-    fn is_here(&mut self) -> Option<usize> {
-        let table = self.open.outermost_table();
-        self.is_moved |= table.is_some() && table == self.moved;
-        Some(self.html.text.len())
-    }
-
-    /// Before text. If it is in a table and in none of its cells, a browser moves it before that.
-    fn move_text(&mut self) {
-        if !self.open.is_among_cells() {
-            return;
+        if early > 0 {
+            html = without_empty(html)?;
+            if html.len() > most {
+                return Err(Refusal::TooMuchHtml);
+            }
         }
-        self.moved = self.open.outermost_table();
-        let is_in_it = |place: Option<usize>| place > self.moved;
-        self.is_moved |= is_in_it(self.marked) || is_in_it(self.found);
+        Ok((html, all, most))
     }
 
     /// Up to the end of `page`.
@@ -1558,12 +1601,12 @@ impl<'p> Cleaner<'p> {
         while self
             .in_paragraph
             .last()
-            .is_some_and(|it| self.open.depth() < it.depth)
+            .is_some_and(|it| self.open.depth_written() < it.depth)
         {
             self.lone_in_paragraph(true);
         }
         let last = self.in_paragraph.last();
-        last.is_some_and(|it| self.open.depth() == it.depth)
+        last.is_some_and(|it| self.open.depth_written() == it.depth)
     }
 
     /// The same, or in the table and in none of its cells, from where a browser moves what comes.
@@ -1614,7 +1657,6 @@ impl<'p> Cleaner<'p> {
         self.html.push(mark.strip_suffix('"').unwrap_or(mark));
         self.html.push(MARKED);
         self.html.push("\"");
-        self.marked = self.is_here();
     }
 
     /// Whether this place is in HTML of the note.
@@ -1659,8 +1701,8 @@ impl<'p> Cleaner<'p> {
     /// Text without a `<`. That is all that has to be escaped, because it is text of a page already.
     fn text(&mut self, text: &str) {
         let length = text.len();
-        let is_blank = text.chars().all(is_space);
-        if text.is_empty() || (self.is_in_head && is_blank) {
+        let is_blank = || text.chars().all(is_space);
+        if text.is_empty() || (self.is_in_head && is_blank()) {
             return;
         }
         let text = if self.is_in_head {
@@ -1668,48 +1710,56 @@ impl<'p> Cleaner<'p> {
         } else {
             text
         };
-        if self.is_behind_table() || !is_blank && self.is_beside_table() {
+        self.text_at(text, self.at + length - text.len());
+    }
+
+    fn text_at(&mut self, text: &str, at: usize) {
+        let is_blank = text.chars().all(is_space);
+        // Between columns, the white space before a text stays, and only the text moves.
+        let is_in_columns = self.open.last_is("colgroup");
+        let (before, rest) = text.split_at(if is_in_columns {
+            start_of_text(text)
+        } else {
+            0
+        });
+        if !rest.is_empty() && is_in_columns {
+            if !before.is_empty() {
+                self.text_at(before, at);
+            }
+            self.open.close_columns();
+            self.write_tags();
+            self.text_at(rest, at + before.len());
+            return;
+        }
+        // A browser drops it, and nothing starts again for it.
+        if text.chars().all(|it| it == '\0') {
+            return;
+        }
+        // In a table, white space stays, and all else moves before it. What is in an element that is gone has moved with that.
+        let is_beside = self.open.is_beside_own_cells();
+        let stays = is_beside && self.gone.is_none() && (is_in_columns || self.is_blank_run(at));
+        let leaves = is_beside && !stays;
+        // White space counts beside a table, but not in it.
+        let is_blank = is_blank && !leaves;
+        // White space in something that starts again is not in the table either.
+        let is_in_table = is_blank && self.open.depth_written() == self.open.depth();
+        if self.is_behind_table() || !is_in_table && self.is_beside_table() {
             self.lone_in_paragraph(false);
         }
-        let is_beside_cells = self.open.is_beside_own_cells();
-        self.before_text(is_blank);
-        // White space in a table stays there.
+        self.before_text(is_blank || stays);
         if self.open.depth() == 0 || !is_blank && self.is_outermost() {
             self.others += 1;
         }
-        // In a table, white space stays, and all else moves before it. That goes for all of the text up to the next tag or comment, and a `<`
-        // that starts no tag is a part of it. What is in an element that is gone has moved with that.
-        let goes_on = self.last_text == self.at;
-        self.last_text = self.at + length;
-        let stays = is_blank && self.gone.is_none() && !goes_on && !self.is_sign(self.last_text);
-        self.push_beside_cells(text, is_beside_cells && !stays);
+        self.push_beside_cells(text, leaves);
     }
 
     /// Text, of which it is known whether it was right in a table and does not stay there. If one is gone that was between this text and the
-    /// last one, a browser would take both for one text, and move all or nothing of it. So it is written where it would move.
+    /// last one, a browser would take both for one text, and move all or nothing of it. So [`moved`] has to know which it is.
     fn push_beside_cells(&mut self, text: &str, leaves: bool) {
-        let from = self.html.text.len();
-        // If not, something is before it that a browser moves too, or has started again there.
-        let goes = leaves && self.open.can_move_text();
-        // White space stays, but only right in a table.
-        let stays = !leaves && self.open.is_beside_own_cells() && text.chars().all(is_space);
-        if !goes && !stays {
-            self.move_text();
-        }
+        self.html
+            .push_for_now(if leaves { moved::START } else { "" });
         self.push_plain(text);
-        if !leaves {
-            return;
-        }
-        if !goes {
-            self.open.leaves_table();
-            return;
-        }
-        let text = self.html.text.get(from..).unwrap_or_default();
-        self.open.move_text(text);
-        self.html.text.truncate(from);
-        if self.found >= Some(from) {
-            self.found = self.open.innermost_table();
-        }
+        self.html.push_for_now(if leaves { moved::END } else { "" });
     }
 
     /// Whether what comes now is in nothing, or in a table that is, and in no cell, from where a browser moves it.
@@ -1738,6 +1788,10 @@ impl<'p> Cleaner<'p> {
             self.lone_in_paragraph(false);
         }
         let is_beside_cells = self.open.is_beside_own_cells();
+        if is_beside_cells {
+            // So that what is behind it goes with it.
+            self.is_blank_run(self.at);
+        }
         self.before_text(false);
         self.others += usize::from(self.is_outermost());
         let sign = self.page.get(self.at..).map(|it| it.as_ptr() as usize);
@@ -1745,18 +1799,41 @@ impl<'p> Cleaner<'p> {
             self.hit = Some(text.as_ptr() as usize);
         }
         self.push_beside_cells(text, is_beside_cells);
-        if self.found.is_some() {
+        if self.is_found {
             // The same text can come again.
             self.hit = None;
         }
     }
 
-    /// Whether here is a `<` of the note that is only a sign, as in [`Cleaner::note_tag`].
-    fn is_sign(&self, at: usize) -> bool {
-        let rest = self.page.get(at..).unwrap_or_default();
-        let starts = |it: char| it.is_ascii_alphabetic() || matches!(it, '!' | '?' | '/');
-        let is_tag = |it: &str| it != "/" && it.starts_with(starts);
-        self.is_in_note(at) && rest.strip_prefix('<').is_some_and(|it| !is_tag(it))
+    /// Right in a table, text goes by all of it up to the next thing that is none, which a browser moves or leaves there as one. This says
+    /// whether it is only white space. A `<` that starts no tag is text, as in [`Cleaner::note_tag`], and a `</>` is nothing at all. Comments
+    /// and all tags are something, also if they are not on the page.
+    fn is_blank_run(&mut self, start: usize) -> bool {
+        if start < self.run.0 {
+            return self.run.1;
+        }
+        let (mut at, mut is_blank) = (start, true);
+        loop {
+            let rest = self.page.get(at..).unwrap_or_default();
+            let length = rest.find('<').unwrap_or(rest.len());
+            is_blank = is_blank && is_blank_text(rest.get(..length).unwrap_or_default());
+            at += length;
+            let after = rest.get(length + 1..).filter(|_| self.is_in_note(at));
+            let Some(after) = after else {
+                break;
+            };
+            let is_tag = |it: char| it.is_ascii_alphabetic() || matches!(it, '!' | '?' | '/');
+            if after.starts_with("/>") {
+                at += "</>".len();
+            } else if after == "/" || !after.starts_with(is_tag) {
+                is_blank = false;
+                at += 1;
+            } else {
+                break;
+            }
+        }
+        self.run = (at, is_blank);
+        is_blank
     }
 
     /// The text that is looked for can be in this one.
@@ -1774,7 +1851,7 @@ impl<'p> Cleaner<'p> {
         self.html.push(before);
         // In a character reference it is not on the page.
         if !is_in_entity(text, before.len()) {
-            self.found = self.is_here();
+            self.is_found = true;
             self.html.push(HIT.encode_utf8(&mut [0; 4]));
         }
         self.html.push(after);
@@ -1799,9 +1876,17 @@ impl<'p> Cleaner<'p> {
                 open::Tag::Copy(start, end) => {
                     self.html.push_again((start as usize, end as usize));
                 }
+                open::Tag::Early(element, 0, 0) => {
+                    self.html.push_early(element.name, element.name.len() + 2);
+                    self.html.push("<");
+                    self.html.push(element.name);
+                    self.html.push(">");
+                }
+                open::Tag::Early(element, start, end) => {
+                    self.html.push_early(element.name, (end - start) as usize);
+                    self.html.push_again((start as usize, end as usize));
+                }
                 open::Tag::End(element) => self.push_end(element),
-                // It is never here, but in the insertions.
-                open::Tag::Text(..) => {}
             }
         }
         // For the next ones, without a new request for memory.
@@ -1880,7 +1965,6 @@ impl<'p> Cleaner<'p> {
             if let Some(((name, others), mark)) = mark {
                 self.html.push(name);
                 self.push_mark(mark);
-                self.is_moved |= self.open.has_left_table(element);
                 tag = others;
             }
             tag = self.push_marks(tag);
@@ -1975,16 +2059,28 @@ impl<'p> Cleaner<'p> {
         }
     }
 
+    /// Whether the tag that is read is that of a field that nobody sees.
+    fn is_hidden(&self, element: &Element) -> bool {
+        let value = self.attributes.find(self.page, "type");
+        element.name == "input"
+            && value
+                .and_then(|it| decoded(it, Rules::Attribute).ok())
+                .is_some_and(|it| it.eq_ignore_ascii_case("hidden"))
+    }
+
     /// Says whether a start tag stays.
     fn start(&mut self, element: &'static Element, is_of_note: bool) -> bool {
         self.is_in_head = false;
+        // Also if it is in something that moves out of the table: how a browser reads a tag is by the table then.
+        let is_by_table = is_of_note && self.open.is_among_cells() && !self.open.is_in_select();
+        if is_by_table && self.is_hidden(element) {
+            self.start_hidden(element);
+            return true;
+        }
         self.others += usize::from(self.open.is_before_cells() && !element.is_part());
         self.before_start(element);
         let is_table = is_of_note && element.name == "table";
         let in_paragraph = is_table.then(|| self.open.last_in_paragraph()).flatten();
-        if !element.is_part() && self.open.is_beside_own_cells() {
-            self.open.leaves_table();
-        }
         let is_there = self.open.start(element, is_of_note);
         let is_first = |end: &usize| *end == self.html.text.len();
         if let Some((name, _)) = in_paragraph.filter(|(_, end)| is_there && is_first(end)) {
@@ -2009,6 +2105,31 @@ impl<'p> Cleaner<'p> {
             }
         }
         true
+    }
+
+    /// Before something in a text that does not go on the page. For a browser it is there: what is still open though its block has ended
+    /// starts again before it, and all that follows is in that. Here it waits for that: a format with nothing in it can be seen, as `code`.
+    fn leave_out(&mut self) {
+        if self.open.count_waiting() == 0 {
+            return;
+        }
+        self.is_in_head = false;
+        self.open.again_for_nothing();
+    }
+
+    /// A hidden field in a table and in no cell of it, which goes where it is: in the table, or in what moves out of it. Also in
+    /// something that is not on the page.
+    fn start_hidden(&mut self, element: &'static Element) {
+        self.open.close_columns();
+        let stays = self.gone.is_none() && self.open.is_beside_own_cells();
+        if !stays {
+            self.others += usize::from(self.open.is_before_cells());
+            self.before_start(element);
+            self.open.write_early(false);
+        }
+        self.write_tags();
+        self.html
+            .push_for_now(if stays { moved::STAYS } else { "" });
     }
 
     /// A table has started there, as the first thing in this element.
@@ -2040,9 +2161,8 @@ impl<'p> Cleaner<'p> {
         if end == End::Paragraph && !self.open.is_in_select() {
             // The first one ends the paragraph that the table is in for Obsidian. A second one makes an empty one there too.
             let is_of_table = self.open.take_table_in_paragraph();
-            if self.open.is_beside_own_cells() {
-                self.open.leaves_table();
-            }
+            self.open.write_early(false);
+            self.write_tags();
             self.html.push("<p");
             if is_of_note || !is_of_table {
                 self.push_direction_by_parent(None, self.open.depth());
@@ -2056,6 +2176,17 @@ impl<'p> Cleaner<'p> {
     fn end_gone(&mut self, is_part: bool) {
         let depth = self.open.depth();
         self.gone = self.gone.take().filter(|it| !is_part && it.1 <= depth);
+    }
+
+    /// Each tag ends the columns, but for those of columns themselves, also if it is not on the page.
+    fn close_columns(&mut self, name: &str) {
+        if !["col", "colgroup"]
+            .iter()
+            .any(|it| it.eq_ignore_ascii_case(name))
+        {
+            self.open.close_columns();
+            self.write_tags();
+        }
     }
 
     /// What starts with a `<` of the note.
@@ -2090,7 +2221,6 @@ impl<'p> Cleaner<'p> {
         } else {
             self.sign("&lt;");
             self.at += 1;
-            self.last_text = self.at;
         }
     }
 
@@ -2232,6 +2362,9 @@ impl<'p> Cleaner<'p> {
             }
             return;
         }
+        if !name.eq_ignore_ascii_case("template") {
+            self.close_columns(name);
+        }
         let Some(element) = Element::find(name) else {
             if let Some((it, _, count)) = &mut self.gone {
                 let is_same = |it: &str| it.eq_ignore_ascii_case(name);
@@ -2257,11 +2390,17 @@ impl<'p> Cleaner<'p> {
         let is_of_head = OF_HEAD.iter().any(|it| is(it)) || is("template") || is("title");
         let was_in_head = self.is_in_head;
         self.is_in_head &= is_of_head;
+        if !is("html") && !is("template") {
+            self.close_columns(name);
+        }
         if let Some((name, can_nest)) = GONE.iter().find(|(it, _)| is(it)) {
             if *name == "iframe" {
                 self.frame();
             }
             let is_drawing = matches!(*name, "svg" | "math");
+            if is_drawing || *name == "xmp" {
+                self.leave_out();
+            }
             if !(is_drawing && tag.is_closed) {
                 self.skip(name, *can_nest, is_drawing);
             }
@@ -2273,12 +2412,17 @@ impl<'p> Cleaner<'p> {
         }
         let name = if is("image") { "img" } else { name };
         let Some(element) = Element::find(name) else {
+            // What starts again before it has moved with it, and is around it.
+            let is_beside = self.open.is_beside_own_cells();
+            let is_empty = EMPTY.iter().any(|it| is(it));
+            let is_any =
+                !is_of_head && left_out(name).is_none() && !NOT_IN_TEXT.iter().any(|it| is(it));
+            if is_any && (is("embed") || is("keygen") || !is_empty) {
+                self.leave_out();
+            }
             if let Some((it, _, count)) = &mut self.gone {
                 *count += usize::from(page.get(it.clone()).is_some_and(is));
-            } else if self.open.is_beside_own_cells()
-                && !is_of_head
-                && !EMPTY.iter().any(|it| is(it))
-            {
+            } else if is_beside && !is_of_head && !is_empty {
                 self.gone = Some((tag.name.clone(), self.open.depth(), 1));
             }
             if let Some(name) = left_out(name).filter(|_| !self.open.is_in_select()) {
@@ -2288,6 +2432,9 @@ impl<'p> Cleaner<'p> {
         };
         // By `raw-html/boundary-tag-is-attribute`.
         if self.attributes.find(page, "is").is_some() {
+            if element.is_in_text() {
+                self.leave_out();
+            }
             if !element.is_void() {
                 self.skip(name, true, false);
             }
@@ -2300,11 +2447,11 @@ impl<'p> Cleaner<'p> {
         let is_there = !(was_in_head && element.name == "title") && !self.open.is_in_select();
         if is_there {
             self.open.close_columns();
-            self.write_tags();
             self.others += usize::from(self.is_outermost());
             self.before_start(element);
+            self.open.write_early(false);
+            self.write_tags();
             self.push_start(element);
-            self.move_text();
         }
         let start = self.at;
         let end = self.skip(name, false, false);
@@ -2661,6 +2808,33 @@ fn left_out(name: &str) -> Option<&'static str> {
 fn starts_with_data(name: &str) -> Option<&str> {
     let (start, rest) = name.split_at_checked("data-".len())?;
     start.eq_ignore_ascii_case("data-").then_some(rest)
+}
+
+/// How much white space a text has before anything else, also as references.
+fn start_of_text(text: &str) -> usize {
+    let mut at = 0;
+    loop {
+        let rest = text.get(at..).unwrap_or_default();
+        let length = rest.len() - rest.trim_start_matches(is_space).len();
+        at += if length > 0 {
+            length
+        } else {
+            match entity::find(rest, Rules::Text, &mut Steps::default()) {
+                Some((length, meaning)) if meaning.characters().all(is_space) => length,
+                _ => return at,
+            }
+        };
+    }
+}
+
+/// Whether a part of a text has only white space for a browser, which drops a NUL.
+fn is_blank_text(text: &str) -> bool {
+    let is_blank = |it: &str| it.chars().all(|it| is_space(it) || it == '\0');
+    if text.contains('&') {
+        decoded(text, Rules::Text).is_ok_and(|it| is_blank(&it))
+    } else {
+        is_blank(text)
+    }
 }
 
 /// How long it is, from its `<`. `is_of_writer` says so for a place in it, see [`Cleaner::is_in_note`].

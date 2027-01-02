@@ -14,6 +14,15 @@ pub enum Node {
 
 /// What `innerHTML` of a `div` makes of it, in the order of the page. The numbers are how deep each is.
 pub fn tree(html: &str) -> Vec<Node> {
+    read(html, false)
+}
+
+/// The same for a note, which can have comments. They are not there, and texts that have nothing else between them are one.
+pub fn tree_of_note(html: &str) -> Vec<Node> {
+    read(html, true)
+}
+
+fn read(html: &str, has_comments: bool) -> Vec<Node> {
     let div = QualName::new(None, ns!(html), local_name!("div"));
     let dom = parse_fragment(
         RcDom::default(),
@@ -49,8 +58,13 @@ pub fn tree(html: &str) -> Vec<Node> {
                 nodes.push(Node::Element(depth, name, attributes.collect()));
             }
             NodeData::Text { contents } => {
-                nodes.push(Node::Text(depth, contents.borrow().to_string()));
+                let text = contents.borrow().to_string();
+                match nodes.last_mut() {
+                    Some(Node::Text(at, last)) if has_comments && *at == depth => *last += &text,
+                    _ => nodes.push(Node::Text(depth, text)),
+                }
             }
+            NodeData::Comment { .. } if has_comments => {}
             NodeData::Comment { contents } => panic!("a comment: {contents}"),
             _ => panic!("something else"),
         }

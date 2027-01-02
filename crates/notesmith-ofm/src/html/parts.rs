@@ -24,8 +24,8 @@ pub struct Page {
     /// Of [`Asked::has_headings`], in the order of the note.
     pub headings: Vec<Heading>,
     /// If a [`At::Byte`] is in what the page shows: how much text the element with the place has before it, without embedded notes. In UTF-16
-    /// code units, as in browsers. If no element has the place, it counts from the start of the page. None also if a browser moves text
-    /// out of the table that one of the two is in. Text right in a table is on the page where it would move, so that is counted.
+    /// code units, as in browsers. If no element has the place, it counts from the start of the page. None also if the
+    /// page has a table with something in it that a browser moves, see `moved.rs`. That is rare: nearly all of it is before the table already.
     pub before: Option<usize>,
 }
 
