@@ -1422,7 +1422,7 @@ mod tests {
         assert!(bare(3, &all) == Some(png(3, &left)));
         assert!(bare(0, &all) == Some(png(0, &[nothing.clone(), chunk(b"tRNS", b"12")])));
         for way in [4, 6] {
-            assert!(bare(way, &all) == Some(png(way, &[nothing.clone()])));
+            assert!(bare(way, &all) == Some(png(way, std::slice::from_ref(&nothing))));
         }
         // Nobody takes one that is too short. Some take what is there before the colours, of which there are two at most.
         assert!(bare(2, &[chunk(b"tRNS", b"12345")]) == Some(png(2, &[])));
