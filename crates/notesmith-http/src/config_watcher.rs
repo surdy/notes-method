@@ -1938,6 +1938,17 @@ mod tests {
         answer.await.unwrap().status().as_u16()
     }
 
+    async fn post_status(state: &SharedAppState, what: &str, body: &str) -> u16 {
+        let access = state.read().await.access.clone();
+        let routes = crate::server::routes(state.clone(), PathBuf::from("no-app"));
+        let request = Request::post(format!("/api/v/{what}"))
+            .header("host", "localhost")
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string()));
+        let answer = GuardedRouter::new(routes, access).oneshot(request.unwrap());
+        answer.await.unwrap().status().as_u16()
+    }
+
     /// Each on a drive of its own, and more of them than the daemon has threads for its tasks.
     #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
     async fn vaults_on_drives_that_hang_hold_up_no_other_one() {
@@ -1951,6 +1962,7 @@ mod tests {
             ("loaded", "watch"),
             ("loaded", "git"),
             ("added", "add"),
+            ("renamed", "rename"),
         ] {
             let temp_dir = tempfile::tempdir().unwrap();
             let root = fs::canonicalize(temp_dir.path()).unwrap();
@@ -1979,7 +1991,7 @@ mod tests {
                 let config_path = state.read().await.global_config_path.clone();
                 config.save_to(&config_path).unwrap();
             }
-            if when == "changed" {
+            if matches!(when, "changed" | "renamed") {
                 reconcile_vaults(&state, &watchers).await;
                 for (name, _) in &bad {
                     // Else it can be the first look of the watcher that hangs.
@@ -2000,6 +2012,16 @@ mod tests {
                     "loaded" => {
                         _ = tokio::spawn(async move {
                             add_vault_live(&state, &watchers, &name, &path).await
+                        })
+                    }
+                    "renamed" => {
+                        _ = tokio::spawn(async move {
+                            let (what, body) = match name.as_str() {
+                                "bad0" => ("notes-rename/a/Note.md", r#"{"name":"b"}"#),
+                                "bad1" => ("notes-move/a/Note.md", r#"{"destination":"b.md"}"#),
+                                _ => ("folders-rename/a", r#"{"name":"b"}"#),
+                            };
+                            post_status(&state, &format!("{name}/{what}"), body).await
                         })
                     }
                     _ => {
@@ -2025,6 +2047,11 @@ mod tests {
                         let (name, path) = large;
                         let loaded = add_vault_live(&state, &watchers, &name, &path).await;
                         assert_eq!(loaded.unwrap(), Loaded::Added);
+                    }
+                    if when == "renamed" {
+                        let body = r#"{"name":"New"}"#;
+                        let status = post_status(&state, "work/notes-rename/Note.md", body).await;
+                        assert_eq!(status, 200);
                     }
                     notes_status(&state, "work").await
                 });

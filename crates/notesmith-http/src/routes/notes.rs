@@ -1,8 +1,8 @@
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     fs,
-    path::{Component, Path as StdPath},
-    sync::{Mutex, MutexGuard, PoisonError},
+    path::{Component, Path as StdPath, PathBuf},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
 use axum::{
@@ -12,19 +12,20 @@ use axum::{
     response::{Html, IntoResponse, Response},
 };
 use notesmith_core::{Note, VaultEngine, VaultName, VaultPath};
-use notesmith_index::SearchResult;
 use notesmith_index::note_properties::note_properties;
+use notesmith_index::{SearchResult, VaultCache};
 use notesmith_vault::{
-    Known, Properties, append_text, apply_save_pipeline, keep_negative_zeros, links_on_disk,
-    parse_note_with, rename_new, same_entry, set_told_properties, syntax::count_from_body,
+    Known, NativeVaultEngine, Properties, append_text, apply_save_pipeline, keep_negative_zeros,
+    links_on_disk, parse_note_with, rename_new, same_entry, set_told_properties,
+    syntax::count_from_body,
 };
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use crate::changed_folders::{Changed, Follower, in_place};
-use crate::events::{self, EventType, VaultEvent};
-use crate::server::{SharedAppState, VaultState};
+use crate::events::{self, EventBuffer, EventSender, EventType, VaultEvent};
+use crate::server::SharedAppState;
 
 use super::helpers::{
     WriteNoteResponse, build_note_document, change_note, internal_error,
@@ -856,20 +857,20 @@ pub async fn move_note(
     Path((vault_name, note_path)): Path<(String, String)>,
     Json(request): Json<MoveNoteRequest>,
 ) -> Result<Json<MoveNoteResponse>, (StatusCode, Json<Value>)> {
-    let state = state.read().await;
-    let vault = state.vaults.get(&vault_name).ok_or_else(|| {
-        (
-            StatusCode::NOT_FOUND,
-            Json(json!({ "error": format!("vault not found: {vault_name}") })),
-        )
-    })?;
+    let vault = Renaming::of(&state, vault_name).await?;
+    in_place(|| move_note_in(&vault, note_path, request))
+}
 
+fn move_note_in(
+    vault: &Renaming,
+    note_path: String,
+    request: MoveNoteRequest,
+) -> Result<Json<MoveNoteResponse>, (StatusCode, Json<Value>)> {
     let from = VaultPath::new(note_path);
     let to = VaultPath::new(request.destination);
-    let _turn = one_at_a_time();
-    let known = known_before_move(vault, &vault_name);
-    vault
-        .engine
+    let _turn = one_at_a_time(&vault.root);
+    let known = known_before_move(vault);
+    NativeVaultEngine
         .move_path(&vault.root, &from, &to)
         .map_err(note_error)?;
 
@@ -878,11 +879,7 @@ pub async fn move_note(
         false => update_links(&vault.root, &[(from.as_str(), to.as_str())], &known).0,
     };
 
-    events::emit(
-        &state.event_tx,
-        &state.event_buffer,
-        VaultEvent::new(&vault_name, EventType::NoteMoved, to.as_str()),
-    );
+    vault.has_moved_to(to.as_str());
 
     Ok(Json(MoveNoteResponse {
         from: from.to_string(),
@@ -891,30 +888,72 @@ pub async fn move_note(
     }))
 }
 
-/// Renames and moves come one after the other, each with its links. Otherwise one of them would write links to where the other one
-/// has just taken the note away. Do not wait for anything else with it.
-fn one_at_a_time() -> MutexGuard<'static, ()> {
-    static TURN: Mutex<()> = Mutex::new(());
-    in_place(|| TURN.lock().unwrap_or_else(PoisonError::into_inner))
+/// What a rename or a move needs of a vault. It reads all notes, and the drive can hang. So it does not hold the state meanwhile, for which
+/// everybody waits.
+struct Renaming {
+    vault_name: String,
+    root: PathBuf,
+    cache: Arc<VaultCache>,
+    event_tx: EventSender,
+    event_buffer: Arc<EventBuffer>,
+}
+
+impl Renaming {
+    async fn of(
+        state: &SharedAppState,
+        vault_name: String,
+    ) -> Result<Self, (StatusCode, Json<Value>)> {
+        let state = state.read().await;
+        let Some(vault) = state.vaults.get(&vault_name) else {
+            return Err((
+                StatusCode::NOT_FOUND,
+                Json(json!({ "error": format!("vault not found: {vault_name}") })),
+            ));
+        };
+        Ok(Self {
+            root: vault.root.clone(),
+            cache: vault.cache.clone(),
+            event_tx: state.event_tx.clone(),
+            event_buffer: state.event_buffer.clone(),
+            vault_name,
+        })
+    }
+
+    fn has_moved_to(&self, path: &str) {
+        let event = VaultEvent::new(&self.vault_name, EventType::NoteMoved, path);
+        events::emit(&self.event_tx, &self.event_buffer, event);
+    }
+}
+
+/// Renames and moves in a vault come one after the other, each with its links. Otherwise one of them would write links to where the other
+/// one has just taken the note away. Do not wait for anything else with it.
+fn one_at_a_time(root: &StdPath) -> MutexGuard<'static, ()> {
+    static TURNS: Mutex<BTreeMap<PathBuf, &'static Mutex<()>>> = Mutex::new(BTreeMap::new());
+    #[cfg(test)]
+    crate::changed_folders::hanging::ask("rename", root);
+    let turn: &'static Mutex<()> = TURNS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .entry(root.to_path_buf())
+        .or_insert_with(|| Box::leak(Box::default()));
+    in_place(|| turn.lock().unwrap_or_else(PoisonError::into_inner))
 }
 
 /// Obsidian writes links with these all the same, but none of them leads to the note.
 const NOT_IN_LINKS: [char; 4] = ['#', '^', '[', ']'];
 
 /// Without the index, links by title and those in files outside of the vault are not looked at, but all others are updated.
-fn known_before_move(vault: &VaultState, vault_name: &str) -> Known {
-    in_place(|| {
-        let links_on_disk = links_on_disk(&vault.root);
-        let known = vault
-            .cache
-            .known_before_move(vault_name, links_on_disk.clone());
-        known.unwrap_or_else(|error| {
-            tracing::warn!("could not ask the index for links before a move: {error}");
-            Known {
-                links_on_disk,
-                ..Known::default()
-            }
-        })
+fn known_before_move(vault: &Renaming) -> Known {
+    let links_on_disk = links_on_disk(&vault.root);
+    let known = vault
+        .cache
+        .known_before_move(&vault.vault_name, links_on_disk.clone());
+    known.unwrap_or_else(|error| {
+        tracing::warn!("could not ask the index for links before a move: {error}");
+        Known {
+            links_on_disk,
+            ..Known::default()
+        }
     })
 }
 
@@ -942,7 +981,7 @@ fn update_links(
     if moved.iter().any(loses_links) {
         return error("no link can lead to a name with `#`, `^`, `[` or `]`");
     }
-    match in_place(|| notesmith_vault::update_links(vault_root, moved, known)) {
+    match notesmith_vault::update_links(vault_root, moved, known) {
         Ok(updated) => {
             let answer = LinksAnswer {
                 references_rewritten: updated.links,
@@ -964,14 +1003,15 @@ pub async fn rename_note(
     Path((vault_name, note_path)): Path<(String, String)>,
     Json(request): Json<RenameNoteRequest>,
 ) -> Result<Json<RenameNoteResponse>, (StatusCode, Json<Value>)> {
-    let state = state.read().await;
-    let vault = state.vaults.get(&vault_name).ok_or_else(|| {
-        (
-            StatusCode::NOT_FOUND,
-            Json(json!({ "error": format!("vault not found: {vault_name}") })),
-        )
-    })?;
+    let vault = Renaming::of(&state, vault_name).await?;
+    in_place(|| rename_note_in(&vault, note_path, request))
+}
 
+fn rename_note_in(
+    vault: &Renaming,
+    note_path: String,
+    request: RenameNoteRequest,
+) -> Result<Json<RenameNoteResponse>, (StatusCode, Json<Value>)> {
     let new_name = validate_note_name(&request.name)?;
 
     let from = note_path.trim_matches('/').to_string();
@@ -1008,18 +1048,14 @@ pub async fn rename_note(
         }));
     }
 
-    let _turn = one_at_a_time();
-    let known = known_before_move(vault, &vault_name);
+    let _turn = one_at_a_time(&vault.root);
+    let known = known_before_move(vault);
     rename_new(&from_abs, &to_abs)
         .map_err(|error| rename_error(error, "a note with that name already exists", &to))?;
 
     let (links, _) = update_links(&vault.root, &[(&from, &to)], &known);
 
-    events::emit(
-        &state.event_tx,
-        &state.event_buffer,
-        VaultEvent::new(&vault_name, EventType::NoteMoved, &to),
-    );
+    vault.has_moved_to(&to);
 
     Ok(Json(RenameNoteResponse { from, to, links }))
 }
@@ -1031,14 +1067,16 @@ pub async fn rename_folder(
 ) -> Result<Json<RenameFolderResponse>, (StatusCode, Json<Value>)> {
     // The watcher waits until the folder, its note and the indexes have the new name.
     let follower = Follower::new(&state, &vault_name).await;
-    let state = state.read().await;
-    let vault = state.vaults.get(&vault_name).ok_or_else(|| {
-        (
-            StatusCode::NOT_FOUND,
-            Json(json!({ "error": format!("vault not found: {vault_name}") })),
-        )
-    })?;
+    let vault = Renaming::of(&state, vault_name).await?;
+    in_place(|| rename_folder_in(&vault, follower, folder_path, request))
+}
 
+fn rename_folder_in(
+    vault: &Renaming,
+    follower: Option<Follower>,
+    folder_path: String,
+    request: RenameFolderRequest,
+) -> Result<Json<RenameFolderResponse>, (StatusCode, Json<Value>)> {
     let from = validate_folder_path(&folder_path)?;
     let new_name = validate_folder_name(&request.name)?;
     let from_abs = VaultPath::new(&from)
@@ -1085,8 +1123,8 @@ pub async fn rename_folder(
         }
     }
 
-    let _turn = one_at_a_time();
-    let known = known_before_move(vault, &vault_name);
+    let _turn = one_at_a_time(&vault.root);
+    let known = known_before_move(vault);
     rename_new(&from_abs, &to_abs)
         .map_err(|error| rename_error(error, "destination folder already exists", &to))?;
 
@@ -1136,7 +1174,6 @@ pub async fn rename_folder(
     };
 
     // The watcher hears only of the folder, and later. The folder is renamed in any case.
-    drop(state);
     let changed = Changed {
         folders: [from.clone(), to.clone()].into(),
         moved: (notes.iter())
