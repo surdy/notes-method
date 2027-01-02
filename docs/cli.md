@@ -474,17 +474,82 @@ Each pass is incremental and content-hash driven:
 
 - **new** documents are extracted into a fresh sidecar note (`status: ingested`)
 - **unchanged** documents (same content hash) are skipped
-- **changed** documents are re-extracted (reingested)
+- **changed** documents are re-extracted (reingested). What you wrote into the
+  note stays, see below
+- **kept**: the document changed, and you had changed the text of its note. The
+  note keeps your text, and the new one is in a second note beside it
 - a document's note is named after it, without the extension. If another note has
   that name (one of yours, or the one of `report.docx` next to `report.pdf`), the
   new note gets a number, such as `report (1).md`. It keeps that name in later
   passes: `source_path` in its frontmatter says which document it belongs to
 - a **renamed** raw file (same content at a new path) moves its note without
   re-extraction
-- **failed** extractions (`status: failed`) are recorded and retried next pass
+- **failed** documents could not be read (then their note has `status: failed`), or
+  their note could not be saved. The next pass tries again
 - **unsupported** file types (`status: unsupported`) are recorded once and not
   retried while unchanged
 - **orphaned** notes (raw file removed) are reported, never deleted
+
+#### Your additions to the notes
+
+You can write into the notes that are made from documents. If the document
+changes or is renamed, nothing of it is lost:
+
+- **Properties that you add** stay as they are written.
+- **Properties of the ingestion** get the new values. If you have changed the
+  `title` or the `status`, yours stays. The same goes for a `page_count` or
+  `chapter_count` that is not a number, and for a `reason` that you wrote. What
+  has a comment on its line is not taken away. One that you have taken away does
+  not come back, except for `status` and `reason` when the document cannot be read any
+  more. `source_path`, `source_hash`,
+  `source_mtime`, `ingested_at`, `text_hash` and `reason_hash` always get the new value, as the
+  next pass needs them to know the document again.
+- **The text** is replaced only if it is still the one that the ingestion wrote.
+  `text_hash` says which one that was. Other line endings, and empty lines at the
+  end, do not count as a change.
+- **If you have changed the text**, the note stays, and the new text goes into a
+  second note beside it: `talk (new text).md` for `talk.md`. Its property
+  `belongs_to` is a link to your note, and `new_text_from` names the document.
+  You can take over what you need and delete it: another one comes only when the
+  document changes again. If you leave the second note as it is, it gets the next
+  text too. If you change it, it stays, and a further one is made.
+- A note from before `text_hash` was written counts as changed, because nobody can
+  say whether it was. So the next version of its document makes a second note.
+- If you change or remove `source_path`, or if the properties cannot be read any
+  more, nobody knows which document the note is about. It stays as it is, and the
+  document gets a new note.
+- If a changed document cannot be read, your text stays. A text of the ingestion
+  is replaced by the heading and the `reason`. If you have given the note a
+  `status` of your own, the text stays in both cases.
+- If a renamed document takes its note along, a second note stays where it is, and
+  its two properties name the new places.
+
+A note is only replaced or deleted if nobody has saved it since it was read. If
+somebody saves it all the time, the document counts as failed, and the next pass
+tries again. So does one whose note cannot be saved, for example because it is
+read-only: nothing is written for it then, and the other documents go on. If only
+its second note was saved, the reason says where that is.
+
+If you change `source_path` in a note during the pass, the note stays as it is too. A
+changed document counts as failed then, and the next pass makes a new note for it. A
+renamed document gets its own new note at once. If you rename the note itself during the
+pass, the document counts as failed. The reason says where the note was, and the next pass
+goes on with it under its new name. In a linked folder, where notes are not searched for,
+the document gets a new note, and the renamed one stays as it is. The same goes for a
+second note that is to get a new text.
+
+If you move, rename or delete a second note just while a pass is at work on its document,
+that may be noticed only when the document changes again: `new_text_from` can go on naming
+the old file, or there is one second note more. What you wrote is never lost by it.
+
+A note
+whose properties cannot be changed safely, for example because all of them are in
+`{…}`, stays as it is except for its `source_hash`, and the new text goes into a
+second note. A name that is too long for ` (new text)` is cut for the second note.
+
+Only one pass is at work on a vault at a time. If you run `notesmith ingest` while the
+daemon does, it waits up to 10 seconds. Then it ends with an error that says so; the
+other vaults are done all the same, and no document counts as failed.
 
 Each pass also appends one greppable line per **state-changing** action to a
 per-vault append-only ledger at `raw/log.md` (#264):
@@ -493,7 +558,16 @@ per-vault append-only ledger at `raw/log.md` (#264):
 ## [2026-07-15T09:12:00Z] ingest | ingested/talk.md | status=ingested | source=raw/talk.pdf | hash=abc123def456
 ```
 
-Status tokens are `ingested | reingest | renamed | failed | unsupported`.
+Status tokens are `ingested | reingest | kept | renamed | failed | unsupported`. An
+entry with `kept` ends with ` | new_text=` and the path of the second note, and one with
+`failed` ends with ` | reason=` and the error. In names and reasons, a `|` is written as
+`\u{7c}`, a line break as `\n`, other control characters in the same way, and `\` as
+`\\`, so that each entry is one line, and ` | ` is only between its fields. If a failed
+document is in place of the note, it is not known where its note is: it can have been
+renamed, moved or deleted during the pass, or it was never made. The reason says more.
+
+The JSON output lists the notes with their second ones in `new_texts`, and all failed
+documents with the reason in `errors`. The text output has a line for each.
 Steady-state no-ops (unchanged files) are intentionally **not** logged, so the
 ledger stays a meaningful audit trail rather than a per-tick heartbeat. The
 ledger is purely derived observability — deleting `log.md` is always safe (it
