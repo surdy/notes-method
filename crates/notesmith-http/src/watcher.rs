@@ -2,7 +2,7 @@ use std::{
     collections::{BTreeSet, HashMap},
     ffi::CString,
     io,
-    path::Path,
+    path::{Path, PathBuf},
     sync::{
         Arc, Mutex, MutexGuard,
         atomic::{AtomicU8, Ordering},
@@ -24,9 +24,10 @@ use tokio::{
     time::{Instant, timeout},
 };
 
-use crate::changed_folders::{Changed, Follower, in_place};
+use crate::changed_folders::{Changed, Follower, in_place, real_path};
 use crate::events::{ConfigDetail, EventType, VaultEvent};
-use crate::server::SharedAppState;
+use crate::server::{AppState, SharedAppState, VaultState};
+use crate::vault_files::VaultFiles;
 use crate::vault_folder::check_indexed_vault_folder;
 
 const DEBOUNCE_WINDOW: Duration = Duration::from_millis(300);
@@ -273,128 +274,187 @@ pub async fn watch_vault(
     state: SharedAppState,
     vault_name: String,
 ) -> anyhow::Result<VaultWatcher> {
-    log_watch_limits();
-    let (root, cache, files, watcher_state, shutdown_rx) = {
+    let (root, files) = {
         let state = state.read().await;
-        let vault = state
-            .vaults
-            .get(&vault_name)
-            .with_context(|| format!("vault not found: {vault_name}"))?;
-        (
-            vault.root.clone(),
-            vault.cache.clone(),
-            vault.files.clone(),
-            vault.watcher_state.clone(),
-            state.shutdown_rx.clone(),
-        )
+        let vault = state.vaults.get(&vault_name);
+        let vault = vault.with_context(|| format!("vault not found: {vault_name}"))?;
+        (vault.root.clone(), vault.files.clone())
     };
-    let root = std::fs::canonicalize(&root).unwrap_or(root);
-    if is_network_mount(&root) {
-        tracing::warn!(
-            "vault {vault_name} is on a network filesystem; watcher status set to polling"
-        );
-        watcher_state.set_health(
-            WatcherHealth::Polling,
-            Some(NETWORK_DRIVE_MESSAGE.to_string()),
-        );
-    } else {
-        watcher_state.set_health(WatcherHealth::Healthy, None);
+    let opened = OpenedFolder::open(&root, files).await?;
+    let app = state.read().await;
+    let vault = app.vaults.get(&vault_name);
+    let vault = vault.with_context(|| format!("vault not found: {vault_name}"))?;
+    Ok(opened.follow(&state, &app, &vault_name, vault))
+}
+
+/// The folder of a vault, of whose changes the system tells from now on.
+pub(crate) struct OpenedFolder {
+    root: PathBuf,
+    /// Hears of the changes too, so the vault is to have these.
+    pub files: Arc<VaultFiles>,
+    is_on_network: bool,
+    watcher: RecommendedWatcher,
+    sender: mpsc::UnboundedSender<Heard>,
+    receiver: mpsc::UnboundedReceiver<Heard>,
+}
+
+impl OpenedFolder {
+    /// Looks at each folder in it. Whoever calls this must not hold a lock that others need, as
+    /// that takes as long as the drive does.
+    pub async fn open(root: &Path, files: Arc<VaultFiles>) -> anyhow::Result<Self> {
+        let root = root.to_path_buf();
+        tokio::task::spawn_blocking(move || Self::open_now(&root, files)).await?
     }
 
-    let (sender, mut receiver) = mpsc::unbounded_channel();
-    let touched = sender.clone();
-    let (changed_files, watched_root) = (files.clone(), root.clone());
-    let mut watcher = RecommendedWatcher::new(
-        move |event: notify::Result<Event>| {
-            if can_change_list(&watched_root, &event) {
-                changed_files.mark_old();
-            }
-            // Linux also tells of every file that is only opened. If those counted, nothing
-            // would be updated for as long as somebody reads the vault.
-            if event.as_ref().is_ok_and(is_change) {
-                let _ = sender.send(Heard::Disk(event));
-            }
-        },
-        notify::Config::default(),
-    )?;
-    watcher.watch(&root, RecursiveMode::Recursive)?;
-    // It can be from before the watcher was there.
-    files.mark_old();
-    // Agents and jobs of the daemon can be slow to tell the cache what they wrote, and the disk may
-    // have something newer by then. So such a note is compared like one that changed on the disk.
-    cache.on_touch(move |path| {
-        let _ = touched.send(Heard::Cache(path.to_string()));
-    });
+    fn open_now(root: &Path, files: Arc<VaultFiles>) -> anyhow::Result<Self> {
+        log_watch_limits();
+        let root = real_path(root);
+        let (sender, receiver) = mpsc::unbounded_channel();
+        let changed = sender.clone();
+        let (changed_files, watched_root) = (files.clone(), root.clone());
+        let mut watcher = RecommendedWatcher::new(
+            move |event: notify::Result<Event>| {
+                if can_change_list(&watched_root, &event) {
+                    changed_files.mark_old();
+                }
+                // Linux also tells of every file that is only opened. If those counted, nothing
+                // would be updated for as long as somebody reads the vault.
+                if event.as_ref().is_ok_and(is_change) {
+                    let _ = changed.send(Heard::Disk(event));
+                }
+            },
+            notify::Config::default(),
+        )?;
+        #[cfg(test)]
+        crate::changed_folders::hanging::ask("watch", &root);
+        watcher.watch(&root, RecursiveMode::Recursive)?;
+        // It can be from before the watcher was there.
+        files.mark_old();
+        Ok(Self {
+            is_on_network: is_network_mount(&root),
+            root,
+            files,
+            watcher,
+            sender,
+            receiver,
+        })
+    }
 
-    let task_state = state.clone();
-    let task_vault_name = vault_name.clone();
-    let task_root = root.clone();
-    let loaded_state = watcher_state.clone();
-    let task = tokio::spawn(async move {
-        // What changed after the vault was read and before the watcher was there.
-        let mut failing = Failing::default();
-        let missed = follow_missed(&task_state, &task_vault_name, &loaded_state).await;
-        if let Err(error) = missed {
-            failing.failed(&task_vault_name, &error);
+    /// Keeps the indexes of this vault, which is in `app`, in line with the folder.
+    pub fn follow(
+        self,
+        state: &SharedAppState,
+        app: &AppState,
+        vault_name: &str,
+        vault: &VaultState,
+    ) -> VaultWatcher {
+        let Self {
+            root,
+            files,
+            is_on_network,
+            watcher,
+            sender,
+            receiver,
+        } = self;
+        let watcher_state = vault.watcher_state.clone();
+        if is_on_network {
+            tracing::warn!(
+                "vault {vault_name} is on a network filesystem; watcher status set to polling"
+            );
+            watcher_state.set_health(
+                WatcherHealth::Polling,
+                Some(NETWORK_DRIVE_MESSAGE.to_string()),
+            );
+        } else {
+            watcher_state.set_health(WatcherHealth::Healthy, None);
+        }
+        // Agents and jobs of the daemon can be slow to tell the cache what they wrote, and the
+        // disk may have something newer by then. So such a note is compared like one that changed
+        // on the disk.
+        vault.cache.on_touch(move |path| {
+            let _ = sender.send(Heard::Cache(path.to_string()));
+        });
+        let name = vault_name.to_string();
+        let following = follow_folder(
+            state.clone(),
+            name.clone(),
+            root,
+            files,
+            watcher_state.clone(),
+            receiver,
+        );
+        let canary_task = spawn_canary_check(
+            state.clone(),
+            name,
+            watcher_state.clone(),
+            app.shutdown_rx.clone(),
+        );
+        VaultWatcher {
+            _watcher: watcher,
+            _task: tokio::spawn(following),
+            _canary_task: Some(canary_task),
+            state: watcher_state,
+        }
+    }
+}
+
+async fn follow_folder(
+    state: SharedAppState,
+    vault_name: String,
+    root: PathBuf,
+    files: Arc<VaultFiles>,
+    watcher_state: WatcherState,
+    mut receiver: mpsc::UnboundedReceiver<Heard>,
+) {
+    // What changed after the vault was read and before the watcher was there.
+    let mut failing = Failing::default();
+    let missed = follow_missed(&state, &vault_name, &watcher_state).await;
+    if let Err(error) = missed {
+        failing.failed(&vault_name, &error);
+    }
+
+    let mut pending = Pending::default();
+    loop {
+        let heard = match failing.pause() {
+            Some(pause) => timeout(pause, receiver.recv()).await,
+            None => Ok(receiver.recv().await),
+        };
+        match heard {
+            Ok(Some(heard)) => {
+                pending.hear(&root, heard);
+                failing.retries = 0;
+            }
+            Ok(None) => break,
+            // Nobody said anything, so what failed is tried again.
+            Err(_) => {}
         }
 
-        let mut pending = Pending::default();
-        loop {
-            let heard = match failing.pause() {
-                Some(pause) => timeout(pause, receiver.recv()).await,
-                None => Ok(receiver.recv().await),
-            };
-            match heard {
-                Ok(Some(heard)) => {
-                    pending.hear(&task_root, heard);
-                    failing.retries = 0;
-                }
-                Ok(None) => break,
-                // Nobody said anything, so what failed is tried again.
-                Err(_) => {}
-            }
-
-            let until = Instant::now() + LONGEST_WAIT;
-            while Instant::now() < until {
-                match timeout(DEBOUNCE_WINDOW, receiver.recv()).await {
-                    Ok(Some(heard)) => pending.hear(&task_root, heard),
-                    _ => break,
-                }
-            }
-
-            if !pending.folders.is_empty() {
-                // The system tells nothing of what was put into a new folder at once, before it was
-                // watched. So the list may have been read too early.
-                files.mark_old();
-            }
-            let mut followed = Ok(());
-            if loaded_state.at_load().is_some() {
-                followed = follow_missed(&task_state, &task_vault_name, &loaded_state).await;
-            }
-            if followed.is_ok() {
-                followed =
-                    process_pending(&task_state, &task_vault_name, &task_root, &mut pending).await;
-            }
-            match followed {
-                // Also if the vault is not loaded any more. Then nothing is tried again.
-                Ok(()) => failing.is_over(&task_vault_name),
-                Err(error) => failing.failed(&task_vault_name, &error),
+        let until = Instant::now() + LONGEST_WAIT;
+        while Instant::now() < until {
+            match timeout(DEBOUNCE_WINDOW, receiver.recv()).await {
+                Ok(Some(heard)) => pending.hear(&root, heard),
+                _ => break,
             }
         }
-    });
-    let canary_task = Some(spawn_canary_check(
-        state.clone(),
-        vault_name.clone(),
-        watcher_state.clone(),
-        shutdown_rx,
-    ));
 
-    Ok(VaultWatcher {
-        _watcher: watcher,
-        _task: task,
-        _canary_task: canary_task,
-        state: watcher_state,
-    })
+        if !pending.folders.is_empty() {
+            // The system tells nothing of what was put into a new folder at once, before it was
+            // watched. So the list may have been read too early.
+            files.mark_old();
+        }
+        let mut followed = Ok(());
+        if watcher_state.at_load().is_some() {
+            followed = follow_missed(&state, &vault_name, &watcher_state).await;
+        }
+        if followed.is_ok() {
+            followed = process_pending(&state, &vault_name, &root, &mut pending).await;
+        }
+        match followed {
+            // Also if the vault is not loaded any more. Then nothing is tried again.
+            Ok(()) => failing.is_over(&vault_name),
+            Err(error) => failing.failed(&vault_name, &error),
+        }
+    }
 }
 
 /// Since when the watcher cannot bring the indexes in line with the disk, if that is so.
@@ -530,9 +590,11 @@ async fn fit_groups(state: &SharedAppState, vault_name: &str) -> anyhow::Result<
         };
         (vault.cache.clone(), vault.watcher_state.clone())
     };
-    let _writing = watcher_state.writing()?;
-    in_place(|| cache.fit_groups(vault_name))?;
-    Ok(())
+    in_place(|| {
+        let _writing = watcher_state.writing()?;
+        cache.fit_groups(vault_name)?;
+        Ok(())
+    })
 }
 
 async fn vault_exists(state: &SharedAppState, vault_name: &str) -> bool {
@@ -725,7 +787,7 @@ fn can_change_list(root: &Path, event: &notify::Result<Event>) -> bool {
         // Nobody knows what was missed.
         return true;
     };
-    let is_reserved = |path: &std::path::PathBuf| {
+    let is_reserved = |path: &PathBuf| {
         path.strip_prefix(root).is_ok_and(|path| {
             path.iter()
                 .any(|name| notesmith_core::is_reserved_folder(&name.to_string_lossy()))
@@ -791,12 +853,10 @@ async fn follow_notes(
         others: pending.others.clone(),
         ..Changed::default()
     };
-    for path in &pending.folders {
-        // To compare too much does no harm.
-        if follower.is_folder(path).unwrap_or(true) {
-            changed.folders.insert(path.clone());
-        }
-    }
+    let folders = pending.folders.iter();
+    // To compare too much does no harm.
+    let folders = folders.filter(|path| follower.is_folder(path).unwrap_or(true));
+    changed.folders = in_place(|| folders.cloned().collect());
     follower.follow(&changed)?;
     pending.notes.clear();
     pending.others.clear();
@@ -814,7 +874,7 @@ pub(crate) async fn find_missed(
         let Some(follower) = Follower::new(state, vault_name).await else {
             return Ok(None);
         };
-        let missed = follower.missed()?;
+        let missed = in_place(|| follower.missed())?;
         if missed.is_empty() {
             return Ok(None);
         }
