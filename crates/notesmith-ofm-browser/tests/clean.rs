@@ -1263,19 +1263,36 @@ fn hidden_fields_stay_in_a_table() {
     assert!(!page("<table><input><td>a</table>").contains("<td dir"));
 }
 
-/// The same tree without the `x`, which are not on our page, and without what nobody sees: white space, and formats with nothing in them.
-/// Of these a browser starts some again right before an `x`, and we only before something that is there.
-fn shape_without_x(html: &str) -> Vec<Node> {
+/// Drawings. By the standard, and for Chromium, WebKit and Firefox, what is still open though its block has ended starts again before one,
+/// but not for html5ever. So it gets an `x` instead, before which it does that.
+const DRAWINGS: [&str; 5] = [
+    "<svg></svg>",
+    "<svg/>",
+    "<svg><path/>c</svg>",
+    "<math></math>",
+    "<math><mi>c</mi></math>",
+];
+
+/// The same tree without the elements that are not on our page. What is in them is there.
+fn shape_of_ours(html: &str) -> Vec<Node> {
+    let mut html = html.to_string();
+    for drawing in DRAWINGS {
+        html = html.replace(drawing, "<x></x>");
+    }
     let mut nodes: Vec<Node> = Vec::new();
     let mut gone: Vec<usize> = Vec::new();
-    for node in tree_of_note(html) {
+    for node in tree_of_note(&html) {
         let (Node::Element(depth, ..) | Node::Text(depth, _)) = node;
         while gone.last().is_some_and(|it| *it >= depth) {
             gone.pop();
         }
         let at = depth - gone.len();
         match node {
-            Node::Element(_, name, _) if name == "x" => gone.push(depth),
+            Node::Element(_, name, _)
+                if matches!(name.as_str(), "x" | "embed" | "form" | "object") =>
+            {
+                gone.push(depth);
+            }
             Node::Element(_, name, _) => nodes.push(Node::Element(at, name, Default::default())),
             Node::Text(_, text) => match nodes.last_mut() {
                 Some(Node::Text(it, last)) if *it == at => *last += &text,
@@ -1283,23 +1300,120 @@ fn shape_without_x(html: &str) -> Vec<Node> {
             },
         }
     }
-    nodes.retain(|it| !matches!(it, Node::Text(_, text) if text.trim().is_empty()));
-    let mut shown: Vec<Node> = Vec::new();
-    // Backwards, what is in one comes first.
-    for node in nodes.into_iter().rev() {
-        let is_in = |depth: usize| {
-            shown
-                .last()
-                .is_some_and(|(Node::Element(it, ..) | Node::Text(it, _))| *it > depth)
-        };
-        let is_empty = matches!(&node, Node::Element(depth, name, _)
-            if matches!(name.as_str(), "b" | "i" | "u") && !is_in(*depth));
-        if !is_empty {
-            shown.push(node);
+    nodes
+}
+
+/// What is not on our page, but has started again before it what is still open though its block has ended.
+const LEFT_OUT: [&str; 9] = [
+    "<svg></svg>",
+    "<svg/>",
+    "<svg><path/>c</svg>",
+    "<math></math>",
+    "<math><mi>c</mi></math>",
+    "<x></x>",
+    "<my-tag></my-tag>",
+    "<embed>",
+    "<object></object>",
+];
+
+/// What can be behind it, each with its own way through the cleaner.
+const BEHIND: [&str; 33] = [
+    "",
+    " ",
+    "x",
+    "<textarea>x</textarea>",
+    "<select><option>x</option></select>",
+    "<button>x</button>",
+    "<input>",
+    "<input type=hidden>",
+    "<input type=checkbox>",
+    "<pre>x</pre>",
+    "<hr>",
+    "<br>",
+    "</br>",
+    "<wbr>",
+    "<img>",
+    "<details><summary>x</summary>y</details>",
+    "<div>x</div>",
+    "<p>x</p>",
+    "</p>",
+    "</div>",
+    "<h1>x</h1>",
+    "<ul><li>x</li></ul>",
+    "<dl><dt>x<dd>y</dl>",
+    "<table><tr><td>x</td></tr></table>",
+    "<table>x<tr><td>y</table>",
+    "<tr><td>x",
+    "<a href=y>x</a>",
+    "<u>x</u>",
+    "<ruby>x<rt>y</rt></ruby>",
+    "<video></video>",
+    "</b>x",
+    "</i>x",
+    "</p><form></form>",
+];
+
+#[test]
+fn what_starts_again_before_what_is_left_out_is_around_what_is_behind_it() {
+    for around in [
+        "<p><b>a</p>",
+        "<p><i><b>a</p>",
+        "<p><b>a</p><div>",
+        "<table><b></table>",
+        "<table><i>a<tr>",
+        "<table><i>a<b>b<tbody>",
+        "<table><i>a<col>",
+        "<table><tr><td><b><p><i>a</p>",
+        "<b>",
+        "",
+    ] {
+        for left_out in LEFT_OUT {
+            for between in ["", "\0", "</>", "<!-- c -->", " ", "\0</><!x>\0"] {
+                for behind in BEHIND {
+                    let source =
+                        format!("<div>{around}{between}{left_out}{between}{behind}after<wbr>");
+                    let page = page(&source).replace(BUTTON, "");
+                    check_balance(&page);
+                    let expected = shape_of_ours(&source.replace("my-tag", "x"));
+                    assert_eq!(shape(&page), expected, "{source:?}\n{page}");
+                }
+            }
         }
     }
-    shown.reverse();
-    shown
+}
+
+/// The same for what the writer makes, and what is another thing on our page: as behind a `wbr`, which is there.
+#[test]
+fn what_starts_again_is_around_what_the_writer_makes() {
+    for behind in [
+        "<iframe src=\"https://example.com\"></iframe>",
+        "<iframe></iframe><textarea>x</textarea>",
+        "\n\n- [ ] task\n- [x] done",
+        "\n\ntext [link](https://example.com) `code`",
+        "\n\n[[a|link]] ![[b.png]]",
+        "\n\n# heading",
+        "\n\n---",
+        "\n\n```js\ncode\n```",
+        "\n\n> [!note] title\n> text",
+        "\n\n| a |\n|---|\n| b |",
+        "\n\n<textarea>x</textarea>",
+        "\n\n$x$ and a[^1]\n\n[^1]: b",
+    ] {
+        for around in ["<div><p><b>a</p>", "<div><p><i><b>a</p></div>", "<div><b>a"] {
+            for left_out in LEFT_OUT {
+                let with = |it: &str| page(&format!("{around}{it}{behind}"));
+                // As long, so that the places in the note are the same.
+                let wbr = format!("<wbr{}>", " ".repeat(left_out.len() - "<wbr>".len()));
+                let (page, same) = (with(left_out), with(&wbr));
+                check_balance(&page);
+                assert_eq!(
+                    page,
+                    same.replacen("<wbr>", "", 1),
+                    "{around}{left_out}{behind}"
+                );
+            }
+        }
+    }
 }
 
 /// Where a hidden field can be, as `F`.
@@ -1354,8 +1468,8 @@ fn hidden_fields_are_where_a_browser_has_them() {
             let source = with(kind);
             let page = page(&source);
             check_balance(&page);
-            let expected = shape_without_x(&source);
-            assert_eq!(shape_without_x(&page), expected, "{source}\n{page}");
+            let expected = shape_of_ours(&source);
+            assert_eq!(shape_of_ours(&page), expected, "{source}\n{page}");
             // What tells `moved.rs` that one stays is not on the page, and does not count for its length.
             assert!(!page.contains("<!") && !page.contains("&#"), "{page}");
             let other = with(&kind.to_lowercase().replace("hidden", "number"));
@@ -1401,10 +1515,10 @@ fn hidden_fields_behind_what_is_left_out() {
     ] {
         assert_eq!(with(left_out), not, "{left_out}");
     }
-    // Nothing starts again in a block behind it. For a browser it is around the block.
+    // It is around a block behind it too.
     let page = with("<x></x><p>");
     assert!(
-        page.contains("<i>b</i><p") && !page.contains("<i><input"),
+        page.contains("<i>b</i><i><p") && page.contains("><input type=\"hidden\"></p></i><table>"),
         "{page}"
     );
     // This one moves, and is a block.
@@ -1415,9 +1529,7 @@ fn hidden_fields_behind_what_is_left_out() {
     );
 }
 
-/// Around them, what is not on our page and what starts again. Something is right behind each `x`, as a block there would be in the formats
-/// that start again before the `x`, and they are in the block for us. And without links, which go into one another only for a browser. Both
-/// have nothing to do with the fields.
+/// Around them, what is not on our page and what starts again. Without links, which go into one another only for a browser.
 #[test]
 fn hidden_fields_among_others_are_where_a_browser_has_them() {
     const TAGS: [&str; 10] = [
@@ -1450,8 +1562,8 @@ fn hidden_fields_among_others_are_where_a_browser_has_them() {
         source += "<input type=hidden><wbr>";
         let page = page(&source);
         check_balance(&page);
-        let expected = shape_without_x(&source);
-        assert_eq!(shape_without_x(&page), expected, "{source}\n{page}");
+        let expected = shape_of_ours(&source);
+        assert_eq!(shape_of_ours(&page), expected, "{source}\n{page}");
     }
 }
 
@@ -1558,7 +1670,7 @@ fn texts_in_tables_are_where_a_browser_has_them() {
         "i", "b", "u", "p", "div", "span", "table", "table", "tbody", "tr", "td", "caption", "col",
         "colgroup",
     ];
-    const PIECES: [&str; 21] = [
+    const PIECES: [&str; 33] = [
         "</>",
         "</>",
         "</x>",
@@ -1580,6 +1692,18 @@ fn texts_in_tables_are_where_a_browser_has_them() {
         "<",
         "<input type=hidden>",
         "<br>",
+        "<svg></svg>",
+        "<svg/>",
+        "<math></math>",
+        "<x></x>",
+        "<embed>",
+        "</p><form></form>",
+        "<textarea>x</textarea>",
+        "<select><option>x</option></select>",
+        "<pre>x",
+        "</pre>",
+        "<hr>",
+        "<details>",
     ];
     let mut next = random(0x0BAD_5EED_1357_9BDF);
     for _ in 0..if cfg!(debug_assertions) {
@@ -1593,7 +1717,7 @@ fn texts_in_tables_are_where_a_browser_has_them() {
             source += &match next(9) {
                 0..2 => format!("<{}>", TAGS[next(14)]),
                 2..4 => format!("</{}>", TAGS[next(14)]),
-                _ => PIECES[next(21)].to_string(),
+                _ => PIECES[next(33)].to_string(),
             };
         }
         source += "<wbr>";
@@ -1602,9 +1726,9 @@ fn texts_in_tables_are_where_a_browser_has_them() {
             let rest = source.split_off(first + 1);
             source += &rest.replace('\r', "");
         }
-        let page = page(&source);
+        let page = page(&source).replace(BUTTON, "");
         check_balance(&page);
-        assert_eq!(shape(&page), shape(&source), "{source:?}\n{page}");
+        assert_eq!(shape(&page), shape_of_ours(&source), "{source:?}\n{page}");
     }
 }
 

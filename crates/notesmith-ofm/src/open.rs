@@ -497,12 +497,6 @@ impl Elements {
         }
     }
 
-    /// A field that nobody sees, in a table and in no cell of it. Nothing starts again for it, but so many have done that before.
-    pub(crate) fn start_hidden(&mut self, started: usize) {
-        self.close_columns();
-        self.start_waiting(started);
-    }
-
     /// A start tag. It has to go if it does not count.
     pub(crate) fn start(&mut self, element: &'static Element, is_of_note: bool) -> bool {
         if is_of_note && self.selects > 0 {
@@ -877,20 +871,10 @@ impl Elements {
         self.waiting().len()
     }
 
-    /// How many of them are around the last one of this kind, if there is one.
-    pub(crate) fn count_waiting_around(&self, element: &Element) -> Option<usize> {
-        let is_it = |it: &Format| it.element.is_some_and(|it| it.name == element.name);
-        self.waiting().iter().rposition(is_it)
-    }
-
     /// Before text, or an element in it: the elements that are still open though their block has ended start again.
     fn again(&mut self) {
-        self.start_waiting(self.count_waiting());
-    }
-
-    /// The first ones of them.
-    fn start_waiting(&mut self, count: usize) {
-        let mut index = self.formats.len() - self.count_waiting();
+        let count = self.count_waiting();
+        let mut index = self.formats.len() - count;
         for _ in 0..count {
             if self.again >= MOST_AGAIN || self.of_note >= DEEPEST {
                 self.formats.truncate(index);

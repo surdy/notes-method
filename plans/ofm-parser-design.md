@@ -629,6 +629,9 @@ a browser does and writes a new one:
   `<b>` once more in the next block. So nothing is left to repair, with one exception: something in a table but in no cell
   that cannot be written before the table (next point). Therefore a document that has the page in it must not be written as HTML and read again (below, `<div><h1><table><h1>x`). Also there, nothing around the page can be closed, and nothing of
   it is open behind it, also if the page is put into a longer text, with the limit in the next point. That holds whether or not `open.rs` is right about a browser. If it is wrong, a page looks different.
+- **What is not on our page still makes others start again**, if a browser does that before it: `svg`, `math`, `xmp`, `embed`, elements that we do not know, and those in a text with `is="…"`. Of `<p><b>a</p><svg></svg><textarea>x</textarea>`
+  the `textarea` is in a second `b`. `Cleaner::leave_out` starts them right there, so nothing behind it has to know of it. So a page can have a `<b></b>` with nothing in it, where a browser has the drawing in there. Not before a `form`, `iframe`, `script`,
+  `listing`, `search`, `rb` or `rtc` (Chromium, WebKit and Firefox, 2027-01-01). html5ever 0.38 does not do it for `svg` and `math`, so the tests give it an `x` there.
 - **What is in a table but in no cell and no caption** goes before the table (#323), elements with all that is in them and texts, in their order. A browser does that, and `moved.rs` does it for it, so that what reads the page after that has it where the
   reader sees it. White space stays in the table. A browser decides that
   for all of a text up to the next token that is none: if anything in it is no white space, all of it moves. So it counts what the parser of HTML takes for a token (`Cleaner::is_blank_run`): a comment, `<!x>`, `<?x>` and every tag are one, also an end tag
@@ -643,8 +646,7 @@ a browser does and writes a new one:
   - **What a browser leaves in the table too:** a hidden field (`<input type=hidden>`), and only if its type is exactly that: Obsidian drops the white space in `type="hidden "` afterwards, so that one moves, and is hidden too. Only the cleaner knows
     which ones stay, and writes `<!>` before them, which is gone at the end and does not count for the limit, as `<>`. The standard has more that stays, which our page never has: `style`, `script`, `template`, `form` and comments. A `caption`, a `col`
     and a `colgroup` are parts of the table, see `open.rs`.
-  - **Nothing that is still open starts again for a hidden field** in a table, also in something that moves out of it. But it can have started again before something that is not on our page: of `<table><i>a<tbody><x><input type=hidden>` a browser
-    has an `i` around the `x`, and the field is in there. Everything else would start it again itself, so only for these fields the cleaner keeps how many that were (`Cleaner::started`).
+  - **Nothing that is still open starts again for a hidden field** in a table, also in something that moves out of it. But it can have started again before something that is not on our page (next point), and then the field is in that.
   - An end tag without a start between two texts, such as `</col>`, was tried before and given up: that all tags have their partner is what makes a page safe inside another one.
 - **Where a page can go (#325).** It can begin with `<li>x`, as in Obsidian. So whoever puts it somewhere has a rule to keep, which the docs of
   `html::Part` have too:

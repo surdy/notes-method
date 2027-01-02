@@ -427,6 +427,9 @@ const EMPTY: [&str; 9] = [
     "body", "embed", "form", "frame", "frameset", "keygen", "param", "source", "track",
 ];
 
+/// Nor these. Nothing starts again before them, as they are blocks or parts of `ruby`.
+const NOT_IN_TEXT: [&str; 4] = ["listing", "rb", "rtc", "search"];
+
 /// A tag of the note.
 struct Tag {
     name: Range<usize>,
@@ -1332,9 +1335,6 @@ struct Cleaner<'p> {
     /// The name of an element of the note that is right in a table and does not go on the page, and how deep it is. A browser moves
     /// it before the table with all that is in it, white space too. Of others in it only those with the same name count: how many are open.
     gone: Option<(Range<usize>, usize, usize)>,
-    /// How deep the last start tag was that does not go on the page, and how many elements a browser starts again before it. They come on
-    /// our page with what is next, and the only thing that does not do it by itself is a hidden field in a table.
-    started: Option<(usize, usize)>,
     /// Where the tags of all code with a language start that is on the page, in order.
     coloured: Vec<u32>,
     /// The tables that are in a paragraph for Obsidian and may be all that is in there, the innermost last.
@@ -1475,7 +1475,6 @@ impl<'p> Cleaner<'p> {
             others: 0,
             run: (0, false),
             gone: None,
-            started: None,
             coloured: Vec::new(),
             in_paragraph: Vec::new(),
         }
@@ -1673,12 +1672,9 @@ impl<'p> Cleaner<'p> {
         if text.chars().all(|it| it == '\0') {
             return;
         }
-        // In a table, white space stays, and all else moves before it. What is in an element that is gone has moved with that, and what is
-        // behind one can be in what started again before it.
+        // In a table, white space stays, and all else moves before it. What is in an element that is gone has moved with that.
         let is_beside = self.open.is_beside_own_cells();
-        let starts = self.started.is_some_and(|(_, count)| count > 0);
-        let stays =
-            is_beside && self.gone.is_none() && !starts && (is_in_columns || self.is_blank_run(at));
+        let stays = is_beside && self.gone.is_none() && (is_in_columns || self.is_blank_run(at));
         let leaves = is_beside && !stays;
         // White space counts beside a table, but not in it.
         let is_blank = is_blank && !leaves;
@@ -1798,9 +1794,6 @@ impl<'p> Cleaner<'p> {
 
     fn before_text(&mut self, is_blank: bool) {
         self.is_in_head = false;
-        if !is_blank {
-            self.start_again();
-        }
         self.open.text(is_blank);
         self.write_tags();
     }
@@ -2009,10 +2002,6 @@ impl<'p> Cleaner<'p> {
             self.start_hidden(element);
             return true;
         }
-        if element.is_in_text() {
-            self.start_again();
-        }
-        self.started = None;
         self.others += usize::from(self.open.is_before_cells() && !element.is_part());
         self.before_start(element);
         let is_table = is_of_note && element.name == "table";
@@ -2043,27 +2032,23 @@ impl<'p> Cleaner<'p> {
         true
     }
 
-    /// After the start tag of something that does not go on the page, if a browser starts others again before it.
+    /// Before something in a text that does not go on the page. For a browser it is there: what is still open though its block has ended
+    /// starts again before it, and all that follows is in that.
     fn leave_out(&mut self) {
-        self.started = Some((self.open.depth(), self.open.count_waiting()));
-    }
-
-    /// Before something with which these come on our page: what does not go there is in them. Returns how many.
-    fn start_again(&mut self) -> usize {
-        let Some((depth, count)) = self.started.take() else {
-            return 0;
-        };
-        if let Some((_, at, _)) = self.gone.as_mut().filter(|it| it.1 == depth) {
-            *at += count;
+        if self.open.is_in_select() || self.open.count_waiting() == 0 {
+            return;
         }
-        count
+        if self.is_behind_table() || self.is_beside_table() {
+            self.lone_in_paragraph(false);
+        }
+        self.others += usize::from(self.is_outermost());
+        self.before_text(false);
     }
 
     /// A hidden field in a table and in no cell of it, which goes where it is: in the table, or in what moves out of it. Also in
     /// something that is not on the page.
     fn start_hidden(&mut self, element: &'static Element) {
-        let started = self.start_again();
-        self.open.start_hidden(started);
+        self.open.close_columns();
         let stays = self.gone.is_none() && self.open.is_beside_own_cells();
         if !stays {
             self.others += usize::from(self.open.is_before_cells());
@@ -2097,15 +2082,6 @@ impl<'p> Cleaner<'p> {
             // It makes a paragraph, which goes before the table.
             self.lone_in_paragraph(false);
         }
-        // It would have started again before what is gone, and that would end with it.
-        if let Some((_, count)) = &mut self.started {
-            if let Some(around) = self.open.count_waiting_around(element) {
-                if around < *count {
-                    *count = around;
-                    self.gone = None;
-                }
-            }
-        }
         let end = self.open.end(element, is_of_note);
         self.end_gone(false);
         self.write_tags();
@@ -2125,7 +2101,6 @@ impl<'p> Cleaner<'p> {
     fn end_gone(&mut self, is_part: bool) {
         let depth = self.open.depth();
         self.gone = self.gone.take().filter(|it| !is_part && it.1 <= depth);
-        self.started = self.started.filter(|it| !is_part && it.0 <= depth);
     }
 
     /// Each tag ends the columns, but for those of columns themselves, also if it is not on the page.
@@ -2362,17 +2337,18 @@ impl<'p> Cleaner<'p> {
         }
         let name = if is("image") { "img" } else { name };
         let Some(element) = Element::find(name) else {
+            // What starts again before it has moved with it, and is around it.
+            let is_beside = self.open.is_beside_own_cells();
+            let is_empty = EMPTY.iter().any(|it| is(it));
+            let is_any =
+                !is_of_head && left_out(name).is_none() && !NOT_IN_TEXT.iter().any(|it| is(it));
+            if is_any && (is("embed") || is("keygen") || !is_empty) {
+                self.leave_out();
+            }
             if let Some((it, _, count)) = &mut self.gone {
                 *count += usize::from(page.get(it.clone()).is_some_and(is));
-            } else if self.open.is_beside_own_cells()
-                && !is_of_head
-                && !EMPTY.iter().any(|it| is(it))
-            {
+            } else if is_beside && !is_of_head && !is_empty {
                 self.gone = Some((tag.name.clone(), self.open.depth(), 1));
-            }
-            let is_any = !is_of_head && left_out(name).is_none();
-            if is_any && (is("embed") || is("keygen") || !EMPTY.iter().any(|it| is(it))) {
-                self.leave_out();
             }
             if let Some(name) = left_out(name).filter(|_| !self.open.is_in_select()) {
                 self.open.leave_out(name);
