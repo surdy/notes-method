@@ -2230,6 +2230,8 @@ pub(crate) struct Html {
     /// longer than 128 MiB.
     directions: Vec<u32>,
     most: usize,
+    /// How much of that is for what [`Html::push_early`] says.
+    pub(crate) early: usize,
     pub(crate) refusal: Option<Refusal>,
     /// Where it has HTML of the note as it stands. Until [`clean`] has read it, it is not safe.
     notes: Vec<(u32, u32)>,
@@ -2256,6 +2258,7 @@ impl Html {
             text: String::new(),
             directions: Vec::new(),
             most,
+            early: 0,
             refusal: None,
             notes: Vec::new(),
             place: None,
@@ -2300,6 +2303,15 @@ impl Html {
     pub(crate) fn push_for_now(&mut self, html: &str) {
         self.most = self.most.saturating_add(html.len());
         self.push(html);
+    }
+
+    /// Right before the start tag of an element that goes if nothing is in it, see [`clean`](crate::clean). `tag` is how long that is. Neither
+    /// counts until then.
+    pub(crate) fn push_early(&mut self, name: &str, tag: usize) {
+        let length = crate::clean::EARLY.len() + tag + "</>".len() + name.len();
+        self.early = self.early.saturating_add(length);
+        self.most = self.most.saturating_add(length);
+        self.push(crate::clean::EARLY);
     }
 
     /// How long it can be, with all that is there for now.

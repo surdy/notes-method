@@ -1266,8 +1266,12 @@ fn find(page: &[u8], from: usize, what: &[u8]) -> Option<usize> {
 /// Whether an address leads to a file of the vault, and from where a page loads that, if from anywhere.
 pub(crate) type FindFile<'f> = &'f dyn Fn(&str) -> Result<Option<Option<String>>, Refusal>;
 
-/// The page with these tags too.
-fn with_tags(page: &str, mut insertions: Vec<Insertion>, most: usize) -> Result<String, Refusal> {
+/// The page with these tags too, and how much of it is not counted, see [`Html::push_early`].
+fn with_tags(
+    page: &str,
+    mut insertions: Vec<Insertion>,
+    most: usize,
+) -> Result<(String, usize), Refusal> {
     insertions.sort_unstable_by_key(|it| (it.at, it.order));
     let mut html = Html::new(page.len(), most);
     let mut from = 0;
@@ -1288,6 +1292,16 @@ fn with_tags(page: &str, mut insertions: Vec<Insertion>, most: usize) -> Result<
             open::Tag::Copy(start, end) => {
                 html.push(page.get(start as usize..end as usize).unwrap_or_default());
             }
+            open::Tag::Early(element, 0, 0) => {
+                html.push_early(element.name, element.name.len() + 2);
+                html.push("<");
+                html.push(element.name);
+                html.push(">");
+            }
+            open::Tag::Early(element, start, end) => {
+                html.push_early(element.name, (end - start) as usize);
+                html.push(page.get(start as usize..end as usize).unwrap_or_default());
+            }
             open::Tag::End(element) => {
                 html.push("</");
                 html.push(element.name);
@@ -1296,7 +1310,47 @@ fn with_tags(page: &str, mut insertions: Vec<Insertion>, most: usize) -> Result<
         }
     }
     html.push(page.get(from..).unwrap_or_default());
-    html.finish()
+    let early = html.early;
+    Ok((html.finish()?, early))
+}
+
+/// Right before a start tag that goes with its end tag if nothing is between them, see [`Cleaner::leave_out`].
+pub(crate) const EARLY: &str = "<?>";
+
+/// The page without these. In place, as in [`with_directions_by_parents`].
+fn without_empty(page: String) -> Result<String, Refusal> {
+    let mut page = page.into_bytes();
+    // Where those tags start and end, as long as nothing is behind the last one. They are right behind one another.
+    let mut empty: Vec<(usize, usize)> = Vec::new();
+    let (mut from, mut to, mut at) = (0, 0, 0);
+    while let Some(length) = find(&page, at, b"<") {
+        let start = at + length;
+        let Some(length) = find(&page, start, b">") else {
+            break;
+        };
+        at = start + length + 1;
+        let tag = page.get(start..at).unwrap_or_default();
+        let (is_early, is_end) = (tag == EARLY.as_bytes(), tag.starts_with(b"</"));
+        // Where this is when all before it is in its place.
+        let place = to + start - from;
+        if empty.last().is_some_and(|it| it.1 != place) {
+            empty.clear();
+        }
+        if is_early {
+            move_back(&mut page, from..start, to);
+            (from, to) = (at, place);
+            at += find(&page, at, b">").map_or(0, |it| it + 1);
+            empty.try_reserve(1).map_err(|_| Refusal::OutOfMemory)?;
+            empty.push((to, to + at - from));
+        } else if let Some((first, _)) = empty.pop().filter(|_| is_end) {
+            (from, to) = (at, first);
+        }
+    }
+    let end = page.len();
+    move_back(&mut page, from..end, to);
+    page.truncate(to + end - from);
+    // Whole tags go, so there is always one.
+    Ok(String::from_utf8(page).unwrap_or_default())
 }
 
 struct Cleaner<'p> {
@@ -1502,10 +1556,19 @@ impl<'p> Cleaner<'p> {
             _ => All::Other,
         };
         self.html.refusal = self.html.refusal.or(self.open.refusal);
-        let most = self.html.most();
+        let (most_for_now, mut early) = (self.html.most(), self.html.early);
+        // For the page without the empty ones, where all others count.
+        let most = most_for_now.saturating_sub(early);
         let mut html = self.html.finish()?;
         if !self.open.insertions.is_empty() {
-            html = with_tags(&html, self.open.insertions, most)?;
+            let (page, more) = with_tags(&html, self.open.insertions, most_for_now)?;
+            (html, early) = (page, early + more);
+        }
+        if early > 0 {
+            html = without_empty(html)?;
+            if html.len() > most {
+                return Err(Refusal::TooMuchHtml);
+            }
         }
         Ok((html, all, most))
     }
@@ -1538,12 +1601,12 @@ impl<'p> Cleaner<'p> {
         while self
             .in_paragraph
             .last()
-            .is_some_and(|it| self.open.depth() < it.depth)
+            .is_some_and(|it| self.open.depth_written() < it.depth)
         {
             self.lone_in_paragraph(true);
         }
         let last = self.in_paragraph.last();
-        last.is_some_and(|it| self.open.depth() == it.depth)
+        last.is_some_and(|it| self.open.depth_written() == it.depth)
     }
 
     /// The same, or in the table and in none of its cells, from where a browser moves what comes.
@@ -1678,7 +1741,9 @@ impl<'p> Cleaner<'p> {
         let leaves = is_beside && !stays;
         // White space counts beside a table, but not in it.
         let is_blank = is_blank && !leaves;
-        if self.is_behind_table() || !is_blank && self.is_beside_table() {
+        // White space in something that starts again is not in the table either.
+        let is_in_table = is_blank && self.open.depth_written() == self.open.depth();
+        if self.is_behind_table() || !is_in_table && self.is_beside_table() {
             self.lone_in_paragraph(false);
         }
         self.before_text(is_blank || stays);
@@ -1809,6 +1874,16 @@ impl<'p> Cleaner<'p> {
                     self.html.push(">");
                 }
                 open::Tag::Copy(start, end) => {
+                    self.html.push_again((start as usize, end as usize));
+                }
+                open::Tag::Early(element, 0, 0) => {
+                    self.html.push_early(element.name, element.name.len() + 2);
+                    self.html.push("<");
+                    self.html.push(element.name);
+                    self.html.push(">");
+                }
+                open::Tag::Early(element, start, end) => {
+                    self.html.push_early(element.name, (end - start) as usize);
                     self.html.push_again((start as usize, end as usize));
                 }
                 open::Tag::End(element) => self.push_end(element),
@@ -2033,15 +2108,13 @@ impl<'p> Cleaner<'p> {
     }
 
     /// Before something in a text that does not go on the page. For a browser it is there: what is still open though its block has ended
-    /// starts again before it, and all that follows is in that.
+    /// starts again before it, and all that follows is in that. Here it waits for that: a format with nothing in it can be seen, as `code`.
     fn leave_out(&mut self) {
         if self.open.count_waiting() == 0 {
             return;
         }
-        if self.is_behind_table() || self.is_beside_table() {
-            self.lone_in_paragraph(false);
-        }
-        self.before_text(false);
+        self.is_in_head = false;
+        self.open.again_for_nothing();
     }
 
     /// A hidden field in a table and in no cell of it, which goes where it is: in the table, or in what moves out of it. Also in
@@ -2052,6 +2125,7 @@ impl<'p> Cleaner<'p> {
         if !stays {
             self.others += usize::from(self.open.is_before_cells());
             self.before_start(element);
+            self.open.write_early(false);
         }
         self.write_tags();
         self.html
@@ -2087,6 +2161,8 @@ impl<'p> Cleaner<'p> {
         if end == End::Paragraph && !self.open.is_in_select() {
             // The first one ends the paragraph that the table is in for Obsidian. A second one makes an empty one there too.
             let is_of_table = self.open.take_table_in_paragraph();
+            self.open.write_early(false);
+            self.write_tags();
             self.html.push("<p");
             if is_of_note || !is_of_table {
                 self.push_direction_by_parent(None, self.open.depth());
@@ -2371,9 +2447,10 @@ impl<'p> Cleaner<'p> {
         let is_there = !(was_in_head && element.name == "title") && !self.open.is_in_select();
         if is_there {
             self.open.close_columns();
-            self.write_tags();
             self.others += usize::from(self.is_outermost());
             self.before_start(element);
+            self.open.write_early(false);
+            self.write_tags();
             self.push_start(element);
         }
         let start = self.at;

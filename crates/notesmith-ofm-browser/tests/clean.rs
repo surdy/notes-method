@@ -1289,7 +1289,7 @@ fn shape_of_ours(html: &str) -> Vec<Node> {
         let at = depth - gone.len();
         match node {
             Node::Element(_, name, _)
-                if matches!(name.as_str(), "x" | "embed" | "form" | "object") =>
+                if matches!(name.as_str(), "x" | "my-tag" | "embed" | "form" | "object") =>
             {
                 gone.push(depth);
             }
@@ -1359,6 +1359,7 @@ fn what_starts_again_before_what_is_left_out_is_around_what_is_behind_it() {
         "<p><b>a</p>",
         "<p><i><b>a</p>",
         "<p><b>a</p><div>",
+        "<p><i><b><u>a</p>",
         "<table><b></table>",
         "<table><i>a<tr>",
         "<table><i>a<b>b<tbody>",
@@ -1373,13 +1374,128 @@ fn what_starts_again_before_what_is_left_out_is_around_what_is_behind_it() {
                     let source =
                         format!("<div>{around}{between}{left_out}{between}{behind}after<wbr>");
                     let page = page(&source).replace(BUTTON, "");
-                    check_balance(&page);
-                    let expected = shape_of_ours(&source.replace("my-tag", "x"));
-                    assert_eq!(shape(&page), expected, "{source:?}\n{page}");
+                    check_left_out(&source, &page);
                 }
             }
         }
     }
+}
+
+/// A format with nothing in it can be seen, as `code` has a colour behind it. So there is none for what is left out.
+#[test]
+fn nothing_starts_again_for_what_is_left_out_alone() {
+    for around in [
+        "<div><p><code>a</p>",
+        "<div><p><i>a<code>b</p>",
+        "<div><p><code>a</p><p><table><tr><td>c</table>",
+        "<table><code>a<tr>",
+        "<table><code></table>",
+    ] {
+        for behind in [
+            "",
+            "</code>",
+            "</code>x",
+            "</i>x",
+            "</i></code>x",
+            "</div>",
+            "</p>",
+            "</x>",
+            "<!-- c --></code>",
+            "<svg></svg></code>",
+            "<hr></code>x",
+            "<div></code></div>",
+            "<div></code>x</div>",
+            "<div><p></code></p></div>",
+            "<div></i></code></div>",
+            "<div></div><p></code></p>",
+            "<div>x</div><p></code></p>",
+            // With a word in it the format is there, and a browser has an empty one in the `div`.
+            "x<div></code></div>",
+            "<u>x</u><div></code></div>",
+            "<div><x></x></div></code>x",
+            "<tr><td>x",
+            "\n\n- [ ] task",
+        ] {
+            // A browser has the `hr`, the `p` and the first `div` in the format, and without what is left out they are not. Nor is the white
+            // space in a table. So this compares only the words, and how many formats have nothing in them.
+            let words_and_empty = |source: &str| {
+                let page = page(source);
+                check_balance(&page);
+                let (nodes, count) = without_empty(shape(&page));
+                let mut words = String::new();
+                for node in &nodes {
+                    if let Node::Text(_, text) = node {
+                        words.extend(text.split_whitespace());
+                    }
+                }
+                (words, count)
+            };
+            for left_out in LEFT_OUT {
+                let source = format!("{around}{left_out}{behind}");
+                assert_eq!(
+                    words_and_empty(&source),
+                    words_and_empty(&format!("{around}{behind}")),
+                    "{source}\n{}",
+                    page(&source)
+                );
+            }
+        }
+        // Nor does it count for the length of a page. This one is longer than its source, which has to fit too.
+        for left_out in LEFT_OUT {
+            let before = "<p>x</p>".repeat(20);
+            for behind in ["", "<div></code></div>", "<div>x</code></div>"] {
+                let with = |it: &str| format!("{before}{around}{it}{behind}");
+                let source = with(left_out);
+                let room = room_for_a_while(&with("<form>"));
+                assert_eq!(
+                    room_for_a_while(&source),
+                    room,
+                    "{source}\n{}",
+                    page(&source)
+                );
+            }
+        }
+    }
+    // What the author wrote stays, also with what is around it.
+    for (source, stays) in [
+        (
+            "<div><p><code>a</p><svg></svg><u></u></div>",
+            "<code><u></u></code>",
+        ),
+        (
+            "<div><code></code><svg></svg><b></b></div>",
+            "<code></code><b></b>",
+        ),
+        ("<div><b><svg></svg></b></div>", "<b></b>"),
+    ] {
+        assert!(page(source).contains(stays), "{source}\n{}", page(source));
+    }
+}
+
+/// Many, with many formats: nothing of that is on the page, and the formats still start again behind it.
+#[test]
+fn what_is_left_out_many_times_costs_nothing() {
+    let formats: String = (0..200)
+        .map(|it| format!("<font color=\"#{it:06}\">"))
+        .collect();
+    let source = format!(
+        "<div><p>{formats}a</p>{}<p>b",
+        "<div><svg></svg></div>".repeat(20_000)
+    );
+    let page = page(&source);
+    check_balance(&page);
+    assert_eq!(page.matches("<font").count(), 400);
+    // At the most that can start again, some of those that wait for the `x` do not.
+    let formats: String = (1..200)
+        .map(|it| format!("<font color=\"#{it:06}\">"))
+        .collect();
+    let source = format!(
+        "<div><p>{formats}a</p>{}<svg></svg>x<wbr>",
+        "<p>b</p>".repeat(50)
+    );
+    let page = self::page(&source);
+    check_balance(&page);
+    assert_eq!(page.matches("<font").count(), 199 + 10_000);
 }
 
 /// By Chromium, WebKit and Firefox, as html5ever does not know all of them.
@@ -1438,6 +1554,7 @@ fn what_starts_again_is_around_what_the_writer_makes() {
     for behind in [
         "<iframe src=\"https://example.com\"></iframe>",
         "<iframe></iframe><textarea>x</textarea>",
+        "x<u>y</u>",
         "\n\n- [ ] task\n- [x] done",
         "\n\ntext [link](https://example.com) `code`",
         "\n\n[[a|link]] ![[b.png]]",
@@ -1454,7 +1571,9 @@ fn what_starts_again_is_around_what_the_writer_makes() {
             "<div><p><i><b>a</p></div>",
             "<div><b>a",
             "<div><p><b>a</p><p><table><tr><td>c</table>",
-            "<p><b>a</p><p><table><tr><td>c</table>",
+            "<p><b>a</p><p><table><tr><td><p>c</p></table>",
+            "<p><b>a</p><p><table><tr><td><p>c</p><tr>",
+            "<section><p><i><b>a</p><div><p><table><tr><td><p>c</p></table></div>",
             "<table><tr><td>c<tr><b>a<tr>",
         ] {
             for left_out in LEFT_OUT {
@@ -1471,6 +1590,49 @@ fn what_starts_again_is_around_what_the_writer_makes() {
             }
         }
     }
+}
+
+/// Without formats that have nothing in them, and how many that are.
+fn without_empty(nodes: Vec<Node>) -> (Vec<Node>, usize) {
+    let (mut kept, count): (Vec<Node>, _) = (Vec::new(), nodes.len());
+    // Backwards, what is in one comes first.
+    for node in nodes.into_iter().rev() {
+        let is_in = |depth: usize| {
+            let last = kept.last();
+            last.is_some_and(|(Node::Element(it, ..) | Node::Text(it, _))| *it > depth)
+        };
+        let is_empty = matches!(&node, Node::Element(depth, name, _)
+            if matches!(name.as_str(), "b" | "i" | "u" | "code") && !is_in(*depth));
+        if !is_empty {
+            kept.push(node);
+        }
+    }
+    kept.reverse();
+    // Two texts beside one of them are one now.
+    kept.dedup_by(|it, before| match (it, before) {
+        (Node::Text(depth, text), Node::Text(at, last)) if depth == at => {
+            last.push_str(text);
+            true
+        }
+        _ => false,
+    });
+    let gone = count - kept.len();
+    (kept, gone)
+}
+
+/// The page has the tree of the browser, but for formats that are there only for what is left out. So there are no more empty ones than
+/// without that.
+fn check_left_out(source: &str, page: &str) {
+    check_balance(page);
+    let (own, count) = without_empty(shape_of_ours(page));
+    let (native, _) = without_empty(shape_of_ours(source));
+    assert_eq!(own, native, "{source:?}\n{page}");
+    let mut rest = source.to_string();
+    for left_out in LEFT_OUT {
+        rest = rest.replace(left_out, "");
+    }
+    let (_, most) = without_empty(shape(&self::page(&rest).replace(BUTTON, "")));
+    assert!(count <= most, "{source:?}\n{page}");
 }
 
 /// Where a hidden field can be, as `F`.
@@ -1525,8 +1687,9 @@ fn hidden_fields_are_where_a_browser_has_them() {
             let source = with(kind);
             let page = page(&source);
             check_balance(&page);
-            let expected = shape_of_ours(&source);
-            assert_eq!(shape_of_ours(&page), expected, "{source}\n{page}");
+            let (expected, _) = without_empty(shape_of_ours(&source));
+            let (own, _) = without_empty(shape_of_ours(&page));
+            assert_eq!(own, expected, "{source}\n{page}");
             // What tells `moved.rs` that one stays is not on the page, and does not count for its length.
             assert!(!page.contains("<!") && !page.contains("&#"), "{page}");
             let other = with(&kind.to_lowercase().replace("hidden", "number"));
@@ -1619,8 +1782,9 @@ fn hidden_fields_among_others_are_where_a_browser_has_them() {
         source += "<input type=hidden><wbr>";
         let page = page(&source);
         check_balance(&page);
-        let expected = shape_of_ours(&source);
-        assert_eq!(shape_of_ours(&page), expected, "{source}\n{page}");
+        let (expected, _) = without_empty(shape_of_ours(&source));
+        let (own, _) = without_empty(shape_of_ours(&page));
+        assert_eq!(own, expected, "{source}\n{page}");
     }
 }
 
@@ -1784,8 +1948,7 @@ fn texts_in_tables_are_where_a_browser_has_them() {
             source += &rest.replace('\r', "");
         }
         let page = page(&source).replace(BUTTON, "");
-        check_balance(&page);
-        assert_eq!(shape(&page), shape_of_ours(&source), "{source:?}\n{page}");
+        check_left_out(&source, &page);
     }
 }
 

@@ -630,7 +630,9 @@ a browser does and writes a new one:
   that cannot be written before the table (next point). Therefore a document that has the page in it must not be written as HTML and read again (below, `<div><h1><table><h1>x`). Also there, nothing around the page can be closed, and nothing of
   it is open behind it, also if the page is put into a longer text, with the limit in the next point. That holds whether or not `open.rs` is right about a browser. If it is wrong, a page looks different.
 - **What is not on our page still makes others start again**, if a browser does that before it: `svg`, `math`, `xmp`, `embed`, elements that we do not know, and those in a text with `is="…"`. Of `<p><b>a</p><svg></svg><textarea>x</textarea>`
-  the `textarea` is in a second `b`. `Cleaner::leave_out` starts them right there, so nothing behind it has to know of it. So a page can have a `<b></b>` with nothing in it, where a browser has the drawing in there. Not before a `form`, `iframe`, `script`,
+  the `textarea` is in a second `b`. `Cleaner::leave_out` starts them right there, so nothing behind it has to know of it. But their tags wait until something
+  comes into them, as a format with nothing in it can be seen: `code` has a colour behind it. What an `</b>` ends before a block, as in `<p><b>a</p><svg></svg><div></b>`, can still be empty then. Such a tag has `<?>` before it, and `without_empty` takes it off
+  with its end tag. What the author wrote with nothing in it stays. Not before a `form`, `iframe`, `script`,
   `listing`, `search`, `rb` or `rtc` (Chromium, WebKit and Firefox, 2027-01-01). html5ever 0.38 does not do it for `svg` and `math`, so the tests give it an `x` there.
 - **What is in a table but in no cell and no caption** goes before the table (#323), elements with all that is in them and texts, in their order. A browser does that, and `moved.rs` does it for it, so that what reads the page after that has it where the
   reader sees it. White space stays in the table. A browser decides that

@@ -238,6 +238,11 @@ struct Open {
     number: u32,
     /// Where its tag is on the page.
     tag: (u32, u32),
+    /// It has started again before something that is not on the page, and its tag waits until something comes into it.
+    is_unwritten: bool,
+    /// That was something before which nothing starts again, such as a block, and no text has come since then. So without what is not on the
+    /// page it would not be there yet.
+    is_early: bool,
 }
 
 /// An element that starts again, or a place that this does not go beyond.
@@ -254,6 +259,8 @@ pub(crate) enum Tag {
     Start(&'static Element),
     /// The same as one that is there.
     Copy(u32, u32),
+    /// The same, or if it is nowhere, as [`Tag::Start`]. If nothing is in it at the end, it goes.
+    Early(&'static Element, u32, u32),
     End(&'static Element),
 }
 
@@ -265,6 +272,14 @@ pub(crate) struct Insertion {
     /// it, last.
     pub(crate) order: i32,
     pub(crate) tag: Tag,
+}
+
+/// The same start tag as one that goes if nothing is in it.
+fn early(element: &'static Element, tag: Tag) -> Tag {
+    match tag {
+        Tag::Copy(start, end) => Tag::Early(element, start, end),
+        _ => Tag::Early(element, 0, 0),
+    }
 }
 
 /// Whether an item in it does not end one that is around it.
@@ -377,12 +392,16 @@ impl Elements {
 
     /// Closes this one and all in it.
     fn close(&mut self, at: usize) {
+        // Those at the end of the list that are closed by now.
+        let mut passed = 0;
         while self.open.len() > at {
             let Some(last) = self.open.pop() else {
                 return;
             };
-            self.write(Tag::End(last.element));
-            self.closed(&last);
+            if !last.is_unwritten {
+                self.write(Tag::End(last.element));
+            }
+            passed = self.closed(&last, passed);
         }
     }
 
@@ -413,7 +432,9 @@ impl Elements {
         }
     }
 
-    fn closed(&mut self, open: &Open) {
+    /// It is not among the last formats that are `passed`. Returns how many that are with it.
+    fn closed(&mut self, open: &Open, passed: usize) -> usize {
+        let mut passed = passed;
         self.beyond = 0;
         self.of_note -= usize::from(open.is_of_note);
         self.selects -= usize::from(open.element.name == "select");
@@ -421,15 +442,24 @@ impl Elements {
         self.left_out = self.left_out.filter(|(_, at)| *at <= self.open.len());
         self.places -= usize::from(open.element.has_place());
         if open.element.is(FORMAT) {
-            let mut formats = self.formats.iter_mut().rev();
-            if let Some(format) = formats.find(|it| it.number == open.number) {
-                format.is_open = false;
+            let is_it = |it: &Format| it.number == open.number;
+            let rest = self.formats.len().saturating_sub(passed);
+            let mut before = self.formats.iter().take(rest);
+            let place = before.rposition(is_it);
+            let place = place.or_else(|| self.formats.iter().rposition(is_it));
+            if let Some(at) = place {
+                passed = passed.max(self.formats.len() - at);
+                if let Some(format) = self.formats.get_mut(at) {
+                    format.is_open = false;
+                }
             }
         }
         // A browser leaves that of a `marquee` behind if something around it ends.
         if open.element.has_place() && open.element.name != "marquee" {
             self.leave_place();
+            passed = 0;
         }
+        passed
     }
 
     fn leave_place(&mut self) {
@@ -451,6 +481,8 @@ impl Elements {
             is_of_note,
             number,
             tag,
+            is_unwritten: false,
+            is_early: false,
         });
     }
 
@@ -571,6 +603,7 @@ impl Elements {
                 self.close(self.open.len() - 1);
             }
         }
+        self.write_early(element.is_in_text());
         if element.is_in_text() {
             self.again();
         }
@@ -776,7 +809,7 @@ impl Elements {
                 }
                 if number == 0 || format.is_none() {
                     let ended = self.open.remove(at);
-                    self.closed(&ended);
+                    self.closed(&ended, 0);
                 } else if place.is_none() {
                     place = Some(number);
                 }
@@ -785,12 +818,15 @@ impl Elements {
             // They go on in the block, but for the one that ends. That one is all that the block has so far.
             let mut block = open + 1;
             while let Some(it) = self.open.get(block).filter(|it| !it.element.is(SPECIAL)) {
-                let (element, tag) = (it.element, it.tag);
+                let (element, tag, is_early) = (it.element, it.tag, it.is_early);
                 let copy = self.copy(element, tag);
+                let copy = if is_early { early(element, copy) } else { copy };
                 self.insert(before, false, copy);
                 block += 1;
             }
+            let is_early = self.open.get(open).is_some_and(|it| it.is_early);
             let copy = self.copy(element, tag);
+            let copy = if is_early { early(element, copy) } else { copy };
             self.insert(behind, true, copy);
             if let Some(moved) = self.open.get_mut(open..=block) {
                 moved.rotate_left(1);
@@ -831,9 +867,10 @@ impl Elements {
 
     /// Whether this place is in the table at this depth, and in no cell or caption of it.
     pub(crate) fn is_beside_cells(&self, table: usize) -> bool {
-        let mut inside = self.open.iter().skip(table).map(|it| it.element);
-        self.open.len() > table
-            && inside.all(|it| it.is_part() && !it.is(SCOPE) || it.name == "table")
+        let depth = self.depth_written();
+        let inside = self.open.iter().take(depth).skip(table);
+        let mut inside = inside.map(|it| it.element);
+        depth > table && inside.all(|it| it.is_part() && !it.is(SCOPE) || it.name == "table")
     }
 
     /// Whether nothing would be left between two headings without the element at `open`. A browser has one in the other
@@ -855,7 +892,49 @@ impl Elements {
             return;
         }
         self.close_columns();
+        self.write_early(true);
         self.again();
+    }
+
+    /// Before something in a text that is not on the page. What starts again is open then, but only gets there with what comes into it.
+    pub(crate) fn again_for_nothing(&mut self) {
+        let depth = self.open.len();
+        self.start_waiting(true);
+        for it in self.open.iter_mut().skip(depth) {
+            it.is_unwritten = true;
+        }
+    }
+
+    /// How many elements are open on the page.
+    pub(crate) fn depth_written(&self) -> usize {
+        let unwritten = self.open.iter().rev().take_while(|it| it.is_unwritten);
+        self.open.len() - unwritten.count()
+    }
+
+    /// Something comes here. It is text, or what others start again before, or neither.
+    pub(crate) fn write_early(&mut self, is_text: bool) {
+        for at in self.depth_written()..self.open.len() {
+            if self.again >= MOST_AGAIN {
+                self.close(at);
+                let index = self.formats.len() - self.count_waiting();
+                self.formats.truncate(index);
+                return;
+            }
+            let Some((element, tag)) = self.open.get(at).map(|it| (it.element, it.tag)) else {
+                return;
+            };
+            self.again += 1;
+            let copy = self.copy(element, tag);
+            self.write(if is_text { copy } else { early(element, copy) });
+            if let Some(it) = self.open.get_mut(at) {
+                (it.is_unwritten, it.is_early) = (false, true);
+            }
+        }
+        if is_text {
+            let all = self.open.iter_mut().rev();
+            all.take_while(|it| it.is_early)
+                .for_each(|it| it.is_early = false);
+        }
     }
 
     /// The elements that are still open though their block has ended.
@@ -873,6 +952,10 @@ impl Elements {
 
     /// Before text, or an element in it: the elements that are still open though their block has ended start again.
     fn again(&mut self) {
+        self.start_waiting(false);
+    }
+
+    fn start_waiting(&mut self, is_for_nothing: bool) {
         let count = self.count_waiting();
         let mut index = self.formats.len() - count;
         for _ in 0..count {
@@ -886,15 +969,17 @@ impl Elements {
             let (Some(element), number, tag) = (format.element, format.number, format.tag) else {
                 return;
             };
-            self.again += 1;
             format.is_open = true;
             if element.name == "a" && self.is_around_link() {
                 self.formats.remove(index);
                 continue;
             }
             index += 1;
-            let copy = self.copy(element, tag);
-            self.write(copy);
+            if !is_for_nothing {
+                self.again += 1;
+                let copy = self.copy(element, tag);
+                self.write(copy);
+            }
             self.push(element, true, number, tag);
         }
     }
