@@ -3568,12 +3568,15 @@ dependencies = [
 name = "notesmith-ingest"
 version = "0.1.0"
 dependencies = [
+ "blake3",
  "chrono",
+ "dirs",
  "notesmith-config",
  "notesmith-core",
  "notesmith-document",
  "notesmith-vault",
  "printpdf",
+ "rustix 1.1.4",
  "serde",
  "serde_yaml",
  "sha2",
