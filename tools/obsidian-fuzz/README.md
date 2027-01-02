@@ -165,7 +165,7 @@ is never seen. The tests in `tests/approved_page.rs` have to follow if more is a
 approved one for each rule, so a new rule needs a line there.
 
 These also have no rule. A rule would have to find the place in the note, and reading its Markdown as a browser would is no proof: what is in code or in
-a comment counts as if it were there. A person looks at them, and in a round with much HTML some come each time (10 of 9,876 notes with seed 5203):
+a comment counts as if it were there. A person looks at them, and in a round with much HTML some come each time (11 of 9,876 notes with seed 5203):
 
 | Smallest example | Obsidian | Notesmith, rightly |
 | --- | --- | --- |
@@ -177,6 +177,7 @@ a comment counts as if it were there. A person looks at them, and in a round wit
 | `<details><iframe src="https://example.com/a"></iframe></details>` | an empty frame, as nobody has seen it yet | the link |
 | `<iframe src="https://example.com/a"><iframe src="https://example.com/a"></iframe>` | nothing for the frame inside | a link |
 | `<pre><code class="language-js">a</pre>`, an empty line, `<iframe src="https://example.com/a"></iframe>`, an empty line, `b` | the frame, in the code that opens again | only the text of the link |
+| `> [!note] a`, `> <a href="#a" rel="b>c</a>`, an empty line, `<b title="d">e</b>`: a `rel` without its second quotation mark, in a callout or a list | the value goes on to the next quotation mark, behind tags of the app | `noopener nofollow`, as for every link |
 | `<div`, an empty line, `#### a`, an empty line, `<b>b</b>`, an empty line, `</div>` | `data-heading` is in the open tag | it is not |
 | `<div class="tag" title="a`, an empty line, `b">c</div>`: anything of the app that goes from an element with a value that Obsidian has changed | `title` has `<p>` in it, so no tag of the note is like it | without the class `tag` |
 | `<template class="math">a</template>`, also `mermaid`, also inside of such an element of the author | the element, which looks like a formula or a diagram of the app | nothing |
