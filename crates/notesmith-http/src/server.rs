@@ -1070,7 +1070,7 @@ pub fn build_app_state(config: &GlobalConfig, dirs: &StorageDirs) -> anyhow::Res
             }
             Err(error) => {
                 tracing::error!(vault = %vault_name, "skipping vault: {error:#}");
-                state.vault_problems.record(vault_name, &error);
+                state.vault_problems.record(vault_name, path, &error);
             }
         }
     }

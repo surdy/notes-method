@@ -342,6 +342,8 @@ impl Loads {
 
 #[derive(Debug, Clone)]
 struct VaultProblem {
+    /// Where the vault was to be loaded from.
+    path: PathBuf,
     message: String,
     /// The vault is loaded when this is over.
     folder: Option<FolderProblem>,
@@ -365,13 +367,14 @@ impl RunningCheck {
 }
 
 impl VaultProblems {
-    pub(crate) fn record(&self, vault_name: &str, error: &anyhow::Error) {
+    pub(crate) fn record(&self, vault_name: &str, path: &Path, error: &anyhow::Error) {
         let folder = folder_problem(error).cloned();
         let message = match &folder {
             Some(problem) => problem.to_string(),
             None => format!("{error:#}"),
         };
         let problem = VaultProblem {
+            path: path.to_path_buf(),
             message,
             folder,
             is_loading: false,
@@ -408,6 +411,7 @@ impl VaultProblems {
         };
         newest.insert(vault_name.to_string(), load);
         let problem = VaultProblem {
+            path: path.to_path_buf(),
             message: "The vault is still being loaded. With many or large notes this can take \
                       some minutes. It opens by itself when that is done."
                 .to_string(),
@@ -446,6 +450,13 @@ impl VaultProblems {
             && problem.is_some_and(|it| {
                 it.is_loading || config.is_some() && load.config.as_ref() == config
             })
+    }
+
+    /// Whether it is known why the vault cannot be loaded from another folder than this one.
+    pub(crate) fn is_about_other_folder(&self, vault_name: &str, path: &Path) -> bool {
+        let problems = lock(&self.problems);
+        let problem = problems.get(vault_name);
+        problem.is_some_and(|problem| !problem.is_loading && problem.path != path)
     }
 
     /// The vaults that are not served.
@@ -665,7 +676,11 @@ mod tests {
     async fn an_emptied_folder_is_waited_for_until_a_note_is_in_it() {
         let dir = tempfile::tempdir().unwrap();
         let problems = VaultProblems::default();
-        problems.record("work", &problem(dir.path(), Kind::Emptied).into());
+        problems.record(
+            "work",
+            dir.path(),
+            &problem(dir.path(), Kind::Emptied).into(),
+        );
         assert_eq!(problems.waiting(), ["work"]);
         fs::write(dir.path().join(".DS_Store"), "").unwrap();
         assert!(!problems.is_over("work", dir.path()).await);

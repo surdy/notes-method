@@ -318,7 +318,7 @@ async fn add_vault_live_within(
             problems.clear(vault_name);
         }
         Ok(_) => {}
-        Err(error) => problems.record(vault_name, error),
+        Err(error) => problems.record(vault_name, vault_path, error),
     }
     loaded
 }
@@ -646,7 +646,7 @@ async fn load_first(
                 continue;
             }
         };
-        problems.record(vault_name, &error);
+        problems.record(vault_name, &vault_path, &error);
         drop(turn);
         // Per ADR 0009, a vault that cannot be loaded does not end the daemon, which would
         // take down every other vault too.
@@ -887,10 +887,12 @@ async fn unload(
         if !live.is_some_and(|vault| Arc::ptr_eq(&vault.cache, cache)) {
             return;
         }
-        remove_live(&mut state, vault_name);
+        if let Some(removed) = remove_live(&mut state, vault_name) {
+            let error = anyhow::Error::from(problem.clone());
+            let problems = &state.vault_problems;
+            problems.record(vault_name, &removed.root, &error);
+        }
         watchers.remove(vault_name);
-        let error = anyhow::Error::from(problem.clone());
-        state.vault_problems.record(vault_name, &error);
     }
     tracing::warn!(vault = %vault_name, "stopped serving a vault: {problem}");
     emit_vaults_changed(state, vault_name).await;
@@ -1105,8 +1107,11 @@ async fn apply_config_now(
     // not in the configuration any more. Whoever loads a vault clears what there is about it.
     let mut served_again = problems.names();
     served_again.retain(|name| {
-        let path = new_config.vaults.get(name).map(|vault| &vault.path);
-        path.is_some() && path == current_vaults.get(name) && !problems.is_loading(name)
+        let served = current_vaults.get(name);
+        served.is_some_and(|path| {
+            registered_path(&new_config, name).as_ref() == Some(path)
+                && problems.is_about_other_folder(name, path)
+        })
     });
     for vault_name in &served_again {
         problems.clear(vault_name);
@@ -2284,6 +2289,68 @@ mod tests {
         drop(turn);
         load.await.unwrap().unwrap_err();
         assert!(problems.message("work").is_some());
+    }
+
+    #[tokio::test]
+    async fn only_a_problem_of_another_folder_ends_with_the_configuration() {
+        use crate::{changed_folders::Follower, routes::vaults};
+
+        let temp_dir = tempfile::tempdir().unwrap();
+        let root = temp_dir.path();
+        let (mut config, state, watchers) = unserved_vault(root);
+        reconcile_vaults(&state, &watchers).await;
+        let path = config.vaults["work"].path.clone();
+        let (away, other) = (root.join("away"), root.join("other"));
+        let (problems, config_path) = {
+            let state = state.read().await;
+            (
+                state.vault_problems.clone(),
+                state.global_config_path.clone(),
+            )
+        };
+
+        // The folder goes while a request keeps the vault from being unloaded.
+        let turn = Follower::new(&state, "work").await;
+        assert!(turn.is_some());
+        fs::rename(&path, &away).unwrap();
+        let failed = add_vault_live(&state, &watchers, "work", &path).await;
+        failed.unwrap_err();
+        let problem = problems.message("work");
+        assert!(problem.is_some());
+        let again = serde_json::json!({ "name": "work", "path": path });
+        let again = serde_json::from_value(again).unwrap();
+        let refused = vaults::add_vault_with(&state, again, || {}).await;
+        assert_eq!(refused.unwrap_err().0, 409);
+        reconcile_vaults(&state, &watchers).await;
+        assert!(state.read().await.vaults.contains_key("work"));
+        assert_eq!(problems.message("work"), problem);
+        drop(turn);
+        look(&state, &watchers).await;
+        reconcile_vaults(&state, &watchers).await;
+        assert!(state.read().await.vaults.is_empty());
+        assert_eq!(problems.message("work"), problem);
+        fs::rename(&away, &path).unwrap();
+        look(&state, &watchers).await;
+        assert_eq!(problems.message("work"), None);
+
+        // The load that is running says itself how it ends.
+        problems.record_loading("work", &other, None);
+        reconcile_vaults(&state, &watchers).await;
+        assert!(problems.is_loading("work"));
+
+        // The configuration has the other folder, and a request of another vault leaves it so.
+        config.vaults.get_mut("work").unwrap().path = other.clone();
+        config.save_to(&config_path).unwrap();
+        let failed = add_vault_live(&state, &watchers, "work", &other).await;
+        failed.unwrap_err();
+        let problem = problems.message("work");
+        let turn = problems.config_turn().await;
+        let own = Some(vec!["another".to_string()]);
+        let applied = apply_config(&state, &watchers, turn, config, own).await;
+        applied.unwrap();
+        assert!(state.read().await.vaults.contains_key("work"));
+        assert!(problem.is_some() && !problems.is_loading("work"));
+        assert_eq!(problems.message("work"), problem);
     }
 
     async fn wait_for_notes(state: &SharedAppState, vault_name: &str, status: u16) {
@@ -3526,7 +3593,7 @@ mod tests {
         state.write().await.vaults.clear();
         let missing = check_vault_folder_in_time(&root.join("missing")).unwrap_err();
         let problems = state.read().await.vault_problems.clone();
-        problems.record("work", &missing.into());
+        problems.record("work", &root.join("missing"), &missing.into());
         let config_path = state.read().await.global_config_path.clone();
         GlobalConfig::default().save_to(&config_path).unwrap();
         look(&state, &vault_watchers).await;
