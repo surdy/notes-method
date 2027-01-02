@@ -177,7 +177,7 @@ a comment counts as if it were there. A person looks at them, and in a round wit
 | `<details><iframe src="https://example.com/a"></iframe></details>` | an empty frame, as nobody has seen it yet | the link |
 | `<iframe src="https://example.com/a"><iframe src="https://example.com/a"></iframe>` | nothing for the frame inside | a link |
 | `<pre><code class="language-js">a</pre>`, an empty line, `<iframe src="https://example.com/a"></iframe>`, an empty line, `b` | the frame, in the code that opens again | only the text of the link |
-| `> [!note] a`, `> <a href="#a" rel="b>c</a>`, an empty line, `<b title="d">e</b>`: a `rel` without its second quotation mark, in a callout or a list | the value goes on to the next quotation mark, behind tags of the app | `noopener nofollow`, as for every link |
+| `<p><a href="#a" rel="b>c</a>`, an empty line, `# d`: a `rel` without its second quotation mark, and no other one in the note behind it | the value goes on to the next one, which is of the app: `data-heading="` | the one value of every link |
 | `<div`, an empty line, `#### a`, an empty line, `<b>b</b>`, an empty line, `</div>` | `data-heading` is in the open tag | it is not |
 | `<div class="tag" title="a`, an empty line, `b">c</div>`: anything of the app that goes from an element with a value that Obsidian has changed | `title` has `<p>` in it, so no tag of the note is like it | without the class `tag` |
 | `<template class="math">a</template>`, also `mermaid`, also inside of such an element of the author | the element, which looks like a formula or a diagram of the app | nothing |
