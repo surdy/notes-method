@@ -2,7 +2,7 @@
 
 use crate::frontmatter::extract_frontmatter;
 use notesmith_core::{Frontmatter, PropertyLink};
-use notesmith_ofm::metadata::{self, NoProperties, property_tags, wikilinks_in};
+use notesmith_ofm::metadata::{self, NoProperties, file_links_in, property_tags};
 use notesmith_ofm::properties::{Data, Value};
 use notesmith_ofm::{NoFiles, Refusal};
 use std::collections::HashMap;
@@ -65,13 +65,8 @@ impl Properties {
                 });
             }
         };
-        let markdown = found.frontmatter_links.into_iter();
-        let markdown = markdown.filter(|it| !it.original.starts_with("[["));
         let mut reader = Reader {
             top,
-            markdown: markdown
-                .map(|it| (it.original, (it.link, it.shown)))
-                .collect(),
             links: Vec::new(),
         };
         let tags = property_tags(&properties);
@@ -93,8 +88,6 @@ impl Properties {
 
 struct Reader<'t> {
     top: &'t str,
-    /// Where a text leads that is a Markdown link, and what it shows.
-    markdown: HashMap<String, (String, String)>,
     links: Vec<PropertyLink>,
 }
 
@@ -145,40 +138,19 @@ impl Reader<'_> {
 
     /// Obsidian knows only a text that is a link as a whole. For Notesmith every `[[link]]` in it counts.
     fn find_links(&mut self, text: &str) -> Result<(), Refusal> {
-        if let Some((link, shown)) = self.markdown.get(text) {
-            let link = PropertyLink {
-                target: without_part(link),
-                display_text: Some(shown.clone()),
-                is_markdown: true,
-            };
-            self.links.extend(Some(link).filter(leads_to_file));
-            return Ok(());
-        }
-        let links = wikilinks_in(text)?.into_iter().map(|link| PropertyLink {
-            target: without_part(&link.link),
-            display_text: link.alias,
-            is_markdown: false,
-        });
-        self.links.extend(links.filter(leads_to_file));
+        let links = file_links_in(text)?;
+        self.links
+            .extend(links.into_iter().map(|link| PropertyLink {
+                target: link.place.file,
+                display_text: link.shown,
+                is_markdown: link.place.is_address,
+            }));
         Ok(())
     }
 }
 
-/// One to the note itself, such as `[[#a]]`, does not.
-fn leads_to_file(link: &PropertyLink) -> bool {
-    !link.target.is_empty()
-}
-
 /// JavaScript has only numbers with about 16 digits.
 const LARGEST: f64 = 9_007_199_254_740_991.0;
-
-fn without_part(link: &str) -> String {
-    link.split('#')
-        .next()
-        .unwrap_or_default()
-        .trim()
-        .to_string()
-}
 
 /// For people. There is nothing to say of properties that are empty.
 fn reason_for(reason: NoProperties, yaml: &str) -> Option<String> {

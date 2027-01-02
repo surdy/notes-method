@@ -827,14 +827,10 @@ fn whole_link(text: &str, steps: &mut Steps) -> Result<Option<[String; 2]>, Refu
         let Wikilink { link, shown, .. } = Wikilink::read(text)?;
         [link, shown]
     } else {
-        let Some((shown, address)) = markdown_link(text, steps) else {
+        let Some(MarkdownLink { link, shown, .. }) = MarkdownLink::whole(text, steps)? else {
             return Ok(None);
         };
-        // One of nothing but white space is none either, though it is one in a text, by a capture that is not in the corpus yet.
-        let Some(address) = file_in_vault(address)?.filter(|it| !it.is_empty()) else {
-            return Ok(None);
-        };
-        [address.into(), shown.into()]
+        [link.into(), shown.into()]
     };
     for (own, text) in own.iter_mut().zip(found) {
         match text {
@@ -913,52 +909,90 @@ pub fn wikilinks_in(text: &str) -> Result<Vec<LinkInText>, Refusal> {
     Ok(found)
 }
 
-/// Where the text of a property says to which files its links lead: the address of one that is a Markdown link as a whole, or else all of
-/// [`wikilinks_in`]. The ranges are those of the text.
-pub fn link_places_in_property(text: &str) -> Result<Vec<LinkPlace>, Refusal> {
-    let mut places = Vec::new();
-    let mut add = |range: Range<usize>, link: &str, is_address| {
-        let file = wikilink::path(link);
+/// A link to a file in the text of a property.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FileLink {
+    /// Where that text names the file. The ranges are those of the text.
+    pub place: LinkPlace,
+    /// The text in the `[…]` of a Markdown link, or behind the `|` of a wikilink, if it has one.
+    pub shown: Option<String>,
+}
+
+/// The links to files in the text of a property: one Markdown link that is all of it, or else all of [`wikilinks_in`], also if the text
+/// starts with one. Whoever looks for links and whoever changes them has to ask here, so that both know the same ones.
+pub fn file_links_in(text: &str) -> Result<Vec<FileLink>, Refusal> {
+    let mut links = Vec::new();
+    let mut add = |range: Range<usize>, link: &str, shown: Option<&str>, is_address| {
+        let file = wikilink::path(link).trim();
         if file.is_empty() {
             return Ok(());
         }
+        let own = |text: &str| {
+            let mut own = String::new();
+            wikilink::push(&mut own, text).map(|()| own)
+        };
         let source = text.get(range.clone()).unwrap_or_default();
         let slashes = source.match_indices('/');
         let slashes = slashes.map(|(at, _)| range.start + at..range.start + at + 1);
-        places.try_reserve(1).map_err(|_| Refusal::OutOfMemory)?;
-        places.push(LinkPlace {
+        let place = LinkPlace {
             parts: between(&range, slashes)?,
             range,
-            file: file.to_string(),
+            file: own(file)?,
             is_address,
-        });
+        };
+        let shown = shown.map(own).transpose()?;
+        links.try_reserve(1).map_err(|_| Refusal::OutOfMemory)?;
+        links.push(FileLink { place, shown });
         Ok(())
     };
-    let steps = &mut Steps::default();
-    if let Some((shown, address)) = markdown_link(text, steps)
-        && let Some(link) = in_vault(address)?
+    if !text.starts_with("[[")
+        && let Some(found) = MarkdownLink::whole(text, &mut Steps::default())?
     {
+        let MarkdownLink {
+            link,
+            shown,
+            address,
+        } = found;
         // Between `](` and the address there is only white space and `<`.
         let from = "[".len() + shown.len() + "](".len();
-        let start = from
-            + text
-                .get(from..)
-                .and_then(|rest| rest.find(address))
-                .unwrap_or_default();
+        let rest = text.get(from..).unwrap_or_default();
+        let start = from + rest.find(address).unwrap_or_default();
         let length = address.find('#').unwrap_or(address.len());
-        add(start..start + length, &link, true)?;
-        return Ok(places);
+        add(start..start + length, &link, Some(shown), true)?;
+        return Ok(links);
     }
     for link in wikilinks_in(text)? {
         let source = text.get(link.span.clone()).unwrap_or_default();
         let target = wikilink::parts(source).target;
-        add(
-            link.span.start + target.start..link.span.start + target.end,
-            &link.link,
-            false,
-        )?;
+        let start = link.span.start;
+        let range = start + target.start..start + target.end;
+        add(range, &link.link, link.alias.as_deref(), false)?;
     }
-    Ok(places)
+    Ok(links)
+}
+
+/// A text of a property that is one as a whole, and leads to something in the vault.
+struct MarkdownLink<'t> {
+    link: String,
+    shown: &'t str,
+    /// As it is written.
+    address: &'t str,
+}
+
+impl<'t> MarkdownLink<'t> {
+    /// An address with a wrong `%` is taken as it is, unlike in the text of a note.
+    fn whole(text: &'t str, steps: &mut Steps) -> Result<Option<Self>, Refusal> {
+        let Some((shown, address)) = markdown_link(text, steps) else {
+            return Ok(None);
+        };
+        // One of nothing but white space is none either, though it is one in a text, by a capture that is not in the corpus yet.
+        let link = file_in_vault(address)?.filter(|it| !it.is_empty());
+        Ok(link.map(|link| Self {
+            link,
+            shown,
+            address,
+        }))
+    }
 }
 
 /// The text and the address, if all of it is `[text](address "title")`. The first `](` counts with which it is one.

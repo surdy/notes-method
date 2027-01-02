@@ -6,7 +6,7 @@ use crate::engine::{links_on_disk, notes_and_files};
 use crate::frontmatter::extract_frontmatter;
 use crate::temp_file::{TempFile, lock_changes};
 use notesmith_core::is_markdown_file_name;
-use notesmith_ofm::metadata::{self, link_places_in_property};
+use notesmith_ofm::metadata::{self, file_links_in};
 use notesmith_ofm::properties::{Data, Value};
 use notesmith_ofm::{Files, LinkPlace, NoFiles, Resolver, link_places, normal_path, parse};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -368,7 +368,11 @@ pub fn update_links(
     );
 
     // By links on the disk, a note can be there several times. It is changed where it is.
-    let is_note: HashSet<_> = notes.iter().map(|(path, _)| Path::new(path)).collect();
+    // By their paths on the disk, as a name can have a `\` or bytes that are no UTF-8, which the paths of the vault do not say.
+    let place_of = |file: &'_ Path| file.strip_prefix(vault_root).map(Path::to_path_buf).ok();
+    let is_note: HashSet<_> = (notes.iter())
+        .filter_map(|(_, file)| place_of(file))
+        .collect();
     let mut others: HashMap<PathBuf, Vec<&str>> = HashMap::new();
     let mut real_notes = Vec::new();
     for (path, file) in &notes {
@@ -377,7 +381,7 @@ pub fn update_links(
             continue;
         };
         let real = real.strip_prefix(&real_root).ok();
-        if let Some(real) = real.filter(|it| is_note.contains(it)) {
+        if let Some(real) = real.filter(|it| is_note.contains(*it)) {
             others.entry(real.to_path_buf()).or_default().push(path);
             continue;
         }
@@ -390,7 +394,7 @@ pub fn update_links(
         }
     }
     for (path, file) in real_notes {
-        let others = others.get(Path::new(path));
+        let others = place_of(file).and_then(|it| others.get(&it));
         let (mut left, mut texts) = (None, None);
         let updated = read_here(file).and_then(|content| {
             rewrite_note(file, content, |content| {
@@ -473,26 +477,27 @@ impl LinksOnDisk {
         known: &Known,
     ) -> Self {
         let now = links_on_disk(vault_root);
-        // Where a path of the vault is now.
-        let place_of = |path: &str| {
+        // Where a path of the vault is now. It can have names that only the disk knows.
+        let place_of = |path: &Path| {
             let to = moved.iter().find_map(|[from, to]| {
-                let below = path.strip_prefix(from.as_deref()?)?;
-                let is_it = below.is_empty() || below.starts_with('/');
-                is_it.then(|| to.as_ref().map(|to| format!("{to}{below}")))
+                let below = path.strip_prefix(from.as_deref()?).ok()?;
+                // Joined to nothing, a path gets a `/` at its end.
+                let place = |to: &String| match below.as_os_str().is_empty() {
+                    true => PathBuf::from(to),
+                    false => Path::new(to).join(below),
+                };
+                Some(to.as_ref().map(place))
             });
-            to.unwrap_or_else(|| Some(path.to_string()))
+            to.unwrap_or_else(|| Some(path.to_path_buf()))
         };
-        let in_vault = |file: &Path| {
-            let path = file.strip_prefix(real_root).ok()?.to_str()?;
-            Some(path.replace(std::path::MAIN_SEPARATOR, "/"))
-        };
+        let as_text = |path: &Path| path.to_string_lossy().replace('\\', "/");
         let (mut gone, mut same) = (Vec::new(), BTreeSet::new());
         for (path, file) in &known.links_on_disk {
-            let file = match in_vault(file) {
-                Some(file) => place_of(&file).map(|it| real_root.join(it)),
-                None => Some(file.clone()),
+            let file = match file.strip_prefix(real_root) {
+                Ok(file) => place_of(file).map(|it| real_root.join(it)),
+                Err(_) => Some(file.clone()),
             };
-            let place = place_of(path);
+            let place = place_of(Path::new(path)).map(|it| as_text(&it));
             let leads_to = place.as_ref().and_then(|it| now.get(it));
             match place {
                 Some(place) if leads_to.is_some() && leads_to == file.as_ref() => {
@@ -507,10 +512,14 @@ impl LinksOnDisk {
         let mut new_titles = Vec::new();
         if !new.is_empty() {
             let titles = known.titles.iter();
-            let titles = titles.filter_map(|(path, title)| Some((place_of(path)?, title)));
+            let titles = titles.filter_map(|(path, title)| {
+                let place = place_of(Path::new(path))?;
+                Some((as_text(&place), title))
+            });
             let titles: HashMap<_, _> = titles.collect();
             for path in &new {
-                let title = now.get(path).and_then(|file| titles.get(&in_vault(file)?));
+                let file = now.get(path).and_then(|it| it.strip_prefix(real_root).ok());
+                let title = file.and_then(|file| titles.get(&as_text(file)));
                 new_titles.extend(title.map(|title| (path.clone(), title.to_string())));
             }
         }
@@ -615,8 +624,8 @@ impl Note<'_> {
                 continue;
             };
             let mut in_text = Vec::new();
-            for place in link_places_in_property(text).map_err(|it| it.to_string())? {
-                edit(&place, text, &mut in_text);
+            for link in file_links_in(text).map_err(|it| it.to_string())? {
+                edit(&link.place, text, &mut in_text);
             }
             wanted.push(Told::Text(replaced(text, &in_text)));
             let raw = &content[value.span.clone()];
@@ -756,7 +765,8 @@ impl Links {
         let mut all = self.in_body;
         for value in &self.values {
             if let Told::Text(text) = &value.told {
-                all.extend(link_places_in_property(text).map_err(|it| it.to_string())?);
+                let links = file_links_in(text).map_err(|it| it.to_string())?;
+                all.extend(links.into_iter().map(|it| it.place));
             }
         }
         Ok(all)
@@ -1575,6 +1585,42 @@ mod tests {
             let result = update_links(root, &[moved], &known).unwrap();
             let named: &[&str] = if is_named { &["n.md"] } else { &[] };
             assert_eq!(result.not_updated, named, "{link} {leads_to} {moved:?}");
+        }
+    }
+
+    /// On the disk, a name can have a `\` or bytes that are no UTF-8. The paths of the vault do not say so.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn notes_with_names_that_only_the_disk_knows_have_other_places_too() {
+        use std::ffi::OsStr;
+        use std::os::unix::{ffi::OsStrExt, fs::symlink};
+
+        for name in [&b"n\\q.md"[..], b"n\xff.md", b"n.md"] {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path();
+            fs::create_dir_all(root.join("old/deep")).unwrap();
+            fs::write(root.join("Foo.md"), "").unwrap();
+            fs::write(root.join("m.md"), "[[old/a]]").unwrap();
+            let note = Path::new("deep").join(OsStr::from_bytes(name));
+            fs::write(root.join("old").join(&note), "[[./Foo]]").unwrap();
+            symlink(Path::new("old").join(&note), root.join("b.md")).unwrap();
+            symlink(&note, root.join("old/a.md")).unwrap();
+
+            // From `b.md`, the link leads to this note.
+            let known = on_disk(root);
+            assert_eq!(known.links_on_disk.len(), 2);
+            fs::rename(root.join("Foo.md"), root.join("New.md")).unwrap();
+            let result = update_links(root, &[("Foo.md", "New.md")], &known).unwrap();
+            assert_eq!(result.not_updated, ["b.md"], "{name:?}");
+
+            // Both the link on the disk and its note move, so the link still leads there.
+            fs::remove_file(root.join("b.md")).unwrap();
+            let known = on_disk(root);
+            fs::rename(root.join("old"), root.join("x")).unwrap();
+            let result = update_links(root, &[("old", "x")], &known).unwrap();
+            assert!(result.not_updated.is_empty(), "{name:?}: {result:?}");
+            let text = fs::read_to_string(root.join("m.md")).unwrap();
+            assert_eq!(text, "[[x/a]]");
         }
     }
 

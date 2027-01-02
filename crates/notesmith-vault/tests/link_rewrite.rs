@@ -433,3 +433,30 @@ fn links_by_title_are_named_if_they_lead_elsewhere() {
         assert_eq!(new.left.is_some(), is_left, "{text}: {from} is {to}");
     }
 }
+
+/// Obsidian takes an address with a wrong `%` as it is in a property and in a picture, and a link in a text leads nowhere with one.
+#[test]
+fn addresses_with_a_wrong_percent_sign() {
+    for old in ["100%", "a%zz b", "%C3", "x%ff%"] {
+        let file = format!("{old}.md");
+        let files = [file.as_str(), "n.md", "Foo.md", "pic%.png"];
+        for form in [
+            "---\na: '[x](<{}.md>)'\n---\n",
+            "---\na: '[x [[Foo]]](<{}.md#h>)'\n---\n",
+            "![x](<{}.md>)",
+        ] {
+            let text = |name: &str| form.replace("{}", name);
+            let new = rewritten(&files, &file, "New.md", "n.md", &text(old));
+            assert_eq!(new, Ok(text("New")));
+            // What is in the text of such a link is none.
+            let new = rewritten(&files, "Foo.md", "New.md", "n.md", &text(old));
+            assert_eq!(new, Ok(text(old)));
+        }
+        let text = format!("[x](<{file}>)");
+        let new = rewritten(&files, &file, "New.md", "n.md", &text);
+        assert_eq!(new, Ok(text));
+    }
+    let text = "---\na: '[x](pic%.png)'\n---\n![](pic%.png)";
+    let new = rewritten(&["pic%.png", "n.md"], "pic%.png", "b c.png", "n.md", text);
+    assert_eq!(new, Ok(text.replace("pic%", "b%20c")));
+}
