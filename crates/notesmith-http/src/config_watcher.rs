@@ -54,7 +54,7 @@ const FOLDER_INTERVAL: Duration = Duration::from_secs(5);
 const UNLOAD_WAIT: Duration = Duration::from_secs(1);
 
 /// How long a large vault that is read keeps others from being read.
-const LONGEST_READ: Duration = Duration::from_secs(60);
+const LONGEST_READ: Duration = Duration::from_secs(if cfg!(test) { 3 } else { 60 });
 
 /// How long a vault that is replaced may take to end what it does with its indexes.
 const REPLACE_WAIT: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 10 });
@@ -332,16 +332,22 @@ async fn load_live(
     };
     let size = stamps.values().map(|stamp| stamp.size()).sum();
     let mut memory = loads.memory(size).await;
-    let mut files = {
+    let files = async {
         let (name, path) = (vault_name.to_string(), vault_path.to_path_buf());
-        tokio::task::spawn_blocking(move || read_vault(&name, &path, stamps))
+        let read = tokio::task::spawn_blocking(move || read_vault(&name, &path, stamps));
+        let read = read.await??;
+        // What changes from now on waits in there until the vault is served. If this fails, no
+        // index was changed.
+        let folder = OpenedFolder::open(vault_path, Arc::default()).await?;
+        anyhow::Ok((read, folder))
     };
+    let mut files = std::pin::pin!(files);
     let files = match tokio::time::timeout(LONGEST_READ, &mut files).await {
-        Ok(files) => files??,
+        Ok(files) => files?,
         Err(_) => {
             // Its drive hangs or is slow, and others do not wait for that.
             drop(memory);
-            let files = files.await??;
+            let files = files.await?;
             memory = loads.memory(size).await;
             files
         }
@@ -364,17 +370,46 @@ async fn load_live(
     if let Some(old) = &old {
         _turn = tokio::time::timeout(REPLACE_WAIT, old.turn()).await.ok();
         old.set_replaced(true).await;
+        if !stop_serving_old(state, vault_watchers, vault_name, vault_path).await {
+            old.set_replaced(false).await;
+            return Ok(Loaded::Outdated);
+        }
     }
-    let path = vault_path;
-    let loaded = load_and_insert(state, vault_watchers, vault_name, path, files, load, budget);
-    let loaded = loaded.await;
-    if let Some(old) = old
-        && let Some((_, live)) = live(state, vault_name).await
-        && live.is_same(&old)
-    {
-        old.set_replaced(false).await;
+    load_and_insert(
+        state,
+        vault_watchers,
+        vault_name,
+        vault_path,
+        files,
+        load,
+        budget,
+    )
+    .await
+}
+
+/// The vault that is served under this name has another folder than the configuration, and its
+/// indexes are about to be those of the new one. It must not answer with them, also if the load
+/// fails. `false` if the configuration does not have the new folder any more.
+async fn stop_serving_old(
+    state: &SharedAppState,
+    vault_watchers: &SharedVaultWatchers,
+    vault_name: &str,
+    new_path: &Path,
+) -> bool {
+    let mut watchers = vault_watchers.lock().await;
+    let mut app = state.write().await;
+    if !is_registered(&app.global_config_path, vault_name, new_path) {
+        return false;
     }
-    loaded
+    if remove_live(&mut app, vault_name).is_some() {
+        watchers.remove(vault_name);
+        let problems = &app.vault_problems;
+        if !problems.is_loading(vault_name) {
+            let config = FileStamp::of(&app.global_config_path);
+            problems.record_loading(vault_name, new_path, config);
+        }
+    }
+    true
 }
 
 /// Where the vault is that is served now, and the state of its watcher.
@@ -389,15 +424,15 @@ async fn load_and_insert(
     vault_watchers: &SharedVaultWatchers,
     vault_name: &str,
     vault_path: &Path,
-    files: ReadVault,
-    load: Load,
+    (files, folder): (ReadVault, OpenedFolder),
+    mut load: Load,
     mut budget: WaitBudget,
 ) -> anyhow::Result<Loaded> {
     let (dirs, config_path) = {
         let state = state.read().await;
         (state.dirs.clone(), state.global_config_path.clone())
     };
-    let (indexed, mut load) = {
+    let (indexed, _load) = {
         let (name, path) = (vault_name.to_string(), vault_path.to_path_buf());
         // It may wait for another process, so keep it off the threads that serve requests.
         tokio::task::spawn_blocking(move || {
@@ -405,19 +440,21 @@ async fn load_and_insert(
             let is_wanted = || check_registered(&config_path, &name, &path, &looked);
             let indexed = index_vault(&name, &path, files, &dirs, &mut budget, &is_wanted);
             give_back_memory();
+            // What follows waits for the drive.
+            load.needs_no_memory();
+            #[cfg(test)]
+            crate::changed_folders::hanging::ask("git", &path);
             let indexed = indexed.map(|vault| (vault, HeldDeletions::at_load(&path)));
             // It goes through here, because this goes on also when nobody waits for it any more.
             (indexed, load)
         })
         .await?
     };
-    let (vault_state, held_deletions) = match indexed {
+    let (mut vault_state, held_deletions) = match indexed {
         Err(error) if error.is::<NotRegistered>() => return Ok(Loaded::Outdated),
         indexed => indexed?,
     };
-    // Before the locks, as this waits for the drive.
-    load.needs_no_memory();
-    let folder = OpenedFolder::open(vault_path, vault_state.files.clone()).await?;
+    vault_state.files = folder.files.clone();
 
     // Loading takes a while, and the vault may have been removed or renamed since. Whoever
     // does that saves the configuration first and removes the live vault later, so a look at
@@ -1912,6 +1949,7 @@ mod tests {
             ("loaded", "files"),
             ("loaded", "path"),
             ("loaded", "watch"),
+            ("loaded", "git"),
             ("added", "add"),
         ] {
             let temp_dir = tempfile::tempdir().unwrap();
@@ -1921,9 +1959,19 @@ mod tests {
             let bad: Vec<_> = (0..3)
                 .map(|at| (format!("bad{at}"), root.join(format!("bad{at}"))))
                 .collect();
-            for (name, path) in &bad {
+            // Only two large ones are loaded at the same time.
+            let large = ("large".to_string(), root.join("large"));
+            for (name, path) in bad.iter().chain([&large]) {
                 fs::create_dir_all(path.join("a")).unwrap();
                 fs::write(path.join("a/Note.md"), "# Note\n").unwrap();
+                if when == "loaded" {
+                    // Its size counts, and nobody has to read all of it, as it is no text.
+                    fs::write(path.join("a/Large.md"), [0xff]).unwrap();
+                    let note = fs::OpenOptions::new()
+                        .write(true)
+                        .open(path.join("a/Large.md"));
+                    note.unwrap().set_len(9 * 1024 * 1024).unwrap();
+                }
                 let registration = VaultRegistration { path: path.clone() };
                 config.vaults.insert(name.clone(), registration);
             }
@@ -1973,6 +2021,11 @@ mod tests {
                 let other = tokio::spawn(async move {
                     drop(watchers.lock().await);
                     drop(state.write().await);
+                    if when == "loaded" {
+                        let (name, path) = large;
+                        let loaded = add_vault_live(&state, &watchers, &name, &path).await;
+                        assert_eq!(loaded.unwrap(), Loaded::Added);
+                    }
                     notes_status(&state, "work").await
                 });
                 assert_eq!(other.await.unwrap(), 200);
@@ -1982,6 +2035,100 @@ mod tests {
             let all_hang = hanging.iter().all(|it| it.is_asked() == Some(true));
             drop(hanging);
             assert!(others.is_ok() && all_hang, "{when}: {what}");
+        }
+    }
+
+    /// The list of the files is the one that the watcher of the folder marks as old.
+    #[tokio::test]
+    async fn a_loaded_vault_hears_of_a_new_file() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let (config, state, watchers) = unserved_vault(temp_dir.path());
+        reconcile_vaults(&state, &watchers).await;
+        let root = &config.vaults["work"].path;
+        let files = state.read().await.vaults["work"].files.clone();
+        // No link leads to such a file, so a comparison of the files that links lead to does not
+        // mark the list.
+        let has_it = async || files.list(root).await.unwrap().contains("Makefile");
+        assert!(!has_it().await);
+        fs::write(root.join("Makefile"), "").unwrap();
+        let heard = async {
+            while !has_it().await {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        };
+        let heard = tokio::time::timeout(Duration::from_secs(60), heard).await;
+        heard.expect("the list stays as it was");
+    }
+
+    /// The indexes belong to the name, so they are those of the new folder before it is served.
+    #[tokio::test]
+    async fn a_vault_never_answers_with_the_notes_of_the_folder_that_replaces_it() {
+        use crate::changed_folders::hanging::Hanging;
+
+        for what in ["watch", "index", "git", "git, and back"] {
+            let temp_dir = tempfile::tempdir().unwrap();
+            let root = fs::canonicalize(temp_dir.path()).unwrap();
+            let (mut config, state, watchers) = unserved_vault(&root);
+            reconcile_vaults(&state, &watchers).await;
+            let (old, new) = (config.vaults["work"].path.clone(), root.join("vaults/new"));
+            fs::create_dir(&new).unwrap();
+            fs::write(new.join("New.md"), "# New\n").unwrap();
+            let config_path = state.read().await.global_config_path.clone();
+            config.vaults.get_mut("work").unwrap().path = new.clone();
+            config.save_to(&config_path).unwrap();
+            let notes = async || {
+                let state = state.read().await;
+                let vault = state.vaults.get("work")?;
+                let notes = vault.cache.hashes_in_folder("work", "").unwrap();
+                let notes: Vec<_> = notes.into_keys().collect();
+                Some((vault.root.clone(), notes))
+            };
+            let is_right = |served: &Option<(PathBuf, Vec<String>)>| match served {
+                Some((root, notes)) if *root == old => *notes == ["Note.md"],
+                Some((root, notes)) => *root == new && *notes == ["New.md"],
+                None => true,
+            };
+
+            let hanging = Hanging::new(what.split(',').next().unwrap(), &new);
+            let load = tokio::spawn({
+                let (state, watchers, new) = (state.clone(), watchers.clone(), new.clone());
+                async move { add_vault_live(&state, &watchers, "work", &new).await }
+            });
+            hanging.reached().await;
+            let served = notes().await;
+            assert!(is_right(&served), "{what}, meanwhile: {served:?}");
+            let problem = state.read().await.vault_problems.message("work");
+            assert!(served.is_some() || problem.is_some(), "{what}");
+            match what {
+                "watch" => fs::remove_dir_all(&new).unwrap(),
+                "index" => {
+                    // No full-text index can be made.
+                    let dirs = state.read().await.dirs.clone();
+                    let folder = dirs.search_index_path_for_vault("work").unwrap();
+                    let folder = folder.parent().unwrap();
+                    fs::rename(folder, root.join("away")).unwrap();
+                    fs::write(folder, "").unwrap();
+                }
+                "git" => {}
+                _ => {
+                    config.vaults.get_mut("work").unwrap().path = old.clone();
+                    config.save_to(&config_path).unwrap();
+                }
+            }
+            drop(hanging);
+            let loaded = load.await.unwrap();
+            let served = notes().await;
+            assert!(is_right(&served), "{what}, then: {served:?}");
+            match what {
+                "watch" | "index" => assert!(loaded.is_err(), "{what}"),
+                "git" => assert_eq!(loaded.unwrap(), Loaded::Added),
+                _ => {
+                    assert_eq!(loaded.unwrap(), Loaded::Outdated);
+                    reconcile_vaults(&state, &watchers).await;
+                    let served = notes().await;
+                    assert_eq!(served, Some((old.clone(), vec!["Note.md".to_string()])));
+                }
+            }
         }
     }
 

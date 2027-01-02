@@ -290,6 +290,8 @@ pub async fn watch_vault(
 /// The folder of a vault, of whose changes the system tells from now on.
 pub(crate) struct OpenedFolder {
     root: PathBuf,
+    /// Hears of the changes too, so the vault is to have these.
+    pub files: Arc<VaultFiles>,
     is_on_network: bool,
     watcher: RecommendedWatcher,
     sender: mpsc::UnboundedSender<Heard>,
@@ -331,6 +333,7 @@ impl OpenedFolder {
         Ok(Self {
             is_on_network: is_network_mount(&root),
             root,
+            files,
             watcher,
             sender,
             receiver,
@@ -347,6 +350,7 @@ impl OpenedFolder {
     ) -> VaultWatcher {
         let Self {
             root,
+            files,
             is_on_network,
             watcher,
             sender,
@@ -370,7 +374,7 @@ impl OpenedFolder {
         vault.cache.on_touch(move |path| {
             let _ = sender.send(Heard::Cache(path.to_string()));
         });
-        let (name, files) = (vault_name.to_string(), vault.files.clone());
+        let name = vault_name.to_string();
         let following = follow_folder(
             state.clone(),
             name.clone(),

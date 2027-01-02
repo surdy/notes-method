@@ -937,6 +937,8 @@ pub(crate) fn index_vault(
         tracing::warn!("the files of {vault_name} that are no notes are not indexed: {error:#}");
     }
     let notes = notes.found;
+    #[cfg(test)]
+    crate::changed_folders::hanging::ask("index", vault_path);
     let search_index_path = dirs.search_index_path_for_vault(vault_name)?;
     let search_index =
         open_or_repair_search_index(vault_name, &search_index_path, &notes, budget, is_wanted)
