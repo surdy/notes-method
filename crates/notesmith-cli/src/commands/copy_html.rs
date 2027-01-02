@@ -31,6 +31,29 @@ impl CopyHtmlCommand {
     }
 }
 
+struct ClipboardPayload {
+    html: String,
+    plain_text: String,
+}
+
+fn render_clipboard_payload(
+    global_config: &GlobalConfig,
+    explicit_vault: Option<&str>,
+    cwd: &Path,
+    path: &str,
+) -> anyhow::Result<ClipboardPayload> {
+    let detected = detect_vault(cwd, explicit_vault, global_config)?;
+    let config = VaultConfig::load_from_vault(&detected.root)?;
+    let strict_line_breaks = config.editor.strict_line_breaks;
+    let copied = copy_note(&detected.root, VaultPath::new(path), strict_line_breaks);
+    let copied = copied.with_context(|| format!("failed to copy the note at {path}"))?;
+
+    Ok(ClipboardPayload {
+        html: copied.html,
+        plain_text: copied.markdown,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use std::fs;
@@ -83,27 +106,4 @@ mod tests {
             "# Heading\n\n[[Target|Alias]] ![[Part]]\n"
         );
     }
-}
-
-struct ClipboardPayload {
-    html: String,
-    plain_text: String,
-}
-
-fn render_clipboard_payload(
-    global_config: &GlobalConfig,
-    explicit_vault: Option<&str>,
-    cwd: &Path,
-    path: &str,
-) -> anyhow::Result<ClipboardPayload> {
-    let detected = detect_vault(cwd, explicit_vault, global_config)?;
-    let config = VaultConfig::load_from_vault(&detected.root)?;
-    let strict_line_breaks = config.editor.strict_line_breaks;
-    let copied = copy_note(&detected.root, VaultPath::new(path), strict_line_breaks);
-    let copied = copied.with_context(|| format!("failed to copy the note at {path}"))?;
-
-    Ok(ClipboardPayload {
-        html: copied.html,
-        plain_text: copied.markdown,
-    })
 }
