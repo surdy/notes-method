@@ -26,7 +26,7 @@ use crate::{
         AppState, ReadVault, SharedAppState, VaultState, index_vault, look_at_vault, read_vault,
     },
     vault_folder::{ConfigTurn, FolderProblem, Load, VaultProblems},
-    watcher::{VaultWatcher, WatcherState, watch_vault},
+    watcher::{OpenedFolder, VaultWatcher, WatcherState},
 };
 
 pub type SharedVaultWatchers = Arc<Mutex<HashMap<String, VaultWatcher>>>;
@@ -390,7 +390,7 @@ async fn load_and_insert(
         let state = state.read().await;
         (state.dirs.clone(), state.global_config_path.clone())
     };
-    let (indexed, _load) = {
+    let (indexed, mut load) = {
         let (name, path) = (vault_name.to_string(), vault_path.to_path_buf());
         // It may wait for another process, so keep it off the threads that serve requests.
         tokio::task::spawn_blocking(move || {
@@ -408,31 +408,30 @@ async fn load_and_insert(
         Err(error) if error.is::<NotRegistered>() => return Ok(Loaded::Outdated),
         indexed => indexed?,
     };
+    // Before the locks, as this waits for the drive.
+    load.needs_no_memory();
+    let folder = OpenedFolder::open(vault_path, vault_state.files.clone()).await?;
 
     // Loading takes a while, and the vault may have been removed or renamed since. Whoever
     // does that saves the configuration first and removes the live vault later, so a look at
     // the file under the lock that the removal needs misses nothing. The lock on the watchers
     // is kept until this one is recorded. Everyone takes it before the one on the state.
     let mut watchers = vault_watchers.lock().await;
-    {
-        let mut state = state.write().await;
-        if !is_registered(&state.global_config_path, vault_name, vault_path) {
-            return Ok(Loaded::Outdated);
-        }
-        if state
-            .vaults
-            .get(vault_name)
-            .is_some_and(|live| live.root == vault_path)
-        {
-            return Ok(Loaded::AlreadyLive);
-        }
-        remove_live(&mut state, vault_name);
-        let problems = &state.vault_problems;
-        problems.hold_deletions(vault_name, held_deletions);
-        state.vaults.insert(vault_name.to_string(), vault_state);
+    let mut app = state.write().await;
+    if !is_registered(&app.global_config_path, vault_name, vault_path) {
+        return Ok(Loaded::Outdated);
     }
-
-    watch_live(state, &mut watchers, vault_name).await?;
+    let live = app.vaults.get(vault_name);
+    if live.is_some_and(|live| live.root == vault_path) {
+        return Ok(Loaded::AlreadyLive);
+    }
+    remove_live(&mut app, vault_name);
+    app.vault_problems
+        .hold_deletions(vault_name, held_deletions);
+    // Its first look waits until the vault is served.
+    let watcher = folder.follow(state, &app, vault_name, &vault_state);
+    watchers.insert(vault_name.to_string(), watcher);
+    app.vaults.insert(vault_name.to_string(), vault_state);
     Ok(Loaded::Added)
 }
 
@@ -597,26 +596,6 @@ async fn load_first(
         // Why it is not there is known now.
         emit_vaults_changed(state, vault_name).await;
         return Err(error);
-    }
-}
-
-/// Watch the files of a loaded vault. One that cannot be watched is not served.
-async fn watch_live(
-    state: &SharedAppState,
-    watchers: &mut HashMap<String, VaultWatcher>,
-    vault_name: &str,
-) -> anyhow::Result<()> {
-    match watch_vault(state.clone(), vault_name.to_string()).await {
-        Ok(watcher) => {
-            watchers.insert(vault_name.to_string(), watcher);
-            Ok(())
-        }
-        Err(error) => {
-            let mut state = state.write().await;
-            remove_live(&mut state, vault_name);
-            state.vault_problems.record(vault_name, &error);
-            Err(error)
-        }
     }
 }
 
@@ -1890,6 +1869,90 @@ mod tests {
         let request = request.header("host", "localhost").body(Body::empty());
         let answer = GuardedRouter::new(routes, access).oneshot(request.unwrap());
         answer.await.unwrap().status().as_u16()
+    }
+
+    /// Each on a drive of its own, and more of them than the daemon has threads for its tasks.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn vaults_on_drives_that_hang_hold_up_no_other_one() {
+        use crate::{access::FromThisComputer, changed_folders::hanging::Hanging, routes::vaults};
+
+        for (when, what) in [
+            ("changed", "path"),
+            ("changed", "folder"),
+            ("loaded", "files"),
+            ("loaded", "path"),
+            ("loaded", "watch"),
+            ("added", "add"),
+        ] {
+            let temp_dir = tempfile::tempdir().unwrap();
+            let root = fs::canonicalize(temp_dir.path()).unwrap();
+            let (mut config, state, watchers) = unserved_vault(&root);
+            reconcile_vaults(&state, &watchers).await;
+            let bad: Vec<_> = (0..3)
+                .map(|at| (format!("bad{at}"), root.join(format!("bad{at}"))))
+                .collect();
+            for (name, path) in &bad {
+                fs::create_dir_all(path.join("a")).unwrap();
+                fs::write(path.join("a/Note.md"), "# Note\n").unwrap();
+                let registration = VaultRegistration { path: path.clone() };
+                config.vaults.insert(name.clone(), registration);
+            }
+            if when != "added" {
+                let config_path = state.read().await.global_config_path.clone();
+                config.save_to(&config_path).unwrap();
+            }
+            if when == "changed" {
+                reconcile_vaults(&state, &watchers).await;
+                for (name, _) in &bad {
+                    // Else it can be the first look of the watcher that hangs.
+                    let watcher_state = state.read().await.vaults[name].watcher_state.clone();
+                    while watcher_state.at_load().is_some() {
+                        tokio::time::sleep(Duration::from_millis(10)).await;
+                    }
+                }
+            }
+            let hanging: Vec<_> = bad
+                .iter()
+                .map(|(_, path)| Hanging::new(what, path))
+                .collect();
+            for (name, path) in bad {
+                let (state, watchers) = (state.clone(), watchers.clone());
+                match when {
+                    "changed" => fs::rename(path.join("a"), path.join("b")).unwrap(),
+                    "loaded" => {
+                        _ = tokio::spawn(async move {
+                            add_vault_live(&state, &watchers, &name, &path).await
+                        })
+                    }
+                    _ => {
+                        _ = tokio::spawn(async move {
+                            let body = serde_json::json!({ "name": name, "path": path });
+                            let body = axum::Json(serde_json::from_value(body).unwrap());
+                            vaults::add_vault(FromThisComputer::assumed(), State(state), body).await
+                        })
+                    }
+                }
+            }
+
+            let others = async {
+                for hanging in &hanging {
+                    hanging.reached().await;
+                }
+                let (state, watchers) = (state.clone(), watchers.clone());
+                // On the only thread for tasks, as the requests.
+                let other = tokio::spawn(async move {
+                    drop(watchers.lock().await);
+                    drop(state.write().await);
+                    notes_status(&state, "work").await
+                });
+                assert_eq!(other.await.unwrap(), 200);
+            };
+            // Only so that the test ends also if they wait for ever.
+            let others = tokio::time::timeout(Duration::from_secs(120), others).await;
+            let all_hang = hanging.iter().all(|it| it.is_asked() == Some(true));
+            drop(hanging);
+            assert!(others.is_ok() && all_hang, "{when}: {what}");
+        }
     }
 
     async fn wait_for_notes(state: &SharedAppState, vault_name: &str, status: u16) {

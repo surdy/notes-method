@@ -292,7 +292,14 @@ impl Default for Loads {
 /// To be kept until the vault is loaded.
 pub(crate) struct Load {
     _name: OwnedMutexGuard<()>,
-    _memory: Option<OwnedSemaphorePermit>,
+    memory: Option<OwnedSemaphorePermit>,
+}
+
+impl Load {
+    /// Others may load their vaults now.
+    pub(crate) fn needs_no_memory(&mut self) {
+        self.memory = None;
+    }
 }
 
 impl Loads {
@@ -320,7 +327,7 @@ impl Loads {
             .clone();
         Load {
             _name: name.lock_owned().await,
-            _memory: memory,
+            memory,
         }
     }
 }
