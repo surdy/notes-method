@@ -187,59 +187,66 @@ pub(crate) async fn add_vault_with(
     let kit = kit.transpose()?;
 
     let vault_path = std::path::PathBuf::from(&body.path);
-    let is_new = !vault_path.exists();
-    if is_new {
-        if body.create {
-            fs::create_dir_all(&vault_path).map_err(|error| {
-                (
+    // The drive can hang.
+    let prepared = in_place(|| -> Result<_, (StatusCode, Json<Value>)> {
+        #[cfg(test)]
+        crate::changed_folders::hanging::ask("add", &vault_path);
+        let is_new = !vault_path.exists();
+        if is_new {
+            if body.create {
+                fs::create_dir_all(&vault_path).map_err(|error| {
+                    (
+                        StatusCode::UNPROCESSABLE_ENTITY,
+                        Json(json!({
+                            "error": "path_create_failed",
+                            "message": format!("Failed to create '{}': {}", body.path, error)
+                        })),
+                    )
+                })?;
+            } else {
+                return Err((
                     StatusCode::UNPROCESSABLE_ENTITY,
-                    Json(json!({
-                        "error": "path_create_failed",
-                        "message": format!("Failed to create '{}': {}", body.path, error)
-                    })),
-                )
-            })?;
-        } else {
+                    Json(
+                        json!({ "error": "path_not_found", "message": format!("Path '{}' does not exist", body.path) }),
+                    ),
+                ));
+            }
+        } else if !vault_path.is_dir() {
             return Err((
                 StatusCode::UNPROCESSABLE_ENTITY,
                 Json(
-                    json!({ "error": "path_not_found", "message": format!("Path '{}' does not exist", body.path) }),
+                    json!({ "error": "path_not_directory", "message": format!("Path '{}' is not a directory", body.path) }),
                 ),
             ));
         }
-    } else if !vault_path.is_dir() {
-        return Err((
-            StatusCode::UNPROCESSABLE_ENTITY,
-            Json(
-                json!({ "error": "path_not_directory", "message": format!("Path '{}' is not a directory", body.path) }),
-            ),
-        ));
-    }
 
-    // Create .notesmith/ dir if needed
-    let notesmith_dir = vault_path.join(".notesmith");
-    fs::create_dir_all(&notesmith_dir).map_err(internal_error)?;
+        // Create .notesmith/ dir if needed
+        let notesmith_dir = vault_path.join(".notesmith");
+        fs::create_dir_all(&notesmith_dir).map_err(internal_error)?;
 
-    // Optionally scaffold a kit before the vault goes live, so the first index
-    // pass already sees its templates and dashboards. Non-destructive: an
-    // existing file is reported, never overwritten.
-    let kit_report = match &kit {
-        Some(kit) => {
-            let report = kit
-                .apply(
-                    &vault_path,
-                    &notesmith_kit::ApplyOptions::for_vault(&body.name),
-                )
-                .map_err(internal_error)?;
-            Some(json!({
-                "id": kit.id(),
-                "written": report.written,
-                "skipped": report.skipped,
-                "created_dirs": report.created_dirs,
-            }))
-        }
-        None => None,
-    };
+        // Optionally scaffold a kit before the vault goes live, so the first index
+        // pass already sees its templates and dashboards. Non-destructive: an
+        // existing file is reported, never overwritten.
+        let kit_report = match &kit {
+            Some(kit) => {
+                let report = kit
+                    .apply(
+                        &vault_path,
+                        &notesmith_kit::ApplyOptions::for_vault(&body.name),
+                    )
+                    .map_err(internal_error)?;
+                Some(json!({
+                    "id": kit.id(),
+                    "written": report.written,
+                    "skipped": report.skipped,
+                    "created_dirs": report.created_dirs,
+                }))
+            }
+            None => None,
+        };
+        Ok((is_new, kit_report))
+    });
+    let (is_new, kit_report) = prepared?;
 
     between();
     // It stays, as something of the user may be in it already.
